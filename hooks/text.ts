@@ -25,11 +25,14 @@ export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['Every session', ['lean-gate-first', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
   ['Tokens', ['output-limiter', 'read-cache', 'repeat-to-script']],
   ['Text and reports', ['no-typographic-symbols', 'no-ai-phrases', 'copy-needs-source', 'no-open-items', 'no-unverified-claims']],
-  ['Releases and git', ['release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
+  ['Releases and git', ['insecure-code', 'lockfile-with-manifest', 'fast-checks-before-done', 'release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
   ['Tracker rules', ['tracker-card-first', 'tracker-git-codes', 'tracker-sync-after-push', 'tracker-brief']],
   ['WordPress and docs', ['wp-skills-for-wp-code', 'docs-before-builder', 'phpcs-before-done', 'wporg-audit-before-release']],
 ]
 export const RULE_INFO: Record<string, string> = {
+  'insecure-code': 'Request input never reaches eval, a shell, SQL without prepare, or the page unescaped',
+  'lockfile-with-manifest': 'A changed package.json or composer.json is committed with its lockfile',
+  'fast-checks-before-done': 'Lint and syntax checks run on edited code before done (lean-gate checks fast)',
   'no-typographic-symbols': 'No typographic or decorative symbols in prose (dashes, curly quotes, arrows, emoji and the like)',
   'no-ai-phrases': 'No banned AI phrases from the text pack and the layers',
   'copy-needs-source': 'User-facing text waits until a source was read this session',

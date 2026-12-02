@@ -1672,3 +1672,30 @@ test('text pack: symbols, phrases and copy-needs-source on writes; the reply is 
   await settle()
   expect(w.files[PENDING]).toBeUndefined()
 })
+
+test('insecure-code, lockfile-with-manifest and fast-checks-before-done (D42, D43, D44)', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'insecure-code': 'block', 'lockfile-with-manifest': 'block', 'lean-gate-first': 'off', 'ponytail-active': 'off', 'wp-skills-for-wp-code': 'off', 'phpcs-before-done': 'off', 'state-file-fresh': 'off', 'tests-before-done': 'off' } }))
+  w.dirs['C:/proj'] = ['.git']
+  // Request input into SQL with no prepare is refused; the prepared line passes.
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/a.php', content: '<?php $wpdb->get_results( "SELECT * FROM t WHERE id = " . $_GET["id"] );' })).deny).toContain('SQL with request input and no prepare')
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/a.php', content: '<?php $wpdb->get_results( $wpdb->prepare( "SELECT * FROM t WHERE id = %d", $_GET["id"] ) );' })).deny).toBeUndefined()
+
+  // A manifest staged without the lockfile its folder has is refused; staged together it passes.
+  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), staged: ['package.json'] }
+  w.files['C:/proj/package-lock.json'] = '{}'
+  expect((await $.tool.call(BASH('git commit -m "Add the date helper"'))).deny).toContain('package.json is staged without its lockfile')
+  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), staged: ['package.json', 'package-lock.json'] }
+  expect((await $.tool.call(BASH('git commit -m "Add the date helper"'))).deny).toBeUndefined()
+
+  // Code edited and no lint or syntax check this turn: flagged once at turn end; a check clears it.
+  const PENDING = 'C:/home/.claude/lean-gate/pending/sess-1.txt'
+  await $.turn.complete({ ...DONE })
+  await settle()
+  expect(w.files[PENDING]).toContain('fast-checks-before-done')
+  delete w.files[PENDING]
+  await $.tool.call({ tool: 'Edit', file_path: 'C:/proj/a.php', old_string: 'a', new_string: 'b' })
+  await $.tool.call(BASH('php -l a.php'))
+  await $.turn.complete({ ...DONE, turnId: 't2' })
+  await settle()
+  expect(w.files[PENDING] ?? '').not.toContain('fast-checks-before-done')
+})

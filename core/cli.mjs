@@ -102,6 +102,11 @@ async function main() {
     await runMode(args.slice(1));
     return;
   }
+  if (args[0] === 'release' || args[0] === 'checks') {
+    const { runRelease, runChecks } = await import('./release-cli.mjs');
+    await (args[0] === 'release' ? runRelease : runChecks)(args.slice(1));
+    return;
+  }
   if (args[0] === 'tokens') {
     const { runTokens } = await import('./tokens-cli.mjs');
     await runTokens(args.slice(1));
@@ -301,6 +306,18 @@ async function main() {
     }
     if (waived.length !== 0) {
       console.error(`lean-gate: ${waived.length} waived line(s), listed at release (lean-gate rules waivers)`);
+    }
+    // D44: a staged manifest without its lockfile, when its folder has one.
+    const lockLevel = R.effectiveLevel(mode, resolved.levels['lockfile-with-manifest']);
+    if (args[1] === 'pre-commit' && lockLevel !== 'off') {
+      const { manifestsWithoutLock } = await import('./dist/release.js');
+      const staged = (run('git', ['diff', '--cached', '--name-only']) ?? '').split(/\r?\n/).filter(Boolean);
+      const lone = manifestsWithoutLock(staged, p => existsSync(join(project, p)));
+      for (const p of lone) console.error(`lean-gate ${lockLevel} lockfile-with-manifest: ${p} is staged without its lockfile`);
+      if (lone.length > 0 && lockLevel === 'block') {
+        console.error('lean-gate: commit refused. Stage the lockfile too.');
+        process.exitCode = 1;
+      }
     }
     if (findings.some(finding => finding.level === 'block')) {
       const action = args[1] === 'pre-push' ? 'push' : 'commit';

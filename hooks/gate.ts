@@ -939,6 +939,20 @@ export function needsLimiter(command: string): string | undefined {
   return undefined
 }
 
+// D42 fast checks: a lint, syntax or static check (php -l, phpcs, pint, eslint, tsc, bash -n, shellcheck, phpstan, lean-gate checks).
+export function isCheckCommand(command: string): boolean {
+  return allSegments(command).some(seg => {
+    const t = exe(seg)
+    const n = progName(t[0]?.v ?? '')
+    const a = t.slice(1).map(x => x.v)
+    if (['phpcs', 'pint', 'eslint', 'tsc', 'shellcheck', 'phpstan', 'larastan'].includes(n)) return true
+    if (n === 'php' || n === 'bash' || n === 'sh') return a.includes('-l') || a.includes('-n')
+    if (n === 'lean-gate') return a[0] === 'checks' || a[0] === 'phpcs'
+    if (['npm', 'pnpm', 'yarn'].includes(n)) return a[0] === 'run' && /^(lint|typecheck|check)/.test(a[1] ?? '')
+    return false
+  })
+}
+
 // D37: a command of two or more steps, in a form that matches the same sequence run again (spacing does not count).
 export function sequenceKey(command: string): string | undefined {
   const segs = allSegments(command).filter(s => s.length > 0)

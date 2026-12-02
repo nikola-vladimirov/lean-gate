@@ -105,10 +105,21 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Lessons: the backslash lesson (seen three times) became a local rule; the lessons file is back under 60 lines.
 - Checks: 238 tests, selftest ok, validate ok, ESLint 0 errors.
 
+## 3.0.0-beta.9: build step 9, releases (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/release.ts`: the step library (`STEPS`), `parseRecipes` (a `## Release` section, `target` and `requires` lines), `isStagingTarget`, `planRows` (staging steps before the first outward step, optional audits only with `with`), `compareVersions`, `satisfies`, `versionsIn`, `bumpMismatches`, `changelogSection`, the findings file (`findingsPath`, `findingsTemplate`, `parseFindings`, `findingProblems`), `npmAuditCounts`, `composerAuditCounts`, `manifestsWithoutLock`, `CHECKS` and `checksFor`, `insecureLine`, review modes and `reviewPlan`. `core/release-cli.mjs` (release plan, targets, requires, version, changelog, findings, deps, review-plan; checks). `bin/lib/release.sh`: the walk (`lean-gate release`) and `lean-gate checks`.
+- The walk stops before each production outward step and prints the `--go <step>` command for after the owner's yes (D22). The release base is the newest tag other than this release's own (`git describe --exclude`), found in e2e: without it a rerun after the tag step reviewed nothing.
+- Rules: `insecure-code` (a `LINE_CHECKS` entry, so the pre-commit hook checks commits; the gate checks edits; the wordpress pack raises it to block as a hard rule), `lockfile-with-manifest` (gate on git commit, pre-commit hook), `fast-checks-before-done` (turn-end nag; `isCheckCommand` in `hooks/gate.ts`).
+- Global keys `release_commands` and `review_mode` are read by the CLI only (the gate ignores unknown top-level keys).
+- Shortcuts noted in code or here: audit findings are acknowledged with `--ack <step>` after they are recorded (the walk does not match each finding to a row); the security and performance scans run only with the wordpress pack (they are WordPress scans).
+- Delegated: D24 release-cli on kimi (fixed: an unused initial value failed ESLint; a missing composer was read as unreadable output instead of not found), D25 release tests on kimi (accepted: 13 tests, 13 of 13 mutants caught), D26 manual on `opencode/deepseek-v4.1-flash-free` (accepted; two table pipes escaped). The OpenCode Go 5-hour limit was reached during this step (gemini refused even a one-line probe), so D26 went to a free model.
+- Mistake: `bin/lean-gate` was edited while D25 ran; bash read the shifted file after the run and printed a syntax error at the end (the answer and card were already written). Lesson recorded.
+- Checks: 252 tests, selftest ok, validate ok, ESLint 0 errors; e2e in scratch: plan, requirements, a walk that stops at the review, creates the findings file, blocks on an open important finding, passes a fixed one, stops at an audit finding until `--ack`, tags once, stops before the push, and stops when the push fails.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.8` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 9 of "Build order" in `docs/PLAN-3.0.md`: release recipes, targets, approvals and staging classes; checks per pack, dependency audit, review modes, findings files, failing-test proof, release audits (D19 to D23, D41 to D48).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.9` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 10 of "Build order" in `docs/PLAN-3.0.md`: settings repo, other-user presets, terminal and web settings views (token), adapters for other apps as Phase 0 allows (D9, D13, D49, D51).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

@@ -1066,5 +1066,7 @@ case "$cmd" in
   scan) cmd_core scan "$@" ;;
   mode) cmd_core mode "$@" ;;
   tokens) cmd_tokens "$@" ;;
+  release) cmd_release "$@" ;;
+  checks) cmd_checks "$@" ;;
   *) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

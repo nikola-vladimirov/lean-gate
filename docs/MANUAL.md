@@ -3,90 +3,98 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 94-108: How to keep this manual current
-- 109-143: Install, update and the old names
-- 144-480: The panel
-  - 148-158: Opening, closing, folding
-  - 159-172: Explain
-  - 173-193: The top row
-  - 194-211: Project
-  - 212-223: Tracker
-  - 224-235: Rules
-  - 236-259: Rule builder
-  - 260-277: Model routing
-  - 278-289: Workflow and limits
-  - 290-311: Settings
-  - 312-323: Built-in helpers
-  - 324-337: Project memory
-  - 338-348: Board
-  - 349-361: Lessons and local rules
-  - 362-370: Review
-  - 371-381: Ponytail
-  - 382-399: WordPress checks
-  - 400-416: Packs
-  - 417-427: Rule stats (7 days)
-  - 428-436: Recent violations
-  - 437-480: Tabs (3.0)
-- 481-570: Rules
-  - 558-570: Custom rules
-- 571-644: Rule layers and git hooks
-  - 575-582: Rule files
-  - 583-591: Where layers live
-  - 592-605: Precedence
-  - 606-613: The generated block in `AGENTS.md`
-  - 614-621: Changed-line checks and waivers
-  - 622-631: Git hooks
-  - 632-644: CLI commands
-- 645-685: Migrating from 2.x
-  - 649-654: Dry run, apply and undo
-  - 655-664: Standing rules
-  - 665-675: Memory notes
-  - 676-685: Backups
-- 686-763: Modes and the lead session
-  - 690-704: Presets and custom modes
-  - 705-730: Which mode a folder uses
-  - 731-736: How a mode applies
-  - 737-740: The lead session
-  - 741-751: Outside delegation scope in practice
-  - 752-763: Commands
-- 764-844: Machine scan and delegation
-  - 768-773: The catalog
-  - 774-783: Tiers and pay-per-token
-  - 784-793: Ranking, proposal and approval
-  - 794-801: The allowlist and trials
-  - 802-807: Toolchains and versions
-  - 808-821: Sandboxed runs
-  - 822-844: Commands
-- 845-908: Delegation cards, verdicts and lessons
-  - 847-854: Board format and 3.0 verbs
-  - 855-866: Cards for delegated runs
-  - 867-876: Verdicts
-  - 877-883: Waiting for a verdict
-  - 884-893: Lessons and model demotion
-  - 894-897: Workflow card in `AGENTS.md`
-  - 898-908: Commands
-- 909-970: Memory: three homes and layers
-  - 911-924: Homes and inboxes
-  - 925-944: Merging at session end and session start
-  - 945-954: Layered memory
-  - 955-970: Commands
-- 971-1011: Tokens: session start, ledger and limits
-  - 973-980: Session-start budget and routing card
-  - 981-988: The ledger and capped delegation output
-  - 989-996: Token-saving rules
-  - 997-1002: AGENTS.md and MCP servers at start
-  - 1003-1011: Commands
-- 1012-1046: Text pack and end-of-turn rules
-  - 1014-1019: The text pack and banned phrases
-  - 1020-1027: Write-time prose rules
-  - 1028-1034: End-of-turn reply checks
-  - 1035-1046: Rule levels
-- 1047-1158: Configuration
-  - 1101-1139: Trackers
-  - 1140-1158: Files
-- 1159-1194: CLI reference
-- 1195-1223: Hooks and helpers
-- 1224-1253: Skills and vendored tools
+- 102-116: How to keep this manual current
+- 117-151: Install, update and the old names
+- 152-488: The panel
+  - 156-166: Opening, closing, folding
+  - 167-180: Explain
+  - 181-201: The top row
+  - 202-219: Project
+  - 220-231: Tracker
+  - 232-243: Rules
+  - 244-267: Rule builder
+  - 268-285: Model routing
+  - 286-297: Workflow and limits
+  - 298-319: Settings
+  - 320-331: Built-in helpers
+  - 332-345: Project memory
+  - 346-356: Board
+  - 357-369: Lessons and local rules
+  - 370-378: Review
+  - 379-389: Ponytail
+  - 390-407: WordPress checks
+  - 408-424: Packs
+  - 425-435: Rule stats (7 days)
+  - 436-444: Recent violations
+  - 445-488: Tabs (3.0)
+- 489-581: Rules
+  - 569-581: Custom rules
+- 582-655: Rule layers and git hooks
+  - 586-593: Rule files
+  - 594-602: Where layers live
+  - 603-616: Precedence
+  - 617-624: The generated block in `AGENTS.md`
+  - 625-632: Changed-line checks and waivers
+  - 633-642: Git hooks
+  - 643-655: CLI commands
+- 656-696: Migrating from 2.x
+  - 660-665: Dry run, apply and undo
+  - 666-675: Standing rules
+  - 676-686: Memory notes
+  - 687-696: Backups
+- 697-774: Modes and the lead session
+  - 701-715: Presets and custom modes
+  - 716-741: Which mode a folder uses
+  - 742-747: How a mode applies
+  - 748-751: The lead session
+  - 752-762: Outside delegation scope in practice
+  - 763-774: Commands
+- 775-855: Machine scan and delegation
+  - 779-784: The catalog
+  - 785-794: Tiers and pay-per-token
+  - 795-804: Ranking, proposal and approval
+  - 805-812: The allowlist and trials
+  - 813-818: Toolchains and versions
+  - 819-832: Sandboxed runs
+  - 833-855: Commands
+- 856-919: Delegation cards, verdicts and lessons
+  - 858-865: Board format and 3.0 verbs
+  - 866-877: Cards for delegated runs
+  - 878-887: Verdicts
+  - 888-894: Waiting for a verdict
+  - 895-904: Lessons and model demotion
+  - 905-908: Workflow card in `AGENTS.md`
+  - 909-919: Commands
+- 920-981: Memory: three homes and layers
+  - 922-935: Homes and inboxes
+  - 936-955: Merging at session end and session start
+  - 956-965: Layered memory
+  - 966-981: Commands
+- 982-1022: Tokens: session start, ledger and limits
+  - 984-991: Session-start budget and routing card
+  - 992-999: The ledger and capped delegation output
+  - 1000-1007: Token-saving rules
+  - 1008-1013: AGENTS.md and MCP servers at start
+  - 1014-1022: Commands
+- 1023-1057: Text pack and end-of-turn rules
+  - 1025-1030: The text pack and banned phrases
+  - 1031-1038: Write-time prose rules
+  - 1039-1045: End-of-turn reply checks
+  - 1046-1057: Rule levels
+- 1058-1168: Releases
+  - 1060-1078: Recipes in `AGENTS.md`
+  - 1079-1102: The step library
+  - 1103-1118: The walk
+  - 1119-1135: Reviews and findings
+  - 1136-1143: Audits and checks
+  - 1144-1153: Release rules
+  - 1154-1168: Commands
+- 1169-1282: Configuration
+  - 1225-1263: Trackers
+  - 1264-1282: Files
+- 1283-1320: CLI reference
+- 1321-1349: Hooks and helpers
+- 1350-1379: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -510,6 +518,9 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | `copy-needs-source` | warn (the text pack sets block) | A user-facing prose file (readme, changelog, FAQ, guide, site copy) written before any source was read this session (a Grep, Glob, WebFetch or WebSearch, or a Read of a file that is not user-facing). |
 | `no-open-items` | warn | The final reply lists still-open, optional, later or next-step items under a label, and does not end by asking. Flagged for the next prompt. |
 | `no-unverified-claims` | warn | The final reply says tested, verified, works or passes with no test command and no live check (curl, wget, ssh, wp, a browser or preview tool) this turn. Flagged for the next prompt. |
+| `insecure-code` | warn (the wordpress pack sets block, hard) | Request input reaching eval, a shell command, SQL without prepare, or echoed with no escaping or sanitizing function, in what an edit writes and in a commit's added lines (D43). See [Releases](#releases). |
+| `lockfile-with-manifest` | warn | A staged `package.json` or `composer.json` whose folder has a lockfile, with no lockfile staged beside it (D44); on `git commit` and in the pre-commit hook. |
+| `fast-checks-before-done` | warn | Code edited this turn and no lint, syntax or static check ran (`lean-gate checks fast`, php -l, phpcs, eslint, tsc, bash -n, shellcheck and the like); flagged once at the end of the turn (D42). |
 | `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent"; while Reading and writing is routed to `free` or `go`, the message points at `lean-gate delegate run <brief> <output> <tier>` instead of a subagent. Edit, Write, an Agent call, a new prompt and a Bash or PowerShell command that runs `lean-gate delegate run` reset the count. |
 | `max-agents` | warn | The overall limit on Agent calls per turn (`wf-agents`) and the per-section caps (`rt-cap`). A refused agent does not count. |
 | `review-edited-files-only` | warn | An Agent whose task says review or audit must scope it: name `review-scope`, "edited files", "changed files", `git diff`, or a code file. |
@@ -1044,6 +1055,117 @@ All five rules default to `warn` in the rule model. The text pack raises the thr
 | `no-open-items` | End-of-turn reply | `warn` | `warn` |
 | `no-unverified-claims` | End-of-turn reply | `warn` | `warn` |
 
+## Releases
+
+### Recipes in `AGENTS.md`
+
+A project lists its releases in a `## Release` section of `AGENTS.md`. The section may sit inside a code fence. Each line is one of two kinds.
+
+- `target <name>: <step>, <step>, ... (staging: <step>, ...)` names a target and its steps. The `(staging: ...)` list is optional.
+- `requires: <project> <op> <version>` states a dependency. The op is `>=`, `>`, `=`, `<=` or `<`. A leading `v` on the version is fine.
+
+A `requires` line before any target applies to every target. After a target it applies to that target only. Step names are case-insensitive, and a space or underscore reads as a hyphen, so `audit security` is `audit-security`. Steps come from the library only. A step with no built-in command takes its command from `release_commands.<step>` in `~/.claude/lean-gate.json`, never from the repo. The command runs with `LG_VERSION` and `LG_TARGET` set.
+
+```markdown
+## Release
+
+requires: core >= 3.0
+
+target plugin: bump, changelog, checks, review, audit-deps, tag, push, github-release (staging: build-zip, playground-test)
+```
+
+Requirements look the project up in `~/.claude/lean-projects.json` by name or alias. The version comes from its version files, else its newest git tag. An unmet or unknown requirement stops the release.
+
+### The step library
+
+| Step | What it checks | Side | Command |
+| --- | --- | --- | --- |
+| `bump` | every version file names the release version, newer than the base tag | local | built-in |
+| `changelog` | `CHANGELOG.md` or `readme.txt` has a heading for the version | local | built-in |
+| `checks` | `lean-gate checks deep` on files changed since the base | local | built-in |
+| `review` | changed code is reviewed and the findings file has nothing that blocks | local | built-in |
+| `audit-security` | the security scan of the changed PHP and JS is clean or recorded | local | built-in |
+| `audit-perf` | the performance scan of the changed PHP and JS is clean or recorded | local | built-in |
+| `audit-deps` | no known high or critical vulnerability in the dependencies | local | built-in |
+| `audit-wporg` | the plugin passes the WordPress.org checks (optional) | local | built-in |
+| `audit-a11y` | the accessibility checks pass (optional) | local | `release_commands.audit-a11y` |
+| `build-zip` | the zip is built and holds no dev files | local | `release_commands.build-zip` |
+| `playground-test` | the build installs and runs on a test site | local | `release_commands.playground-test` |
+| `tag` | the tag `v<version>` points at HEAD | local | built-in |
+| `push` | the remote has the branch and the tag | outward | built-in |
+| `github-release` | a GitHub release carries the changelog section | outward | built-in |
+| `svn-deploy` | the SVN trunk and tag hold the release | outward | `release_commands.svn-deploy` |
+| `deploy` | the server runs the release | outward | `release_commands.deploy` |
+| `npm-publish` | npm has the version | outward | `release_commands.npm-publish` |
+| `plugin-update` | the update channel offers the version | outward | `release_commands.plugin-update` |
+| `tracker-move` | the release cards are moved to done | outward | `release_commands.tracker-move` |
+
+### The walk
+
+`lean-gate release [<target>] [--version <v>] [--go <step>] [--with a11y,wporg] [--ack <step>]` runs a release.
+
+1. It prints the plan and checks the requirements.
+2. It takes the version from `--version`, else from the version files.
+3. It runs each step in order.
+
+The order is the recipe's steps. The staging steps run right before the first production outward step. The release base is the newest tag other than this release's own, so a rerun after the tag step still reviews everything since the previous release.
+
+A target whose name says `staging`, `stage`, `test`, `dev`, `preview`, `qa` or `sandbox` is a staging target. None of its steps ask.
+
+Before every production outward step (`push`, `github-release`, `svn-deploy`, `deploy`, `npm-publish`, `plugin-update`, `tracker-move`) the walk stops. It prints what the step will do and the command to run after the owner's yes: `lean-gate release <target> --version <v> --go <step>`. `--go` lets that one step run. The walk stops again before the next.
+
+`--with wporg` or `--with audit-wporg` adds an optional audit. The owner is asked before the audits start. `--ack <step>` accepts the recorded findings of `audit-security` or `audit-perf`.
+
+### Reviews and findings
+
+`review_mode` in `~/.claude/lean-gate.json` picks who reviews.
+
+| Mode | Who reviews |
+| --- | --- |
+| `main+second` (default) | the main model reviews every changed file, a second approved model reviews the security-sensitive ones, the main model verifies |
+| `main` | the main model reviews every changed file |
+| `outside-first` | an approved outside model first, the main model verifies |
+| `two-outside` | two approved outside models, the main model verifies |
+
+Security-sensitive files are named like auth, login, password, token, payment, checkout, order, upload, sql, query, ajax, rest, api, nonce, permission, admin, session, cookie or webhook.
+
+The findings file is a markdown table `| severity | file:line | test | status | note |`. Severity is `critical`, `important` or `minor`. Status is `open`, `fixed` or `skipped`. A private repo, or one with no remote, keeps it at `docs/reviews/<version>.md`. A public repo, or one whose privacy is unknown, keeps it at `~/.claude/lean-gate/reviews/<project>/<version>.md`, never in the repo. The `review` step creates the file when there is none and stops so the review can happen.
+
+These block the release: an open critical or important finding; a skipped finding with no reason in the note; a fixed finding with no failing test named and no note starting `untestable:`; an unknown severity or status. A fixed finding must name the test that failed before the fix, or state why it cannot be tested.
+
+### Audits and checks
+
+`audit-security` and `audit-perf` run only when the project lists the `wordpress` pack. They scan the PHP and JS changed since the base. Findings stop the walk until each is recorded in the findings file and the walk is rerun with `--ack <step>`. `audit-wporg` and `audit-a11y` are optional and run only when named with `--with`.
+
+`audit-deps` runs `npm audit --json` when there is a `package.json`, and `composer audit --format=json --locked` when there is a `composer.json`. A known high or critical vulnerability stops the release. A tool that is not installed is named, not skipped silently.
+
+`lean-gate checks fast|deep [files...]` checks the files changed since HEAD plus the untracked ones by default. Fast runs `php -l` and `bash -n` per file, `eslint`, `shellcheck`, and with the packs `phpcs` (wordpress) and `pint` (laravel). Deep adds `phpstan` (wordpress or laravel pack) and `tsc --noEmit`. Tools are looked up in `vendor/bin`, `node_modules/.bin`, then the PATH. A missing tool is named with the number of files it did not check.
+
+### Release rules
+
+| Rule | Level | What it checks |
+| --- | --- | --- |
+| `insecure-code` | warn; block with the wordpress pack | request input reaching eval, a shell command, SQL without prepare, or an echo without escaping; also `eval` on `req.query`, `req.body` or `req.params` in JS |
+| `lockfile-with-manifest` | warn | a staged `package.json` or `composer.json` whose folder has a lockfile in the repo, with no lockfile staged beside it |
+| `fast-checks-before-done` | warn | code edited this turn and no lint, syntax or static check ran; flagged once at the end of the turn |
+
+`insecure-code` is checked on what an edit writes and on the added lines of a commit by the git hook. `lockfile-with-manifest` is checked on `git commit` in Claude Code and by the pre-commit hook.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `lean-gate release [<target>]` | walks the release |
+| `lean-gate release plan [<target>] [--with ...]` | prints the plan |
+| `lean-gate release targets` | lists the targets |
+| `lean-gate release requires <target>` | checks the requirements |
+| `lean-gate release version [--want <v>]` | prints the release version |
+| `lean-gate release changelog <version> [--notes]` | prints the changelog section |
+| `lean-gate release findings <version> [--init] [--public 1\|0]` | shows or creates the findings file |
+| `lean-gate release deps` | runs the dependency audit |
+| `lean-gate release review-plan [--files <file>] [--outside a,b] [--mode <mode>]` | prints the review plan |
+| `lean-gate checks fast\|deep [files...]` | runs the checks |
+
 ## Configuration
 
 Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). Since 3.0 it may only raise a rule's level, never lower it (D62): a lowering is ignored, and never silently: session start shows a toast naming those rules, the top row shows `project lowering ignored n`, and the Project section lists them. A level `set-target` saves to the project file therefore only counts when it is higher than the global one; lower a rule in the global file or the panel's global target. The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)) apply after both files.
@@ -1067,6 +1189,8 @@ Order: defaults, then the global file, then the project file. `rules`, `routing`
 | `person` | Your name in card branches: fills `{person}` in a tracker's `branch` | empty | 1 to 40 letters, digits, `.`, `_` or `-` | Global | `"person": "nick"` |
 | `trackers` | Card trackers and the folders they cover, for the Tracker rules and panel section | none | Up to 20 entries, see Trackers | Global | see Trackers |
 | `opencode_go` | The OpenCode Go model, your subscription; empty keeps Go off. The panel switch is `wf-go` | empty (off) | Empty text, or `opencode-go/<model>` (1 to 60 letters, digits, `.`, `_` or `-` after the slash) | Global | `"opencode_go": "opencode-go/glm-5.3"` |
+| `release_commands` | Commands for release steps with no built-in command (`svn-deploy`, `deploy`, `build-zip`, ...) or your own step names; never read from a repo (D20) | none | An object of step name to a shell command; it runs with `LG_VERSION` and `LG_TARGET` set | Global | `"release_commands": {"deploy": "rsync -a dist/ host:/srv/app"}` |
+| `review_mode` | Who reviews a release (D45; see [Releases](#releases)) | `main+second` | `main+second`, `main`, `outside-first`, `two-outside` | Global | `"review_mode": "outside-first"` |
 | `auto_memory` | Claude records project memory by itself | false | true or false | Both | `"auto_memory": true` |
 | `auto_lessons` | Claude records lessons by itself | false | true or false | Both | `"auto_lessons": true` |
 | `phpcs_standard` | The PHPCS standard | `WordPress` | A standard name, 3 to 30 letters or `-` | Both | `"phpcs_standard": "WordPress-Extra"` |
@@ -1189,6 +1313,8 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `mode` | `mode [show [folder]]`, `mode scope [folder]`, `mode list`, `mode use <name> --default\|--here\|--path <folder>\|--remote [<url>]`, `mode forget ...`, `mode edit <name> <key>=<value>...`, `mode reset <name>` | The folder's mode (see [Modes and the lead session](#modes-and-the-lead-session)): which mode applies and why, the presets and your own modes, mapping folders and remotes, editing. Writes only `~/.claude/lean-gate.json`, after a backup. |
 | `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan demote <kind> <id> [--undo]`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
 | `tokens` | `tokens [report] [--days <n>] [--project <name>]`, `tokens --line`, `tokens ledger [--n <n>]` | Token savings (see [Tokens: session start, ledger and limits](#tokens-session-start-ledger-and-limits)): the session-start size against its 1500-token budget, what delegated runs kept out of Claude (the ledger in the plugin data folder), and the MCP servers that load at start with unpinned ones flagged. `--line` is the panel's status line. Needs node. |
+| `release` | `release [<target>] [--version <v>] [--go <step>] [--with a11y,wporg] [--ack <step>]`, `release plan [<target>]`, `release targets`, `release requires <target>`, `release version [--want <v>]`, `release changelog <version> [--notes]`, `release findings <version> [--init] [--public 1\|0]`, `release deps`, `release review-plan` | Walks the target's recipe from `AGENTS.md` (see [Releases](#releases)): local and staging steps run, it stops before each production outward step until `--go <step>` after the owner's yes. Needs node. |
+| `checks` | `checks fast\|deep [--packs a,b] [files...]` | Lint, syntax and static checks per file type and pack (D41, D42), with the tools found in `vendor/bin`, `node_modules/.bin` or the PATH; a missing tool is named. Exit 1 when a check fails. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
 

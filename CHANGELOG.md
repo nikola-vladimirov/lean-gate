@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-beta.9 (2026-12-02)
+
+Build step 9 of `docs/PLAN-3.0.md`: releases. A public beta; the marketplace default stays 2.x.
+
+Added:
+- Release recipes (D19 to D21): a `## Release` section in `AGENTS.md` with `target <name>: <steps> (staging: <steps>)` and `requires: <project> >= <version>` lines. Steps come from a shipped library (bump, changelog, checks, review, the audits, build-zip, playground-test, tag, push, github-release, svn-deploy, deploy, npm-publish, plugin-update, tracker-move); steps with no built-in command take one from `release_commands` in the global file, never from the repo.
+- `lean-gate release [<target>]` walks the recipe: plan, requirements, version, then each step. Local and staging steps run; it stops before every production outward step and says what it will do, and `--go <step>` runs it after the owner's yes (D22). Optional audits (WordPress.org, accessibility) run only with `--with` (D48).
+- Reviews and findings (D23, D45 to D47): `review_mode` (`main+second` by default, `main`, `outside-first`, `two-outside`) and a findings table per release (`docs/reviews/<version>.md` in a private repo, the plugin data folder for a public one). An open important finding, a skip with no reason or a fix with no failing test stops the release.
+- Audits (D44, D48): the security and performance scans for the wordpress pack, `npm audit` and `composer audit` blocking on high or critical.
+- `lean-gate checks fast|deep` (D41, D42): php -l, phpcs, pint, eslint, bash -n and shellcheck, plus phpstan and tsc for deep; missing tools are named.
+- Rules: `insecure-code` (D43: request input into eval, a shell, unprepared SQL or unescaped output; block in the wordpress pack, also checked by the pre-commit hook), `lockfile-with-manifest` (D44) and `fast-checks-before-done` (D42).
+
 ## 3.0.0-beta.8 (2026-12-02)
 
 Build step 8 of `docs/PLAN-3.0.md`: the text pack and end-of-turn rules. A public beta; the marketplace default stays 2.x.

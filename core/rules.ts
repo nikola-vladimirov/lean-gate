@@ -1,6 +1,7 @@
 // lean-gate core: the host-neutral rule model (3.0, D15 to D18, D49, D61 to D63). No host, engine or node calls: callers pass
 // file text in through `RuleIO`. The Claude Code adapter (hooks/gate.ts, hooks/register.tsx) imports this file; the CLI and the
 // git hooks run its compiled copy in core/dist (`lean-gate core build` refreshes it).
+import { insecureLine } from './release.js'
 
 export type Level = 'off' | 'warn' | 'block'
 export const LEVELS: Level[] = ['off', 'warn', 'block']
@@ -45,6 +46,9 @@ export const RULES = [
   'copy-needs-source',
   'no-open-items',
   'no-unverified-claims',
+  'insecure-code',
+  'lockfile-with-manifest',
+  'fast-checks-before-done',
 ] as const
 export type Rule = (typeof RULES)[number]
 
@@ -86,6 +90,9 @@ export const DEFAULT_LEVELS: Record<string, Level> = {
   'copy-needs-source': 'warn',
   'no-open-items': 'warn',
   'no-unverified-claims': 'warn',
+  'insecure-code': 'warn',
+  'lockfile-with-manifest': 'warn',
+  'fast-checks-before-done': 'warn',
 }
 
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
@@ -397,6 +404,8 @@ export function secretKind(text: string): string | undefined {
 export const LINE_CHECKS: Record<string, (text: string, file: string) => string | undefined> = {
   'no-secrets-outward': text => secretKind(text),
   'no-em-dashes': text => (text.includes(String.fromCharCode(0x2014)) ? 'an em dash' : undefined),
+  // D43: request input reaching eval, a shell, SQL or the page; a pack sets the level (wordpress: block).
+  'insecure-code': (text, file) => insecureLine(text, file),
 }
 
 export type Finding = { rule: string; level: Level; file: string; line: number; detail: string; waiver?: string }

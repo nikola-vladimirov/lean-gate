@@ -45,6 +45,7 @@ import {
   needsLimiter,
   proseTarget,
   sequenceKey,
+  isCheckCommand,
   isPhpcsCommand,
   isWporgAuditCommand,
   svnCommit,
@@ -77,6 +78,7 @@ import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } f
 import type { ModeChoice } from '../core/modes'
 import { findBoard, openRuns, parseBoard } from '../core/board'
 import { textHash } from '../core/tokens'
+import { insecureLine, manifestsWithoutLock } from '../core/release'
 import { isUserFacing, openItemsIn, phrasesIn, proseOnly, symbolsIn, unverifiedClaimIn } from '../core/prose'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
@@ -202,6 +204,8 @@ type Mem = {
   // D59 a source read this session (copy-needs-source); D60 a live check this turn (no-unverified-claims).
   sourceRead: boolean
   live: boolean
+  // D42: a lint, syntax or static check ran this turn (fast-checks-before-done).
+  checked: boolean
   agents: number
   // Agents this turn per routing section, and the sections each call counted toward (so a refused call can be taken back out).
   agentsBy: Record<string, number>
@@ -732,6 +736,37 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     if (deny !== undefined) return deny
   }
 
+  // D43: request input reaching eval, a shell, SQL or the page, in the code an edit writes (the git hook checks commits).
+  if ((tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit') && effective(cfg, 'insecure-code') !== 'off') {
+    const path = norm(String(rec.file_path ?? ''))
+    const hit = (outwardText(tool, rec) ?? '').split('\n').map(l => insecureLine(l, path)).find(d => d !== undefined)
+    if (hit !== undefined) {
+      const deny = await trip($, mem, cfg, 'insecure-code', `${hit} in ${base(path)}`, `lean-gate: ${hit} in ${base(path)}: sanitize and validate the input, prepare the SQL, escape the output, never eval or shell it`)
+      if (deny !== undefined) return deny
+    }
+  }
+
+  // D44: a commit with a changed manifest and no lockfile beside it, when that folder has one.
+  const commitCmd = shellCommand(tool, rec)
+  if (commitCmd !== undefined && isGitCommit(commitCmd) && effective(cfg, 'lockfile-with-manifest') !== 'off') {
+    const dir = norm(await $.session.cwd())
+    const top = (await git($, dir, TOOL_MS, ['rev-parse', '--show-toplevel']))?.stdout?.trim()
+    const staged = (await git($, dir, TOOL_MS, ['diff', '--cached', '--name-only']))?.stdout ?? ''
+    if (top) {
+      const names = staged.split('\n').map(s => s.trim()).filter(Boolean)
+      const present = new Set<string>()
+      for (const n of names) for (const l of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock', 'composer.lock']) {
+        const p = `${n.replace(/[^/]*$/, '')}${l}`
+        if (await $.fs.exists(`${norm(top)}/${p}`).catch(() => false)) present.add(p)
+      }
+      const lone = manifestsWithoutLock(names, p => present.has(p))
+      if (lone.length > 0) {
+        const deny = await trip($, mem, cfg, 'lockfile-with-manifest', `${lone.join(', ')} staged without its lockfile`, `lean-gate: ${lone.join(', ')} is staged without its lockfile: stage the lockfile too (npm install or composer update writes it)`)
+        if (deny !== undefined) return deny
+      }
+    }
+  }
+
   // Tokens (D29, D36, D37): warnings only, for the lead's own calls.
   const cmdText = shellCommand(tool, rec)
   if (isLead && cmdText !== undefined) {
@@ -1001,6 +1036,7 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
       $.ui.invalidate('ui.render')
     }
   }
+  if (cmd !== undefined && isCheckCommand(cmd)) mem.checked = true
   if (cmd !== undefined && isTestCommand(cmd)) {
     mem.tested = true
     await patch($, { tests: ran.isError ? 'fail' : 'pass' })
@@ -1033,7 +1069,7 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
 }
 
 export const register: Register = on => {
-  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
+  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, checked: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
   const resetTurn = () => {
     mem.edited.clear()
     mem.stateTouched = false
@@ -1045,6 +1081,7 @@ export const register: Register = on => {
     mem.trPushed.clear()
     mem.warned.clear()
     mem.live = false
+    mem.checked = false
   }
 
   on('tool.call', async ($, e, next) => {
@@ -1090,6 +1127,7 @@ export const register: Register = on => {
       const stateTouched = mem.stateTouched
       const tested = mem.tested
       const live = mem.live
+      const checked = mem.checked
       const answer = typeof e.answer === 'string' ? e.answer : ''
       const php = mem.php > 0
       const phpcsRan = mem.phpcs
@@ -1128,6 +1166,7 @@ export const register: Register = on => {
         await nag('state-file-fresh', !stateTouched, stateTouched, `${n} code file(s) edited, no state file touched`)
         await nag('tests-before-done', !tested, tested, `${n} code file(s) edited, no test command ran`)
         await nag('phpcs-before-done', php && !phpcsRan, phpcsRan, 'PHP files edited, PHPCS did not run')
+        await nag('fast-checks-before-done', !checked, checked, `${n} code file(s) edited, no lint or syntax check ran (lean-gate checks fast)`)
         // The final reply (D59 chat flags, D60): flagged for the next turn, never denied.
         if (answer.trim() !== '') {
           if (proseOnly(answer).includes(String.fromCharCode(0x2014))) await miss('no-em-dashes', 'the last reply has em dashes')
