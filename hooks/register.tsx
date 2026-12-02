@@ -42,6 +42,8 @@ import {
   unknownNames,
   isStateFile,
   isTestCommand,
+  needsLimiter,
+  sequenceKey,
   isPhpcsCommand,
   isWporgAuditCommand,
   svnCommit,
@@ -73,6 +75,7 @@ import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
 import { findBoard, openRuns, parseBoard } from '../core/board'
+import { textHash } from '../core/tokens'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
 const EMPTY: LeanGateBand = {
@@ -213,6 +216,9 @@ type Mem = {
   unsynced: Set<string>
   // One-shot overrides from the band: the next hit of this rule is allowed (even a block) or blocked (even a warn).
   once: Map<string, 'allow' | 'block'>
+  // D29 read cache (path, offset and limit to the text's fingerprint) and D37 repeated command sequences, this session.
+  reads: Map<string, string>
+  seqs: Map<string, number>
   run: number
   lead: number
   sub: number
@@ -515,8 +521,8 @@ async function readStats($: EngineInterface) {
 // Ponytail mode (the flag file its hooks keep) and the status lines of the vendored tools and PHPCS.
 async function readTools($: EngineInterface) {
   const mode = ((await readText($, `${await claudeDir($)}/.ponytail-active`)) ?? 'off').trim() || 'off'
-  const r = await shell($, norm(await $.session.cwd()), 'lean-gate vendor status; lean-gate phpcs status')
-  await patch($, { ptMode: mode, tools: lines(r?.stdout ?? '', 8) })
+  const r = await shell($, norm(await $.session.cwd()), 'lean-gate vendor status; lean-gate phpcs status; lean-gate tokens --line')
+  await patch($, { ptMode: mode, tools: lines(r?.stdout ?? '', 10) })
 }
 const loadRegistry = async ($: EngineInterface) => parseRegistry((await readText($, `${await claudeDir($)}/lean-projects.json`)) ?? undefined)
 const isJsonList = (text: string) => {
@@ -696,6 +702,29 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   if (hasEmDash(tool, rec)) {
     const deny = await trip($, mem, cfg, 'no-em-dashes', `em dash in ${shellCommand(tool, rec) !== undefined ? 'a commit message' : base(String(rec.file_path ?? tool))}`, 'lean-gate: no em dashes; use a colon, a comma or parentheses')
     if (deny !== undefined) return deny
+  }
+
+  // Tokens (D29, D36, D37): warnings only, for the lead's own calls.
+  const cmdText = shellCommand(tool, rec)
+  if (isLead && cmdText !== undefined) {
+    const noisy = needsLimiter(cmdText)
+    if (noisy !== undefined) await trip($, mem, cfg, 'output-limiter', `${noisy} with no output limiter`, '', false)
+    const seq = sequenceKey(cmdText)
+    if (seq !== undefined) {
+      const times = (mem.seqs.get(seq) ?? 0) + 1
+      if (mem.seqs.size < 500 || mem.seqs.has(seq)) mem.seqs.set(seq, times)
+      if (times === 3) await trip($, mem, cfg, 'repeat-to-script', `third run of: ${cut(cmdText.replace(/s+/g, ' '), 60)}`, '', false)
+    }
+  }
+  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && effective(cfg, 'read-cache') !== 'off') {
+    const path = norm(rec.file_path)
+    const r = await readFile($, path)
+    if (r.kind === 'ok') {
+      const key = `${path}|${String(rec.offset ?? '')}|${String(rec.limit ?? '')}|${String(rec.pages ?? '')}`
+      const hash = textHash(r.text)
+      if (mem.reads.get(key) === hash) await trip($, mem, cfg, 'read-cache', `${base(path)} read again, unchanged since this session read it`, '', false)
+      mem.reads.set(key, hash)
+    }
   }
 
   // Key-shaped strings never leave in a file, a command or a commit; the message names the kind, never the secret.
@@ -976,7 +1005,7 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
 }
 
 export const register: Register = on => {
-  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
+  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
   const resetTurn = () => {
     mem.edited.clear()
     mem.stateTouched = false
@@ -1124,9 +1153,13 @@ export const register: Register = on => {
     return result
   }).catch(($, e, next) => next(e))
 
-  // The session-start hook loads the lean-gate skill body under LEAN_MARKER (again after a compaction): that counts as a load.
+  // The session-start hook prints the lean-gate routing card under LEAN_MARKER (again after a compaction): that counts as a load.
   on('prompt.attachment', async ($, e, next) => {
-    if (e.agentId === undefined && e.origin.kind !== 'engine' && e.text.includes(LEAN_MARKER)) mem.leanLoaded = true
+    // The marker also comes back after a compaction: what was read before is gone from the context, so the read cache restarts.
+    if (e.agentId === undefined && e.origin.kind !== 'engine' && e.text.includes(LEAN_MARKER)) {
+      mem.leanLoaded = true
+      mem.reads.clear()
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 

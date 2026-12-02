@@ -84,10 +84,21 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Delegated: D16 memory-cli on kimi (fixed: an empty notes.md and memory folder created when only drafts were archived, the index rewritten with nothing moved, a hand-rolled URL parse that ESLint rejected), D17 tests on kimi (accepted, 23 tests, two mutations caught), D18 manual on gemini-4-argon (fixed: the lessons file is not in the repo, `memory forget` takes a number). The three runs made their own run cards on the scratch boards, so the card code worked in real use.
 - Checks: 217 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e in scratch: dry run, apply, stable sections on a second merge from the session-end hook, inbox line and list, done refusing feedback and archiving a project note with its index line, layers, recall, index.
 
+## 3.0.0-beta.7: build step 7, tokens (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/tokens.ts` (`estimateTokens`, `START_BUDGET` 1500, `startReport`, the ledger `ledgerLine`/`parseLedger`/`ledgerSummary`/`statusLine`, `agentsPointer`, `mcpServers`, `unpinned`, `textHash`), `core/tokens-cli.mjs` (report, add, ledger). `lean-gate tokens` in `bin/lean-gate` measures start live (ponytail with a scratch home); `tokens --line` feeds the panel's tool lines.
+- Session start prints a routing card under the old marker instead of `SKILL.md`: about 1360 tokens with ponytail (was about 2860). It records `start-chars` in the plugin data folder. Selftest now caps lean-gate's start output at 4000 characters.
+- Gate (`hooks/gate.ts` `needsLimiter`, `sequenceKey`; `hooks/register.tsx`): `output-limiter`, `read-cache` (text fingerprint per path, offset, limit and pages; cleared when the marker comes back after a compaction), `repeat-to-script` (third run in a session). All warn and never deny (`trip` with canBlock false), so a warning is a toast and a log row, not a model message.
+- `rules build` adds the cheapest-way-to-work card (`CHEAP_CARD` in `core/rules.ts`, kept there to avoid a rules, tokens, migrate import cycle) and the `@AGENTS.md` import in `CLAUDE.md` (created when missing) and an existing `GEMINI.md`.
+- `delegate run` appends the summary-first output line to the sandboxed brief and a ledger row per answered run. Shortcut noted in code: the ledger project is the folder the run starts in, so scratch-folder runs show the scratch name.
+- Already in place from 2.x, so not rebuilt: the automatic handoff at the context limit (`scripts/context-check.sh`, 120-word `start_session` brief, state file first). MCP parking stays advisory: `lean-gate tokens` lists start-loading servers and unpinned packages; nothing edits `~/.claude.json`.
+- Delegated: D19 tokens-cli on kimi (accepted), D20 tests on kimi (fixed: a hash without its multiply and a blank pointer file survived mutation), D21 manual on gemini-4-argon (fixed: it claimed commands are printed and that the rules may deny at block). D21 was the first run with the output line and the ledger: it answered summary first and logged 4549 in, 1483 out.
+- Checks: 229 tests, selftest ok, validate ok, ESLint 0 errors; e2e in scratch for the CLI (report, line, add, ledger, bad numbers, a secret in env never printed) and `lean-gate tokens` on this repo.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.6` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 7 of "Build order" in `docs/PLAN-3.0.md`: tokens (start budget, AGENTS.md index with the `@AGENTS.md` line, path-only briefs, ledger, auto handoff, read cache, MCP parking, output limiter, script promotion; D28 to D30, D33 to D37).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.7` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 8 of "Build order" in `docs/PLAN-3.0.md`: the text pack and end-of-turn rules (D59, D60).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

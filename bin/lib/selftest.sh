@@ -184,8 +184,8 @@ cmd_selftest() {
     n=$(cd "$sn/proj" && CLAUDE_PLUGIN_DATA="$sn/data" CLAUDE_PLUGIN_ROOT="$(dirname "$self")/.." bash "$(dirname "$self")/../scripts/session-start.sh" </dev/null | grep -c 'setup not recorded')
     [ "$n" = $([ "$i" -le 3 ] && echo 1 || echo 0) ] || { echo "FAIL setup nag run $i printed $n"; fail=1; }
   done
-  # session start: the lean-gate skill body (no frontmatter) under its marker in a project folder only, the whole output under
-  # the hooks' 10000-character cap; markers older than 7 days are pruned and drafts older than 30 days move to sessions/archive/
+  # session start: the routing card (not the skill body) under its marker in a project folder only, lean-gate's whole output
+  # under 4000 characters (D28: about 1000 tokens; the rest of the 1500 budget is ponytail's); markers older than 7 days are pruned and drafts older than 30 days move to sessions/archive/
   ssd="$tmp/ssd"; mkdir -p "$ssd/proj" "$ssd/plain" "$ssd/data/sessions/archive"; : > "$ssd/proj/CLAUDE.md"
   # an aged note that is not a dated draft stays; an aged draft never replaces an archived one of the same name
   echo kept > "$ssd/data/sessions/archive/2020-01-02-dup.md"; echo new > "$ssd/data/sessions/2020-01-02-dup.md"
@@ -193,8 +193,8 @@ cmd_selftest() {
     "$ssd/data/sessions/2020-01-02-dup.md" "$ssd/data/sessions/Sessions index.md"; : > "$ssd/data/nudge-new"
   sst() { (cd "$ssd/$1" && printf '{"source":"%s"}' "${2:-startup}" | HOME="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" CLAUDE_PLUGIN_DATA="$ssd/data" CLAUDE_PLUGIN_ROOT="$(dirname "$self")/.." bash "$(dirname "$self")/../scripts/session-start.sh"); }
   so=$(sst proj)
-  printf '%s\n' "$so" | grep -qx '\[lean-gate skill loaded at session start\]' && printf '%s\n' "$so" | grep -q '^# lean-gate' \
-    && ! printf '%s\n' "$so" | grep -q '^name: lean-gate' && [ "${#so}" -lt 10000 ] || { echo "FAIL session start skill injection (${#so} characters)"; fail=1; }
+  printf '%s\n' "$so" | grep -qx '\[lean-gate skill loaded at session start\]' && printf '%s\n' "$so" | grep -q '^lean-gate routing card' \
+    && ! printf '%s\n' "$so" | grep -q '^# lean-gate' && [ "${#so}" -lt 4000 ] || { echo "FAIL session start skill injection (${#so} characters)"; fail=1; }
   sst plain | grep -q 'skill loaded' && { echo "FAIL session start loaded the skill outside a project"; fail=1; }
   sst proj resume | grep -q 'skill loaded' && { echo "FAIL session start loaded the skill again on resume"; fail=1; }
   [ ! -e "$ssd/data/nudge-old" ] && [ -e "$ssd/data/nudge-new" ] && [ -e "$ssd/data/setup-nag-old" ] && [ -f "$ssd/data/sessions/archive/2020-01-01-old.md" ] || { echo "FAIL session start housekeeping"; fail=1; }
@@ -209,7 +209,7 @@ cmd_selftest() {
     && [ "${#so}" -lt 10000 ] || { echo "FAIL session start in a WordPress project (${#so} characters)"; fail=1; }
   # cost and gain: the skill block is reported apart from the hook text (never "over budget"), and the hook leaves stdin alone
   co=$(cd "$ssd/proj" && printf 'keep\n' | { HOME="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" bash "$self" cost . 2>&1; read -r x; echo "stdin: $x"; })
-  echo "$co" | grep -q 'plus the lean-gate skill block' && ! echo "$co" | grep -q 'over budget\|HOOK: about 0 ' && echo "$co" | grep -qx 'stdin: keep' || { echo "FAIL cost counted the skill block as hook text, or ate stdin"; fail=1; }
+  echo "$co" | grep -q 'plus the lean-gate routing card' && ! echo "$co" | grep -q 'over budget\|HOOK: about 0 ' && echo "$co" | grep -qx 'stdin: keep' || { echo "FAIL cost counted the skill block as hook text, or ate stdin"; fail=1; }
   # ignore: an unregistered folder over 5000 files is listed with the fixed lines, a folder holding a registered project
   # (path in another case) is not, a dry run writes nothing, and --apply appends only missing lines after a final newline
   ig="$tmp/ig"; mkdir -p "$ig/w/big" "$ig/w/small" "$ig/cfg"; : > "$ig/w/small/a"; printf '*.zip' > "$ig/w/.ignore"
@@ -394,7 +394,7 @@ cmd_selftest() {
   go=$(cd "$gd/proj" && HOME="$gd" CLAUDE_PLUGIN_DATA="$gd/data" bash "$self" gain)
   printf '%s\n' "$go" | tail -n 1 | grep -q '	+0$' || { echo "FAIL gain change figure"; fail=1; }
   # gain: the hook column leaves out the skill block, which gets its own line
-  printf '%s\n' "$go" | grep -q 'leaves out the lean-gate skill block' && [ "$(cut -f4 "$gd/data/gain.tsv" | sort -n | tail -n 1)" -le 400 ] && [ "$(cut -f4 "$gd/data/gain.tsv" | sort -n | head -n 1)" -gt 0 ] || { echo "FAIL gain counted the skill block in the hook column"; fail=1; }
+  printf '%s\n' "$go" | grep -q 'leaves out the lean-gate routing card' && [ "$(cut -f4 "$gd/data/gain.tsv" | sort -n | tail -n 1)" -le 400 ] && [ "$(cut -f4 "$gd/data/gain.tsv" | sort -n | head -n 1)" -gt 0 ] || { echo "FAIL gain counted the skill block in the hook column"; fail=1; }
   unset LEAN_BOARD
   # phpcs: a global Composer install is found when PATH has no phpcs
   pc="$tmp/pc"; mkdir -p "$pc/AppData/Roaming/Composer/vendor/bin"; printf '#!/bin/sh\n' > "$pc/AppData/Roaming/Composer/vendor/bin/phpcs"; chmod +x "$pc/AppData/Roaming/Composer/vendor/bin/phpcs"
@@ -431,7 +431,7 @@ doc_coverage() {
   done
   [ -z "$miss" ] || { echo "FAIL docs/MANUAL.md does not name:$miss"; fail=1; }
   # The compiled core (core/dist/*.js, run by the CLI and git hooks) has every function its source exports: a stale copy fails.
-  for m in rules migrate tabs scan modes board memory; do
+  for m in rules migrate tabs scan modes board memory tokens; do
     miss=""
     for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/$m.ts" | awk '{print $NF}'); do
       grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/$m.js" 2>/dev/null || miss="$miss $x"

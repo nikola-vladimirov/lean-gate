@@ -229,10 +229,16 @@ cmd_delegate() {
       esac
       if [ -n "$pairs" ]; then
         dir=$(make_sandbox "$1") || { echo "lean-gate: no sandbox (node and the built core are needed): do the work here" >&2; return 3; }
+        # D29: the answer starts with a summary and stays short; what the model reads is the in side of the ledger row.
+        # shortcut: the ledger project is the folder the run starts in (a scratch folder for path-only briefs); pass the project in when per-project totals matter
+        printf '\n%s\n' 'Output: start with a summary of at most three lines, then the result. Keep the whole reply under 800 words unless the brief asks for more.' >> "$dir/brief.md"
+        local in_tok; in_tok=$(( $(find "$dir" -type f -exec cat {} + 2>/dev/null | wc -c) / 4 ))
         while IFS='	' read -r prov m; do
           [ -n "$m" ] || continue
           if run_on "$prov" "$dir" "$out" "$m"; then
             drop_sandbox "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."
+            node "$(lg_root)/core/cli.mjs" tokens add --ledger "$(data_dir)/ledger.tsv" --project "$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")" \
+              --kind "${3:-default}" --model "$m" --in "$in_tok" --out "$(tok "$out")" 2>/dev/null || true
             card_run "${3:-default}" "$1" "$2" "$m" "$(tok "$out")"; return 0
           fi
           echo "lean-gate: $prov ($m) gave no answer, trying the next one" >&2

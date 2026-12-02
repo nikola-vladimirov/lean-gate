@@ -37,6 +37,9 @@ export const RULES = [
   'opencode-routed-work',
   'lead-only',
   'verdict-before-next',
+  'output-limiter',
+  'read-cache',
+  'repeat-to-script',
 ] as const
 export type Rule = (typeof RULES)[number]
 
@@ -70,6 +73,9 @@ export const DEFAULT_LEVELS: Record<string, Level> = {
   'opencode-routed-work': 'block',
   'lead-only': 'block',
   'verdict-before-next': 'block',
+  'output-limiter': 'warn',
+  'read-cache': 'warn',
+  'repeat-to-script': 'warn',
 }
 
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
@@ -263,6 +269,8 @@ export function compileBlock(layers: Layer[], levels: Record<string, Level>, sha
     ...rest,
     '',
     ...WORKFLOW_CARD,
+    '',
+    ...CHEAP_CARD,
     BLOCK_END,
   ].join('\n')
 }
@@ -275,6 +283,22 @@ export const WORKFLOW_CARD = [
   'Board: append one line to `docs/BOARD.md` of the main checkout: `- YYYY-MM-DD HH:MM | <who> | <verb> | <card> | <text>`. Verbs: add (a title), move (todo, doing, blocked or done), note, run, verdict.',
   'Delegated runs: each gets a card `D<n>` with a `run` line. The lead judges it with a `verdict` line: accepted, fixed or redone, and fixed or redone say why. Only the lead writes verdicts. No commit, next delegation or done report while a run has no verdict.',
   'Lessons: `- YYYY-MM-DD | <project> | <kind>/<model> | <what to do differently>` under `## Entries` in the lessons file (`lean-gate lessons` names it). The same lesson twice becomes a local rule.',
+]
+
+// D28, D29, D33 to D37 for models without lean-gate (D30): the cheapest way to work, after the board and lesson formats.
+
+export const CHEAP_CARD = [
+  '## Cheapest way to work',
+  '',
+  'From cheapest to dearest, take the first that does the job:',
+  '1. Know, do not look: the state file, this rules block and the code map answer most questions. A file read this session and unchanged since is not read again.',
+  '2. Find before reading: grep for the symbol, then read only that range. Never a whole file over about 300 lines.',
+  '3. Delegate by path: reading, sweeps, fixtures and doc drafts go to the approved outside model with a brief that names files; its answer is capped and starts with a summary.',
+  '4. One script, one call: a multi-step job (SSH, WP-CLI, a build) is one script that prints a summary; full output goes to a file read by range. A sequence run a third time becomes a script in `tools/`.',
+  '5. Limit every output: head or tail, `--fields`, a count format, or a file.',
+  '6. Cheapest channel per job: WP-CLI over SSH with `--fields` for site reads, MCP or abilities for builder writes, raw file edits last. MCP servers are on only for the task that needs them, with pinned versions.',
+  '7. Claude agents last: a subagent only for work an outside model cannot do well (design, security, review), with the routed model and effort.',
+  '8. Fresh session at the limit: update the state file, then start a new session from a 120-word brief.',
 ]
 
 // The file with its block replaced, or the block appended when there is none. Nothing outside the markers changes.

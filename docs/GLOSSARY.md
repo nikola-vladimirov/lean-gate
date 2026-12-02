@@ -21,11 +21,15 @@ _Avoid_: profile
 
 **Memory layer**: notes for every project under a group folder, or every project using a pack (D27); replaces project links.
 
+**Routing card**: the few lines session start prints in place of the whole lean-gate skill (D28); the skill and its guides load when a task needs them.
+
 **Tab**: one of the panel's four pages (Status, Work, Project, Rules); Advanced shows the items Simple hides.
 
 ## Delegation
 
 **Outside delegation**: sending work to a model that is not Claude (local, free, or a subscription already paid). Off means Claude does it all.
+
+**Ledger**: one row per delegated run (model, kind of work, tokens in and out) in the plugin data folder; in plus out is what the run kept out of Claude (D29).
 
 **Provider**: a tool that runs a brief on an outside model (LM Studio, Ollama, OpenCode, Gemini CLI, Codex CLI).
 _Avoid_: runner (kept only in the `.lean-project` file's key)

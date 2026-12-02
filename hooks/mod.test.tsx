@@ -497,7 +497,7 @@ test('rules 6 and 7 at turn.complete: code edited with no state file and no test
   const before = lines(w.files).length
   await $.tool.call({ tool: 'Edit', file_path: 'C:/proj/src/a.php', old_string: 'a', new_string: 'b' })
   await $.tool.call({ tool: 'Write', file_path: 'C:/proj/docs/HANDOFF.md', content: 'x' })
-  await $.tool.call(BASH('npm test'))
+  await $.tool.call(BASH('npm test | tail -20'))
   await $.turn.complete({ ...DONE, turnId: 't2' })
   await settle()
   expect(lines(w.files).length).toBe(before)
@@ -1609,4 +1609,30 @@ test('verdict-before-next: a delegated run with no verdict holds a commit and th
   // A verdict line with another word does not close the card.
   w.files[board] += '- 2026-12-02 16:31 | lead | run | D5 | model m; kind read\n- 2026-12-02 16:32 | lead | verdict | D5 | maybe\n'
   expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toContain('D5')
+})
+
+test('read-cache and repeat-to-script: warnings on the lead calls (D29, D37)', async ($, on) => {
+  const w = world(on, config({ mode: 'warn' }))
+  const hits = (rule: string) => lines(w.files).filter(l => l.split('\t')[2] === rule).length
+  w.files['C:/proj/a.md'] = 'one'
+  await $.tool.call({ tool: 'Read', file_path: 'C:\\proj\\a.md' })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md', offset: 5 })
+  await settle()
+  expect(hits('read-cache')).toBe(0)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })
+  await settle()
+  expect(hits('read-cache')).toBe(1)
+  // A changed file is a new read.
+  w.files['C:/proj/a.md'] = 'two'
+  await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })
+  await settle()
+  expect(hits('read-cache')).toBe(1)
+
+  for (let i = 0; i < 2; i++) await $.tool.call(BASH('cd x && npm run build'))
+  await settle()
+  expect(hits('repeat-to-script')).toBe(0)
+  await $.tool.call(BASH('cd  x &&  npm run build'))
+  await $.tool.call(BASH('cd x && npm run build'))
+  await settle()
+  expect(hits('repeat-to-script')).toBe(1)
 })

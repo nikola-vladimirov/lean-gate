@@ -3,79 +3,85 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 83-97: How to keep this manual current
-- 98-132: Install, update and the old names
-- 133-469: The panel
-  - 137-147: Opening, closing, folding
-  - 148-161: Explain
-  - 162-182: The top row
-  - 183-200: Project
-  - 201-212: Tracker
-  - 213-224: Rules
-  - 225-248: Rule builder
-  - 249-266: Model routing
-  - 267-278: Workflow and limits
-  - 279-300: Settings
-  - 301-312: Built-in helpers
-  - 313-326: Project memory
-  - 327-337: Board
-  - 338-350: Lessons and local rules
-  - 351-359: Review
-  - 360-370: Ponytail
-  - 371-388: WordPress checks
-  - 389-405: Packs
-  - 406-416: Rule stats (7 days)
-  - 417-425: Recent violations
-  - 426-469: Tabs (3.0)
-- 470-551: Rules
-  - 539-551: Custom rules
-- 552-625: Rule layers and git hooks
-  - 556-563: Rule files
-  - 564-572: Where layers live
-  - 573-586: Precedence
-  - 587-594: The generated block in `AGENTS.md`
-  - 595-602: Changed-line checks and waivers
-  - 603-612: Git hooks
-  - 613-625: CLI commands
-- 626-666: Migrating from 2.x
-  - 630-635: Dry run, apply and undo
-  - 636-645: Standing rules
-  - 646-656: Memory notes
-  - 657-666: Backups
-- 667-744: Modes and the lead session
-  - 671-685: Presets and custom modes
-  - 686-711: Which mode a folder uses
-  - 712-717: How a mode applies
-  - 718-721: The lead session
-  - 722-732: Outside delegation scope in practice
-  - 733-744: Commands
-- 745-825: Machine scan and delegation
-  - 749-754: The catalog
-  - 755-764: Tiers and pay-per-token
-  - 765-774: Ranking, proposal and approval
-  - 775-782: The allowlist and trials
-  - 783-788: Toolchains and versions
-  - 789-802: Sandboxed runs
-  - 803-825: Commands
-- 826-889: Delegation cards, verdicts and lessons
-  - 828-835: Board format and 3.0 verbs
-  - 836-847: Cards for delegated runs
-  - 848-857: Verdicts
-  - 858-864: Waiting for a verdict
-  - 865-874: Lessons and model demotion
-  - 875-878: Workflow card in `AGENTS.md`
-  - 879-889: Commands
-- 890-951: Memory: three homes and layers
-  - 892-905: Homes and inboxes
-  - 906-925: Merging at session end and session start
-  - 926-935: Layered memory
-  - 936-951: Commands
-- 952-1063: Configuration
-  - 1006-1044: Trackers
-  - 1045-1063: Files
-- 1064-1098: CLI reference
-- 1099-1127: Hooks and helpers
-- 1128-1157: Skills and vendored tools
+- 89-103: How to keep this manual current
+- 104-138: Install, update and the old names
+- 139-475: The panel
+  - 143-153: Opening, closing, folding
+  - 154-167: Explain
+  - 168-188: The top row
+  - 189-206: Project
+  - 207-218: Tracker
+  - 219-230: Rules
+  - 231-254: Rule builder
+  - 255-272: Model routing
+  - 273-284: Workflow and limits
+  - 285-306: Settings
+  - 307-318: Built-in helpers
+  - 319-332: Project memory
+  - 333-343: Board
+  - 344-356: Lessons and local rules
+  - 357-365: Review
+  - 366-376: Ponytail
+  - 377-394: WordPress checks
+  - 395-411: Packs
+  - 412-422: Rule stats (7 days)
+  - 423-431: Recent violations
+  - 432-475: Tabs (3.0)
+- 476-560: Rules
+  - 548-560: Custom rules
+- 561-634: Rule layers and git hooks
+  - 565-572: Rule files
+  - 573-581: Where layers live
+  - 582-595: Precedence
+  - 596-603: The generated block in `AGENTS.md`
+  - 604-611: Changed-line checks and waivers
+  - 612-621: Git hooks
+  - 622-634: CLI commands
+- 635-675: Migrating from 2.x
+  - 639-644: Dry run, apply and undo
+  - 645-654: Standing rules
+  - 655-665: Memory notes
+  - 666-675: Backups
+- 676-753: Modes and the lead session
+  - 680-694: Presets and custom modes
+  - 695-720: Which mode a folder uses
+  - 721-726: How a mode applies
+  - 727-730: The lead session
+  - 731-741: Outside delegation scope in practice
+  - 742-753: Commands
+- 754-834: Machine scan and delegation
+  - 758-763: The catalog
+  - 764-773: Tiers and pay-per-token
+  - 774-783: Ranking, proposal and approval
+  - 784-791: The allowlist and trials
+  - 792-797: Toolchains and versions
+  - 798-811: Sandboxed runs
+  - 812-834: Commands
+- 835-898: Delegation cards, verdicts and lessons
+  - 837-844: Board format and 3.0 verbs
+  - 845-856: Cards for delegated runs
+  - 857-866: Verdicts
+  - 867-873: Waiting for a verdict
+  - 874-883: Lessons and model demotion
+  - 884-887: Workflow card in `AGENTS.md`
+  - 888-898: Commands
+- 899-960: Memory: three homes and layers
+  - 901-914: Homes and inboxes
+  - 915-934: Merging at session end and session start
+  - 935-944: Layered memory
+  - 945-960: Commands
+- 961-1001: Tokens: session start, ledger and limits
+  - 963-970: Session-start budget and routing card
+  - 971-978: The ledger and capped delegation output
+  - 979-986: Token-saving rules
+  - 987-992: AGENTS.md and MCP servers at start
+  - 993-1001: Commands
+- 1002-1113: Configuration
+  - 1056-1094: Trackers
+  - 1095-1113: Files
+- 1114-1149: CLI reference
+- 1150-1178: Hooks and helpers
+- 1179-1208: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -491,6 +497,9 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | `opencode-routed-work` | block | Work routed to OpenCode goes through `lean-gate delegate`, not a Claude agent. It acts only when OpenCode routing is in use. While any routing section is `free` or `go`, an Agent call whose model and effort match no Claude section is refused (so read work routed to Go cannot quietly run on a Sonnet agent); an agent that matches a Claude section passes. While the per-task `route` is `free` or `go`, every Agent call from the main session is refused. The refusal tells Claude to use `lean-gate delegate run <brief> <output> <tier>`. |
 | `lead-only` | block | An Agent call whose model and effort equal the lead's (`lead`, set by the folder's mode, D53) is refused, so the lead session is the only one at that level. No mode or an empty `lead`: the rule does nothing. See [Modes and the lead session](#modes-and-the-lead-session). |
 | `verdict-before-next` | block | While the board has a delegated run card with no verdict (a `run` line and no `verdict` line), a `git commit` or a `lean-gate delegate run` is refused, and at the end of the turn Claude is told to give the verdict before reporting the work done. `lean-gate board verdict` itself always passes. See [Delegation cards, verdicts and lessons](#delegation-cards-verdicts-and-lessons). |
+| `output-limiter` | warn | A shell command that prints a lot (ssh with a remote command, `wp` list or query commands, `curl` to the screen, `journalctl`, container logs, `cat` of a `.log` file, a test run) with no limiter: head, tail, grep, wc, jq, awk, `--fields`, a count format, or a redirect to a file. Never denies. See [Tokens: session start, ledger and limits](#tokens-session-start-ledger-and-limits). |
+| `read-cache` | warn | The lead reads a file again (same offset, limit and pages) while its text is unchanged since this session read it. Starts empty after a compaction. Never denies. |
+| `repeat-to-script` | warn | The same command of two or more steps runs a third time in a session: make it a script in `tools/` that prints a one-line summary. Never denies. |
 | `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent"; while Reading and writing is routed to `free` or `go`, the message points at `lean-gate delegate run <brief> <output> <tier>` instead of a subagent. Edit, Write, an Agent call, a new prompt and a Bash or PowerShell command that runs `lean-gate delegate run` reset the count. |
 | `max-agents` | warn | The overall limit on Agent calls per turn (`wf-agents`) and the per-section caps (`rt-cap`). A refused agent does not count. |
 | `review-edited-files-only` | warn | An Agent whose task says review or audit must scope it: name `review-scope`, "edited files", "changed files", `git diff`, or a code file. |
@@ -500,7 +509,7 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 
 | Rule | Default | What it checks |
 | --- | --- | --- |
-| `lean-gate-first` | warn | The lean-gate skill is loaded before code is edited. In a project folder, session start loads it itself and prints the marker `[lean-gate skill loaded at session start]`; the rule counts that marker when it arrives as hook context or in a user row of the transcript, and a load through the Skill tool earlier in the transcript counts too, so a plugin update or resume does not ask again. A compaction runs session start again, so the marker comes back. The old skill name lean-project no longer counts. Project folders only. |
+| `lean-gate-first` | warn | The lean-gate skill is loaded before code is edited. In a project folder, session start prints the routing card under the marker `[lean-gate skill loaded at session start]`; the rule counts that marker when it arrives as hook context or in a user row of the transcript, and a load through the Skill tool earlier in the transcript counts too, so a plugin update or resume does not ask again. A compaction runs session start again, so the marker comes back. The old skill name lean-project no longer counts. Project folders only. |
 | `ponytail-active` | warn | Ponytail is on (not `off` in `~/.claude/.ponytail-active`) before code is edited. |
 | `state-file-fresh` | warn, warn only | The state file is touched in a turn that edited code. Project folders only, once per session. |
 | `tests-before-done` | warn, warn only | A test command ran in a turn that edited code. A test command is a test runner (phpunit, pytest, vitest, jest, pest, mocha, ava), `bun`, `deno`, `go`, `cargo`, `dotnet` or `make test`, `npm`, `pnpm`, `yarn` or `composer test`, `node --test`, `php artisan test`, `claude plugin test`, or an interpreter running a script in a `tests/` folder or named test, check or harness. Lint and typecheck are not tests. The result also feeds the top row `tests` item. |
@@ -949,6 +958,47 @@ Layered memory replaces `lean-gate memory link` and `lean-gate memory unlink`. B
 | `lean-gate memory done <file>` | Archives a folded draft to `archive/` or a Claude `project` note to `memory/archive/` (and its `MEMORY.md` line to `archive/MEMORY-archive.md`). Refuses `feedback` notes. |
 | `lean-gate memory link <project>` / `unlink <project>` | Links or unlinks another project's notes (2.x; prints that layers replace links). |
 
+## Tokens: session start, ledger and limits
+
+### Session-start budget and routing card
+
+Everything printed at session start has a budget of 1500 tokens (`characters / 4`, rounded up): lean-gate's hook text, the routing card, and the ponytail hook together. If the total exceeds 1500 tokens, `lean-gate tokens` prints an over-budget line asking to shorten the hook text or the card, or move detail into a file they name.
+
+In project folders, the hook prints a short routing card under `[lean-gate skill loaded at session start]` instead of the full skill. That marker still satisfies the `lean-gate-first` rule. The card states the goal, how to pick models (the gate's routing outranks `ROUTING.md`), `STARTUP.md` for new or adopted projects, `WORDPRESS.md` for WordPress code, the cheapest-first order, tests on every change, reviews as a release gate, and precedence. `SKILL.md` and its guides are read only when a task needs them.
+
+The hook writes the printed character count to `start-chars` in the plugin data folder. Run `lean-gate tokens` to measure session start live in the current folder (ponytail runs with a scratch home so nothing real changes). On this repo it measures about 1360 tokens (280 of hook text, 260 of routing card, 820 of ponytail), down from about 2860 when the whole skill printed.
+
+### The ledger and capped delegation output
+
+Every `lean-gate delegate run` that gets an answer appends a tab-separated row to `ledger.tsv` in the plugin data folder: date and time, project (the git top folder name), kind of work (`read`, `code`, `review`, or the tier), model, tokens in (the brief and copied files the model read, at `characters / 4`), and tokens out (the answer).
+
+Because Claude would otherwise read those files and write that answer itself, tokens in plus tokens out is what the run "kept out of Claude" and its context.
+
+To keep answers small, `lean-gate delegate run` adds one instruction line to the sandboxed copy of the brief: start with a summary of at most three lines, then the result, keeping the whole reply under 800 words unless the brief asks for more.
+
+### Token-saving rules
+
+Three rules guard against wasted context. All three default to `warn`, can be set to `off`, `warn` or `block` like any rule, and never deny a call, even at `block` (a hit shows a toast and writes a log row).
+
+- `read-cache`: trips when the lead reads a file again with the same `offset`, `limit` and `pages` while its text fingerprint (length and FNV-1a hash) is unchanged in this session. Any edit or external change makes it a new read. After compaction (when the session-start marker returns), the cache resets because earlier reads left the context. Satisfy it by reusing what is already in context or reading only changed files or slices.
+- `output-limiter`: trips on shell commands that can flood context without a limiter: `ssh` with a remote command, `wp` list/query/search/export/search-replace/get-all commands, `curl` printing to stdout (without `-o`, `-O`, `-I`, `--output` or `--head`), `journalctl` without `-n`, `docker`/`podman`/`kubectl logs` without `--tail`, `cat` on a `.log` file, or test runs. Satisfy it by placing a limiter anywhere in the command text (even inside `ssh` quotes): `head`, `tail`, `grep`, `rg`, `wc`, `jq`, `awk`, `cut`, `less`, `more`, `--fields`, `--format=count`, `--format=ids`, `--porcelain`, or a file redirect (`>` or `>>`; `2>` and `>&` do not count). Example: `wp post list --format=count` or `docker logs app --tail 50 | grep ERROR`.
+- `repeat-to-script`: trips when the same command of two or more steps (ignoring spacing) runs a third time in one session. Satisfy it by turning the sequence into a project script in `tools/` that prints a one-line summary.
+
+### AGENTS.md and MCP servers at start
+
+`lean-gate rules build` writes a "Cheapest way to work" card (eight steps, from cheapest to dearest) into the generated block in `AGENTS.md`, after the board and lessons formats. It also ensures `CLAUDE.md` imports `AGENTS.md` by adding `@AGENTS.md` between `<!-- lean-gate: start -->` and `<!-- lean-gate: end -->` at the end of the file (creating `CLAUDE.md` with only that block if missing, or leaving it alone if `@AGENTS.md` is already present). `GEMINI.md` gets the same block only when the file already exists.
+
+Each MCP server loads its tools at every session start. `lean-gate tokens` lists the servers configured for the current folder across `user` scope (`mcpServers` in `~/.claude.json`), `local` scope (that file's entry for the current folder), and `project` scope (`.mcp.json`). It prints only names, scopes and package names, never `env` values or `headers`. Any server started via `npx`, `bunx`, `pnpm dlx`, `bun x` or `uvx` without a version (or with `@latest`) is flagged as unpinned because it downloads on every start. Pin a version on unpinned packages, and park servers a folder's tasks do not need by moving them to the project that uses them or enabling them per task.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `lean-gate tokens [--days <n>] [--project <name>]` | Measures session start live against the 1500-token budget, totals tokens kept out of Claude over the last 30 days (or `<n>` days) in total and by model and kind, and checks startup MCP servers. Same as `lean-gate tokens report`. |
+| `lean-gate tokens report [--days <n>] [--project <name>]` | Explicit form of `lean-gate tokens`. |
+| `lean-gate tokens --line` | Prints one status line for the panel: last recorded start size (from `start-chars` plus ponytail) and the 30-day delegation total. |
+| `lean-gate tokens ledger [--n <n>]` | Prints the last `<n>` rows of `ledger.tsv` (default 20). |
+
 ## Configuration
 
 Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). Since 3.0 it may only raise a rule's level, never lower it (D62): a lowering is ignored, and never silently: session start shows a toast naming those rules, the top row shows `project lowering ignored n`, and the Project section lists them. A level `set-target` saves to the project file therefore only counts when it is higher than the global one; lower a rule in the global file or the panel's global target. The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)) apply after both files.
@@ -1069,7 +1119,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | --- | --- | --- |
 | `map` | `map <file>`, `map <dir> [min]`, `map predict <file>` | Outline with line ranges (markdown headings; classes and functions in code). For a folder: files of `min` lines or more (default 300), largest first. `predict`: files that changed in the same commits as the file over the last 10 commits, with their maps. Example: `lean-gate map src/big.php`. |
 | `toc` | `toc <file>... [--force]` | Build or refresh the contents table between `<!-- toc -->` markers. Files under 80 lines are skipped unless `--force`. Example: `lean-gate toc docs/MANUAL.md`. |
-| `cost` | `cost [dir]` | Tokens auto-loaded every session, the startup baseline from recent sessions, every doc with flags (`NEEDS TOC`, `STALE TOC`, `STATE FILE OVER 60 LINES`), and lines duplicated across files. The session-start hook is measured without the lean-gate skill it loads; the skill block gets its own line and is not counted against the hook budget. |
+| `cost` | `cost [dir]` | Tokens auto-loaded every session, the startup baseline from recent sessions, every doc with flags (`NEEDS TOC`, `STALE TOC`, `STATE FILE OVER 60 LINES`), and lines duplicated across files. The session-start hook is measured without the routing card it prints in project folders; the card gets its own line. The whole start (with ponytail) is budgeted in `lean-gate tokens`. |
 | `ignore` | `ignore [dir] [--apply]` | Proposes `.ignore` lines for a workspace folder (default `.`), which ripgrep reads, so Grep and Glob skip those paths and the session stops paying for them. Adds `/<Name>/` for a child folder over 5000 files that is not a registered project and holds none; `!/<Name>/` for a child folder that is a git repo of its own (a `.git` folder, not a worktree's `.git` file) that the folder's `.gitignore` hides (a whitelist hub repo), so its code is searchable again; and always `backups/`, `archive/`, `releases/` and `*.zip`. A dry run prints `ignore: dry run; lean-gate ignore --apply appends these lines to <dir>/.ignore:` and the lines; `--apply` appends only the lines the file lacks (`ignore: appended to <file>:`), and a second run says `ignore: <file> already has every line`. A folder that does not exist: `lean-gate: ignore: <dir> is not a folder`. Real cases: a workspace folder of about 250k third-party files, and a hub whose whitelist `.gitignore` hid every product repo from Grep. Example: `lean-gate ignore "E:/Claude Sessions" --apply`. |
 | `selftest` | `selftest` | Checks the tool on this machine, including that this manual names every rule, config key, command and panel button. |
 | `sessions` | `sessions [n] [--here]` | The newest session drafts: date, project, path. `--here` keeps this project's only. Newest by the date in the draft's name; one pass over all drafts, so it stays fast as they pile up. |
@@ -1088,11 +1138,12 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `icm` | `icm links [root]`, `icm index <folder>`, `icm viz [root]` | The ICM checks on a hub project (needs Python 3). `links`: every relative link and input path that does not resolve; exit 1 if any. `index`: write `_index.md` in the folder. `viz`: draw the workspace as one interactive graph. |
 | `memory` | `memory add "<text>" [--tag decision, state, link or note] [--project P]`, `memory list`, `memory recall`, `memory forget <n>`, `memory link <other>`, `memory unlink <other>` (layers replace links), `memory index`, `memory add ... --layer group|group:<name>|pack:<name>`, `memory layers`, `memory merge [--apply]`, `memory inbox [--line]`, `memory done <file>` (see [Memory: three homes and layers](#memory-three-homes-and-layers)), `memory projects` | Per-project memory. `add` writes a dated note; with `--tag decision`, when the git top (else this folder) has `docs/PLAN.md`, a `*PLAN*.md` at the top or a `docs/*PLAN*.md`, it also prints `Also record it in <file>'s decision log: the repo is the source of truth.` `list` numbers the notes. `recall` prints the notes plus the newest three of each linked project. `forget` moves note n to `notes-archive.md`. `link` and `unlink` tie projects together (both need notes). `index` is the one line session start prints. `projects` lists every project with its note count. The project is the git top-level folder name, lowercased. |
 | `gain` | `gain [dir]` | Appends one line per run to `gain.tsv` in the plugin data folder: date, project, auto-loaded tokens, session-start hook tokens (without the skill block it loads), change since the last run for that project. Run it before and after a change to the guides. |
-| `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md`, whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
+| `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md` (with the board, lesson and cheapest-way-to-work cards; `build` also adds the `@AGENTS.md` import to `CLAUDE.md`, and to `GEMINI.md` when it exists), whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
 | `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
 | `migrate` | `migrate`, `migrate --apply`, `migrate --undo`, `--workspace <dir>` | The 2.x to 3.0 migration (see [Migrating from 2.x](#migrating-from-2x)): a dry-run report, then the conversion after a verified backup, and the undo. Needs node. |
 | `mode` | `mode [show [folder]]`, `mode scope [folder]`, `mode list`, `mode use <name> --default\|--here\|--path <folder>\|--remote [<url>]`, `mode forget ...`, `mode edit <name> <key>=<value>...`, `mode reset <name>` | The folder's mode (see [Modes and the lead session](#modes-and-the-lead-session)): which mode applies and why, the presets and your own modes, mapping folders and remotes, editing. Writes only `~/.claude/lean-gate.json`, after a backup. |
 | `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan demote <kind> <id> [--undo]`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
+| `tokens` | `tokens [report] [--days <n>] [--project <name>]`, `tokens --line`, `tokens ledger [--n <n>]` | Token savings (see [Tokens: session start, ledger and limits](#tokens-session-start-ledger-and-limits)): the session-start size against its 1500-token budget, what delegated runs kept out of Claude (the ledger in the plugin data folder), and the MCP servers that load at start with unpinned ones flagged. `--line` is the panel's status line. Needs node. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
 
@@ -1116,7 +1167,7 @@ lean-gate has two kinds of hooks: the panel module (`hooks/register.tsx`, which 
 
 | Hook | Script | Helper switch | What it does |
 | --- | --- | --- | --- |
-| SessionStart | `session-start.sh` | `startup_notes` | Prints the standing rules, first line: `lean-gate (always on): read the index and state file first (in a tracker folder, run its start command instead); ...`. Housekeeping: deletes the `guard-docs-*`, `guard-test-*` and `nudge-*` marks in the plugin data folder older than 7 days (`setup-nag-*` stays, it counts setup reminders per project) and moves session drafts older than 30 days to `<drafts>/archive/`. In a project folder (`AGENTS.md`, `CLAUDE.md`, `.git`, `README.md`, `package.json` or `composer.json` present, the folder registered, or `scope` set to everywhere) it also loads the lean-gate skill itself: the marker `[lean-gate skill loaded at session start]`, `Base directory for this skill: <plugin root>/skills/lean-gate`, then the `SKILL.md` body without its frontmatter, so no session edits code before the skill is read. It does not on resume, because the transcript already holds it. The whole output stays under the 10,000-character cap of the hooks (the selftest checks it). In a WordPress project (a `Plugin Name:` PHP file, a `Theme Name:` stylesheet, `wp-config.php` or composer naming WordPress) it points to `WORDPRESS.md`; for WooCommerce, to the Woo guard. With a `.lean-project` file it prints which runner delegation uses right now. It also prints the project's newest session draft path, the memory index line, and, for up to three sessions per project, a setup line when `.lean-project` or `.lean-project-setup` is missing. |
+| SessionStart | `session-start.sh` | `startup_notes` | Prints the standing rules, first line: `lean-gate (always on): read the index and state file first (in a tracker folder, run its start command instead); ...`. Housekeeping: deletes the `guard-docs-*`, `guard-test-*` and `nudge-*` marks in the plugin data folder older than 7 days (`setup-nag-*` stays, it counts setup reminders per project) and moves session drafts older than 30 days to `<drafts>/archive/`. In a project folder (`AGENTS.md`, `CLAUDE.md`, `.git`, `README.md`, `package.json` or `composer.json` present, the folder registered, or `scope` set to everywhere) it also loads the lean-gate skill itself: the marker `[lean-gate skill loaded at session start]`, `Base directory for this skill: <plugin root>/skills/lean-gate`, then a short routing card (D28: the goal, how to pick models, which guide covers which work, the cheapest-first order and precedence) instead of the whole `SKILL.md`, which is read when a task needs a guide. It records the characters it printed in `start-chars` in the plugin data folder for `lean-gate tokens --line`. It does not on resume, because the transcript already holds it. The whole output stays under the 10,000-character cap of the hooks (the selftest checks it). In a WordPress project (a `Plugin Name:` PHP file, a `Theme Name:` stylesheet, `wp-config.php` or composer naming WordPress) it points to `WORDPRESS.md`; for WooCommerce, to the Woo guard. With a `.lean-project` file it prints which runner delegation uses right now. It also prints the project's newest session draft path, the memory index line, and, for up to three sessions per project, a setup line when `.lean-project` or `.lean-project-setup` is missing. |
 | UserPromptSubmit | `context-check.sh` | `context_nudge` | Silent below the context limit (`context_limit` from the project or global file, else the plugin option). Past it, once per step (default every 50k tokens) it tells Claude to finish the step, update the state file and offer a new session with a brief of at most 120 words. |
 | UserPromptSubmit | `pending-note.sh` | none (a rule at off writes no note) | Hands Claude the end-of-turn misses the panel saved last turn (`~/.claude/lean-gate/pending/<session>.txt`), then deletes the file. Notes older than seven days are removed. |
 | PostToolUse (Write, Edit, MultiEdit) | `guard-hint.sh` | `guard_hints` | When Claude edits a doc or a test file, points it once per session at the matching guard (`docs-guard.md` or `test-guard.md`) to check the doc against code, or the tests against the test rules. |

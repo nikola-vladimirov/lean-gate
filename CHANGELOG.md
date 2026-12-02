@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.0-beta.7 (2026-12-02)
+
+Build step 7 of `docs/PLAN-3.0.md`: tokens. A public beta; the marketplace default stays 2.x.
+
+Added:
+- A session-start budget (D28): everything session start prints, ponytail included, has a budget of about 1500 tokens. In project folders the hook prints a short routing card under the old marker instead of the whole lean-gate skill (about 1360 tokens in all here, from about 2860); the skill and its guides load when a task needs them. The hook records its size in `start-chars` in the plugin data folder.
+- `lean-gate tokens`: the live session-start size against the budget, what delegated runs kept out of Claude (per model and kind of work, `--days`, `--project`), and the MCP servers that load at start in this folder with unpinned packages flagged (D33; names only, never env values). `tokens --line` is the panel's status line, `tokens ledger` lists the rows.
+- The ledger (D29): every `delegate run` that gets an answer adds a row to `ledger.tsv` (date, project, kind, model, tokens in and out). Delegated answers start with a summary of at most three lines and stay under 800 words unless the brief asks for more.
+- Three warn rules that never deny: `output-limiter` (D36: ssh, wp, curl, log and test output needs head, tail, `--fields`, a count format or a file), `read-cache` (D29: a file read again unchanged; empty again after a compaction) and `repeat-to-script` (D37: a sequence of two or more steps run a third time).
+- AGENTS.md for models without lean-gate (D30, D65 C3): the generated block gains a "Cheapest way to work" card, and `lean-gate rules build` adds one `@AGENTS.md` import between lean-gate markers to `CLAUDE.md` (created when missing) and to `GEMINI.md` when it exists, changing nothing else.
+
+Changed:
+- `lean-gate cost` and `lean-gate gain` name the routing card where they named the skill block.
+
 ## 3.0.0-beta.6 (2026-12-02)
 
 Build step 6 of `docs/PLAN-3.0.md`: memory in three homes, the inbox merge, layered memory. A public beta; the marketplace default stays 2.x.

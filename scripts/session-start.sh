@@ -13,6 +13,8 @@ state=${CLAUDE_PLUGIN_DATA:-${TMPDIR:-/tmp}/lean-gate}
 find "$state" -maxdepth 1 -type f \( -name 'guard-docs-*' -o -name 'guard-test-*' -o -name 'nudge-*' \) -mtime +7 -exec rm -f {} + 2>/dev/null
 drafts=${CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR:-$state/sessions}
 [ -d "$drafts" ] && find "$drafts" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md' -mtime +30 -exec sh -c 'mkdir -p "$0" && mv -n "$@" "$0"' "$drafts/archive" {} + 2>/dev/null
+# D28: everything below goes through main, so its size is recorded for lean-gate tokens and the panel.
+main() {
 cat <<'EOF'
 lean-gate (always on): read the index and state file first (in a tracker folder, run its start command instead); `lean-gate map` before big files; keep the state file current; reviews are a release gate (`lean-gate review-scope`); WordPress, WooCommerce, Bricks and block-editor code follows WORDPRESS.md.
 EOF
@@ -76,9 +78,21 @@ proj=""
 for m in AGENTS.md CLAUDE.md .git README.md package.json composer.json; do [ -e "$m" ] && proj=1; done
 [ "$(gate_val "$HOME/.claude/lean-gate.json" scope)" = '"everywhere"' ] && proj=1
 [ -n "$proj" ] || { here=$(pwd | gate_norm); gate_projects | awk -v h="$here" '$0 != "" && (h == $0 || index(h, $0 "/") == 1) { f = 1 } END { exit !f }' && proj=1; }
+# D28: a short routing card, not the whole skill; SKILL.md and its guides load when a task needs them.
 if [ -n "$proj" ] && [ "$src" != resume ] && [ -f "$root/skills/lean-gate/SKILL.md" ]; then
   echo "[lean-gate skill loaded at session start]"
   echo "Base directory for this skill: $root/skills/lean-gate"
-  awk '{ sub(/\r$/, "") } NR == 1 && /^---$/ { fm = 1; next } fm { if (/^---$/) fm = 0; next } { print }' "$root/skills/lean-gate/SKILL.md"
+  cat <<'EOF'
+lean-gate routing card (counts as the skill loaded; read SKILL.md there only when a task needs a guide, then only the one guide its table names):
+- Goal: the fewest tokens to get oriented and get the work done, without losing information.
+- Before a task: pick the model and tool for each part (the gate's routing outranks ROUTING.md). A new or adopted project runs STARTUP.md first. WordPress, WooCommerce, Bricks and block-editor code follows WORDPRESS.md.
+- Cheapest first: know (state file, rules block, map), grep then read a range, delegate by path (lean-gate delegate run), one script per multi-step job, limit every output, Claude agents last, a fresh session at the limit.
+- Tests run on every change; reviews are a release gate (lean-gate review-scope). Record lessons with lean-gate lesson.
+- The gate and the user's own rules outrank the guides. Never delete (archive). Confirm anything outward-facing.
+EOF
 fi
+}
+out=$(main)
+[ -n "$out" ] && printf '%s\n' "$out"
+mkdir -p "$state" 2>/dev/null && printf '%s\n' "${#out}" > "$state/start-chars" 2>/dev/null
 exit 0

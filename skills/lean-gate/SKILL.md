@@ -7,7 +7,7 @@ description: Run a project with the fewest tokens per session. Plans new project
 
 One goal: the fewest tokens a session spends to get oriented, stay oriented and get the work done, without losing information.
 
-**Always on.** This applies to every project and task. Before any task, choose the model and tool for each part as set out in `ROUTING.md` (mandatory). Starting or adopting a project runs the setup cards in `STARTUP.md` first. WordPress, WooCommerce, Bricks and block-editor work follows `WORDPRESS.md` on every change. In project folders session start prints this skill under the marker `[lean-gate skill loaded at session start]`: that counts as loaded, so do not load it again.
+**Always on.** This applies to every project and task. Before any task, choose the model and tool for each part as set out in `ROUTING.md` (mandatory). Starting or adopting a project runs the setup cards in `STARTUP.md` first. WordPress, WooCommerce, Bricks and block-editor work follows `WORDPRESS.md` on every change. In project folders session start prints a short routing card from this skill under the marker `[lean-gate skill loaded at session start]`: that counts as loaded. Read this file when a task needs a guide, then only the guide its table names.
 
 ## Review scope (release gate; mandatory)
 

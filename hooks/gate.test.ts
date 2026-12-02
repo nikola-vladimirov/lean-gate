@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -452,4 +452,36 @@ test('lead-only: an agent at the lead level is refused, case-insensitively; no l
   expect(c.lead).toBe('')
   expect(mergeConfig({ lead: 'opus:max' }).lead).toBe('opus:max')
   expect(mergeConfig({ lead: 'opus max' }).lead).toBe('')
+})
+
+test('output-limiter: noisy commands need a limiter (D36)', () => {
+  expect(needsLimiter('ssh host wp post list')).toBe('ssh')
+  expect(needsLimiter("ssh -p 2222 -i key host 'wp post list | head -20'")).toBeUndefined()
+  expect(needsLimiter('ssh -p 2222 host')).toBeUndefined()
+  expect(needsLimiter('wp post list')).toBe('wp')
+  expect(needsLimiter('wp post list --fields=ID,post_title')).toBeUndefined()
+  expect(needsLimiter('wp post list --format=count')).toBeUndefined()
+  expect(needsLimiter('wp option get home')).toBeUndefined()
+  expect(needsLimiter('curl -s https://example.com/api')).toBe('curl')
+  expect(needsLimiter('curl -s -o out.json https://example.com/api')).toBeUndefined()
+  expect(needsLimiter('curl -sI https://example.com')).toBeUndefined()
+  expect(needsLimiter('curl -s https://example.com/api > out.json')).toBeUndefined()
+  expect(needsLimiter('curl -s https://example.com/api 2>&1')).toBe('curl')
+  expect(needsLimiter('journalctl -u nginx')).toBe('journalctl')
+  expect(needsLimiter('journalctl -u nginx -n 50')).toBeUndefined()
+  expect(needsLimiter('docker logs web')).toBe('docker logs')
+  expect(needsLimiter('docker logs --tail 50 web')).toBeUndefined()
+  expect(needsLimiter('cat debug.log')).toBe('a log file')
+  expect(needsLimiter('npm test')).toBe('a test run')
+  expect(needsLimiter('npm test 2>&1 | tail -20')).toBeUndefined()
+  expect(needsLimiter('git status')).toBeUndefined()
+  expect(needsLimiter('bash -c "wp user list"')).toBe('wp')
+})
+
+test('repeat-to-script: a sequence key for commands of two or more steps (D37)', () => {
+  expect(sequenceKey('git status')).toBeUndefined()
+  const a = sequenceKey('cd x && npm run build')
+  expect(a).toBeDefined()
+  expect(sequenceKey('cd   x  &&   npm run build')).toBe(a)
+  expect(sequenceKey('cd x && npm run lint')).not.toBe(a)
 })

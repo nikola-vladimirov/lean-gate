@@ -23,11 +23,15 @@ export const PRESETS = [
 export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'opencode-routed-work', 'lead-only', 'verdict-before-next', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
   ['Every session', ['lean-gate-first', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
+  ['Tokens', ['output-limiter', 'read-cache', 'repeat-to-script']],
   ['Releases and git', ['release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
   ['Tracker rules', ['tracker-card-first', 'tracker-git-codes', 'tracker-sync-after-push', 'tracker-brief']],
   ['WordPress and docs', ['wp-skills-for-wp-code', 'docs-before-builder', 'phpcs-before-done', 'wporg-audit-before-release']],
 ]
 export const RULE_INFO: Record<string, string> = {
+  'output-limiter': 'ssh, wp, curl, log and test output needs a limiter (head, tail, --fields, a count, a file)',
+  'read-cache': 'A file read this session and unchanged since is not read again',
+  'repeat-to-script': 'A command sequence run a third time becomes a script in tools/',
   'agent-needs-model-effort': 'Agent calls must set a model and effort',
   'no-haiku-coding': 'Haiku never writes code',
   'free-opencode-only': 'OpenCode runs use a free model, or Go when it is on',

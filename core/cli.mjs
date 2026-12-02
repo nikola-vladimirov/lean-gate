@@ -102,6 +102,11 @@ async function main() {
     await runMode(args.slice(1));
     return;
   }
+  if (args[0] === 'tokens') {
+    const { runTokens } = await import('./tokens-cli.mjs');
+    await runTokens(args.slice(1));
+    return;
+  }
   if (args[0] === 'scan') {
     const { runScan } = await import('./scan-cli.mjs');
     await runScan(args.slice(1));
@@ -206,11 +211,22 @@ async function main() {
     }
     if (next === old) {
       console.log('AGENTS.md rules block already current');
-      return;
+    } else {
+      writeFileSync(agentsPath, next, 'utf8');
+      const count = block.split('\n').filter(line => line.startsWith('- ')).length;
+      console.log(`AGENTS.md rules block updated (${count} rule lines, ${shareableOnly ? 'shareable layers only' : 'all layers'})`);
     }
-    writeFileSync(agentsPath, next, 'utf8');
-    const count = block.split('\n').filter(line => line.startsWith('- ')).length;
-    console.log(`AGENTS.md rules block updated (${count} rule lines, ${shareableOnly ? 'shareable layers only' : 'all layers'})`);
+    // D30, D65 C3: CLAUDE.md imports AGENTS.md through one marked line (created when missing); GEMINI.md only when it exists.
+    const { agentsPointer } = await import('./dist/tokens.js');
+    for (const name of ['CLAUDE.md', 'GEMINI.md']) {
+      const file = join(project, name);
+      const text = read(file);
+      if (text === undefined && name === 'GEMINI.md') continue;
+      const pointed = agentsPointer(text ?? '');
+      if (pointed === (text ?? '') && text !== undefined) continue;
+      writeFileSync(file, pointed, 'utf8');
+      console.log(`${name}: ${text === undefined ? 'created with' : 'added'} the @AGENTS.md import`);
+    }
     return;
   }
 

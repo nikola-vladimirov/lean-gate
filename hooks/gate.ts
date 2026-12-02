@@ -289,8 +289,8 @@ export const hasEmDash = (tool: string, input: Record<string, unknown>) => {
   return (shell !== undefined || tool === 'Edit' || tool === 'Write') && callText(tool, input).includes(String.fromCharCode(0x2014))
 }
 
-// lean-gate-first and wp-skills-for-wp-code: a skill call names the skill in `skill`. The session-start hook loads the lean-gate
-// skill body itself under LEAN_MARKER, which counts as a load too.
+// lean-gate-first and wp-skills-for-wp-code: a skill call names the skill in `skill`. The session-start hook prints the lean-gate
+// routing card under LEAN_MARKER (D28), which counts as a load too.
 export const isLeanSkill = (name: string) => /lean-gate/i.test(name)
 export const LEAN_MARKER = '[lean-gate skill loaded at session start]'
 export const isWpSkill = (name: string) => /^wp-|wordpress|woocommerce/i.test(name.split(':').pop() ?? name)
@@ -887,6 +887,44 @@ export function isTestCommand(command: string): boolean {
     if (n === 'php' && progName(script) === 'artisan') return a[k + 1] === 'test'
     return TEST_NAMES.has(progName(script)) || TEST_PATH.test(script) || (n === 'php' && TEST_SCRIPT.test(script))
   })
+}
+
+// D36 output-limiter: the noisy program a command runs with nothing to limit its output, else undefined. Noisy: ssh with a
+// remote command, wp list or query commands, curl to the screen, log readers and test runs. A limiter anywhere in the text
+// counts (so one inside an ssh command's quotes does): head, tail, grep, wc, jq, awk, --fields, a count format, or a redirect.
+// shortcut: the limiter is matched in the whole text, so a word like "head" in a URL passes; parse the remote command if that misleads
+const SSH_VALUE_OPTS = new Set(['-p', '-i', '-l', '-o', '-F', '-J', '-L', '-R', '-D', '-b', '-c', '-E', '-e', '-m', '-O', '-Q', '-S', '-W', '-w', '-B'])
+const LIMITER = /(^|[\s|;&(])(head|tail|grep|rg|wc|jq|awk|less|more|cut)(\s|$)|--fields\b|--field\b|--format[= ](count|ids)\b|--porcelain\b|(^|[^0-9&<>])>>?\s*[^\s&>]/
+export function needsLimiter(command: string): string | undefined {
+  if (LIMITER.test(command)) return undefined
+  if (isTestCommand(command)) return 'a test run'
+  for (const seg of allSegments(command)) {
+    const t = exe(seg)
+    const n = progName(t[0]?.v ?? '')
+    const a = t.slice(1).map(x => x.v)
+    if (n === 'ssh') {
+      let words = 0
+      for (let i = 0; i < a.length; i++) {
+        const w = a[i] ?? ''
+        if (SSH_VALUE_OPTS.has(w)) i++
+        else if (!w.startsWith('-')) words++
+      }
+      if (words > 1) return 'ssh'
+    }
+    if (n === 'wp' && a.some(w => ['list', 'query', 'search', 'export', 'search-replace', 'get-all'].includes(w))) return 'wp'
+    if (n === 'curl' && !a.some(w => /^(-[a-zA-Z]*[oOI][a-zA-Z]*|--output|--remote-name|--head)$/.test(w))) return 'curl'
+    if (n === 'journalctl' && !a.some(w => /^(-n|--lines)/.test(w))) return 'journalctl'
+    if (['docker', 'podman', 'kubectl'].includes(n) && a.includes('logs') && !a.some(w => w.startsWith('--tail'))) return `${n} logs`
+    if (n === 'cat' && a.some(w => /\.log$/i.test(w))) return 'a log file'
+  }
+  return undefined
+}
+
+// D37: a command of two or more steps, in a form that matches the same sequence run again (spacing does not count).
+export function sequenceKey(command: string): string | undefined {
+  const segs = allSegments(command).filter(s => s.length > 0)
+  if (segs.length < 2) return undefined
+  return segs.map(s => s.map(t => t.v).join(' ')).join(' ; ').slice(0, 2000)
 }
 
 // Project registry: the projects the hub knows, matched by folder or by name. Detection reads; it never acts.
