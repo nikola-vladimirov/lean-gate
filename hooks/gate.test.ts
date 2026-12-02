@@ -442,3 +442,14 @@ test('release review: script blocks with no spaces still expose their git calls;
   expect(gitCalls('if ($?) {git commit -m "CM1 x"}', 'C:/p')).toEqual([{ dir: 'C:/p', sub: 'commit', rest: ['-m', 'CM1 x'] }])
   expect(segments("echo ${VAR} @{u} {} {a,b} \"}\" '{' x}}").map(s => s.map(t => t.v))).toEqual([['echo', '${VAR}', '@{u}', '{}', '{a,b}', '}', '{', 'x']])
 })
+
+test('lead-only: an agent at the lead level is refused, case-insensitively; no lead, no rule', () => {
+  expect(agentProblems({ model: 'Opus', effort: 'MAX' }, DEFAULTS.routing, 'opus:max').map(p => p.rule)).toEqual(['lead-only'])
+  expect(agentProblems({ model: 'opus', effort: 'xhigh' }, DEFAULTS.routing, 'opus:max')).toEqual([])
+  expect(agentProblems({ model: 'opus', effort: 'max' }, DEFAULTS.routing)).toEqual([])
+  // A project file cannot set the lead or pick a mode.
+  const c = mergeConfig({}, projectLayer({ lead: 'opus:max', default_mode: 'Lean' }))
+  expect(c.lead).toBe('')
+  expect(mergeConfig({ lead: 'opus:max' }).lead).toBe('opus:max')
+  expect(mergeConfig({ lead: 'opus max' }).lead).toBe('')
+})

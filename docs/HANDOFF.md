@@ -59,10 +59,18 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Not verified: the gemini, codex and ollama adapters (no gemini or codex CLI here, Ollama deleted); symlink refusal (Git Bash makes copies, not links). Verified e2e with a fake OpenCode CLI: no scan exits 3, a failing preferred model falls over, secrets and outside paths refused, unapproved and untrialed models skipped, a trial passes and unlocks the model, sandboxes removed.
 - Checks: 140 tests, selftest ok, validate ok, ESLint 0 errors on core.
 
+## 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/modes.ts` (presets, `buildMode`, remote normalising and `.git/config` reading, `resolveMode`, `modeLayer`, `modeText`), `core/mode-cli.mjs` (`lean-gate mode`). Gate: `lead` and `mode_name` in Config (global or mode only), rule `lead-only` checked first, the `outside` route as a runner value, mode lines in the session prompt, the panel's Model routing note. `delegate.sh` follows the folder's scope.
+- The owner's mode **Mine** (D53) is saved in `~/.claude/lean-gate.json` under `modes` (backup in `~/.claude/lean-gate/backups/`), scope on, lead opus:max, 2 agents per kind, the code and review picks as hints. No folder uses it yet and `default_mode` is unset: mapping folders is the owner's (D65 G4). Inert under the installed 2.0 gate.
+- Delegated: D10 mode-cli on kimi (fixed: a lead without an effort passed but the gate drops it), D11 tests on kimi (accepted, 42 tests, two mutations caught), D12 manual on gemini-4-argon (fixed: a raw regex in prose; added the tiers under each scope, backups, the lead's defaults-not-caps).
+- Found: on Windows real OpenCode runs left the sandbox folder busy for a moment (`rm: Device or resource busy`); removal is quiet now with an hourly sweep. Three empty `/tmp/lean-gate-run.*` folders from this build remain until the next run sweeps them.
+- Checks: 184 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e of `lean-gate mode` and the scope in a scratch config dir.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.3` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; and run `lean-gate scan`, then approve models and confirm tools (the owner's choice, see beta.3 above).
-2. Build step 4 of "Build order" in `docs/PLAN-3.0.md`: modes keyed by git remote then path, the lead session, Mine (D7, D53, D65).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.4` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 5 of "Build order" in `docs/PLAN-3.0.md`: board cards, verdicts, lessons for delegation; the plain-file protocol (D24, D25, D31).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

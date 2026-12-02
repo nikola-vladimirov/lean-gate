@@ -87,6 +87,11 @@ async function main() {
     await runMigrate(args.slice(1));
     return;
   }
+  if (args[0] === 'mode') {
+    const { runMode } = await import('./mode-cli.mjs');
+    await runMode(args.slice(1));
+    return;
+  }
   if (args[0] === 'scan') {
     const { runScan } = await import('./scan-cli.mjs');
     await runScan(args.slice(1));
@@ -137,6 +142,7 @@ async function main() {
       'lean-gate hooks uninstall',
       'lean-gate hooks status',
       'lean-gate migrate [--apply | --undo] [--workspace <dir>]',
+      'lean-gate mode [show | scope | list | use | forget | edit | reset]',
       'lean-gate scan [status | approve | revoke | tools | versions | env | chain <kind>]',
     ].join('\n'));
     process.exitCode = 2;

@@ -64,12 +64,27 @@ lg_root() { cd "$(dirname "$0")/.." && pwd; }
 scan_cli() { command -v node >/dev/null 2>&1 && [ -f "$(lg_root)/core/dist/scan.js" ] && node "$(lg_root)/core/cli.mjs" scan "$@"; }
 # A scanned machine turns the allowlist on: from then on only approved models that passed their trial run (D57).
 machine_file() { echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate/machine.json"; }
+# The folder mode's outside delegation (D3, D65 C5): on, read, local or off; "on" without node or a mode, as in 2.x.
+mode_scope() {
+  local s=""
+  command -v node >/dev/null 2>&1 && [ -f "$(lg_root)/core/dist/modes.js" ] && s=$(node "$(lg_root)/core/cli.mjs" mode scope 2>/dev/null)
+  case "$s" in on|read|local|off) echo "$s" ;; *) echo on ;; esac
+}
+# Removes one sandbox folder, and only one named like a sandbox. On Windows a runner's child process can hold the folder for a
+# moment after it answers, so removal is quiet and make_sandbox sweeps sandbox folders older than an hour.
+drop_sandbox() {
+  case "${1:-}" in */lean-gate-run.?*|*/lean-gate-trial.?*) rm -rf -- "$1" 2>/dev/null ;; esac
+  return 0
+}
 # Each run gets its own folder with copies of the brief and the files it names (D64), so the project stays out of reach.
 make_sandbox() {
-  local brief="$1" dir
+  local brief="$1" dir old
+  for old in "${TMPDIR:-/tmp}"/lean-gate-run.* "${TMPDIR:-/tmp}"/lean-gate-trial.*; do
+    [ -d "$old" ] && [ -n "$(find "$old" -maxdepth 0 -mmin +60 2>/dev/null)" ] && drop_sandbox "$old"
+  done
   dir=$(mktemp -d "${TMPDIR:-/tmp}/lean-gate-run.XXXXXX") || return 1
   if ! scan_cli sandbox "$brief" "$PWD" "$dir" >&2; then
-    rm -rf "$dir"; return 1
+    drop_sandbox "$dir"; return 1
   fi
   echo "$dir"
 }
@@ -140,16 +155,26 @@ cmd_delegate() {
       # it uses OpenCode whatever this project chose. Either way an allowlist is in force once the machine is scanned (D57).
       { [ $# -ge 2 ] && [ $# -le 4 ]; } || die "delegate run: give <brief file> <output file> [read|code|review|free|go] [model]"
       [ -f "$1" ] || die "delegate run: no brief at $1"
-      local out pairs="" p prov dir
+      local out pairs="" p prov dir scope
       case "$2" in /*|[A-Za-z]:*) out="$2" ;; *) out="$PWD/$2" ;; esac
+      scope=$(mode_scope)
+      case "$scope:${3:-}" in
+        off:*) echo "lean-gate: outside delegation is off in this folder's mode: do the work here" >&2; return 3 ;;
+        read:code|read:review) echo "lean-gate: this folder's mode sends only reading outside: do the work here" >&2; return 3 ;;
+        local:|local:free|local:go) echo "lean-gate: this folder's mode allows local models only, not the ${3:-default} tier: do the work here" >&2; return 3 ;;
+      esac
       case "${3:-}" in
         read|code|review)
           [ -f "$(machine_file)" ] || { echo "lean-gate: no machine scan yet (lean-gate scan, then the owner approves): do the work here" >&2; return 3; }
           if [ -n "${4:-}" ]; then
             prov=$(scan_cli can-run "$4") || { echo "lean-gate: $4 cannot run, using the chain" >&2; prov=""; }
+            if [ -n "$prov" ] && [ "$scope" = local ] && [ "$(scan_cli model "$4" | cut -f2)" != local ]; then
+              echo "lean-gate: $4 is not a local model and this folder's mode allows local only, using the chain" >&2; prov=""
+            fi
             [ -n "$prov" ] && pairs="$prov	$4"
           fi
-          p=$(scan_cli chain "$3"); [ -n "$p" ] && pairs="${pairs:+$pairs
+          if [ "$scope" = local ]; then p=$(scan_cli chain "$3" --local); else p=$(scan_cli chain "$3"); fi
+          [ -n "$p" ] && pairs="${pairs:+$pairs
 }$p"
           chain=opencode ;;
         ''|free|go)
@@ -185,13 +210,13 @@ cmd_delegate() {
         while IFS='	' read -r prov m; do
           [ -n "$m" ] || continue
           if run_on "$prov" "$dir" "$out" "$m"; then
-            rm -rf "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."; return 0
+            drop_sandbox "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."; return 0
           fi
           echo "lean-gate: $prov ($m) gave no answer, trying the next one" >&2
         done <<PAIRS
 $pairs
 PAIRS
-        rm -rf "$dir"
+        drop_sandbox "$dir"
       fi
       if [ -z "$chain" ]; then echo "lean-gate: delegation is off for this project: do the work here" >&2
       else echo "lean-gate: no approved model gave an answer: do the work here" >&2; fi
@@ -208,7 +233,7 @@ PAIRS
       run_on "$prov" "$dir" "$dir/answer.md" "$1" || echo "lean-gate: $1 gave no answer" >&2
       [ -f "$dir/answer.md" ] || : > "$dir/answer.md"
       scan_cli trial-record "$1" "$dir/answer.md"; r=$?
-      rm -rf "$dir"; return $r ;;
+      drop_sandbox "$dir"; return $r ;;
     *) die "delegate: 'config', 'set <key> <value>', 'check', 'pick', 'run <brief> <output> [read|code|review|free|go] [model]' or 'trial <model>'" ;;
   esac
 }

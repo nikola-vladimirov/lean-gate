@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.0-beta.4 (2026-12-02)
+
+Build step 4 of `docs/PLAN-3.0.md`: modes keyed by git remote then path, the lead session, Mine. A public beta; the marketplace default stays 2.x.
+
+Added:
+- Modes (D7, D11, D65): the presets Lean, Balanced, Quality and Local (Offline renamed), each a route per kind of work, an outside delegation scope (on, read, local, off), agent caps, rule levels, hints and a lead. Every preset is editable and you can make your own (`modes` in the global file); invalid values are dropped and named.
+- Which mode a folder uses (D65 G2): its git remote first (any spelling, worktrees included, read from `.git/config` directly), then the longest matching path, then `default_mode`. Only the global file maps folders, so a cloned repo cannot pick a spending mode; with no mapping and no default the 2.x routing applies. The session prompt names the mode and why, and a folder on the default gets that said.
+- `lean-gate mode`: `show`, `scope`, `list`, `use`, `forget`, `edit`, `reset`; writes only the global file, after a backup to `~/.claude/lean-gate/backups/`.
+- The lead session (D53) and the rule `lead-only` (block): no Agent call may run at the lead's model and effort.
+- The `outside` route: that kind of work goes to `lean-gate delegate run <brief> <output> <kind>`, and a Claude agent for it is refused (`opencode-routed-work`).
+- `delegate run` follows the folder's scope: off refuses every run, read only the read kind, local only local models (`scan chain <kind> --local`) and no free or go tier.
+
+Changed:
+- Sandbox folders are removed quietly and swept after an hour, since on Windows a runner's child process can hold one for a moment after it answers.
+
 ## 3.0.0-beta.3 (2026-12-02)
 
 Build step 3 of `docs/PLAN-3.0.md`: one machine scan, the allowlist, sandboxed runs and trials. A public beta; the marketplace default stays 2.x.

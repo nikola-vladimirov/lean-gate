@@ -35,6 +35,7 @@ export const RULES = [
   'tracker-brief',
   'no-secrets-outward',
   'opencode-routed-work',
+  'lead-only',
 ] as const
 export type Rule = (typeof RULES)[number]
 
@@ -66,6 +67,7 @@ export const DEFAULT_LEVELS: Record<string, Level> = {
   'tracker-brief': 'warn',
   'no-secrets-outward': 'block',
   'opencode-routed-work': 'block',
+  'lead-only': 'block',
 }
 
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).

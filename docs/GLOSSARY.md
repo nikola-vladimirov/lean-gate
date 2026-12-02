@@ -12,7 +12,9 @@ _Avoid_: preset, profile (for rules)
 
 **Hard rule**: a rule no lower layer can loosen (secrets, no pay-per-token, review before release, backups on live sites).
 
-**Mode**: a named setting for how work is routed and delegated (Lean, Balanced, Quality, Offline). Each folder has a default mode.
+**Mode**: a named setting for how work is routed and delegated (Lean, Balanced, Quality, Local, or your own). A folder gets one by git remote, then path, then the default.
+
+**Lead session**: the session the person works in; it decides and delegates, and no agent runs at its model and effort.
 _Avoid_: profile
 
 **Inbox**: where notes wait before they are merged into the three memory homes (state file, PLAN decisions, LESSONS local rules): lean-gate memory notes (`notes.md`), Claude's own memory and session drafts.

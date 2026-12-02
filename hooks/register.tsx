@@ -69,6 +69,8 @@ import {
 import type { Config, Level, Project, Release, RoutingKey } from './gate'
 import { loadLayers, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
+import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
+import type { ModeChoice } from '../core/modes'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
 const EMPTY: LeanGateBand = {
@@ -106,7 +108,9 @@ const ROUTE_MODELS = ['main', 'haiku', 'sonnet', 'opus', 'fable', 'free', 'go']
 const EFFORT_LIST = ['low', 'medium', 'high', 'xhigh', 'max']
 const routeOk = (v: unknown): v is LeanGateRoute => typeof v === 'string' && /^(main|free|go|(haiku|sonnet|opus|fable):(low|medium|high|xhigh|max))$/.test(v)
 // What Claude is told to do with work routed to OpenCode: a brief file through the runner, never a Claude agent.
-const runnerText = (r: string) => `OpenCode ${r === 'go' ? 'Go (your subscription)' : 'free models'}: write a brief file and run lean-gate delegate run <brief> <output> ${r}, then verify the output before using it; do not start a Claude agent for that work`
+const runnerText = (r: string, k?: RoutingKey) => r === OUTSIDE
+  ? `the best approved outside model: write a brief file that names each file it needs on an @file line, run lean-gate delegate run <brief> <output> ${(k && OUTSIDE_KIND[k]) ?? 'read'}, then verify the output before using it; do not start a Claude agent for that work`
+  : `OpenCode ${r === 'go' ? 'Go (your subscription)' : 'free models'}: write a brief file and run lean-gate delegate run <brief> <output> ${r}, then verify the output before using it; do not start a Claude agent for that work`
 const routeText = (r: LeanGateRoute) => (isRunner(r) ? runnerText(r) : r)
 // What a routing button steps through; a value typed into the config by hand is kept until the button is pressed.
 const MODEL_NAMES = ['haiku', 'sonnet', 'opus', 'fable', 'free', 'go'] as const
@@ -267,11 +271,28 @@ async function ruleLayers($: EngineInterface): Promise<Layer[]> {
   return ls
 }
 
-// D62: the project file may only raise rule levels; then the rule layers apply in their precedence order.
+// The folder's mode (D7, D65): git remote, then path, then the default, all from the global file; kept 30 s like the rule layers.
+let modeCache: { key: string; at: number; choice: ModeChoice } | undefined
+async function folderMode($: EngineInterface, global: Record<string, unknown>): Promise<ModeChoice> {
+  const dir = norm(await $.session.cwd())
+  const key = `${dir}|${JSON.stringify([global.modes, global.default_mode, global.folder_modes])}`
+  if (modeCache?.key === key && Date.now() - modeCache.at < 30000) return modeCache.choice
+  const remote = await findRemote(p => readText($, p), dir).catch(() => undefined)
+  const choice = resolveMode(global, { remote, dir })
+  modeCache = { key, at: Date.now(), choice }
+  return choice
+}
+const modeLayerOf = (c: ModeChoice) => (c.mode === undefined ? {} : modeLayer(c.mode))
+
+// D62: the project file may only raise rule levels; then the rule layers apply in their precedence order. The folder's mode
+// merges after the global file, as the owner's own choice.
 async function loadConfig($: EngineInterface): Promise<Config> {
   const { global, project } = await layers($)
-  const c = mergeConfig(global, projectLayer(project))
-  c.rules = tightenOnly(mergeConfig(global).rules, c.rules).levels
+  const choice = await folderMode($, global).catch((): ModeChoice => ({ source: 'none', problems: [] }))
+  const ml = modeLayerOf(choice)
+  const c = mergeConfig(global, ml, projectLayer(project))
+  c.mode_name = choice.mode?.name ?? ''
+  c.rules = tightenOnly(mergeConfig(global, ml).rules, c.rules).levels
   c.rules = resolveLevels(c.rules, await ruleLayers($).catch(() => []), id => id in c.rules).levels
   return c
 }
@@ -280,7 +301,8 @@ async function loadConfig($: EngineInterface): Promise<Config> {
 // lowering is ignored, and named so it is never silent.
 async function projectLowers($: EngineInterface): Promise<string[]> {
   const { global, project } = await layers($)
-  return loweredRules(mergeConfig(global), mergeConfig(global, projectLayer(project)))
+  const ml = modeLayerOf(await folderMode($, global).catch((): ModeChoice => ({ source: 'none', problems: [] })))
+  return loweredRules(mergeConfig(global, ml), mergeConfig(global, ml, projectLayer(project)))
 }
 
 // Rule ids and retired keys in either file that the gate ignores, so a typo or a 1.x leftover is not silent.
@@ -773,9 +795,10 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     const msg = {
       'agent-needs-model-effort': `lean-gate: set model and effort on every subagent (routing: ${ROUTING_KEYS.map(k => `${k}=${cfg.routing[k]}`).join(', ')})`,
       'no-haiku-coding': 'lean-gate: never use Haiku for coding, pick sonnet or opus',
-      'opencode-routed-work': `lean-gate: ${runners.join(', ')} work is routed to OpenCode, so a Claude agent must use the model and effort of a Claude section. For ${runners.map(k => `${k} work: ${runnerText(cfg.routing[k])}`).join('; ')}`,
+      'opencode-routed-work': `lean-gate: ${runners.join(', ')} work is routed outside Claude, so a Claude agent must use the model and effort of a Claude section. For ${runners.map(k => `${k} work: ${runnerText(cfg.routing[k], k)}`).join('; ')}`,
+      'lead-only': `lean-gate: ${cfg.lead} is the lead session's level (mode ${cfg.mode_name}): only this session runs at it. Give the agent the model and effort of its kind of work, or do the work here`,
     } as const
-    for (const p of agentProblems(e, cfg.routing)) {
+    for (const p of agentProblems(e, cfg.routing, cfg.lead)) {
       const deny = await trip($, mem, cfg, p.rule, p.detail, msg[p.rule as keyof typeof msg])
       if (deny !== undefined) return deny
     }
@@ -1095,9 +1118,12 @@ export const register: Register = on => {
     const { workflow, auto_memory, auto_lessons, mode, routing, agent_caps, opencode_go } = await loadConfig($)
     const sections = [...result.sections]
     if (mode !== 'off') {
+      const choice = await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))
+      const lines = [...modeText(choice), ...choice.problems.map(p => `Mode problem (tell the person): ${p}.`)]
+      if (lines.length > 0) sections.push({ id: 'lean-gate:mode', text: lines.join(' '), scope: 'session' as const })
       const table = ROUTING_KEYS.map(k => `${k} ${routing[k]}${agent_caps[k] ? ` (max ${agent_caps[k]} agents)` : ''}`).join('; ')
       sections.push({ id: 'lean-gate:precedence', text: `lean-gate is on (${mode}) and its panel settings outrank the lean-gate skill guides: where ROUTING.md, BUILD.md or any guide names a model, effort or agent count, use this routing instead: ${table}. The guides only fill gaps the panel does not set. Every Agent call needs model and effort; a rule that blocks is a stop, not a suggestion.`, scope: 'session' as const })
-      for (const k of runnerSections(routing)) sections.push({ id: `lean-gate:runner-${k}`, text: `${k} work is routed to ${runnerText(routing[k])}. Keep security, architecture and the final check on Claude.`, scope: 'session' as const })
+      for (const k of runnerSections(routing)) sections.push({ id: `lean-gate:runner-${k}`, text: `${k} work is routed to ${runnerText(routing[k], k)}. Keep security, architecture and the final check on Claude.`, scope: 'session' as const })
       if (opencode_go !== '' && runnerSections(routing).length === 0) sections.push({ id: 'lean-gate:go', text: `OpenCode Go is on (${opencode_go}): bulk reading, sweeps, fixtures and lint loops may go to lean-gate delegate run <brief> <output> go before a Claude agent.`, scope: 'session' as const })
     }
     if (auto_memory) sections.push({ id: 'lean-gate:auto-memory', text: 'Project memory is automatic: when you decide something, finish a milestone or learn a fact the next session needs, record it yourself with lean-gate memory add "<one line>" --tag decision|state|link|note. One line each, no progress chatter.', scope: 'session' as const })
@@ -1554,7 +1580,7 @@ export const register: Register = on => {
         )}
         {section(
           'routing', 'Model routing',
-          note(<Text dimColor>press a button to step through its choices</Text>),
+          note(<Text dimColor>{cfg.mode_name === '' ? 'press a button to step through its choices' : `mode ${cfg.mode_name} sets this routing for this folder; change it with lean-gate mode edit ${cfg.mode_name}`}</Text>),
           ...ROUTING_KEYS.map(k => {
             const [m = 'sonnet', ef = 'medium'] = cfg.routing[k].split(':')
             const cap = cfg.agent_caps[k]

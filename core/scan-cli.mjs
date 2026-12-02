@@ -699,10 +699,12 @@ export async function runScan(args = []) {
   }
 
   if (command === 'chain') {
-    if (args.length !== 2 || !S.KINDS.includes(args[1])) return usage();
+    // --local: the Local mode's scope, local models only.
+    const local = args[2] === '--local';
+    if (args.length !== (local ? 3 : 2) || !S.KINDS.includes(args[1])) return usage();
     for (const id of S.chain(machine, rows, args[1])) {
       const model = machine.models.find(candidate => candidate.id === id);
-      if (model) out(`${model.provider}\t${id}`);
+      if (model && (!local || model.tier === 'local')) out(`${model.provider}\t${id}`);
     }
     return 0;
   }

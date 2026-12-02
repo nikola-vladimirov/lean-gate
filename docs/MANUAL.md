@@ -3,59 +3,66 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 63-77: How to keep this manual current
-- 78-112: Install, update and the old names
-- 113-449: The panel
-  - 117-127: Opening, closing, folding
-  - 128-141: Explain
-  - 142-162: The top row
-  - 163-180: Project
-  - 181-192: Tracker
-  - 193-204: Rules
-  - 205-228: Rule builder
-  - 229-246: Model routing
-  - 247-258: Workflow and limits
-  - 259-280: Settings
-  - 281-292: Built-in helpers
-  - 293-306: Project memory
-  - 307-317: Board
-  - 318-330: Lessons and local rules
-  - 331-339: Review
-  - 340-350: Ponytail
-  - 351-368: WordPress checks
-  - 369-385: Packs
-  - 386-396: Rule stats (7 days)
-  - 397-405: Recent violations
-  - 406-449: Tabs (3.0)
-- 450-529: Rules
-  - 517-529: Custom rules
-- 530-603: Rule layers and git hooks
-  - 534-541: Rule files
-  - 542-550: Where layers live
-  - 551-564: Precedence
-  - 565-572: The generated block in `AGENTS.md`
-  - 573-580: Changed-line checks and waivers
-  - 581-590: Git hooks
-  - 591-603: CLI commands
-- 604-644: Migrating from 2.x
-  - 608-613: Dry run, apply and undo
-  - 614-623: Standing rules
-  - 624-634: Memory notes
-  - 635-644: Backups
-- 645-725: Machine scan and delegation
-  - 649-654: The catalog
-  - 655-664: Tiers and pay-per-token
-  - 665-674: Ranking, proposal and approval
-  - 675-682: The allowlist and trials
-  - 683-688: Toolchains and versions
-  - 689-702: Sandboxed runs
-  - 703-725: Commands
-- 726-832: Configuration
-  - 775-813: Trackers
-  - 814-832: Files
-- 833-866: CLI reference
-- 867-895: Hooks and helpers
-- 896-925: Skills and vendored tools
+- 70-84: How to keep this manual current
+- 85-119: Install, update and the old names
+- 120-456: The panel
+  - 124-134: Opening, closing, folding
+  - 135-148: Explain
+  - 149-169: The top row
+  - 170-187: Project
+  - 188-199: Tracker
+  - 200-211: Rules
+  - 212-235: Rule builder
+  - 236-253: Model routing
+  - 254-265: Workflow and limits
+  - 266-287: Settings
+  - 288-299: Built-in helpers
+  - 300-313: Project memory
+  - 314-324: Board
+  - 325-337: Lessons and local rules
+  - 338-346: Review
+  - 347-357: Ponytail
+  - 358-375: WordPress checks
+  - 376-392: Packs
+  - 393-403: Rule stats (7 days)
+  - 404-412: Recent violations
+  - 413-456: Tabs (3.0)
+- 457-537: Rules
+  - 525-537: Custom rules
+- 538-611: Rule layers and git hooks
+  - 542-549: Rule files
+  - 550-558: Where layers live
+  - 559-572: Precedence
+  - 573-580: The generated block in `AGENTS.md`
+  - 581-588: Changed-line checks and waivers
+  - 589-598: Git hooks
+  - 599-611: CLI commands
+- 612-652: Migrating from 2.x
+  - 616-621: Dry run, apply and undo
+  - 622-631: Standing rules
+  - 632-642: Memory notes
+  - 643-652: Backups
+- 653-730: Modes and the lead session
+  - 657-671: Presets and custom modes
+  - 672-697: Which mode a folder uses
+  - 698-703: How a mode applies
+  - 704-707: The lead session
+  - 708-718: Outside delegation scope in practice
+  - 719-730: Commands
+- 731-811: Machine scan and delegation
+  - 735-740: The catalog
+  - 741-750: Tiers and pay-per-token
+  - 751-760: Ranking, proposal and approval
+  - 761-768: The allowlist and trials
+  - 769-774: Toolchains and versions
+  - 775-788: Sandboxed runs
+  - 789-811: Commands
+- 812-923: Configuration
+  - 866-904: Trackers
+  - 905-923: Files
+- 924-958: CLI reference
+- 959-987: Hooks and helpers
+- 988-1017: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -469,6 +476,7 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | `no-haiku-coding` | block | A Haiku agent is refused unless its model and effort exactly match a non-coding section of Model routing and no coding section. With the defaults, give Reading and writing `haiku:low` to allow it there. |
 | `free-opencode-only` | block | OpenCode runs use a free model, or Go when it is on. A Bash command that runs `opencode`, `opencode-ai` or `opencode-cli` (the desktop app's command) must name a model (from `-m` or `--model`) whose name ends in `-free`, or starts with `opencode-go/` while `opencode_go` is set (`wf-go`); `run` with no model counts as a problem. Paid Zen models such as `opencode/claude-...` stay refused. The refusal adds "or an opencode-go/ model" while Go is on. `--help`, `models`, `auth` and a bare `opencode` are not checked. |
 | `opencode-routed-work` | block | Work routed to OpenCode goes through `lean-gate delegate`, not a Claude agent. It acts only when OpenCode routing is in use. While any routing section is `free` or `go`, an Agent call whose model and effort match no Claude section is refused (so read work routed to Go cannot quietly run on a Sonnet agent); an agent that matches a Claude section passes. While the per-task `route` is `free` or `go`, every Agent call from the main session is refused. The refusal tells Claude to use `lean-gate delegate run <brief> <output> <tier>`. |
+| `lead-only` | block | An Agent call whose model and effort equal the lead's (`lead`, set by the folder's mode, D53) is refused, so the lead session is the only one at that level. No mode or an empty `lead`: the rule does nothing. See [Modes and the lead session](#modes-and-the-lead-session). |
 | `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent"; while Reading and writing is routed to `free` or `go`, the message points at `lean-gate delegate run <brief> <output> <tier>` instead of a subagent. Edit, Write, an Agent call, a new prompt and a Bash or PowerShell command that runs `lean-gate delegate run` reset the count. |
 | `max-agents` | warn | The overall limit on Agent calls per turn (`wf-agents`) and the per-section caps (`rt-cap`). A refused agent does not count. |
 | `review-edited-files-only` | warn | An Agent whose task says review or audit must scope it: name `review-scope`, "edited files", "changed files", `git diff`, or a code file. |
@@ -642,6 +650,84 @@ Before `--apply` changes anything, it creates `~/.claude/lean-gate/migrate-backu
 
 Each copy is verified byte-for-byte against the original and `manifest.json` is written before any target file is touched. If any copy or byte check fails, the migration stops and changes nothing.
 
+## Modes and the lead session
+
+A mode is a named routing preset. It sets the route for each of the five kinds of work (`read`, `code`, `complex`, `review`, `plan`), the outside delegation scope (`on`, `read`, `local`, `off`), agent caps per kind (`caps`), rule levels (`rules`), one-line prompt hints per kind (`hints`), and the lead session's model and effort (`lead`). `read` covers reading and writing text and images; `complex` covers hard coding.
+
+### Presets and custom modes
+
+`lean-gate` ships four presets:
+
+| Mode | `scope` | `read` | `code` | `complex` | `review` | `plan` | `lead` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `Lean` | `on` | `outside` | `outside` | `opus:high` | `opus:high` | `opus:high` | `opus:xhigh` |
+| `Balanced` | `read` | `outside` | `sonnet:high` | `opus:high` | `opus:high` | `opus:high` | `opus:xhigh` |
+| `Quality` | `off` | `sonnet:medium` | `sonnet:high` | `opus:xhigh` | `opus:xhigh` | `opus:max` | `opus:max` |
+| `Local` | `local` | `outside` | `outside` | `opus:high` | `opus:high` | `opus:high` | `opus:xhigh` |
+
+The route `outside` sends that kind of work to the best approved outside model, run with `lean-gate delegate run <brief> <output> <kind>`. Only `read`, `code` and `review` can use `outside`; `complex` and `plan` never go outside and stay with the main model. `Lean` and `Local` add a `code` hint so Claude checks every outside or local answer before using it. `Quality` adds a `plan` hint noting that planning stays with the lead.
+
+Every preset is editable with `lean-gate mode edit`. You can also create your own modes under `modes` in `~/.claude/lean-gate.json` (a name starts with a letter and has up to 31 letters, digits, `_` or `-`). An own mode starts from the gate's default routing (`read` at `sonnet:medium`, `code` at `sonnet:high`, `complex`, `review` and `plan` at `opus:high`), `scope` set to `off`, `0` for all `caps`, an empty `lead`, and no `hints` or `rules`. `lean-gate mode reset <name>` removes your edits from a preset or deletes an own mode (if it is not in use). When building a mode, invalid values are dropped and named as problems. If a route is `outside` but the kind never goes outside or the mode's `scope` does not allow it (`off`, or `read` for non-`read` kinds), that route falls back to the preset's non-outside route or the gate's base routing and reports a problem.
+
+### Which mode a folder uses
+
+The mode mapping lives only in the global file `~/.claude/lean-gate.json` under `modes`, `default_mode` and `folder_modes`, so a cloned repo cannot pick a spending mode for itself. For a folder, `lean-gate` checks:
+
+1. The git remote in `folder_modes`, reading `.git/config` directly (including through a worktree's `.git` file and `commondir`). It uses the `origin` remote or the first remote found. Any URL spelling of the same remote matches (`https://`, `ssh://`, `git@host:owner/repo`, with or without `.git`, a user or a port all normalize to `host/owner/repo`).
+2. The longest matching `path` prefix in `folder_modes` (compared case-insensitively).
+3. `default_mode` in `~/.claude/lean-gate.json`.
+
+If no mapping matches and `default_mode` is unset, the folder has no mode and the 2.x routing from the global file applies. A row naming a mode that does not exist is reported as a problem and the next source is tried.
+
+Folders are mapped by the person, through setup, the panel or `lean-gate mode use`; Claude asks before mapping one. Every command that writes the global file first copies it to `~/.claude/lean-gate/backups/lean-gate.json.<date-time>` and refuses to touch a file that is not a JSON object.
+
+```json
+{
+  "default_mode": "Balanced",
+  "folder_modes": [
+    { "remote": "git@github.com:acme/app.git", "mode": "Lean" },
+    { "path": "/Users/ada/work/secret", "mode": "Local" }
+  ],
+  "modes": {
+    "Balanced": { "routing": { "review": "outside" }, "scope": "on" },
+    "Audit": { "scope": "read", "lead": "opus:xhigh", "routing": { "read": "outside" }, "caps": { "code": 2 } }
+  }
+}
+```
+
+### How a mode applies
+
+When a folder resolves to a mode, the gate merges the mode's routing, agent caps, rule levels and `lead` after the global `~/.claude/lean-gate.json` file and before the project's `.lean-gate.json`. A project file may still raise rules and tune routing, but it cannot set `lead`, `modes`, `default_mode` or `folder_modes`. While a mode is in force, the panel's Model routing section says so and points at `lean-gate mode edit`, since the mode's routing wins over the global `routing`.
+
+The session prompt states the mode name, why it was chosen (`chosen by git remote`, `chosen by folder`, or `the default: this folder has no mode of its own`), and its `outside delegation` scope. It then prints the lead line (when `lead` is not empty), one `<role>: <hint>` line for each configured hint, and any problem as `Mode problem (tell the person)`. A route of `outside` adds a line telling Claude to write a brief that names each file on an `@file` line and run `lean-gate delegate run <brief> <output> <kind>`, and the `opencode-routed-work` rule refuses a Claude agent for that work.
+
+### The lead session
+
+The session you work in is the lead session. It decides, delegates, writes briefs and checks every answer. When a mode sets `lead` to a `model:effort` (such as `opus:xhigh` or `opus:max`; the effort is required), the `lead-only` rule (`block`) refuses any `Agent` call whose model and effort equal the lead's, compared without case, so the lead is the only session at that level. It is checked before the other agent rules, so its message names the mode. The lead's model and effort for each kind of work are defaults, not caps: the lead may pick another level for one agent and says why in the brief. Setting `lead` to `""` turns this off. When a mode's `plan` route equals its `lead` (as in `Quality`, where both are `opus:max`), planning cannot be spawned as a subagent at that level and stays with the lead.
+
+### Outside delegation scope in practice
+
+`lean-gate delegate run <brief> <output> <kind>` reads the current folder's mode before running an outside model:
+
+- `off` refuses every run, tiers included, and exits with code `3`.
+- `read` allows only the `read` kind and refuses `code` and `review`; the `free` and `go` tiers still run.
+- `local` uses only local models (`lean-gate scan chain <kind> --local`), refuses a named model that is not local, and refuses the `free` and `go` tiers.
+- `on` allows all approved outside models and kinds (`read`, `code`, `review`).
+
+When a folder has no mode, or node or the built core is missing, outside delegation works as in 2.x (scope `on`).
+
+### Commands
+
+| Command | Effect |
+| --- | --- |
+| `lean-gate mode` or `lean-gate mode show [folder]` | Show the folder's active mode, how it was chosen, git remote, scope, lead, routes, caps, hints and any problems. |
+| `lean-gate mode scope [folder]` | Print only the folder's outside delegation scope (`on`, `read`, `local`, `off`, or `on` when there is no mode). |
+| `lean-gate mode list` | List every preset and valid custom mode with its kind (`preset`, `preset, edited`, `own`), scope, lead, five routes and `[default]` marker. |
+| `lean-gate mode use <name> --default \| --here \| --path <folder> \| --remote [<url>]` | Set `default_mode` or map the current folder, a path or a git remote to `<name>` in `folder_modes`. |
+| `lean-gate mode forget --default \| --here \| --path <folder> \| --remote [<url>]` | Remove `default_mode` or the matching path or remote entry from `folder_modes`. |
+| `lean-gate mode edit <name> <key>=<value>...` | Edit a preset or create/update an own mode (`scope=`, `lead=`, `<role>=`, `cap.<role>=`, `hint.<role>=`, `rule.<id>=`). |
+| `lean-gate mode reset <name>` | Restore an edited preset to its shipped values or delete an unused custom mode from `modes`. |
+
 ## Machine scan and delegation
 
 `lean-gate scan` finds the model providers and toolchains installed on this machine, scores their models and writes the result to `~/.claude/lean-gate/machine.json`. That file is local to this machine and is never synced. When you run `lean-gate scan` again, it updates the found tools, models, signature and proposal while keeping your existing `approved` list, `prefer` picks, `trials` and `confirmedTools`. If the set of found tools or models changed since the last scan, the signature changes and `lean-gate scan` announces that you should look at the proposal again.
@@ -732,8 +818,13 @@ Order: defaults, then the global file, then the project file. `rules`, `routing`
 | `mode` | Master level | `warn` | off, warn, block | Global | `"mode": "block"` |
 | `rules` | Level of each rule or custom rule | See the Rules tables | off, warn, block per rule id | Both | `"rules": {"max-agents": "block"}` |
 | `custom_rules` | Your own rules | none | List of entries, see Custom rules | Global | see above |
-| `routing` | Model and effort per kind of work | read `sonnet:medium`, code `sonnet:high`, complex, review and plan `opus:high` | `model:effort` text, `free`, or `go` (the panel offers go only while `opencode_go` is set; with Go off a `go` value acts as `free`) | Both | `"routing": {"code": "sonnet:high"}` |
+| `routing` | Model and effort per kind of work | read `sonnet:medium`, code `sonnet:high`, complex, review and plan `opus:high` | `model:effort` text, `free`, `go`, or `outside` (from a mode: the best approved outside model) (the panel offers go only while `opencode_go` is set; with Go off a `go` value acts as `free`) | Both | `"routing": {"code": "sonnet:high"}` |
 | `agent_caps` | Most agents per kind in one turn | 0 (no limit) for each | Whole number, 0 or more | Both | `"agent_caps": {"code": 3}` |
+| `modes` | Your edits to the presets and your own modes, by name | none | An object per mode: `scope`, `lead`, `routing`, `caps`, `hints`, `rules` (see [Modes and the lead session](#modes-and-the-lead-session)) | Global | `"modes": {"Lean": {"lead": "opus:max"}}` |
+| `default_mode` | The mode of a folder no `folder_modes` row matches | none (no mode: the 2.x routing applies) | A preset or own mode name | Global | `"default_mode": "Balanced"` |
+| `folder_modes` | Modes per git remote or folder; remote first, then the longest path | none | A list of `{"remote": <url>, "mode": <name>}` or `{"path": <folder>, "mode": <name>}` | Global | `"folder_modes": [{"path": "E:/work", "mode": "Lean"}]` |
+| `lead` | The lead session's `model:effort` (rule `lead-only`) | empty | Set by the folder's mode; a project file cannot set it | Mode | from `modes.<name>.lead` |
+| `mode_name` | The folder's mode, for the panel and messages | empty | Set by the gate after it picks the mode, never read from a file | None | shown as `mode <name> sets this routing` |
 | `max_agents` | Most Agent calls in one turn | 0 (no limit) | Whole number, 0 or more | Both | `"max_agents": 6` |
 | `delegate_after_lead_calls` | Reads in a row before `delegate-more` acts | 8 | Positive number | Both | `"delegate_after_lead_calls": 12` |
 | `context_limit` | Tokens the context meter and nudge count against | 300000 | Positive number | Both | `"context_limit": 500000` |
@@ -860,6 +951,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md`, whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
 | `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
 | `migrate` | `migrate`, `migrate --apply`, `migrate --undo`, `--workspace <dir>` | The 2.x to 3.0 migration (see [Migrating from 2.x](#migrating-from-2x)): a dry-run report, then the conversion after a verified backup, and the undo. Needs node. |
+| `mode` | `mode [show [folder]]`, `mode scope [folder]`, `mode list`, `mode use <name> --default\|--here\|--path <folder>\|--remote [<url>]`, `mode forget ...`, `mode edit <name> <key>=<value>...`, `mode reset <name>` | The folder's mode (see [Modes and the lead session](#modes-and-the-lead-session)): which mode applies and why, the presets and your own modes, mapping folders and remotes, editing. Writes only `~/.claude/lean-gate.json`, after a backup. |
 | `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |

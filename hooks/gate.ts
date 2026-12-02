@@ -34,7 +34,7 @@ export function sectionsFor(routing: Record<RoutingKey, string>, input: { model?
 }
 
 // Routing values that send the work to an OpenCode runner instead of a Claude agent: free models, or the OpenCode Go subscription.
-export const RUNNER_ROUTES = ['free', 'go'] as const
+export const RUNNER_ROUTES = ['free', 'go', 'outside'] as const
 export const isRunner = (v: string) => (RUNNER_ROUTES as readonly string[]).includes(v)
 export const runnerSections = (routing: Record<RoutingKey, string>): RoutingKey[] => ROUTING_KEYS.filter(k => isRunner(routing[k]))
 // The Go model the global config allows ('' = Go off). The default is what the panel's switch turns on.
@@ -52,6 +52,10 @@ export type Config = {
   routing: Record<RoutingKey, string>
   // Most agents in one turn started with each section's model:effort (0 = no limit).
   agent_caps: Record<RoutingKey, number>
+  // The lead session's model:effort from the folder's mode (D53); no agent may run at it ('' = no lead).
+  lead: string
+  // The folder's mode name, set by the adapter after the merge (never read from a file); '' = no mode.
+  mode_name: string
   // Most Agent calls in one turn (0 = no limit) and a short workflow text shown to Claude each session.
   max_agents: number
   workflow: string
@@ -96,6 +100,8 @@ export const DEFAULTS: Config = {
   context_limit: 300000,
   routing: { read: 'sonnet:medium', code: 'sonnet:high', complex: 'opus:high', review: 'opus:high', plan: 'opus:high' },
   agent_caps: { read: 0, code: 0, complex: 0, review: 0, plan: 0 },
+  lead: '',
+  mode_name: '',
   state_file: '',
   reminders: {},
   scope: 'projects',
@@ -186,6 +192,7 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
       const cap = obj(l.agent_caps)[k]
       if (typeof cap === 'number' && Number.isInteger(cap) && cap >= 0) c.agent_caps[k] = cap
     }
+    if (l.lead === '' || (typeof l.lead === 'string' && /^[\w.-]{1,40}:[\w-]{1,12}$/.test(l.lead))) c.lead = l.lead as string
     if (typeof l.delegate_after_lead_calls === 'number' && l.delegate_after_lead_calls > 0) c.delegate_after_lead_calls = l.delegate_after_lead_calls
     if (typeof l.context_limit === 'number' && l.context_limit > 0) c.context_limit = l.context_limit
     if (typeof l.state_file === 'string') c.state_file = l.state_file
@@ -214,7 +221,7 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
 // gate off, add rules, set the demo pattern or put text into the session prompt: those come from the global file only.
 // Rules it turns down are allowed but never silent: loweredRules names them for the session start and the panel.
 export function projectLayer(l: Record<string, unknown>): Record<string, unknown> {
-  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, ...rest } = l
+  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, lead: _l, modes: _ms, default_mode: _dm, folder_modes: _fm, ...rest } = l
   return rest
 }
 
@@ -337,11 +344,13 @@ export const nextLevel = (l: Level): Level => LEVELS[(LEVELS.indexOf(l) + 1) % L
 
 // Rules 1 and 2: the Agent tool input.
 // Haiku passes only when its model and effort match a section that does no coding (the routing table says which).
-export function agentProblems(input: { model?: unknown; effort?: unknown }, routing?: Record<RoutingKey, string>): { rule: Rule; detail: string }[] {
+export function agentProblems(input: { model?: unknown; effort?: unknown }, routing?: Record<RoutingKey, string>, lead = ''): { rule: Rule; detail: string }[] {
   const out: { rule: Rule; detail: string }[] = []
   const model = typeof input.model === 'string' ? input.model : ''
   const effort = typeof input.effort === 'string' ? input.effort : ''
   if (model === '' || effort === '') out.push({ rule: 'agent-needs-model-effort', detail: `model=${model || '-'} effort=${effort || '-'}` })
+  // D53: the lead session is the only one at the decision level; checked first, so its own message wins.
+  if (lead !== '' && `${model}:${effort}`.toLowerCase() === lead.toLowerCase()) out.push({ rule: 'lead-only', detail: `${model}:${effort} is the lead's level` })
   if (/haiku/i.test(model)) {
     const hit = routing === undefined ? [] : sectionsFor(routing, input)
     if (hit.length === 0 || hit.some(k => CODING_SECTIONS.includes(k))) out.push({ rule: 'no-haiku-coding', detail: `model=${model}` })

@@ -35,6 +35,7 @@
 #   lean-gate core build              recompile the core (core/*.ts) to core/dist (needs npx)
 #   lean-gate migrate [--apply|--undo] [--workspace <dir>]   2.x to 3.0: dry-run report, convert after a backup, undo
 #   lean-gate scan [status | approve | revoke | tools confirm | versions | env | chain <kind>]   machine scan: models, the allowlist, toolchains
+#   lean-gate mode [show | scope | list | use | forget | edit | reset]   the folder mode (by git remote, then path, then the default)
 set -u
 # Command groups live in bin/lib; sourcing them defines their functions before the dispatch below runs.
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib"
@@ -1010,5 +1011,6 @@ case "$cmd" in
   core) cmd_core core "$@" ;;
   migrate) cmd_core migrate "$@" ;;
   scan) cmd_core scan "$@" ;;
+  mode) cmd_core mode "$@" ;;
   *) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

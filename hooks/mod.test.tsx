@@ -1572,3 +1572,24 @@ test('release review: a MultiEdit counts as an edit for the mirrored docs, the c
   await turn('t3')
   expect(count('state-file-fresh')).toBe(1)
 })
+
+test('modes: the folder mode applies by git remote, then path, then the default; the lead level is refused; a repo cannot pick one', async ($, on) => {
+  const w = world(on, {
+    ...config({ mode: 'block', default_mode: 'Quality', folder_modes: [{ remote: 'git@github.com:o/r.git', mode: 'Lean' }, { path: 'C:/other', mode: 'Balanced' }], modes: { Lean: { lead: 'opus:max' } } }),
+    'C:/proj/.git/config': '[remote "origin"]\n\turl = https://github.com/o/r\n',
+    'C:/proj/.lean-gate.json': JSON.stringify({ default_mode: 'Local', folder_modes: [{ path: 'C:/proj', mode: 'Local' }], lead: 'sonnet:high' }),
+  })
+  // Lean by remote: read and code go outside, so an agent at no Claude section is refused; the lead level is refused too.
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toContain('lean-gate delegate run <brief> <output> read')
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'high' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toContain("lead session's level (mode Lean)")
+  // The repo's own lead (sonnet:high) is ignored: only the global file and the mode set it.
+  // No remote and no path match: the default (Quality) applies, whose lead is opus:max and plan opus:max.
+  delete w.files['C:/proj/.git/config']
+  w.files[CONFIG] = JSON.stringify({ mode: 'block', default_mode: 'Quality', folder_modes: [{ path: 'C:/other', mode: 'Balanced' }] })
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toContain('mode Quality')
+  // No mode at all: 2.x behaviour, no lead rule.
+  w.files[CONFIG] = JSON.stringify({ mode: 'block' })
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toBeUndefined()
+})

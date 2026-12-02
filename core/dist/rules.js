@@ -32,6 +32,7 @@ export const RULES = [
     'tracker-brief',
     'no-secrets-outward',
     'opencode-routed-work',
+    'lead-only',
 ];
 // The level each built-in rule has before any config file or rule layer speaks (the mode levels' defaults).
 export const DEFAULT_LEVELS = {
@@ -61,6 +62,7 @@ export const DEFAULT_LEVELS = {
     'tracker-brief': 'warn',
     'no-secrets-outward': 'block',
     'opencode-routed-work': 'block',
+    'lead-only': 'block',
 };
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
 export function effectiveLevel(mode, own) {
