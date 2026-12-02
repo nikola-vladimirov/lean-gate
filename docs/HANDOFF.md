@@ -2,7 +2,7 @@
 
 Updated 2026-12-02. `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
 
-Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec).
+Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec), `docs/PLAN-3.0.md` (the 3.0 plan), `docs/GLOSSARY.md` (terms).
 
 History (verbatim in `docs/HANDOFF-ARCHIVE.md`): the rename and betas, **1.0.0** full review and release, **1.0.1** macOS CI and the migration race, **1.1.0** WordPress.org review safeguards (`audit wporg`). **1.1.1**: end-of-turn misses reach Claude via `scripts/pending-note.sh`, clearer release-block message.
 
@@ -19,20 +19,25 @@ Asked for by the user: make lean-gate fit the Nashenski hub's Planka workflow, r
 - Full review (two Opus reviewers, the whole hooks and shell code): hooks 12 findings (high: git commands inside `{ }`, `then` or `do` were invisible to every git rule, PowerShell `if ($?) { ... }` included; also a repo's `routing` value could inject prompt text, a pre-2.0 bug), CLI 8 findings (draft archiving could move non-draft notes, `board archive` could lose a line). All fixed with failing-first tests by two Opus agents; checked here. Left on purpose: the before-call code-edit checks ignore MultiEdit (pre-2.0; Claude Code no longer has that tool).
 - Checks: 107 tests, selftest ok, validate, tsc (37 old `mod.test.tsx` errors only), repo scan for key-shaped strings 0 hits. Not run on macOS or Linux (CI does that on push).
 
-## 2.1.0: OpenCode Go (2026-12-02, not released)
+## 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
 
-Uncommitted on `hub`. Not released on its own: it is the base for 3.0 (`docs/PLAN-3.0.md`, grilled 2026-12-02, decisions D1 to D10, D14 to D31 and D33 to D51 decided; D11 to D13 and D32 proposed and waiting on the owner's confirmation before any build).
+Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not released on its own: it is the base for 3.0.
+- Global-only config key `opencode_go` (`""` or `opencode-go/<model>`; a project file drops it) and panel button `wf-go`. Routing value `go` beside `free`, offered only while Go is on; `go` with Go off acts as `free`.
+- Rule `opencode-routed-work` (block): with a section or the per-task route on `free` or `go`, Agent calls that match no Claude section (or any, for the per-task route) are refused; the prompt says to use `lean-gate delegate run <brief> <output> <tier>`. `free-opencode-only` lets `opencode-go/` through while Go is on and now checks `opencode-cli`.
+- `delegate run` takes a tier; go tries the Go model, then free, then exit 3. The CLI falls back to `opencode` on the PATH.
+- S1 (security, found by the plan review): `opencode_cli` and `opencode_auto` came from the repo's `.lean-project`; now global only.
+- The owner's global config now has `"opencode_go": "opencode-go/glm-5.3"` (backup `~/.claude/lean-gate.json.bak-before-go-2026-12-02`). The installed plugin is still 2.0.0, which ignores the key.
+- Checks: 110 tests, selftest ok, validate; tsc only the old `mod.test.tsx` Agent-effort errors (41 now, 4 from the new panel test).
 
-- Global-only config key `opencode_go` (`""` or `opencode-go/<model>`; a project file drops it) and panel button `wf-go` (off or `opencode-go/glm-5.3`). Routing value `go` beside `free`, offered only while Go is on.
-- Rule `opencode-routed-work` (block): while a section or the per-task route is `free` or `go`, Agent calls that match no Claude section (or any, for the per-task route) are refused; the session prompt tells Claude to use `lean-gate delegate run <brief> <output> <tier>`. `free-opencode-only` lets `opencode-go/` through while Go is on and now also checks `opencode-cli` (a gap before).
-- `delegate run` takes a tier (`free` or `go`); go tries the Go model, then free, then exit 3. `set opencode_model` accepts Go models while Go is on; `config` shows the Go line; the CLI falls back to `opencode` on the PATH. `delegate-more` points at the runner when read work is routed to it, and a `delegate run` command resets its count.
-- Done: 110 plugin tests pass, selftest has Go checks; MANUAL, CHANGELOG, README, skill guides and `plugin.json` (2.1.0) are updated. Left: commit, review of the changed code, tag, push, `claude plugin update lean-gate` (needs the user's OK).
+## 3.0.0: the plan (grilled 2026-12-02)
+
+`docs/PLAN-3.0.md` holds 65 decisions, all decided, and the build order; terms in `docs/GLOSSARY.md`. Prep done: model trial (D58 picks: kimi-k3.1-pro bulk code, gemini-4-argon reading and docs, gpt-6-luna second opinion, deepseek-v4.1-flash-free fallback), local Phase 0, an Opus plan review folded in as D61 to D65, migration grilled (D52 to D56), text rules (D59, D60), lessons trimmed to 50 lines (49 entries to `LESSONS-ARCHIVE.md`, backups `*.bak-2026-12-02` in the plugin data folder).
 
 ## Next
 
-Nothing in progress. Released 2026-11-26 with the user's OK: tag, GitHub release, plugin updated; Pro (`70972a1`) and hub (`c49c393`) commits pushed; `sync.mjs all --only=Rules` ran (every Rules card got an "updated" comment, since sync works per file); the `secrets-in-files` custom rule is out of the global config (`no-secrets-outward` replaces it; the old rule stays in `lean-gate.json.bak-before-2.0.0`).
-1. In the first 2.0 session: confirm the session-start skill load is counted by `lean-gate-first` (no skill-first warning before the first edit), and that a Nashenski session gets the tracker note.
+1. Build 3.0 in a fresh session, step 1 of "Build order" in `docs/PLAN-3.0.md`. Each step ends green and as a public pre-release `3.0.0-beta.N` from a `beta` branch (D55); every push, tag and release needs the owner's yes.
+2. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands
 
-`claude plugin test .` (in Git Bash: `/c/Users/bebog/.local/bin/claude.exe`) · `npx --yes -p typescript@5 tsc --noEmit -p .` (37 old errors in `mod.test.tsx` about the Agent effort type) · `bash bin/lean-gate selftest </dev/null` · `claude plugin validate .`
+`claude plugin test .` (in Git Bash: `/c/Users/bebog/.local/bin/claude.exe`) · `npx --yes -p typescript@5 tsc --noEmit -p .` (41 old errors in `mod.test.tsx` about the Agent effort type) · `bash bin/lean-gate selftest </dev/null` · `claude plugin validate .`

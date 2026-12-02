@@ -16,9 +16,9 @@ Grilled 2026-12-02 with the owner. Goal: a simpler panel, delegation to any chea
 | D8 | Mandatory gate: in any folder, no edits, agents or delegation until the lean-gate skill is loaded (automatic at session start) and the folder is registered with a mode. Reads stay allowed so Claude can orient. `lean-gate-first` defaults to block. | decided |
 | D9 | Settings follow the owner through a private settings repo that lean-gate pulls at session start. Machine facts (tools found, approved models) stay local and are rescanned. Cloud sessions clone the repo. | decided |
 | D10 | One release, 3.0.0. | decided |
-| D11 | Mode contents (defaults below), the providers list and the tab contents are proposals; the owner confirms them with this plan. | proposed |
-| D12 | Antigravity: used only if it can run a brief headless and return text (Phase 0 check). Otherwise it is listed as "found, not drivable". | proposed |
-| D13 | Other users: tracker presets (none, Planka, GitHub Issues, Linear) and a first-run setup that picks a mode and runs the scan. Planka stays a preset, not built in. | proposed |
+| D11 | Mode contents (defaults below, Offline renamed Local by D65), the providers list and the tab contents. | decided |
+| D12 | Antigravity: used only if it can run a brief headless and return text (Phase 0 check). Phase 0 (2026-12-02): no CLI, only an internal language server, so it is listed as "found, not drivable". | decided |
+| D13 | Other users: tracker presets (none, Planka, GitHub Issues, Linear) and a first-run setup that picks a mode and runs the scan. Planka stays a preset, not built in. | decided |
 | D14 | Project setup: one run detects type, stack, git remote, tracker and distribution, pre-fills everything, picks a mode and packs, and asks only what it cannot find (about 3 to 5 questions instead of 21). Replaces the STARTUP.md cards. | decided |
 | D15 | Rules come in layers: the folder tree (workspace, then group such as Nashenski, then project; each level applies below it) plus packs a project lists (wordpress, wporg, laravel, client-site, public-repo, ...). Setup proposes the packs. | decided |
 | D16 | Each project's AGENTS.md gets one generated Rules block compiled from all its layers, a source note per rule, refreshed by lean-gate when a source changes. A lone clone or a cloud session still sees every rule. | decided |
@@ -56,7 +56,21 @@ Grilled 2026-12-02 with the owner. Goal: a simpler panel, delegation to any chea
 | D49 | lean-gate runs in any agent app (Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, ...): a neutral core (the CLI, rule files, packs, AGENTS.md) plus thin adapters for each app's own hooks. Enforcement is as strong as each app allows. In this plan "Claude" means the app's main model; the Claude Code adapter keeps the panel. | decided |
 | D50 | Hard rules also run as git hooks (pre-commit, pre-push), installed by setup, so they hold in any app, a plain terminal, or for a person. | decided |
 | D51 | Settings outside Claude Code: `lean-gate settings` opens the same 4 tabs as a terminal menu, `--web` serves them as a local page. All views write the same files. | decided |
-| D32 | Size: 3.0 is large. It still ships as one release (D10), built in the order under "Build order", with each step tested before the next. | proposed |
+| D52 | Migration from 2.x: the first 3.0 run backs up every lean-gate file, shows a dry-run report of what becomes what, and converts on the owner's yes; `lean-gate migrate --undo` restores. | decided |
+| D53 | One lead session per task is mandatory: it decides and delegates, runs at the decision level (owner: opus:max) and is the only one at that level (cap 1). Owner's mode "Mine": read sonnet:xhigh; code sonnet:xhigh for one or two files on an existing pattern, opus:high for more files, a new pattern or shared code; complex opus:xhigh; plan opus:xhigh; review sonnet:xhigh with Opus for security files and a second opinion when available; 2 agents each. Effort and the code pick are defaults, not caps: the lead may raise or lower them and says why in the brief. | decided |
+| D54 | Old lean-gate memory notes are sorted by tag (decision to PLAN, state to the state file, links to layer links, notes to the inbox); the owner approves the moves in the migration report; originals archived. | decided |
+| D55 | Betas ship publicly as GitHub pre-releases from a `beta` branch of the public repo; the marketplace default stays 2.x until 3.0 final; testers opt in with one command in the README and release notes. | decided |
+| D56 | The workspace CLAUDE.md standing rules and memory feedback notes become the workspace rule layer, with gate tags where a gate rule exists; CLAUDE.md keeps a pointer, the memory notes stay as each rule's why. | decided |
+| D57 | The approved model list is the allowlist: lean-gate never runs a model the owner has not approved, so models disabled in OpenCode are never used. Phase 0 also looks for where the OpenCode app stores its toggles, to read them. | decided |
+| D58 | Build models (trial 2026-12-02, one brief, all five that answered were correct): bulk code `opencode-go/kimi-k3.1-pro` (most concise), reading and doc drafts `opencode-go/gemini-4-argon` (fastest), second-opinion review `opencode-go/gpt-6-luna`, fallback `opencode/deepseek-v4.1-flash-free`. `glm-5.3` and `grok-4.7` timed out at 7 minutes, `deepseek-v4-pro` gave no answer, `qwen4-max` ran shell commands on its own and mixed narration into its answer. | decided |
+| D59 | Text rules, in a text pack every layer can extend (no-em-dashes is its first rule): no typographic or decorative symbols in prose (dashes, curly quotes, the ellipsis character, bullets, arrows, check marks, stars, emoji, trademark signs; letters in any language, code, paths, math and quotes are left alone); banned AI phrases per language plus a short style card; user-facing text is blocked until a source was read this session and feature claims are checked against code. Blocks in files, commits, PR and release bodies, tracker comments and outward posts; chat replies are flagged at the end of the turn. | decided |
+| D60 | End-of-turn rules: no open items (a report listing still open, optional, later or next-step items is flagged until they are done or asked) and no unverified claims (tested, verified or works needs a test or live check this turn). | decided |
+| D61 | Each layer and pack is marked private or shareable. Public repos get only shareable rules in AGENTS.md; board, lessons and review findings live outside public repos (plugin data folder or a private hub). Private repos may keep them inside. | decided |
+| D62 | A repo may only tighten rules (add or raise), never lower them; lowering happens in the owner's global layers or the panel. One precedence order covers every source: hard rules, then global, group folder, packs, repo additions, mode levels. | decided |
+| D63 | Safety valves: hard rules check the changed lines only; an inline waiver with a reason passes one line and is listed in the release review; the off, warn, block master stays in the top row and off always works, even in a folder that is not set up. | decided |
+| D64 | Delegated runs are sandboxed: each runs in its own folder or worktree, read-only unless the brief allows edits, with a deny-list for secret files (ACCESS, `.env`, `wp-config.php`, keys). Only the main model writes the board, lessons and verdicts. | decided |
+| D65 | Plan review fixes adopted (2026-12-02): AGENTS.md holds hard rules and an index, loaded by an `@AGENTS.md` line inside lean-gate's markers, never rewriting a user's CLAUDE.md (C3); delegation scope is a mode field and Offline is renamed Local (C5); folders map to modes by git remote, then path, with a default mode and a notice (G2); fallback when no model is up goes to the next approved model, then the main model, and a failed verdict never becomes a lesson (G3); folders are registered only through setup or the panel, never by the agent, and the gate warns until setup (G4); versioned binaries are kept by path and Status names the one used (G5); adapters report the auth mode and an unknown one counts as pay-per-token (S2); registration means trust, staging hosts are classed in the global file with production the default, and the web settings view needs a token (S5); dependency audits count shipped dependencies only, with waivers (S6); git hooks chain with existing ones (husky, core.hooksPath); presets name roles, mapped to each app's models. | decided |
+| D32 | Size: 3.0 is large. It still ships as one release (D10), built in the order under "Build order", with each step tested and tagged as a public beta before the next. | decided |
 
 ## Phase 0 checks (facts, with defaults)
 
@@ -151,22 +165,24 @@ From cheapest to dearest, take the first that does the job:
 - Found on this machine (2026-12-02): Laragon with PHP 8.0 to 8.5, Composer and MySQL (none on the shell PATH), Node and npm in Program Files, git, gh, LM Studio's `lms`; Python is only the Windows Store placeholder; WP-CLI, Docker and Podman were not found.
 - Confirmed tools go into `machine.json`; a session-start hook adds them to PATH for Bash and PowerShell.
 
-## Build order (D32, proposal)
+## Build order (D32, decided 2026-12-02 after the plan review)
 
-0. Model trial (D40); the owner picks the outside models for the build.
-0b. Split the core from the Claude Code adapter (D49): rule logic in a host-neutral module the CLI, the git hooks and every adapter share; git hooks for the hard rules (D50).
+Each step ends with its tests green and a public beta tag (`3.0.0-beta.N`, D55). Bulk code goes to the D58 models with path-only briefs; the lead keeps the core rule logic, security code and the review.
 
-1. Rule layers, packs, compiled AGENTS.md block, gate tags, hard rules (D15 to D18, D30).
-2. Mandatory gate and detect-first setup (D8, D14); modes and folder defaults (D7).
-3. Panel: 4 tabs, Simple and Advanced (D1, D2).
-4. Providers, scan, approval, trials, delegation switch (D3 to D6, D12), building on the 2.1 Go code.
-5. Board cards, verdicts and lessons for delegation; plain-file protocol (D24, D25, D31).
-6. Memory three homes, inbox merge, layered shared memory (D26, D27).
-7. Token budget, path-only briefs, ledger, auto handoff, read cache, MCP parking, output limiter, script promotion, toolchain scan and PATH (D28, D29, D33 to D39).
-8. Release recipes, targets, dependencies, approvals (D19 to D22); quality and security checks per pack, dependency audit, review modes, findings files, failing-test proof, release audits (D41 to D48).
-9. Settings repo, other-user presets, the terminal and web settings views, adapters for other apps as Phase 0 allows (D9, D13, D49, D51).
-10. Docs, full review, release.
+0. Done 2026-12-02: model trial (D40, D58), local Phase 0 (LM Studio found but its server is down; Antigravity has no CLI, only `language_server.exe`, so it is "found, not drivable"), plan review folded in (D61 to D65), S1 fixed in 2.x (`d50e690`).
+1. Core: the rule model in a host-neutral module compiled to JS (rules, layers, packs, private or shareable, precedence D62, hard rules, changed-line checks and waivers D63), used by the Claude Code adapter, the CLI and the git hooks; hooks fail open loudly when node is missing (D15 to D18, D49, D50, D61 to D63).
+2. Migration (D52, D54, D56) and the tab model in the core (what each tab shows, D1, D2), so later steps add to it.
+3. One machine scan for providers and toolchains from one catalog; approval and the allowlist; sandboxed runs; trials; fallbacks (D3 to D6, D12, D38, D39, D57, D64, building on the 2.1 Go code).
+4. Modes keyed by git remote then path, the lead session, Mine (D7, D53, D65).
+5. Board cards, verdicts, lessons for delegation; the plain-file protocol (D24, D25, D31).
+6. Memory three homes, inbox merge, layered memory (D26, D27).
+7. Tokens: start budget, AGENTS.md index with the `@AGENTS.md` line, path-only briefs, ledger, auto handoff, read cache, MCP parking, output limiter, script promotion (D28 to D30, D33 to D37).
+8. Text pack and end-of-turn rules (D59, D60).
+9. Release recipes, targets, approvals and staging classes; checks per pack, dependency audit, review modes, findings files, failing-test proof, release audits (D19 to D23, D41 to D48).
+10. Settings repo, other-user presets, terminal and web settings views (token), adapters for other apps as Phase 0 allows (D9, D13, D49, D51).
+11. Detect-first setup and the mandatory gate (D8, D14), then the 4-tab panel in Simple and Advanced (D1, D2): last, so they show what is built.
+12. Docs, full review, 3.0.0.
 
 ## Done when
 
-Tests for each adapter (found, up, run, fallback), the scan and approval flow, modes and folder defaults, the mandatory gate, the 4 tabs in Simple and Advanced; selftest, validate, tsc; MANUAL, CHANGELOG, HUB and the guides updated; full review by two Opus reviewers; then the owner's OK to tag and push.
+Tests for: each provider (found, up, run, fallback, auth mode), the scan, approval and allowlist, sandboxed runs, modes and folder keys, precedence and repo-only-tightens, hard rules on changed lines and waivers, migration and undo, git hooks (chaining, node missing), staging classes and approvals, text rules, the mandatory gate and the off switch, settings sync, the 4 tabs in Simple and Advanced. Selftest, validate, tsc; MANUAL, CHANGELOG, HUB and the guides updated; full review (D45 review mode); then the owner's OK to tag and push 3.0.0.
