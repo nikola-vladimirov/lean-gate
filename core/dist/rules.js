@@ -46,11 +46,12 @@ export const RULES = [
     'insecure-code',
     'lockfile-with-manifest',
     'fast-checks-before-done',
+    'owner-only',
 ];
 // The level each built-in rule has before any config file or rule layer speaks (the mode levels' defaults).
 export const DEFAULT_LEVELS = {
     'no-em-dashes': 'warn',
-    'lean-gate-first': 'warn',
+    'lean-gate-first': 'block',
     'ponytail-active': 'warn',
     'wp-skills-for-wp-code': 'warn',
     'no-demo-files-public': 'warn',
@@ -88,6 +89,7 @@ export const DEFAULT_LEVELS = {
     'insecure-code': 'warn',
     'lockfile-with-manifest': 'warn',
     'fast-checks-before-done': 'warn',
+    'owner-only': 'block',
 };
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
 export function effectiveLevel(mode, own) {

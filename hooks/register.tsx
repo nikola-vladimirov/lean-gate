@@ -4,6 +4,9 @@ import type { EngineInterface, Register, RenderChildren, SessionMessage, ToolCal
 import type { LeanGateBand, LeanGateRoute, LeanGateViolation } from '../types/index'
 import {
   CODE_EDITED,
+  GATED_TOOLS,
+  isDelegation,
+  ownerOnly,
   CODE_RELEASE,
   RULES,
   ROUTING_KEYS,
@@ -80,6 +83,8 @@ import { findBoard, openRuns, parseBoard } from '../core/board'
 import { textHash } from '../core/tokens'
 import { insecureLine, manifestsWithoutLock } from '../core/release'
 import { isUserFacing, openItemsIn, phrasesIn, proseOnly, symbolsIn, unverifiedClaimIn } from '../core/prose'
+import { DEFAULT_TAB, TABS, TOP_ROW, visibleItems } from '../core/tabs'
+import type { TabId } from '../core/tabs'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
 const EMPTY: LeanGateBand = {
@@ -107,10 +112,18 @@ const EMPTY: LeanGateBand = {
   projNew: false,
   projHit: null,
   explain: false,
+  tab: 'status',
+  advanced: false,
   target: 'global',
 }
 const band = atom({ plugin: 'lean-gate', key: 'band' } as const, EMPTY)
 const PANE = 'lean-gate'
+const TAB_IDS: string[] = TABS.map(t => t.id)
+// The panel section each tab item (core/tabs.ts) draws; a section whose id is an item id needs no row here.
+const SECTION_ITEM: Record<string, string> = {
+  project: 'registry', rules: 'rule-levels', builder: 'rule-builder', workflow: 'agents', review: 'review-scope', wpdev: 'wordpress',
+  status: 'state-age', mode: 'mode-presets', layers: 'rule-layers',
+}
 
 // The route is "main" (no instruction), "free" or "go" (OpenCode), or "<model>:<effort>", the same choices as Model routing.
 const ROUTE_MODELS = ['main', 'haiku', 'sonnet', 'opus', 'fable', 'free', 'go']
@@ -177,6 +190,8 @@ function sane(raw: unknown): LeanGateBand {
     projNew: r.projNew === true,
     projHit: typeof (r.projHit as { name?: unknown } | null)?.name === 'string' && typeof (r.projHit as { path?: unknown }).path === 'string' ? (r.projHit as { name: string; path: string }) : null,
     explain: r.explain === true,
+    tab: TAB_IDS.includes(r.tab as TabId) ? (r.tab as TabId) : DEFAULT_TAB,
+    advanced: r.advanced === true,
     target: r.target === 'project' ? 'project' : 'global',
     lessons: Array.isArray(r.lessons) ? r.lessons.filter((n): n is string => typeof n === 'string').slice(0, 12) : [],
     stats: Array.isArray(r.stats) ? r.stats.filter((n): n is string => typeof n === 'string').slice(0, 60) : [],
@@ -197,6 +212,8 @@ type Mem = {
   nagged: Set<string>
   // Skills loaded this session (kept across turns) and the rule-builder draft the band is editing.
   leanLoaded: boolean
+  // The machine setup mark (D65 G4), once seen; the gate blocks only after it.
+  setupDone?: boolean
   wpSkill: boolean
   draft: { preset: number; level: Level }
   // Documentation read this session; Agent calls this turn; a tag made and a push done this turn.
@@ -583,6 +600,20 @@ async function inProject($: EngineInterface): Promise<boolean> {
   const cwd = norm(await $.session.cwd())
   return projectAt(await loadRegistry($), cwd) !== undefined || (await $.fs.list(cwd).catch(() => [])).some(f => PROJECT_MARKERS.includes(f.name))
 }
+// D8: registered (the project registry) and a mode resolves for this folder (remote, path or the default mode).
+const registeredHere = async ($: EngineInterface, cfg: Config) => cfg.mode_name !== '' && projectAt(await loadRegistry($), norm(await $.session.cwd())) !== undefined
+// Claude's own files (memory, plans, settings under the Claude folder) and the temp folders are not project work.
+async function ownFile($: EngineInterface, path: string): Promise<boolean> {
+  const roots = [await claudeDir($), await $.env.get('TEMP'), await $.env.get('TMP'), await $.env.get('TMPDIR')].filter((r): r is string => typeof r === 'string' && r !== '').map(r => norm(r).replace(/\/+$/, '').toLowerCase())
+  const p = norm(path).toLowerCase()
+  return roots.some(r => p === r || p.startsWith(`${r}/`))
+}
+// D65 G4: the machine setup mark; once it is there, the mandatory gate may block.
+async function setupDone($: EngineInterface, mem: Mem): Promise<boolean> {
+  if (mem.setupDone === true) return true
+  mem.setupDone = await $.fs.exists(`${await claudeDir($)}/lean-gate/setup-done`).catch(() => false)
+  return mem.setupDone
+}
 
 // A skill load is kept in this module's memory, which a reload (plugin update, resume) empties; the transcript still has it,
 // as a Skill call or, for lean-gate, the session-start marker in a user row (the prompt.attachment hook catches it as it is sent).
@@ -824,12 +855,30 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     if (deny !== undefined) return deny
   }
 
-  if (isLead && (tool === 'Edit' || tool === 'Write')) {
-    const path = norm(String(rec.file_path ?? ''))
-    if (CODE_EDITED.test(path) && !mem.leanLoaded && (await inProject($)) && !(mem.leanLoaded = await skillInTranscript($, isLeanSkill, LEAN_MARKER))) {
-      const deny = await trip($, mem, cfg, 'lean-gate-first', `code edit before the lean-gate skill: ${base(path)}`, 'lean-gate: load the lean-gate skill before editing code')
+  // D65 G4: registering folders, mapping modes, the machine setup and model approvals are the owner's, whoever calls.
+  const owner = ownerOnly(tool, rec)
+  if (owner !== undefined) {
+    const deny = await trip($, mem, cfg, 'owner-only', `${owner} by Claude`, `lean-gate: ${owner} is the owner's choice: show the dry run and ask; the owner runs it (with ! in the prompt) or presses the panel button`)
+    if (deny !== undefined) return deny
+  }
+
+  // D8: in a folder the rules judge, no edit, agent or delegation until the skill is loaded and the folder is registered with a
+  // mode. Edits of Claude's own files (memory, plans, the scratchpad) stay free. G4: it only warns until the machine setup is done.
+  const gated = GATED_TOOLS.has(tool) || isDelegation(cmdText ?? '')
+  const editPath = norm(String(rec.file_path ?? rec.notebook_path ?? ''))
+  if (isLead && gated && effective(cfg, 'lean-gate-first') !== 'off' && !(editPath !== '' && (await ownFile($, editPath))) && (await inProject($))) {
+    const missing: string[] = []
+    if (!mem.leanLoaded && !(mem.leanLoaded = await skillInTranscript($, isLeanSkill, LEAN_MARKER))) missing.push('load the lean-gate skill')
+    if (!(await registeredHere($, cfg))) missing.push('the owner registers this folder with a mode (Register in the panel, or lean-gate project setup --yes)')
+    if (missing.length > 0) {
+      const what = editPath !== '' ? base(editPath) : tool === 'Agent' || tool === 'Task' ? 'an agent' : 'a delegated run'
+      const deny = await trip($, mem, cfg, 'lean-gate-first', `${what} before: ${missing.join('; ')}`, `lean-gate: first ${missing.join(', then ')}. Reads stay allowed; lean-gate project detect shows what setup would record`, await setupDone($, mem))
       if (deny !== undefined) return deny
     }
+  }
+
+  if (isLead && (tool === 'Edit' || tool === 'Write')) {
+    const path = norm(String(rec.file_path ?? ''))
     if (CODE_EDITED.test(path) && effective(cfg, 'ponytail-active') !== 'off' && ((await readText($, `${await claudeDir($)}/.ponytail-active`))?.trim() ?? 'off') === 'off') {
       const deny = await trip($, mem, cfg, 'ponytail-active', `ponytail is off: ${base(path)}`, 'lean-gate: turn ponytail on (/ponytail full) before editing code')
       if (deny !== undefined) return deny
@@ -1512,9 +1561,12 @@ export const register: Register = on => {
       await readMemory($)
     }
     // Project buttons: the registry is a file in ~/.claude; start, adopt and the walk test are asks that follow STRUCTURE.md.
+    // D14: the owner's press runs the detect-first setup (registry, mode, packs, marker); without the CLI, the registry only.
     const registerHere = async () => {
       const dir = await here()
-      await editRegistry($, mem, list => (projectAt(list, dir) ? list : [...list, { name: base(dir), path: dir, aliases: [] }]))
+      const r = await shell($, dir, 'lean-gate project setup --yes')
+      if (r === undefined || r.exitCode !== 0) await editRegistry($, mem, list => (projectAt(list, dir) ? list : [...list, { name: base(dir), path: dir, aliases: [] }]))
+      else $.ui.toast(`lean-gate: ${cut(r.stdout.trim().split('\n').pop() ?? 'setup done', 80)}`)
       await detectProject($)
     }
     const unregisterHere = async () => {
@@ -1527,8 +1579,8 @@ export const register: Register = on => {
       $.ui.toast(n > 0 ? `registered ${n} project folder${n === 1 ? '' : 's'}` : 'no new project folders found here')
       await detectProject($)
     }
-    const startProject = ask('Start a new project in this folder: follow STRUCTURE.md in the lean-gate skill (the setup cards, then the stage scaffold with AGENTS.md as the entry). Ask me what it is for first.', 'Ask Claude: start a project')
-    const adoptProject = ask('Adopt this folder as a hub project: audit it, show me a migration map and wait for my approval before changing anything (STRUCTURE.md, adopting). Keep my existing CLAUDE.md and state file.', 'Ask Claude: adopt this folder')
+    const startProject = ask('Start a new project in this folder: run lean-gate project detect --json, ask me only its open questions as cards, then show me the lean-gate project setup command to run (STARTUP.md). Then follow STRUCTURE.md for the stage scaffold with AGENTS.md as the entry.', 'Ask Claude: start a project')
+    const adoptProject = ask('Adopt this folder as a hub project: run lean-gate project detect --json, ask me only its open questions as cards and show me the lean-gate project setup command to run (STARTUP.md); then audit it, show me a migration map and wait for my approval before changing anything (STRUCTURE.md, adopting). Keep my existing CLAUDE.md and state file.', 'Ask Claude: adopt this folder')
     const walkTest = ask('Run the walk test on this project (STRUCTURE.md): from the files alone, orient, say what the next step is and report the status. List anything you could not find.', 'Ask Claude: walk test')
     const attachHit = ask(`Read the entry file (AGENTS.md, else CLAUDE.md) and the state file of ${b.projHit?.name ?? 'the project'} at ${b.projHit?.path ?? ''}, and use them for this chat. Do not edit anything there.`, 'Ask Claude: read that project')
     const switchHit = ask(`Change this session\x27s working directory to ${b.projHit?.path ?? ''} with the change_directory tool, then read its entry file and state file.`, 'Ask Claude: switch folder')
@@ -1646,7 +1698,10 @@ export const register: Register = on => {
 
     // A plain Button pads its label by one column, so text lines get the same pad to line up with the buttons.
     const note = (child: RenderChildren) => <Box paddingLeft={1}>{child}</Box>
-    const section = (id: string, title: string, ...body: RenderChildren[]) => <Box key={id} flexDirection="column" marginTop={1}>{fold(id, title, body, { color: SECTION_COLOR[id] })}</Box>
+    // D1, D2: a section shows only on its tab, and an advanced one only with Advanced on.
+    const shown = new Set(visibleItems(b.tab, b.advanced).map(i => i.id))
+    const section = (id: string, title: string, ...body: RenderChildren[]) =>
+      !shown.has(SECTION_ITEM[id] ?? id) ? null : <Box key={id} flexDirection="column" marginTop={1}>{fold(id, title, body, { color: SECTION_COLOR[id] })}</Box>
     // Rule stats: each rule as a bar of ten cells at most, red for its blocks and orange for its warnings, scaled to the noisiest.
     const statRows = statRules(b.stats)
     const top = statRows[0]?.[1] ?? 0
@@ -1662,9 +1717,46 @@ export const register: Register = on => {
       )
     }
 
+    // Status (D2): what waits, and the one next action.
+    const lg = `${await claudeDir($)}/lean-gate`
+    const isSetUp = await $.fs.exists(`${lg}/setup-done`).catch(() => false)
+    const migrated = await $.fs.exists(`${lg}/migrated-3.0`).catch(() => false)
+    const registered = b.proj !== '' && cfg.mode_name !== ''
+    const next = !isSetUp ? 'run lean-gate setup (machine setup, once)'
+      : !registered ? 'register this folder with a mode (Project tab)'
+      : stale ? 'update the state file'
+      : b.tests !== 'pass' ? 'run the tests'
+      : b.release === 'due' ? 'review before the release'
+      : 'nothing waiting'
+    const modeLines = shown.has('mode-presets') ? modeText(await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))) : []
+    const tabBar = (
+      <Box flexDirection={rowDir} gap={1} flexWrap="wrap" marginTop={1}>
+        {TABS.map(t => gb(`tab-${t.id}`, t.title, () => patch($, { tab: t.id }), t.id === b.tab))}
+        {gb('advanced', b.advanced ? 'Advanced: on' : 'Advanced: off', () => patch($, { advanced: !b.advanced }))}
+      </Box>
+    )
+
     return stack(
       <Box flexDirection="column" width={e.props.bodyColumns}>
         {compact}
+        {tabBar}
+        {section(
+          'status', 'Status',
+          note(<Text wrap="truncate-end">{`next: ${next}`}</Text>),
+          note(<Text dimColor wrap="truncate-end">{`state file: ${b.stateAt === 0 ? 'not touched this session' : stale ? `stale (${age(stateAge)})` : `fresh (${age(stateAge)})`}`}</Text>),
+          note(<Text dimColor wrap="truncate-end">{`tests: ${b.tests}; review: ${b.release === 'due' ? 'due' : b.release === 'ok' ? 'reviewed' : 'unknown'}`}</Text>),
+          note(<Text dimColor wrap="truncate-end">{`setup: machine ${isSetUp ? 'done' : 'not done'}; folder ${b.proj === '' ? 'not registered' : `registered as ${b.proj}`}; mode ${cfg.mode_name || 'none'}`}</Text>),
+          !migrated && note(<Text color="warning" wrap="wrap">2.x settings not migrated: lean-gate migrate shows the report; lean-gate migrate --apply converts them (the owner's yes)</Text>)
+        )}
+        {section(
+          'mode', 'Mode for this folder',
+          ...modeLines.map(l => note(<Text dimColor wrap="truncate-end">{l}</Text>)),
+          note(<Text dimColor wrap="wrap">presets and your own modes: lean-gate mode list; outside delegation: lean-gate mode scope; approved models: lean-gate scan status</Text>)
+        )}
+        {section(
+          'layers', 'Rule layers and the AGENTS.md block',
+          note(<Text dimColor wrap="wrap">lean-gate rules show lists the layers and how they resolve; lean-gate rules build writes the block into AGENTS.md</Text>)
+        )}
         {section(
           'project', 'Project',
           note(<Text dimColor wrap="truncate-end">{b.proj ? `registered: ${b.proj}` : b.projNew ? 'a project folder that is not registered' : 'no project detected in this folder'}</Text>),

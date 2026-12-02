@@ -102,6 +102,11 @@ async function main() {
     await runMode(args.slice(1));
     return;
   }
+  if (args[0] === 'project') {
+    const mod = await import('./project-cli.mjs')
+    await mod.runProject(args.slice(1))
+    return
+  }
   if (args[0] === 'sync' || args[0] === 'setup' || args[0] === 'settings' || args[0] === 'adapters') {
     const file = { sync: './sync-cli.mjs', setup: './setup-cli.mjs', adapters: './setup-cli.mjs', settings: './settings-cli.mjs' }[args[0]];
     const mod = await import(file);

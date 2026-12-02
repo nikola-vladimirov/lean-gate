@@ -52,6 +52,10 @@ _Avoid_: runner (kept only in the `.lean-project` file's key)
 
 **Settings repo**: the owner's private git repo holding the synced keys of the global file and the rule files, so every machine gets the same settings; machine choices never go in it.
 
+**Registered**: a folder in the project registry with a mode that resolves for it; the mandatory gate holds edits, agents and delegation until then.
+
+**Detect-first setup**: the one run that reads a folder, asks only what it could not find, and (on the owner's yes) registers it with its mode and packs.
+
 **Tracker preset**: a ready tracker entry (GitHub Issues, Linear, Planka) that first-run setup adds to the global file.
 
 ## Releases

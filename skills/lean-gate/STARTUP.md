@@ -1,6 +1,15 @@
 # Startup: the mandatory setup at the start of a project
 
-Run this at the start of every new project and every adoption, before any build. It is mandatory: no plan, no code and no site change until the setup answers are recorded in the plan. Ask in cards (AskUserQuestion, up to 4 per call, several calls for longer sets). Each card has a recommended option first, so the user can answer with one click. Skip a card only when the answer is already known from the code, the docs or the server, and say so.
+Run this at the start of every new project and every adoption, before any build. It is mandatory: no plan, no code and no site change until the setup answers are recorded in the plan. Since 3.0 the gate holds every edit, agent and delegated run until the folder is registered with a mode (D8).
+
+## Detect first (D14)
+
+1. Run `lean-gate project detect --json`. It reads the folder (type, stack, name, git remote, tracker, distribution, the mode that would apply, suggested packs, new or adopted) and lists only the questions it could not answer, at most five, each with a recommended answer and its evidence.
+2. Ask those questions as cards (AskUserQuestion, up to 4 per call), recommended option first, so the user answers with one click. Ask nothing the detection already found; say where each answer came from.
+3. Show the `lean-gate project setup ... --yes` command the dry run prints (`lean-gate project setup --mode <name> --packs <a,b>`). Registering is the owner's (D65 G4): the gate refuses the `--yes` form to Claude, so the owner runs it (with `!` in the prompt) or presses Register in the panel. It writes the registry entry, the folder's mode (by git remote, else by path), the `lean-gate packs:` line in `AGENTS.md` and `.lean-project-setup`, after backups, and never overwrites.
+4. Answers setup does not write (who it is for, what done means, hosts, approvals) become D# rows in `docs/PLAN.md` the moment they are given.
+
+The questions below are what detection cannot know. Ask one only when it applies to this project and nothing in the code, the docs or the server answers it, and say so when you skip it.
 
 Record every answer as a D# row in `docs/PLAN.md` the moment it is given. Keep the cards short; put the reasoning in the option descriptions.
 
@@ -50,5 +59,5 @@ For a project that already exists, do the read-only discovery in `NEW-PROJECT.md
 - Write the answers into `docs/PLAN.md` as D# rows (status `decided` or `open`).
 - Write `docs/STACK.md` from read-only checks, for websites and plugins that have a running site.
 - Write `CLAUDE.md` (index) and `docs/HANDOFF.md`.
-- Write `.lean-project-setup` at the project root: a date, and "new" or "adopted". The session-start hook reads it, and reminds the next session until it exists.
+- `.lean-project-setup` at the project root (a date, and "new" or "adopted") is written by `lean-gate project setup`. The session-start hook reads it, and reminds the next session until it exists.
 - Show the user a one-table summary of the decisions and any `open` items. Ask only for the open ones.

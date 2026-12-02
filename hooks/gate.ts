@@ -314,6 +314,21 @@ export const isLeanSkill = (name: string) => /lean-gate/i.test(name)
 export const LEAN_MARKER = '[lean-gate skill loaded at session start]'
 export const isWpSkill = (name: string) => /^wp-|wordpress|woocommerce/i.test(name.split(':').pop() ?? name)
 
+// D8: the calls the mandatory gate holds until the skill is loaded and the folder is registered with a mode. Reads stay free.
+export const GATED_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task'])
+export const isDelegation = (cmd: string) => /(?:^|[\s;&|(/])(?:lean-gate\s+delegate\s+run|opencode\s+run)\b/.test(cmd)
+
+// D65 G4: what only the owner decides. Registering a folder, mapping folders to modes, the machine setup, approving models and
+// confirming tools; the agent may run the dry runs and read-only forms. Answers what it is, never the command.
+const OWNER_CMD = /(?:^|[\s;&|(/])(?:lean-gate|cli\.mjs)\s+(project\s+setup\b[^;&|\n]*--yes|setup\b[^;&|\n]*--yes|mode\s+(?:use|forget)\b|scan\s+(?:approve|revoke|demote|tools\s+confirm)\b)/
+export function ownerOnly(tool: string, input: Record<string, unknown>): string | undefined {
+  if (['Write', 'Edit', 'MultiEdit'].includes(tool) && /(^|[\\/])lean-projects\.json$/i.test(String(input.file_path ?? ''))) return 'an edit of the project registry'
+  const m = OWNER_CMD.exec(shellCommand(tool, input) ?? '')
+  if (m === null) return undefined
+  const what = m[1] ?? ''
+  return /^project/.test(what) ? 'registering a folder' : /^setup/.test(what) ? 'the machine setup' : /^mode/.test(what) ? 'mapping a folder to a mode' : /tools/.test(what) ? 'confirming tools' : 'approving models'
+}
+
 // wp-skills-for-wp-code: a PHP file that is WordPress code, by its path or by what is being written.
 // shortcut: an Edit that changes plain lines of a WordPress file has no WordPress word in it and passes; upgrade by reading the file.
 const WP_HINT = /\b(add_action|add_filter|wp_[a-z_]+|esc_(html|attr|url)|__\(|ABSPATH|WC_[A-Za-z_]+|woocommerce_[a-z_]+)\b|Plugin Name:/

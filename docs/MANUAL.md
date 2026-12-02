@@ -3,104 +3,108 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 108-122: How to keep this manual current
-- 123-157: Install, update and the old names
-- 158-494: The panel
-  - 162-172: Opening, closing, folding
-  - 173-186: Explain
-  - 187-207: The top row
-  - 208-225: Project
-  - 226-237: Tracker
-  - 238-249: Rules
-  - 250-273: Rule builder
-  - 274-291: Model routing
-  - 292-303: Workflow and limits
-  - 304-325: Settings
-  - 326-337: Built-in helpers
-  - 338-351: Project memory
-  - 352-362: Board
-  - 363-375: Lessons and local rules
-  - 376-384: Review
-  - 385-395: Ponytail
-  - 396-413: WordPress checks
-  - 414-430: Packs
-  - 431-441: Rule stats (7 days)
-  - 442-450: Recent violations
-  - 451-494: Tabs (3.0)
-- 495-587: Rules
-  - 575-587: Custom rules
-- 588-661: Rule layers and git hooks
-  - 592-599: Rule files
-  - 600-608: Where layers live
-  - 609-622: Precedence
-  - 623-630: The generated block in `AGENTS.md`
-  - 631-638: Changed-line checks and waivers
-  - 639-648: Git hooks
-  - 649-661: CLI commands
-- 662-702: Migrating from 2.x
-  - 666-671: Dry run, apply and undo
-  - 672-681: Standing rules
-  - 682-692: Memory notes
-  - 693-702: Backups
-- 703-780: Modes and the lead session
-  - 707-721: Presets and custom modes
-  - 722-747: Which mode a folder uses
-  - 748-753: How a mode applies
-  - 754-757: The lead session
-  - 758-768: Outside delegation scope in practice
-  - 769-780: Commands
-- 781-861: Machine scan and delegation
-  - 785-790: The catalog
-  - 791-800: Tiers and pay-per-token
-  - 801-810: Ranking, proposal and approval
-  - 811-818: The allowlist and trials
-  - 819-824: Toolchains and versions
-  - 825-838: Sandboxed runs
-  - 839-861: Commands
-- 862-925: Delegation cards, verdicts and lessons
-  - 864-871: Board format and 3.0 verbs
-  - 872-883: Cards for delegated runs
-  - 884-893: Verdicts
-  - 894-900: Waiting for a verdict
-  - 901-910: Lessons and model demotion
-  - 911-914: Workflow card in `AGENTS.md`
-  - 915-925: Commands
-- 926-987: Memory: three homes and layers
-  - 928-941: Homes and inboxes
-  - 942-961: Merging at session end and session start
-  - 962-971: Layered memory
-  - 972-987: Commands
-- 988-1028: Tokens: session start, ledger and limits
-  - 990-997: Session-start budget and routing card
-  - 998-1005: The ledger and capped delegation output
-  - 1006-1013: Token-saving rules
-  - 1014-1019: AGENTS.md and MCP servers at start
-  - 1020-1028: Commands
-- 1029-1063: Text pack and end-of-turn rules
-  - 1031-1036: The text pack and banned phrases
-  - 1037-1044: Write-time prose rules
-  - 1045-1051: End-of-turn reply checks
-  - 1052-1063: Rule levels
-- 1064-1174: Releases
-  - 1066-1084: Recipes in `AGENTS.md`
-  - 1085-1108: The step library
-  - 1109-1124: The walk
-  - 1125-1141: Reviews and findings
-  - 1142-1149: Audits and checks
-  - 1150-1159: Release rules
-  - 1160-1174: Commands
-- 1175-1237: Settings repo, setup and other apps
-  - 1179-1188: The settings repo (D9)
-  - 1189-1208: First-run setup and tracker presets (D13)
-  - 1209-1212: Other agent apps (D49)
-  - 1213-1222: Settings views (D51)
-  - 1223-1237: Commands
-- 1238-1351: Configuration
-  - 1294-1332: Trackers
-  - 1333-1351: Files
-- 1352-1393: CLI reference
-- 1394-1422: Hooks and helpers
-- 1423-1452: Skills and vendored tools
+- 112-126: How to keep this manual current
+- 127-161: Install, update and the old names
+- 162-504: The panel
+  - 166-176: Opening, closing, folding
+  - 177-190: Explain
+  - 191-211: The top row
+  - 212-229: Project
+  - 230-241: Tracker
+  - 242-253: Rules
+  - 254-277: Rule builder
+  - 278-295: Model routing
+  - 296-307: Workflow and limits
+  - 308-329: Settings
+  - 330-341: Built-in helpers
+  - 342-355: Project memory
+  - 356-366: Board
+  - 367-379: Lessons and local rules
+  - 380-388: Review
+  - 389-399: Ponytail
+  - 400-417: WordPress checks
+  - 418-434: Packs
+  - 435-445: Rule stats (7 days)
+  - 446-454: Recent violations
+  - 455-504: Tabs (3.0)
+- 505-598: Rules
+  - 586-598: Custom rules
+- 599-672: Rule layers and git hooks
+  - 603-610: Rule files
+  - 611-619: Where layers live
+  - 620-633: Precedence
+  - 634-641: The generated block in `AGENTS.md`
+  - 642-649: Changed-line checks and waivers
+  - 650-659: Git hooks
+  - 660-672: CLI commands
+- 673-713: Migrating from 2.x
+  - 677-682: Dry run, apply and undo
+  - 683-692: Standing rules
+  - 693-703: Memory notes
+  - 704-713: Backups
+- 714-791: Modes and the lead session
+  - 718-732: Presets and custom modes
+  - 733-758: Which mode a folder uses
+  - 759-764: How a mode applies
+  - 765-768: The lead session
+  - 769-779: Outside delegation scope in practice
+  - 780-791: Commands
+- 792-872: Machine scan and delegation
+  - 796-801: The catalog
+  - 802-811: Tiers and pay-per-token
+  - 812-821: Ranking, proposal and approval
+  - 822-829: The allowlist and trials
+  - 830-835: Toolchains and versions
+  - 836-849: Sandboxed runs
+  - 850-872: Commands
+- 873-936: Delegation cards, verdicts and lessons
+  - 875-882: Board format and 3.0 verbs
+  - 883-894: Cards for delegated runs
+  - 895-904: Verdicts
+  - 905-911: Waiting for a verdict
+  - 912-921: Lessons and model demotion
+  - 922-925: Workflow card in `AGENTS.md`
+  - 926-936: Commands
+- 937-998: Memory: three homes and layers
+  - 939-952: Homes and inboxes
+  - 953-972: Merging at session end and session start
+  - 973-982: Layered memory
+  - 983-998: Commands
+- 999-1039: Tokens: session start, ledger and limits
+  - 1001-1008: Session-start budget and routing card
+  - 1009-1016: The ledger and capped delegation output
+  - 1017-1024: Token-saving rules
+  - 1025-1030: AGENTS.md and MCP servers at start
+  - 1031-1039: Commands
+- 1040-1074: Text pack and end-of-turn rules
+  - 1042-1047: The text pack and banned phrases
+  - 1048-1055: Write-time prose rules
+  - 1056-1062: End-of-turn reply checks
+  - 1063-1074: Rule levels
+- 1075-1185: Releases
+  - 1077-1095: Recipes in `AGENTS.md`
+  - 1096-1119: The step library
+  - 1120-1135: The walk
+  - 1136-1152: Reviews and findings
+  - 1153-1160: Audits and checks
+  - 1161-1170: Release rules
+  - 1171-1185: Commands
+- 1186-1248: Settings repo, setup and other apps
+  - 1190-1199: The settings repo (D9)
+  - 1200-1219: First-run setup and tracker presets (D13)
+  - 1220-1223: Other agent apps (D49)
+  - 1224-1233: Settings views (D51)
+  - 1234-1248: Commands
+- 1249-1277: Project setup and the mandatory gate
+  - 1253-1265: Detect first (D14)
+  - 1266-1269: The mandatory gate (D8, D65 G4)
+  - 1270-1277: Commands
+- 1278-1391: Configuration
+  - 1334-1372: Trackers
+  - 1373-1391: Files
+- 1392-1434: CLI reference
+- 1435-1463: Hooks and helpers
+- 1464-1493: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -211,11 +215,11 @@ Detection and setup for the folder you are in. The registry is `~/.claude/lean-p
 
 | Key | Label | What it does |
 | --- | --- | --- |
-| `proj-add` | Register this folder | Adds this folder to the registry, so it is recognised in any chat. Shown while unregistered. |
+| `proj-add` | Register this folder | Runs `lean-gate project setup --yes` here (the detect-first setup, see [Project setup and the mandatory gate](#project-setup-and-the-mandatory-gate)): the registry entry, the folder's mode, the packs line and the marker. Without the CLI it adds the folder to the registry only. Shown while unregistered. Your press is the owner's yes. |
 | `proj-remove` | Unregister | Removes this folder from the registry. Shown while registered. |
 | `proj-all` | Register folders here | Registers every child folder (the first 60, not hidden, not `*-reference`, `archive` or `backups`) that holds `.git`, `AGENTS.md`, `CLAUDE.md`, `package.json` or `composer.json`. |
-| `proj-start` | Start project | Asks Claude to start a new project here: the setup cards in `STARTUP.md`, then the `AGENTS.md` layout of `STRUCTURE.md`. It asks what the project is for first. |
-| `proj-adopt` | Adopt this folder | Asks Claude to adopt this folder: audit, then a migration map. Nothing changes before your approval. Existing `CLAUDE.md` and state file stay. |
+| `proj-start` | Start project | Asks Claude to start a new project here: `lean-gate project detect --json`, only its open questions as cards, the setup command for you to run (`STARTUP.md`), then the `AGENTS.md` layout of `STRUCTURE.md`. |
+| `proj-adopt` | Adopt this folder | Asks Claude to adopt this folder: the same detect-first setup, then an audit and a migration map. Nothing changes before your approval. Existing `CLAUDE.md` and state file stay. |
 | `proj-walk` | Walk test | Asks Claude to orient from the files alone and report the next step and the status. |
 | `proj-attach` | Attach name | Appears when a prompt names another registered project. Reads that project's entry and state file into this chat, without editing there. |
 | `proj-switch` | Switch folder | Moves this session to the mentioned project's folder (the `change_directory` tool). |
@@ -450,7 +454,13 @@ The last five rule hits, newest first, each as block or warn, the rule and a sho
 
 ### Tabs (3.0)
 
-In 3.0 the panel model (`core/tabs.ts`) organizes every view (the Claude Code panel, and from build step 10 the terminal and web settings views) into a top row and four tabs: `Status` (the default tab), `Work`, `Project` and `Rules`. The `Advanced` switch is off by default (`Simple` view) and hides advanced items until turned on. The panel draws these tabs from build step 11 on; until then the 2.x panel stays.
+In 3.0 the panel model (`core/tabs.ts`) organizes every view (the Claude Code panel, and from build step 10 the terminal and web settings views) into a top row and four tabs: `Status` (the default tab), `Work`, `Project` and `Rules`. The `Advanced` switch is off by default (`Simple` view) and hides advanced items until turned on.
+
+Since build step 11 (D1, D2) the panel draws them. The top row stays as it was; with `Details` open a tab bar follows it: `tab-status`, `tab-work`, `tab-project` and `tab-rules` (the open tab is the primary button) and the `advanced` switch (`Advanced: off` or `Advanced: on`). Each section below shows only on its tab, and an advanced one only with Advanced on. The open tab and the switch are kept in the panel state for the session. Three sections are new:
+
+- **Status** (Status tab): `next:` the one next action (run the machine setup, register this folder with a mode, update the state file, run the tests, review before the release, or nothing waiting), then the state file age, tests and review, the setup (machine setup done or not, the folder's registration and mode), and a warning while 2.x settings are not migrated.
+- **Mode for this folder** (Work tab): which mode applies and why (`lean-gate mode show` says the same), and the commands for presets, outside delegation and approved models.
+- **Rule layers and the AGENTS.md block** (Rules tab): `lean-gate rules show` and `lean-gate rules build`.
 
 | Location | Item (`id`) | Label | View | 2.x section (`was`) |
 | --- | --- | --- | --- | --- |
@@ -536,7 +546,8 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 
 | Rule | Default | What it checks |
 | --- | --- | --- |
-| `lean-gate-first` | warn | The lean-gate skill is loaded before code is edited. In a project folder, session start prints the routing card under the marker `[lean-gate skill loaded at session start]`; the rule counts that marker when it arrives as hook context or in a user row of the transcript, and a load through the Skill tool earlier in the transcript counts too, so a plugin update or resume does not ask again. A compaction runs session start again, so the marker comes back. The old skill name lean-project no longer counts. Project folders only. |
+| `lean-gate-first` | block | D8, the mandatory gate: in a folder the rules judge (a project folder, or any folder with `scope` everywhere), no Write, Edit, MultiEdit, NotebookEdit, Agent or delegated run (`lean-gate delegate run`, `opencode run`) until the lean-gate skill is loaded and the folder is registered with a mode (in `lean-projects.json`, and a mode resolves by remote, path or `default_mode`). Reads and other commands stay allowed so Claude can orient, and edits of Claude's own files (under the Claude folder or a temp folder) pass. Until the machine setup is done (`~/.claude/lean-gate/setup-done`, written by `lean-gate setup --yes`) it only warns (D65 G4). The skill counts as loaded from the session-start marker `[lean-gate skill loaded at session start]` (as hook context or a user row of the transcript) or a Skill call earlier in the transcript, so a plugin update or resume does not ask again; a compaction runs session start again. The old skill name lean-project no longer counts. |
+| `owner-only` | block | D65 G4: what only the owner decides is refused to Claude: `lean-gate project setup ... --yes`, `lean-gate setup ... --yes`, `lean-gate mode use` and `mode forget`, `lean-gate scan approve`, `revoke`, `demote` and `tools confirm`, and any edit of `lean-projects.json`. The dry runs and read-only forms pass. The owner runs them with `!` in the prompt or presses the panel button. |
 | `ponytail-active` | warn | Ponytail is on (not `off` in `~/.claude/.ponytail-active`) before code is edited. |
 | `state-file-fresh` | warn, warn only | The state file is touched in a turn that edited code. Project folders only, once per session. |
 | `tests-before-done` | warn, warn only | A test command ran in a turn that edited code. A test command is a test runner (phpunit, pytest, vitest, jest, pest, mocha, ava), `bun`, `deno`, `go`, `cargo`, `dotnet` or `make test`, `npm`, `pnpm`, `yarn` or `composer test`, `node --test`, `php artisan test`, `claude plugin test`, or an interpreter running a script in a `tests/` folder or named test, check or harness. Lint and typecheck are not tests. The result also feeds the top row `tests` item. |
@@ -1188,7 +1199,7 @@ Synced keys: `modes`, `default_mode`, `folder_modes`, `routing`, `agent_caps`, `
 
 ### First-run setup and tracker presets (D13)
 
-Session start on a machine with no global file and no setup mark prints `lean-gate: first run on this machine. lean-gate setup shows the setup ...`. `lean-gate setup [--mode <name>] [--tracker none|planka|github|linear] [--path <folder>]... [--yes]` prints what it will do; `--yes` does it:
+Session start on a machine with no global file and no setup mark prints `lean-gate: first run on this machine. lean-gate setup shows the setup ...`. `lean-gate setup [--mode <name>] [--tracker none|planka|github|linear] [--path <folder>]... [--yes]` prints what it will do; `--yes` does it (the owner runs it: Claude may not, see `owner-only`):
 
 1. sets `default_mode` (default Balanced; any preset or your own mode, case-insensitive) when the global file has none (an existing one stays, with a note),
 2. adds the tracker preset for the folders (`--path`, repeatable, else the current folder) unless a tracker of that name exists,
@@ -1234,6 +1245,35 @@ The fields: `mode` (off, warn, block), `default_mode` (a preset or your own mode
 | `lean-gate settings [--tab <tab>] [--advanced]` | the four tabs with current values; a menu in a real terminal |
 | `lean-gate settings get <key>`, `settings set <key> <value>` | reads or writes one setting, after a backup |
 | `lean-gate settings --web [--port <n>]` | the settings page on 127.0.0.1 with a token |
+
+## Project setup and the mandatory gate
+
+Build step 11 (D8, D14): a folder is set up in one detect-first run, and nothing is edited, delegated or handed to an agent until it is.
+
+### Detect first (D14)
+
+`lean-gate project detect [--json] [--path <folder>]` reads the folder and writes nothing. It finds the type (`wordpress-plugin`, `wordpress-theme`, `wordpress-site`, `laravel-app`, `node-app`, `static-site` or `other`), the stack, the name (plugin or package name, else the folder name), new or adopted, the git remote (normalised; whether it is public is never guessed), the distribution (`wporg` from a `readme.txt` Stable tag, `npm` from a public `package.json`, `private` or `unknown`), the tracker whose paths cover it, whether it is registered, the mode that would apply and why, the suggested packs (only packs that exist) and the `.lean-project-setup` marker, each with its evidence. Then it lists only the questions it could not answer, at most five, each with a recommended answer first (`--json` gives them in the shape of question cards). The mode is always confirmed.
+
+`lean-gate project setup [--path <folder>] [--mode <name>] [--packs a,b|none] [--name <n>] [--yes]` prints the plan and the exact `--yes` command, then `registration is the owner's: run it yourself or press Register in the panel`. With `--yes` it writes, keeping everything that is there:
+
+1. the registry entry in `~/.claude/lean-projects.json` (never twice for one folder),
+2. a `folder_modes` row in the global file, by git remote when the folder has its own `.git` and a remote, else by path; none when the chosen mode already applies,
+3. the `lean-gate packs:` line in `AGENTS.md`, outside the generated block (merged with a packs line that is there; `AGENTS.md` is created with just that line when missing),
+4. `.lean-project-setup` with the date and new or adopted.
+
+The global file and the registry are backed up to `~/.claude/lean-gate/backups/` first and written through a temp file and a rename. A rerun prints `nothing to change: this folder is set up`. `lean-gate project status [--path <folder>]` shows the registration, the mode and its source, the packs and the marker. Answers setup does not write (who it is for, what done means, the hosts) belong in the project's `docs/PLAN.md` as decision rows; `STARTUP.md` says how to ask them.
+
+### The mandatory gate (D8, D65 G4)
+
+The `lean-gate-first` rule (block by default) holds every edit, agent and delegated run in a folder the rules judge until the skill is loaded and the folder is registered with a mode; reads stay allowed. It only warns until the machine setup mark exists, so a new user is never locked out before `lean-gate setup`. The `owner-only` rule keeps registering, mode mapping, the machine setup and model approvals with the owner: Claude may run the dry runs and show the command, the owner runs it or presses `Register this folder` in the panel. See [Rules](#rules-1).
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `lean-gate project detect [--json] [--path <folder>]` | what the folder is and the questions left (read-only) |
+| `lean-gate project setup [--mode <name>] [--packs a,b\|none] [--name <n>] [--path <folder>] [--yes]` | the plan; `--yes` (the owner) registers the folder with its mode, packs and marker |
+| `lean-gate project status [--path <folder>]` | registration, mode, packs and marker |
 
 ## Configuration
 
@@ -1387,6 +1427,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `sync` | `sync init <url>`, `sync pull [--quiet]`, `sync push [--yes]`, `sync status [--fetch]` | The settings repo (see [Settings repo, setup and other apps](#settings-repo-setup-and-other-apps)): your synced keys and rule files in a private git repo. `pull` never fails the session; `push` asks first and refuses secrets. Needs node and git. |
 | `setup` | `setup [--mode <name>] [--tracker none\|planka\|github\|linear] [--path <folder>]... [--yes]`, `setup status` | The first-run setup: default mode, a tracker preset, the machine scan and the `setup-done` mark. A dry run without `--yes`. |
 | `settings` | `settings [--tab status\|work\|project\|rules] [--advanced]`, `settings get <key>`, `settings set <key> <value>`, `settings --web [--port <n>]` | The settings views (D51, see [Settings repo, setup and other apps](#settings-repo-setup-and-other-apps)): the four tabs in a terminal (a menu on a TTY) or a local web page with a token; all write the global file after a backup. |
+| `project` | `project detect [--json] [--path <folder>]`, `project setup [--mode <name>] [--packs a,b\|none] [--name <n>] [--path <folder>] [--yes]`, `project status [--path <folder>]` | The detect-first project setup (D14, see [Project setup and the mandatory gate](#project-setup-and-the-mandatory-gate)): what the folder is, the few questions left, and the setup the owner runs with `--yes`. Needs node. |
 | `adapters` | `adapters [--json]` | Read-only: which agent apps are found and what holds for each in this repo (rules block, `@AGENTS.md` import, git hooks), with the commands that fill a gap. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
@@ -1426,7 +1467,7 @@ The panel starts after the shell hooks and does not wait for them.
 
 | Guide | Used for |
 | --- | --- |
-| `STARTUP.md` | The setup cards for a new or adopted project, mandatory first. |
+| `STARTUP.md` | The detect-first setup for a new or adopted project (D14), mandatory first: `lean-gate project detect`, only the open questions, then the owner runs the setup. |
 | `STRUCTURE.md` | The project layout with `AGENTS.md` as the entry, adopting rules and the walk test. |
 | `NEW-PROJECT.md` | Planning a new project, or reconstructing a plan for one already under way. |
 | `GRILL.md` | Interviewing a loose idea or a fuzzy change in rounds until every decision is settled. |

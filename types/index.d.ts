@@ -46,6 +46,9 @@ export type LeanGateBand = {
   projNew: boolean
   /** A registered project named in the last prompt that is not the open one. */
   projHit: { name: string; path: string } | null
+  /** The open tab (D2) and whether Advanced shows every item (D1). */
+  tab: 'status' | 'work' | 'project' | 'rules'
+  advanced: boolean
   /** Explain lines under every button, on or off. */
   explain: boolean
   /** Where panel presses save: the global config, or this project's .lean-gate.json. Session only. */

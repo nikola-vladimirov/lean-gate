@@ -22,7 +22,7 @@ export const PRESETS = [
 // The details view lists rules by group, each with a one-line meaning.
 export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'opencode-routed-work', 'lead-only', 'verdict-before-next', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
-  ['Every session', ['lean-gate-first', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
+  ['Every session', ['lean-gate-first', 'owner-only', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
   ['Tokens', ['output-limiter', 'read-cache', 'repeat-to-script']],
   ['Text and reports', ['no-typographic-symbols', 'no-ai-phrases', 'copy-needs-source', 'no-open-items', 'no-unverified-claims']],
   ['Releases and git', ['insecure-code', 'lockfile-with-manifest', 'fast-checks-before-done', 'release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
@@ -50,7 +50,8 @@ export const RULE_INFO: Record<string, string> = {
   'delegate-more': 'Long runs of reads go to a subagent',
   'max-agents': 'Limit on subagents per turn',
   'review-edited-files-only': 'A review agent is scoped to files',
-  'lean-gate-first': 'Load lean-gate before editing code',
+  'lean-gate-first': 'No edits, agents or delegation until lean-gate is loaded and the folder is registered with a mode (warns until setup)',
+  'owner-only': 'Registering folders, mapping modes, the machine setup and model approvals are the owner\'s to run',
   'ponytail-active': 'Ponytail on before editing code',
   'state-file-fresh': 'Touch the state file after code edits',
   'tests-before-done': 'Run tests after code edits',
@@ -87,6 +88,7 @@ export const SECTION_COLOR: Record<string, string> = {
   project: 'suggestion', rules: 'warning', builder: 'claude', routing: 'permission', workflow: 'permission', settings: 'suggestion',
   helpers: 'inactive', memory: 'success', board: 'success', lessons: 'success', review: 'error', ponytail: 'claude',
   wpdev: 'suggestion', packs: 'inactive', stats: 'warning', violations: 'error', tracker: 'permission',
+  status: 'success', mode: 'permission', layers: 'warning',
 }
 export const GROUP_COLOR: Record<string, string> = { 'Agents and models': 'permission', 'Every session': 'suggestion', 'Releases and git': 'claude', 'Tracker rules': 'permission', 'WordPress and docs': 'success', 'Your rules': 'warning' }
 export const LEVEL_COLOR: Record<string, string> = { off: 'inactive', warn: 'warning', block: 'error' }
@@ -134,6 +136,11 @@ export const EXPLAIN: Record<string, string> = {
   reviewed: 'Marks the current commit reviewed, so a release tag passes release-needs-review.',
   details: 'Shows or hides the sections below.',
   explain: 'Shows or hides these explanation lines.',
+  'tab-status': 'Status tab: the next action, state file, tests, review, setup and migration.',
+  'tab-work': 'Work tab: the folder mode, delegation, agents and OpenCode Go; Advanced adds routing, limits, helpers, ponytail and settings.',
+  'tab-project': 'Project tab: registration, memory, lessons, board, tracker and review scope; Advanced adds the walk test and memory import.',
+  'tab-rules': 'Rules tab: rule levels by group, layers, stats and violations; Advanced adds the rule builder, packs and WordPress checks.',
+  advanced: 'Simple shows the everyday items; Advanced shows every item on every tab.',
   hide: 'Closes the panel. The Open lean-gate panel button above the prompt brings it back.',
   // Project
   'proj-add': 'Adds this folder to the project registry, so it is recognised in any chat.',

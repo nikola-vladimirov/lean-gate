@@ -23,7 +23,7 @@ test('config: the old rule id lean-project-first sets nothing and is named as un
   const global = { rules: { 'lean-project-first': 'block', 'tests-before-done': 'block', 'my-rule': 'warn' }, pr_repos: ['a'], custom_rules: [{ id: 'my-rule', tool: 'Bash', match: 'x' }] }
   const project = { rules: { 'test-before-done': 'off' } }
   const c = mergeConfig(global, projectLayer(project))
-  expect(c.rules['lean-gate-first']).toBe('warn')
+  expect(c.rules['lean-gate-first']).toBe('block')
   expect(c.rules['lean-project-first']).toBeUndefined()
   expect(unknownNames(c, global, project).sort()).toEqual(['lean-project-first', 'pr_repos', 'test-before-done'])
   expect(unknownNames(mergeConfig({}), {})).toEqual([])

@@ -4,7 +4,7 @@ Goal: a project any fresh session can pick up for about 1 to 2k tokens: a short 
 
 ## 0. Mandatory startup
 
-Before anything else, run the startup cards in `STARTUP.md`. This applies to every new project and every adoption, with no exceptions. Its answers become the D# rows the rest of this guide writes into the plan.
+Before anything else, run the detect-first setup in `STARTUP.md`. This applies to every new project and every adoption, with no exceptions. Its answers become the D# rows the rest of this guide writes into the plan.
 
 ## 1. Ask once, or grill
 

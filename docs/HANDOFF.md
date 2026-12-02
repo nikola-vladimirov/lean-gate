@@ -11,21 +11,22 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 31-41: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 42-51: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 52-55: 3.0.0: the plan (grilled 2026-12-02)
-- 56-64: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, committed on `hub`, not pushed or tagged)
-- 65-72: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, committed on `hub`, not pushed or tagged)
-- 73-81: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, committed on `hub`, not pushed or tagged)
-- 82-89: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, committed on `hub`, not pushed or tagged)
-- 90-98: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, committed on `hub`, not pushed or tagged)
-- 99-106: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, committed on `hub`, not pushed or tagged)
-- 107-117: 3.0.0-beta.7: build step 7, tokens (2026-12-02, committed on `hub`, not pushed or tagged)
-- 118-127: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, committed on `hub`, not pushed or tagged)
-- 128-138: 3.0.0-beta.9: build step 9, releases (2026-12-02, committed on `hub`, not pushed or tagged)
-- 139-148: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, committed on `hub`, not pushed or tagged)
-- 149-154: Next
-- 155-157: Commands
+- 32-42: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 43-52: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 53-56: 3.0.0: the plan (grilled 2026-12-02)
+- 57-65: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, committed on `hub`, not pushed or tagged)
+- 66-73: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, committed on `hub`, not pushed or tagged)
+- 74-82: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, committed on `hub`, not pushed or tagged)
+- 83-90: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, committed on `hub`, not pushed or tagged)
+- 91-99: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, committed on `hub`, not pushed or tagged)
+- 100-107: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, committed on `hub`, not pushed or tagged)
+- 108-118: 3.0.0-beta.7: build step 7, tokens (2026-12-02, committed on `hub`, not pushed or tagged)
+- 119-128: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, committed on `hub`, not pushed or tagged)
+- 129-139: 3.0.0-beta.9: build step 9, releases (2026-12-02, committed on `hub`, not pushed or tagged)
+- 140-149: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, committed on `hub`, not pushed or tagged)
+- 150-158: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, committed on `hub`, not pushed or tagged)
+- 159-164: Next
+- 165-167: Commands
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -146,10 +147,19 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Not wired yet: the gate's "warns until setup" (D65 G4) can read `setup-done`; `setup` does not register `folder_modes`. Both belong to step 11 (detect-first setup, D14). Not checked: the 30 minute idle stop and the TTY menu by hand (the agent drove it with a faked TTY).
 - Checks: 293 tests, selftest ok, validate ok, ESLint 0 errors.
 
+## 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/project.ts` and `core/project-cli.mjs` (D14), built by one Opus xhigh agent (routing: code opus:xhigh) and verified by the lead (code read, own e2e on a fake WordPress.org plugin with a remote): `detect`, `questions`, `setupPlan`, `withPacks`. No `laravel` pack exists yet, so none is suggested for Laravel apps; a packs line inside a code fence would be the one merged into (marked shortcut).
+- Gate (lead): `GATED_TOOLS`, `isDelegation` and `ownerOnly` in `hooks/gate.ts`; in `hooks/register.tsx` the `owner-only` check and the D8 block (`registeredHere`: registry hit and `cfg.mode_name`; `ownFile`: the Claude folder and TEMP, TMP, TMPDIR; `setupDone`: the mark, cached once seen). `lean-gate-first` default raised to block. Six mutants caught.
+- Panel (lead): band `tab` and `advanced`; `SECTION_ITEM` maps sections to tab items; `section()` hides what the open tab and switch do not show; tab bar after the top row; Status, Mode and Rule layers sections; Register runs `lean-gate project setup --yes` and falls back to the registry only. Tests: `tabbed()` in `hooks/mod.test.tsx` lets the older panel tests find a button on any tab; a direct tab test; the test `config()` helper turns `lean-gate-first` off unless a test names it. Two mutants caught.
+- Docs: `STARTUP.md` starts with detect first (the question lists kept as what detection cannot know); SKILL, NEW-PROJECT and STRUCTURE point at it; session start names `lean-gate project detect`.
+- Note for this machine: `setup-done` does not exist here yet, so the gate only warns; once the owner runs `lean-gate setup --yes`, unregistered folders block edits.
+- Checks: 305 tests, selftest ok, validate ok, ESLint 0 errors.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.10` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 11 of "Build order" in `docs/PLAN-3.0.md`: detect-first setup and the mandatory gate (D8, D14; wire `setup-done` into the gate's "warns until setup", D65 G4), then the 4-tab panel in Simple and Advanced (D1, D2).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.11` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 12 of "Build order" in `docs/PLAN-3.0.md`: docs, the full review and 3.0.0.
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

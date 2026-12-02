@@ -24,7 +24,7 @@ A person, a script or a small model confirms the stage's output before the next 
 
 ## Starting a project
 
-1. Run the setup cards in `STARTUP.md`.
+1. Run the detect-first setup in `STARTUP.md`.
 2. Ask what the project is for; loose ideas go through `GRILL.md`.
 3. Scaffold the smallest layout that carries it: `AGENTS.md`, the one-line `CLAUDE.md`, the index, the state file, and one numbered folder per phase.
 4. Register the folder (the panel's Register button) so detection finds it.

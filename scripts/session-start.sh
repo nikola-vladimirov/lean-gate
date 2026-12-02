@@ -77,7 +77,7 @@ if [ ! -f .lean-project-setup ] && { [ -d docs ] || [ -d .git ]; }; then needs_s
 mark="$state/setup-nag-$(printf '%s' "$PWD" | cksum | cut -d' ' -f1)"
 shown=$(cat "$mark" 2>/dev/null); shown=${shown:-0}
 if [ -n "$needs_setup" ] && [ "$shown" -lt 3 ]; then
-  echo "lean-gate setup not recorded here: before any plan or code change, run the cards in $root/skills/lean-gate/STARTUP.md, and ask once where delegated work goes (lean-gate delegate set runner <value>)."
+  echo "lean-gate setup not recorded here: before any plan or code change, run lean-gate project detect and follow $root/skills/lean-gate/STARTUP.md (ask only its open questions; the owner runs the setup), and ask once where delegated work goes (lean-gate delegate set runner <value>)."
   mkdir -p "$(dirname "$mark")" 2>/dev/null && echo $((shown + 1)) > "$mark" 2>/dev/null
 fi
 # The lean-gate skill itself in project folders (inProject in hooks/register.tsx), so no session edits code before it;

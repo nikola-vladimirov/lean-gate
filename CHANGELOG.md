@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0-beta.11 (2026-12-02)
+
+Build step 11 of `docs/PLAN-3.0.md`: detect-first setup, the mandatory gate and the 4-tab panel. A public beta; the marketplace default stays 2.x.
+
+Added:
+- Detect-first project setup (D14): `lean-gate project detect` reads the folder (type, stack, name, remote, tracker, distribution, mode, packs, new or adopted) and asks only what it could not find, at most five questions with a recommended answer each. `lean-gate project setup --yes` registers the folder with its mode (by git remote, else by path), writes the packs line in `AGENTS.md` and the setup marker, after backups and without overwriting. `project status` shows the result. `STARTUP.md` now starts with this run instead of 21 cards.
+- The panel's four tabs (D1, D2): Status (opens first, with the next action), Work, Project and Rules, and an Advanced switch that shows the advanced items. New sections: Status, Mode for this folder, Rule layers.
+- `owner-only` (block, D65 G4): registering a folder, mapping folders to modes, the machine setup and model approvals are refused to Claude; the dry runs pass and the owner runs the command or presses the panel button.
+
+Changed:
+- `lean-gate-first` is the mandatory gate (D8) and defaults to block: in a folder the rules judge, no edit, agent or delegated run until the lean-gate skill is loaded and the folder is registered with a mode. Reads stay allowed, Claude's own files pass, and it only warns until the machine setup is done.
+- The panel's Register button runs the detect-first setup; Start project and Adopt this folder ask Claude for it.
+
 ## 3.0.0-beta.10 (2026-12-02)
 
 Build step 10 of `docs/PLAN-3.0.md`: settings repo, setup, settings views and other apps. A public beta; the marketplace default stays 2.x.
