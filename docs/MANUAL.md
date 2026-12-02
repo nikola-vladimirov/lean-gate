@@ -5,7 +5,7 @@ Contents table below: open only the section you need.
 <!-- toc -->
 - 41-55: How to keep this manual current
 - 56-90: Install, update and the old names
-- 91-380: The panel
+- 91-383: The panel
   - 95-105: Opening, closing, folding
   - 106-119: Explain
   - 120-140: The top row
@@ -13,30 +13,30 @@ Contents table below: open only the section you need.
   - 159-170: Tracker
   - 171-182: Rules
   - 183-206: Rule builder
-  - 207-222: Model routing
-  - 223-233: Workflow and limits
-  - 234-255: Settings
-  - 256-267: Built-in helpers
-  - 268-281: Project memory
-  - 282-292: Board
-  - 293-305: Lessons and local rules
-  - 306-314: Review
-  - 315-325: Ponytail
-  - 326-343: WordPress checks
-  - 344-360: Packs
-  - 361-371: Rule stats (7 days)
-  - 372-380: Recent violations
-- 381-459: Rules
-  - 447-459: Custom rules
-- 460-565: Configuration
-  - 508-546: Trackers
-  - 547-565: Files
-- 566-594: CLI reference
-- 595-623: Hooks and helpers
-- 624-653: Skills and vendored tools
+  - 207-224: Model routing
+  - 225-236: Workflow and limits
+  - 237-258: Settings
+  - 259-270: Built-in helpers
+  - 271-284: Project memory
+  - 285-295: Board
+  - 296-308: Lessons and local rules
+  - 309-317: Review
+  - 318-328: Ponytail
+  - 329-346: WordPress checks
+  - 347-363: Packs
+  - 364-374: Rule stats (7 days)
+  - 375-383: Recent violations
+- 384-463: Rules
+  - 451-463: Custom rules
+- 464-570: Configuration
+  - 513-551: Trackers
+  - 552-570: Files
+- 571-599: CLI reference
+- 600-628: Hooks and helpers
+- 629-658: Skills and vendored tools
 <!-- /toc -->
 
-This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.0.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
+This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
 
 ## How to keep this manual current
 
@@ -62,7 +62,7 @@ Install in Claude Code:
 /plugin install lean-gate@lean-gate
 ```
 
-Update with `claude plugin update lean-gate`, then restart. It needs bash (built in on macOS and Linux, Git Bash on Windows). Delegation also needs `node` and the OpenCode app. PHPCS needs PHP and Composer. `lean-gate icm` needs Python 3.
+Update with `claude plugin update lean-gate`, then restart. It needs bash (built in on macOS and Linux, Git Bash on Windows). Delegation also needs `node` and the OpenCode app (or the `opencode` command on your PATH). PHPCS needs PHP and Composer. `lean-gate icm` needs Python 3.
 
 **The old names.** lean-project is the old name of lean-gate. The 1.x releases copied the old files to the new names at the first session and kept the `lean-project` command as an alias. Version 2.0.0 does neither: there is no `lean-project` command, and `lean-project.json`, `.lean-project.json`, the old `lean-project-*` data folder and the rule id `lean-project-first` are no longer read (the Settings section names an old rule id as unknown). If you come straight from lean-project, copy the old files once by hand and keep the old ones until you are sure:
 
@@ -122,8 +122,8 @@ The panel is the control surface. It sits in a docked pane beside the chat, show
 | Key | Label | What it does |
 | --- | --- | --- |
 | `mode` | The level next to a dot: off, warn or block | The master level. At off nothing is checked. At warn every rule only warns. At block each rule uses its own level. Press to cycle. Always saved to the global file. |
-| `route` | route main | Model for this task only: main (no instruction), haiku, sonnet, opus, fable or free (a free OpenCode model). Anything but main adds a "Routing for this task" line (for example `opus:xhigh`) to the session prompt. Session only, not saved. |
-| `route-effort` | The effort, beside route | Shown for a real model (not main or free). Cycles low, medium, high, xhigh, max. |
+| `route` | route main | Model for this task only: main (no instruction), haiku, sonnet, opus, fable, free (a free OpenCode model) or go (OpenCode Go, offered only while it is on). Anything but main adds a "Routing for this task" line (for example `opus:xhigh`) to the session prompt; free and go name the `lean-gate delegate run` tier and tell Claude not to start an agent. Session only, not saved. |
+| `route-effort` | The effort, beside route | Shown for a real model (not main, free or go). Cycles low, medium, high, xhigh, max. |
 | `setup` | Set up project | Shown while the folder is not registered. Adopts the folder if it looks like a project, starts a new one if it does not. |
 | `new` | New session | Shown from 80 percent of the context limit. Asks Claude to update the state file, then to tell you to start a fresh session. |
 | `state` | Update state | Shown when the state file is stale. Asks Claude to bring HANDOFF or STATE up to date. |
@@ -206,12 +206,12 @@ Example: choose force push, level block, Add rule. From then on a `git push --fo
 
 ### Model routing
 
-Tells Claude which model and effort to use for each kind of work, and how many agents of each kind may run in a turn. Five sections: Reading and writing (text, images), Coding, Complex coding, Review, Planning (config keys `read`, `code`, `complex`, `review`, `plan` under `routing` and `agent_caps`). Folded, each row still shows its choice beside the title, for example `opus:high, 3 at once`, in the colour of its model (haiku green, sonnet blue, opus purple, fable orange, free grey). Each section is a fold with three buttons:
+Tells Claude which model and effort to use for each kind of work, and how many agents of each kind may run in a turn. Five sections: Reading and writing (text, images), Coding, Complex coding, Review, Planning (config keys `read`, `code`, `complex`, `review`, `plan` under `routing` and `agent_caps`). Folded, each row still shows its choice beside the title, for example `opus:high, 3 at once`, in the colour of its model (haiku green, sonnet blue, opus purple, fable orange, free and go grey). Each section is a fold with three buttons:
 
 | Key | Label | What it does |
 | --- | --- | --- |
-| `rt-model` | model: sonnet | Model for this kind of work: haiku, sonnet, opus, fable or free. Haiku is not offered for the two coding sections. Agents of that kind must use it. One button per section (`rt-code-model` and so on). |
-| `rt-effort` | effort: high | Effort: low, medium, high, xhigh or max. Not shown for free. |
+| `rt-model` | model: sonnet | Model for this kind of work: haiku, sonnet, opus, fable or free, and go while OpenCode Go is on. Haiku is not offered for the two coding sections. Agents of that kind must use it. Free and go are not Claude agents: the session prompt tells Claude to send that work through `lean-gate delegate run` instead (see `opencode-routed-work`). One button per section (`rt-code-model` and so on). |
+| `rt-effort` | effort: high | Effort: low, medium, high, xhigh or max. Not shown for free or go. |
 | `rt-cap` | agents at once: no limit | How many agents with this model and effort may run in one turn: no limit, 1, 2, 3, 4 or 6. |
 
 Defaults: Reading and writing `sonnet:medium`, Coding `sonnet:high`, Complex coding, Review and Planning `opus:high`, no caps. The `agent-needs-model-effort` rule refuses agents without a model and an effort, and its message lists this table. The session prompt also carries the table, with a line saying the panel outranks any guide that names a model.
@@ -220,12 +220,15 @@ How the cap works: an agent counts toward every section whose model and effort m
 
 Example: set Coding to sonnet, high, 3 agents. Claude may run three `sonnet:high` agents at once; a fourth is refused until the next prompt.
 
+Routing a section to `free` or `go`: the session prompt gets one line per such section: the work is routed to OpenCode Go (your subscription) or the OpenCode free models, Claude writes a brief file and runs `lean-gate delegate run <brief> <output> go` (or `free`), verifies the output, and does not start a Claude agent for that work; security, architecture and the final check stay on Claude. When OpenCode Go is on but no section is routed to a runner, the prompt says bulk reading, sweeps, fixtures and lint loops may go to `lean-gate delegate run <brief> <output> go` before a Claude agent. The `opencode-routed-work` rule enforces this.
+
 ### Workflow and limits
 
 | Key | Label | What it does |
 | --- | --- | --- |
 | `wf-agents` | max agents per turn | The overall limit on subagents in one turn: no limit, 2, 3, 4, 6 or 8 (`max_agents`). |
 | `wf-delegate` | delegate after N reads | Reads in a row the main session may do before `delegate-more` steps in: 4, 6, 8, 12 or 16 (`delegate_after_lead_calls`). |
+| `wf-go` | OpenCode Go: off | OpenCode Go, your subscription (`opencode_go`). The label reads `OpenCode Go: off` or `OpenCode Go: <model>`. A press switches between off and `opencode-go/glm-5.3`. On lets the `go` routing value, `delegate run ... go` and `opencode-go/` models through. For another Go model, edit `opencode_go` in the global file (list them with `opencode models`). Always saved to the global file; a project file cannot set it, because it spends your subscription. |
 | `wf-context` | context limit | The size the context meter counts against: 200k, 300k, 500k or 1M (`context_limit`). The context nudge hook uses the same value. |
 | `wf-edit` | Edit workflow text | Asks Claude to write the workflow note (`workflow`): up to 600 characters added to the session prompt every session. You cannot type in the panel. Claude cannot be forced to follow it; the enforced parts are the rules and routing. |
 
@@ -398,8 +401,9 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | --- | --- | --- |
 | `agent-needs-model-effort` | block | Every Agent call sets both a model and an effort. The message lists the routing table. |
 | `no-haiku-coding` | block | A Haiku agent is refused unless its model and effort exactly match a non-coding section of Model routing and no coding section. With the defaults, give Reading and writing `haiku:low` to allow it there. |
-| `free-opencode-only` | block | A Bash command that runs `opencode` (or `opencode-ai`) must name a model whose name ends in `-free` (from `-m` or `--model`); `run` with no model counts as a problem. `--help`, `models`, `auth` and a bare `opencode` are not checked. |
-| `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent". Edit, Write, an Agent call and a new prompt reset the count. |
+| `free-opencode-only` | block | OpenCode runs use a free model, or Go when it is on. A Bash command that runs `opencode`, `opencode-ai` or `opencode-cli` (the desktop app's command) must name a model (from `-m` or `--model`) whose name ends in `-free`, or starts with `opencode-go/` while `opencode_go` is set (`wf-go`); `run` with no model counts as a problem. Paid Zen models such as `opencode/claude-...` stay refused. The refusal adds "or an opencode-go/ model" while Go is on. `--help`, `models`, `auth` and a bare `opencode` are not checked. |
+| `opencode-routed-work` | block | Work routed to OpenCode goes through `lean-gate delegate`, not a Claude agent. It acts only when OpenCode routing is in use. While any routing section is `free` or `go`, an Agent call whose model and effort match no Claude section is refused (so read work routed to Go cannot quietly run on a Sonnet agent); an agent that matches a Claude section passes. While the per-task `route` is `free` or `go`, every Agent call from the main session is refused. The refusal tells Claude to use `lean-gate delegate run <brief> <output> <tier>`. |
+| `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent"; while Reading and writing is routed to `free` or `go`, the message points at `lean-gate delegate run <brief> <output> <tier>` instead of a subagent. Edit, Write, an Agent call, a new prompt and a Bash or PowerShell command that runs `lean-gate delegate run` reset the count. |
 | `max-agents` | warn | The overall limit on Agent calls per turn (`wf-agents`) and the per-section caps (`rt-cap`). A refused agent does not count. |
 | `review-edited-files-only` | warn | An Agent whose task says review or audit must scope it: name `review-scope`, "edited files", "changed files", `git diff`, or a code file. |
 | `distinctive-session-names` | block | A new session (`start_session` or `hand_off_to_session`) needs a title that starts with `HH:MM DD-MM-YYYY` (or `YYYY-MM-DD HH:MM`), then what it is about. A card code after the date is fine (`09:30 26-11-2026 EN8 Fibank`). A proposal card the person accepts keeps its own title. |
@@ -459,14 +463,14 @@ Your own rules sit in `custom_rules` (global file only) and appear under Your ru
 
 ## Configuration
 
-Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person` or `trackers`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control). It may turn rules down (that is how `set-target` saves per project), but never silently: session start shows a toast naming the rules it lowers, the top row shows `project lowers n`, and the Project section lists them with their level here.
+Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). It may turn rules down (that is how `set-target` saves per project), but never silently: session start shows a toast naming the rules it lowers, the top row shows `project lowers n`, and the Project section lists them with their level here.
 
 | Key | Meaning | Default | Allowed | Where | Example |
 | --- | --- | --- | --- | --- | --- |
 | `mode` | Master level | `warn` | off, warn, block | Global | `"mode": "block"` |
 | `rules` | Level of each rule or custom rule | See the Rules tables | off, warn, block per rule id | Both | `"rules": {"max-agents": "block"}` |
 | `custom_rules` | Your own rules | none | List of entries, see Custom rules | Global | see above |
-| `routing` | Model and effort per kind of work | read `sonnet:medium`, code `sonnet:high`, complex, review and plan `opus:high` | `model:effort` text, or `free` | Both | `"routing": {"code": "sonnet:high"}` |
+| `routing` | Model and effort per kind of work | read `sonnet:medium`, code `sonnet:high`, complex, review and plan `opus:high` | `model:effort` text, `free`, or `go` (the panel offers go only while `opencode_go` is set; with Go off a `go` value acts as `free`) | Both | `"routing": {"code": "sonnet:high"}` |
 | `agent_caps` | Most agents per kind in one turn | 0 (no limit) for each | Whole number, 0 or more | Both | `"agent_caps": {"code": 3}` |
 | `max_agents` | Most Agent calls in one turn | 0 (no limit) | Whole number, 0 or more | Both | `"max_agents": 6` |
 | `delegate_after_lead_calls` | Reads in a row before `delegate-more` acts | 8 | Positive number | Both | `"delegate_after_lead_calls": 12` |
@@ -474,6 +478,7 @@ Order: defaults, then the global file, then the project file. `rules`, `routing`
 | `workflow` | Note added to the session prompt | empty | Text, cut at 600 characters | Global | `"workflow": "Plan, build, test."` |
 | `person` | Your name in card branches: fills `{person}` in a tracker's `branch` | empty | 1 to 40 letters, digits, `.`, `_` or `-` | Global | `"person": "nick"` |
 | `trackers` | Card trackers and the folders they cover, for the Tracker rules and panel section | none | Up to 20 entries, see Trackers | Global | see Trackers |
+| `opencode_go` | The OpenCode Go model, your subscription; empty keeps Go off. The panel switch is `wf-go` | empty (off) | Empty text, or `opencode-go/<model>` (1 to 60 letters, digits, `.`, `_` or `-` after the slash) | Global | `"opencode_go": "opencode-go/glm-5.3"` |
 | `auto_memory` | Claude records project memory by itself | false | true or false | Both | `"auto_memory": true` |
 | `auto_lessons` | Claude records lessons by itself | false | true or false | Both | `"auto_lessons": true` |
 | `phpcs_standard` | The PHPCS standard | `WordPress` | A standard name, 3 to 30 letters or `-` | Both | `"phpcs_standard": "WordPress-Extra"` |
@@ -583,7 +588,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `frontier` | `frontier [docs/PLAN.md]` | The decisions to ask now (status open, every prerequisite decided) and what waits on them. |
 | `lesson` | `lesson "<text>" [--mode M] [--project P]` | Records a lesson. The second sighting of the same text becomes a line under "Local rules" and its entries move to `LESSONS-ARCHIVE.md`. |
 | `lessons` | `lessons`, `lessons review [days]`, `lessons drop "<text>"`, `lessons export <file> [--force]` | No argument: the local rules and where the lessons file is. `review`: unpromoted lessons older than `days` (default 14), a whole number. `drop`: move the entries with that text to the archive, marked superseded (never deleted). `export`: write the lessons as a markdown note with frontmatter, for example into a vault; an existing note is kept without `--force`. |
-| `delegate` | `delegate config`, `delegate set <key> <value>`, `delegate check`, `delegate pick`, `delegate run <brief> <output>` | Sends bulk work to the runner this project chose. The runners are `none` (Claude does the work) and `opencode` (free OpenCode models only); the llama, ollama, unsloth, aider and goose runners and their keys were removed in 2.0, and a `.lean-project` that still names one prints `lean-gate: runner <name> in .lean-project was removed in 2.0; falling back (runners now: none, opencode)` and falls back. `config` shows the choice, or says `no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'`. `set` saves a key in `.lean-project`: `runner` (none or opencode), `fallback` (opencode or none, default opencode), `opencode_cli`, `opencode_model` (must be an `opencode/*-free` model) and `opencode_auto` (0 or 1); another value or key is refused. `check` says whether the runner is up, or `<runner> is not available: delegation falls back in order (<chain or none>)`. `pick` prints the runner in use now (first one up in the fallback order, else none). `run` writes the answer to a file; exit status 3 means no runner is up, so Claude does the work. Example: `lean-gate delegate run brief.md answer.md`. |
+| `delegate` | `delegate config`, `delegate set <key> <value>`, `delegate check`, `delegate pick`, `delegate run <brief> <output> [free\|go]` | Sends bulk work to the runner this project chose. The runners are `none` (Claude does the work) and `opencode` (free OpenCode models, or OpenCode Go while `opencode_go` is set); the llama, ollama, unsloth, aider and goose runners and their keys were removed in 2.0, and a `.lean-project` that still names one prints `lean-gate: runner <name> in .lean-project was removed in 2.0; falling back (runners now: none, opencode)` and falls back. `config` shows the choice, or says `no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'`, then a line `OpenCode Go: <model or off> (global; the panel's Workflow and limits switches it)`. `set` saves a key in `.lean-project`: `runner` (none or opencode), `fallback` (opencode or none, default opencode), `opencode_cli`, `opencode_model` (an `opencode/*-free` model, or an `opencode-go/*` model while Go is on; otherwise it says `delegate set: OpenCode Go is off ...`) and `opencode_auto` (0 or 1); another value or key is refused. `check` says whether the runner is up, or `<runner> is not available: delegation falls back in order (<chain or none>)`. `pick` prints the runner in use now (first one up in the fallback order, else none). `run` writes the answer to a file and prints `delegated to opencode (<model>): N tokens in <out>. Verify it before using it.`; exit status 3 means no runner is up, so Claude does the work. The optional tier forces OpenCode whatever the project's `.lean-project` runner says (this is the gate's routing speaking). `go` needs `opencode_go` set, else it stops with `delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)`; a go run tries the Go model first, then the free model (Go has 5-hour, weekly and monthly limits), then exits 3. `free` uses the project's `opencode_model` if it is an `opencode/*-free` model, else the default `opencode/deepseek-v4.1-flash-free`. With no tier the project's runner chain applies as before, and its `opencode_model` may be an `opencode-go/` model only while Go is on (otherwise the free default is used). The OpenCode CLI is found in the desktop app folder, then as `opencode` on the PATH (macOS, Linux, npm installs). Examples: `lean-gate delegate run brief.md answer.md`, `lean-gate delegate run brief.md answer.md go`. |
 | `pack` | `pack status`, `pack on <name>`, `pack off <name>` | Skill packs and plugins that stay off until needed (names: bricks, wp, ui-ux). Takes effect in the next session. |
 | `vendor` | `vendor status`, `vendor update ponytail`, `vendor update icm`, `vendor retire` | `status`: vendored versions and which standalone plugins are still enabled. `update`: fetch the latest ponytail (needs `gh`) or icm-architect into `vendor/`; review the diff, run the tests, commit. `retire`: switch off the standalone plugins the hub contains (the old `settings.json` is kept as `settings.json.bak`; a later run keeps the first backup). |
 | `phpcs` | `phpcs status`, `phpcs [files...]`, `phpcs fix [files...]` | PHP_CodeSniffer with the WordPress standard. `status`: version and whether the standard is installed. Without files: PHP changed since the last tag plus uncommitted ones. `fix` uses PHPCBF. Finds Laragon PHP and a global Composer install when they are not on the PATH. It reads `phpcs_standard` from the global file only. |

@@ -60,7 +60,7 @@ Contents table below: open only the section you need.
 
 **Delegation**
 
-- **Send bulk work elsewhere.** Each project chooses where delegated work goes: `none` (everything stays with Claude) or `opencode` (free OpenCode models only). Bulk reading, code sweeps, fixtures and lint loops go there. Security, architecture and review stay with Claude.
+- **Send bulk work elsewhere.** Each project chooses where delegated work goes: `none` (everything stays with Claude) or `opencode` (free OpenCode models, or OpenCode Go if you turn it on in the global config). Bulk reading, code sweeps, fixtures and lint loops go there. Security, architecture and review stay with Claude.
 - **Asked on the first sessions only.** A project with no recorded setup or delegation choice gets a one-line reminder in up to three sessions, then it stops. The choice is saved in `.lean-project` at the project root, and the setup in `.lean-project-setup`.
 
 **Session hygiene**
@@ -87,7 +87,7 @@ Requires bash: built in on macOS and Linux, and Git Bash on Windows (which Claud
    lean-gate delegate set runner opencode
    ```
 
-   The other choice is `none`, which keeps everything with Claude. Only free OpenCode models (`opencode/*-free`) are accepted. The default is `opencode/deepseek-v4.1-flash-free`, and you can change it with `lean-gate delegate set opencode_model <model>`. `opencode_cli` points at the CLI (default: the newest one in the OpenCode desktop app's folder), and `opencode_auto` set to `1` lets OpenCode act without asking (off by default).
+   The other choice is `none`, which keeps everything with Claude. Only free OpenCode models (`opencode/*-free`) are accepted, plus `opencode-go/*` models while you have turned OpenCode Go on (`opencode_go` in the global config, or the panel button under Workflow and limits). The default is `opencode/deepseek-v4.1-flash-free`, and you can change it with `lean-gate delegate set opencode_model <model>`. `opencode_cli` points at the CLI (default: the newest one in the OpenCode desktop app's folder), and `opencode_auto` set to `1` lets OpenCode act without asking (off by default).
 
 2. **Check the runner:**
 
@@ -157,7 +157,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled (you can
 | `lean-gate delegate set <key> <value>` | Save a key in `.lean-project`: `runner` (`none`, `opencode`), `fallback` (`opencode` or `none`), `opencode_cli`, `opencode_model` (a `-free` model) and `opencode_auto` (`1` lets OpenCode act without asking; off by default) |
 | `lean-gate delegate check` | Check whether the chosen runner is up, and which runners would be tried |
 | `lean-gate delegate pick` | Print the runner in use right now (the first one up in the fallback order, or `none`) |
-| `lean-gate delegate run <brief> <output>` | Send a brief to the runner and write the answer to a file |
+| `lean-gate delegate run <brief> <output> [free\|go]` | Send a brief to the runner and write the answer to a file; the optional tier forces OpenCode free or Go |
 | `lean-gate memory add|list|recall|forget|link|unlink|index|projects` | Per-project memory, linked across projects; session start prints only the one-line index |
 | `lean-gate pack status` | Show the on-demand skill packs (Bricks, wp) and the ui-ux plugin: active or parked |
 | `lean-gate pack on <bricks|wp|ui-ux>` | Bring a pack back, or turn the plugin on. Takes effect in the next session |

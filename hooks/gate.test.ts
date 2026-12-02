@@ -201,6 +201,30 @@ test('opencode: only a segment that runs opencode with a non -free model is a pr
   for (const c of bad) expect(opencodeProblem(c)).toBeDefined()
 })
 
+test('opencode go: opencode-go/ models pass only while Go is on; the desktop CLI is checked too', () => {
+  const go = 'opencode run -m opencode-go/glm-5.3 hi'
+  expect(opencodeProblem(go)).toBeDefined()
+  expect(opencodeProblem(go, true)).toBeUndefined()
+  // A paid Zen model stays refused with Go on.
+  expect(opencodeProblem('opencode run -m opencode/claude-opus hi', true)).toBeDefined()
+  expect(opencodeProblem('C:/x/opencode-cli.exe run --model opencode/paid hi')).toBeDefined()
+  expect(opencodeProblem('opencode-cli run --model opencode/x-free hi')).toBeUndefined()
+})
+
+test('opencode go: global only, a model id or empty; runner routing keeps agents to Claude sections', () => {
+  expect(mergeConfig({ opencode_go: 'opencode-go/kimi-k3' }).opencode_go).toBe('opencode-go/kimi-k3')
+  expect(mergeConfig({ opencode_go: 'opencode/paid' }).opencode_go).toBe('')
+  expect(mergeConfig({ opencode_go: 'opencode-go/kimi-k3' }, { opencode_go: '' }).opencode_go).toBe('')
+  expect(mergeConfig({}, projectLayer({ opencode_go: 'opencode-go/kimi-k3' })).opencode_go).toBe('')
+  expect(mergeConfig({ routing: { read: 'go' } }).routing.read).toBe('free')
+  expect(mergeConfig({ opencode_go: 'opencode-go/kimi-k3', routing: { read: 'go' } }).routing.read).toBe('go')
+  const routing = { ...DEFAULTS.routing, read: 'go' }
+  expect(agentProblems({ model: 'sonnet', effort: 'medium' }, routing).map(p => p.rule)).toEqual(['opencode-routed-work'])
+  expect(agentProblems({ model: 'sonnet', effort: 'high' }, routing)).toEqual([])
+  // Without runner routing an unmatched agent is fine, as before.
+  expect(agentProblems({ model: 'sonnet', effort: 'medium' }, { ...DEFAULTS.routing, read: 'opus:max' })).toEqual([])
+})
+
 const HEREDOCS = ['<<EOF', '<<-EOF', "<<'EOF'", '<<\\EOF', '<<"EOF"']
 
 test('rule 4 matches real release actions only', () => {

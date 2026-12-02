@@ -54,6 +54,9 @@ import {
   projectLayer,
   loweredRules,
   opencodeProblem,
+  isRunner,
+  runnerSections,
+  DEFAULT_GO_MODEL,
   parseJson,
   parseStrict,
   releaseAction,
@@ -95,13 +98,17 @@ const EMPTY: LeanGateBand = {
 const band = atom({ plugin: 'lean-gate', key: 'band' } as const, EMPTY)
 const PANE = 'lean-gate'
 
-// The route is "main" (no instruction), "free", or "<model>:<effort>", the same choices as Model routing.
-const ROUTE_MODELS = ['main', 'haiku', 'sonnet', 'opus', 'fable', 'free']
+// The route is "main" (no instruction), "free" or "go" (OpenCode), or "<model>:<effort>", the same choices as Model routing.
+const ROUTE_MODELS = ['main', 'haiku', 'sonnet', 'opus', 'fable', 'free', 'go']
 const EFFORT_LIST = ['low', 'medium', 'high', 'xhigh', 'max']
-const routeOk = (v: unknown): v is LeanGateRoute => typeof v === 'string' && /^(main|free|(haiku|sonnet|opus|fable):(low|medium|high|xhigh|max))$/.test(v)
-const routeText = (r: LeanGateRoute) => (r === 'free' ? 'a free OpenCode model (name ends in -free)' : r)
+const routeOk = (v: unknown): v is LeanGateRoute => typeof v === 'string' && /^(main|free|go|(haiku|sonnet|opus|fable):(low|medium|high|xhigh|max))$/.test(v)
+// What Claude is told to do with work routed to OpenCode: a brief file through the runner, never a Claude agent.
+const runnerText = (r: string) => `OpenCode ${r === 'go' ? 'Go (your subscription)' : 'free models'}: write a brief file and run lean-gate delegate run <brief> <output> ${r}, then verify the output before using it; do not start a Claude agent for that work`
+const routeText = (r: LeanGateRoute) => (isRunner(r) ? runnerText(r) : r)
 // What a routing button steps through; a value typed into the config by hand is kept until the button is pressed.
-const MODEL_NAMES = ['haiku', 'sonnet', 'opus', 'fable', 'free'] as const
+const MODEL_NAMES = ['haiku', 'sonnet', 'opus', 'fable', 'free', 'go'] as const
+// Sends work to a runner: it counts as delegation, so the read run starts over.
+const DELEGATE_RUN = /\blean-gate\s+delegate\s+run\b/
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const AGENT_LIMITS = [0, 2, 3, 4, 6, 8] as const
 const SECTION_CAPS = [0, 1, 2, 3, 4, 6] as const
@@ -275,7 +282,7 @@ function editFile($: EngineInterface, mem: Mem, dir: string, name: string, label
 const editGlobal = async ($: EngineInterface, mem: Mem, edit: Edit) => editFile($, mem, await claudeDir($), 'lean-gate.json', 'global', edit)
 const editProject = async ($: EngineInterface, mem: Mem, edit: Edit) => editFile($, mem, norm(await $.session.cwd()), '.lean-gate.json', 'project', edit)
 // A panel press saves where the Settings switch points. A project file cannot set these keys (it may arrive with a cloned repo), so they go global.
-const GLOBAL_ONLY = /^(mode|workflow|custom_rules|demo_pattern)$/
+const GLOBAL_ONLY = /^(mode|workflow|custom_rules|demo_pattern|opencode_go)$/
 async function editConfig($: EngineInterface, mem: Mem, key: string, edit: Edit): Promise<void> {
   const { target } = await load($)
   return target === 'project' && !GLOBAL_ONLY.test(key) ? editProject($, mem, edit) : editGlobal($, mem, edit)
@@ -605,7 +612,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   // Counters first and synchronously: nothing awaited yet, so parallel calls each get their own count.
   let before = 0
   if (isLead) {
-    if (tool === 'Edit' || tool === 'Write') mem.run = 0
+    if (tool === 'Edit' || tool === 'Write' || DELEGATE_RUN.test(shellCommand(tool, e as unknown as Record<string, unknown>) ?? '')) mem.run = 0
     else if (DELEGATE.has(tool)) {
       before = mem.run
       mem.run++
@@ -729,9 +736,19 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
       const deny = await trip($, mem, cfg, 'tracker-brief', brief.join('; '), "lean-gate: brief the agent for its card: put the card code and AGENT_NAME in the prompt, and keep any AGENT_MODEL= or AGENT_EFFORT= equal to the call's model and effort")
       if (deny !== undefined) return deny
     }
+    // A task routed to OpenCode (the route button) keeps every agent off Claude.
+    if (isLead) {
+      const { route } = await load($)
+      if (isRunner(route)) {
+        const deny = await trip($, mem, cfg, 'opencode-routed-work', `agent during a task routed to ${route}`, `lean-gate: this task is routed to ${runnerText(route)}`)
+        if (deny !== undefined) return deny
+      }
+    }
+    const runners = runnerSections(cfg.routing)
     const msg = {
       'agent-needs-model-effort': `lean-gate: set model and effort on every subagent (routing: ${ROUTING_KEYS.map(k => `${k}=${cfg.routing[k]}`).join(', ')})`,
       'no-haiku-coding': 'lean-gate: never use Haiku for coding, pick sonnet or opus',
+      'opencode-routed-work': `lean-gate: ${runners.join(', ')} work is routed to OpenCode, so a Claude agent must use the model and effort of a Claude section. For ${runners.map(k => `${k} work: ${runnerText(cfg.routing[k])}`).join('; ')}`,
     } as const
     for (const p of agentProblems(e, cfg.routing)) {
       const deny = await trip($, mem, cfg, p.rule, p.detail, msg[p.rule as keyof typeof msg])
@@ -777,9 +794,9 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
         if (deny !== undefined) return deny
       }
     }
-    const oc = opencodeProblem(cmd)
+    const oc = opencodeProblem(cmd, cfg.opencode_go !== '')
     if (oc !== undefined) {
-      const deny = await trip($, mem, cfg, 'free-opencode-only', oc, 'lean-gate: OpenCode runs must name a free model (the name ends in -free)')
+      const deny = await trip($, mem, cfg, 'free-opencode-only', oc, `lean-gate: OpenCode runs must name a free model (the name ends in -free)${cfg.opencode_go === '' ? '' : ' or an opencode-go/ model'}`)
       if (deny !== undefined) return deny
     }
     const relAny = await tagExists($, releaseAction(cmd, await $.session.cwd(), (await home($)) ?? ''))
@@ -809,7 +826,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   if (isLead && DELEGATE.has(tool)) {
     const limit = cfg.delegate_after_lead_calls
     if (before >= limit && effective(cfg, 'delegate-more') === 'block') {
-      const deny = await trip($, mem, cfg, 'delegate-more', `${before} reads since the last prompt, edit or agent call`, `lean-gate: delegate bulk reading to a subagent (${cfg.routing.read}), then continue`)
+      const deny = await trip($, mem, cfg, 'delegate-more', `${before} reads since the last prompt, edit or agent call`, isRunner(cfg.routing.read) ? `lean-gate: delegate bulk reading to ${runnerText(cfg.routing.read)}` : `lean-gate: delegate bulk reading to a subagent (${cfg.routing.read}), then continue`)
       if (deny !== undefined) return deny
     } else if (before + 1 === limit) await trip($, mem, cfg, 'delegate-more', `${limit} reads in a row, consider a subagent`, '', false)
   }
@@ -1050,11 +1067,13 @@ export const register: Register = on => {
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e)
     const { route } = await load($)
-    const { workflow, auto_memory, auto_lessons, mode, routing, agent_caps } = await loadConfig($)
+    const { workflow, auto_memory, auto_lessons, mode, routing, agent_caps, opencode_go } = await loadConfig($)
     const sections = [...result.sections]
     if (mode !== 'off') {
       const table = ROUTING_KEYS.map(k => `${k} ${routing[k]}${agent_caps[k] ? ` (max ${agent_caps[k]} agents)` : ''}`).join('; ')
       sections.push({ id: 'lean-gate:precedence', text: `lean-gate is on (${mode}) and its panel settings outrank the lean-gate skill guides: where ROUTING.md, BUILD.md or any guide names a model, effort or agent count, use this routing instead: ${table}. The guides only fill gaps the panel does not set. Every Agent call needs model and effort; a rule that blocks is a stop, not a suggestion.`, scope: 'session' as const })
+      for (const k of runnerSections(routing)) sections.push({ id: `lean-gate:runner-${k}`, text: `${k} work is routed to ${runnerText(routing[k])}. Keep security, architecture and the final check on Claude.`, scope: 'session' as const })
+      if (opencode_go !== '' && runnerSections(routing).length === 0) sections.push({ id: 'lean-gate:go', text: `OpenCode Go is on (${opencode_go}): bulk reading, sweeps, fixtures and lint loops may go to lean-gate delegate run <brief> <output> go before a Claude agent.`, scope: 'session' as const })
     }
     if (auto_memory) sections.push({ id: 'lean-gate:auto-memory', text: 'Project memory is automatic: when you decide something, finish a milestone or learn a fact the next session needs, record it yourself with lean-gate memory add "<one line>" --tag decision|state|link|note. One line each, no progress chatter.', scope: 'session' as const })
     if (auto_lessons) sections.push({ id: 'lean-gate:auto-lessons', text: 'Lessons are automatic: when the person corrects you, or you repeat a mistake, record it yourself with lean-gate lesson "<what to do differently>". The second sighting of the same text becomes a local rule.', scope: 'session' as const })
@@ -1150,8 +1169,9 @@ export const register: Register = on => {
       $.ui.toast(`${name} ${state}: takes effect next session${r?.exitCode ? ` (${cut((r.stderr || r.stdout).trim(), 60)})` : ''}`)
     }
     const [rModel = 'main', rEffort = 'medium'] = b.route.split(':')
-    const setRoute = (m: string, ef: string) => patch($, { route: m === 'main' || m === 'free' ? m : `${m}:${ef}` })
-    const cycleRouteModel = () => setRoute(ROUTE_MODELS[(ROUTE_MODELS.indexOf(rModel) + 1) % ROUTE_MODELS.length] ?? 'main', rEffort)
+    const setRoute = (m: string, ef: string) => patch($, { route: m === 'main' || isRunner(m) ? m : `${m}:${ef}` })
+    const routeModels = cfg.opencode_go === '' ? ROUTE_MODELS.filter(m => m !== 'go') : ROUTE_MODELS
+    const cycleRouteModel = () => setRoute(routeModels[(routeModels.indexOf(rModel) + 1) % routeModels.length] ?? 'main', rEffort)
     const cycleRouteEffort = () => setRoute(rModel, EFFORT_LIST[(EFFORT_LIST.indexOf(rEffort) + 1) % EFFORT_LIST.length] ?? 'medium')
 
     const levelColor = { off: 'inactive', warn: 'warning', block: 'success' } as const
@@ -1186,7 +1206,7 @@ export const register: Register = on => {
       gb('route', `route ${rModel}`, cycleRouteModel),
     ]
     if (b.proj === '') parts.push(gb('setup', 'Set up project', () => (b.projNew ? adoptProject() : startProject()), true))
-    if (rModel !== 'main' && rModel !== 'free') parts.push(gb('route-effort', rEffort, cycleRouteEffort))
+    if (rModel !== 'main' && !isRunner(rModel)) parts.push(gb('route-effort', rEffort, cycleRouteEffort))
     parts.push(
       <Text color={b.run >= cfg.delegate_after_lead_calls ? 'warning' : undefined}>
         lead {b.lead} / sub {b.sub}
@@ -1361,9 +1381,10 @@ export const register: Register = on => {
         const stored = (j.routing as Record<string, unknown> | undefined)?.[key]
         const [m = 'sonnet', ef = 'medium'] = (typeof stored === 'string' ? stored : cfg.routing[key]).split(':')
         // Haiku is left out of the coding sections: it never writes code.
-        const choices = CODING_SECTIONS.includes(key) ? MODEL_NAMES.filter(n => n !== 'haiku') : MODEL_NAMES
+        // go is offered only while OpenCode Go is on.
+        const choices = MODEL_NAMES.filter(n => !(n === 'haiku' && CODING_SECTIONS.includes(key)) && !(n === 'go' && cfg.opencode_go === ''))
         const next = part === 'model' ? cycle(choices, m) : m
-        const value = next === 'free' ? 'free' : `${next}:${part === 'effort' ? cycle(EFFORTS, ef) : ef || 'medium'}`
+        const value = isRunner(next) ? next : `${next}:${part === 'effort' ? cycle(EFFORTS, ef) : ef || 'medium'}`
         j.routing = { ...(j.routing as object), [key]: value }
       })
     // Steps take the config read inside the save queue, so two quick presses build on each other.
@@ -1513,11 +1534,11 @@ export const register: Register = on => {
             const [m = 'sonnet', ef = 'medium'] = cfg.routing[k].split(':')
             const cap = cfg.agent_caps[k]
             // Folded, the row still shows its choice: the model in its colour, the effort and the cap.
-            const choice = `${m === 'free' ? 'free' : `${m}:${ef}`}${cap === 0 ? '' : `, ${cap} at once`}`
+            const choice = `${isRunner(m) ? m : `${m}:${ef}`}${cap === 0 ? '' : `, ${cap} at once`}`
             return fold(`rt:${k}`, ROUTING_LABEL[k], [
               <Box flexDirection={rowDir} gap={1} flexWrap="wrap">
                 {gb(`rt-${k}-model`, `model: ${m}`, () => stepRouting(k, 'model'))}
-                {m !== 'free' && gb(`rt-${k}-effort`, `effort: ${ef}`, () => stepRouting(k, 'effort'))}
+                {!isRunner(m) && gb(`rt-${k}-effort`, `effort: ${ef}`, () => stepRouting(k, 'effort'))}
                 {gb(`rt-${k}-cap`, `agents at once: ${cap === 0 ? 'no limit' : cap}`, () => setCap(k, c => cycle(SECTION_CAPS, c.agent_caps[k])))}
               </Box>,
             ], { color: MODEL_COLOR[m], help: ROUTING_HELP[k], extra: <Text color={MODEL_COLOR[m]}>{choice}</Text> })
@@ -1531,6 +1552,7 @@ export const register: Register = on => {
             {gb('wf-agents', `max agents per turn: ${cfg.max_agents === 0 ? 'no limit' : cfg.max_agents}`, () => setMaxAgents(c => cycle(AGENT_LIMITS, c.max_agents)))}
             {gb('wf-delegate', `delegate after ${cfg.delegate_after_lead_calls} reads`, () => setNum('delegate_after_lead_calls', c => cycle(DELEGATE_AFTER, c.delegate_after_lead_calls)))}
             {gb('wf-context', `context limit ${kilo(cfg.context_limit)}`, () => setNum('context_limit', c => cycle(CONTEXT_LIMITS, c.context_limit)))}
+            {gb('wf-go', `OpenCode Go: ${cfg.opencode_go === '' ? 'off' : cfg.opencode_go}`, () => editGlobal($, mem, (j, c) => (j.opencode_go = c.opencode_go === '' ? DEFAULT_GO_MODEL : '')))}
             {gb('wf-edit', 'Edit workflow text', editWorkflow)}
           </Box>,
           note(<Text dimColor wrap="truncate-end">{cfg.workflow === '' ? 'no workflow text set' : cfg.workflow}</Text>)

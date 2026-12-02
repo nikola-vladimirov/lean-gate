@@ -29,6 +29,7 @@ export const RULES = [
   'tracker-sync-after-push',
   'tracker-brief',
   'no-secrets-outward',
+  'opencode-routed-work',
 ] as const
 export type Rule = (typeof RULES)[number]
 // Config keys that no longer do anything: named at session start and in the panel, never read.
@@ -59,6 +60,14 @@ export function sectionsFor(routing: Record<RoutingKey, string>, input: { model?
   return ROUTING_KEYS.filter(k => routing[k].toLowerCase() === want)
 }
 
+// Routing values that send the work to an OpenCode runner instead of a Claude agent: free models, or the OpenCode Go subscription.
+export const RUNNER_ROUTES = ['free', 'go'] as const
+export const isRunner = (v: string) => (RUNNER_ROUTES as readonly string[]).includes(v)
+export const runnerSections = (routing: Record<RoutingKey, string>): RoutingKey[] => ROUTING_KEYS.filter(k => isRunner(routing[k]))
+// The Go model the global config allows ('' = Go off). The default is what the panel's switch turns on.
+export const GO_MODEL = /^opencode-go\/[\w.-]{1,60}$/
+export const DEFAULT_GO_MODEL = 'opencode-go/glm-5.3'
+
 export type Config = {
   mode: Level
   // Built-in rule names and custom rule ids.
@@ -76,6 +85,8 @@ export type Config = {
   // Who works the tracker cards ({person} in a tracker's branch pattern) and the trackers; both from the global file only.
   person: string
   trackers: Tracker[]
+  // The OpenCode Go model runs may use ('' = Go off, free models only). Global only: a cloned repo cannot spend the subscription.
+  opencode_go: string
   // When on, the session prompt tells Claude to record project memory notes, or lessons, by itself.
   auto_memory: boolean
   phpcs_standard: string
@@ -124,11 +135,13 @@ export const DEFAULTS: Config = {
     'tracker-sync-after-push': 'warn',
     'tracker-brief': 'warn',
     'no-secrets-outward': 'block',
+    'opencode-routed-work': 'block',
   },
   max_agents: 0,
   workflow: '',
   person: '',
   trackers: [],
+  opencode_go: '',
   auto_memory: false,
   phpcs_standard: 'WordPress',
   helpers: { startup_notes: true, context_nudge: true, guard_hints: true, session_drafts: true, ponytail: true },
@@ -243,7 +256,10 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
     if (l.panel_start === 'details' || l.panel_start === 'compact' || l.panel_start === 'closed') c.panel_start = l.panel_start
     if (typeof l.person === 'string' && /^[\w.-]{1,40}$/.test(l.person)) c.person = l.person
     if (Array.isArray(l.trackers)) trackers = l.trackers
+    if (typeof l.opencode_go === 'string' && (l.opencode_go === '' || GO_MODEL.test(l.opencode_go))) c.opencode_go = l.opencode_go
   }
+  // go with Go off would send work to a runner that refuses it: free models take it instead.
+  for (const k of ROUTING_KEYS) if (c.routing[k] === 'go' && c.opencode_go === '') c.routing[k] = 'free'
   // Built after every layer, so {person} is the final one.
   c.trackers = trackers.slice(0, 20).flatMap(v => tracker(v, c.person) ?? [])
   return c
@@ -253,7 +269,7 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
 // gate off, add rules, set the demo pattern or put text into the session prompt: those come from the global file only.
 // Rules it turns down are allowed but never silent: loweredRules names them for the session start and the panel.
 export function projectLayer(l: Record<string, unknown>): Record<string, unknown> {
-  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, ...rest } = l
+  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, ...rest } = l
   return rest
 }
 
@@ -389,6 +405,10 @@ export function agentProblems(input: { model?: unknown; effort?: unknown }, rout
     const hit = routing === undefined ? [] : sectionsFor(routing, input)
     if (hit.length === 0 || hit.some(k => CODING_SECTIONS.includes(k))) out.push({ rule: 'no-haiku-coding', detail: `model=${model}` })
   }
+  // With work routed to OpenCode, an agent must match a Claude section: any other model:effort is runner work done on Claude.
+  const runners = routing === undefined ? [] : runnerSections(routing)
+  if (routing !== undefined && model !== '' && effort !== '' && runners.length > 0 && sectionsFor(routing, input).length === 0)
+    out.push({ rule: 'opencode-routed-work', detail: `${model}:${effort} matches no Claude section (${runners.map(k => `${k}=${routing[k]}`).join(', ')})` })
   return out
 }
 
@@ -631,12 +651,13 @@ export function allSegments(command: string, depth = 0): Tok[][] {
   })
 }
 
-// Rule 3. Only `-free` ends an allowed model name. A model is read from -m/--model; `run` without one is a problem.
-// --help, -h, --version, models and auth never run a model.
-export function opencodeProblem(command: string): string | undefined {
+// Rule 3. Only `-free` ends an allowed model name, or an `opencode-go/` model when Go is on (`go`). A model is read from
+// -m/--model; `run` without one is a problem. --help, -h, --version, models and auth never run a model.
+export function opencodeProblem(command: string, go = false): string | undefined {
   for (const seg of allSegments(command)) {
     const t = exe(seg)
-    if (!['opencode', 'opencode-ai'].includes(progName(t[0]?.v ?? ''))) continue
+    // opencode-cli is the desktop app's copy (lean-gate delegate runs it).
+    if (!['opencode', 'opencode-ai', 'opencode-cli'].includes(progName(t[0]?.v ?? ''))) continue
     const args = t.slice(1)
     const first = args[0]?.v ?? ''
     if (['models', 'auth'].includes(first) || args.some(a => ['--help', '-h', '--version'].includes(a.v))) continue
@@ -649,6 +670,7 @@ export function opencodeProblem(command: string): string | undefined {
     // shortcut: a bare `opencode` (the TUI) or another subcommand without -m passes; only `run` or an explicit model is checked.
     if (model === undefined && first !== 'run') continue
     const name = (model ?? '').split('/').pop() ?? ''
+    if (go && model !== undefined && GO_MODEL.test(model)) continue
     if (!name.endsWith('-free')) return model === undefined ? 'no model given' : `model ${model}`
   }
   return undefined

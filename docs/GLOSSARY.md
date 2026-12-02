@@ -1,0 +1,45 @@
+# Glossary
+
+Terms lean-gate uses with a meaning of its own. Grep the term; never load this whole file.
+
+## Rules and setup
+
+**Layer**: one level rules come from: the workspace, a group folder (such as Nashenski), the project, or a pack.
+_Avoid_: scope, level (for rules)
+
+**Pack**: a named set of rules, notes and release steps for one kind of project (wordpress, wporg, laravel, client-site). A project lists the packs it uses.
+_Avoid_: preset, profile (for rules)
+
+**Hard rule**: a rule no lower layer can loosen (secrets, no pay-per-token, review before release, backups on live sites).
+
+**Mode**: a named setting for how work is routed and delegated (Lean, Balanced, Quality, Offline). Each folder has a default mode.
+_Avoid_: profile
+
+## Delegation
+
+**Outside delegation**: sending work to a model that is not Claude (local, free, or a subscription already paid). Off means Claude does it all.
+
+**Provider**: a tool that runs a brief on an outside model (LM Studio, Ollama, OpenCode, Gemini CLI, Codex CLI).
+_Avoid_: runner (kept only in the `.lean-project` file's key)
+
+**Tier**: a cost class: local, free, subscription, Claude. Ranking goes cheapest first.
+
+**Trial**: one small brief a model new to the machine must pass before it gets real work.
+
+**Verdict**: Claude's judgment on a delegated run: accepted, fixed or redone.
+
+## Releases
+
+**Recipe**: the ordered release steps for one target, named from the step library.
+
+**Target**: one place a project ships to (GitHub release, WordPress.org, a server). A project may have several.
+
+**Outward step**: a step that changes something outside the machine (push, publish, SVN, deploy, plugin update). Production outward steps ask first; staging ones do not.
+
+## Apps
+
+**Main model**: the model the agent app itself runs (Claude in Claude Code, GPT in Codex, any in OpenCode). Where this plan says Claude, it means the main model.
+
+**Adapter**: the thin part of lean-gate that plugs into one app's own hooks and UI; the core (CLI, rule files, packs, AGENTS.md) is the same in every app.
+
+**Review mode**: the setting for who reviews at release: main only, main plus a second opinion (default), outside first, or two outside; the main model always verifies.

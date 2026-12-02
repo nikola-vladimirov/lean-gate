@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.1.0 (2026-12-02)
+
+OpenCode Go support, and forced delegation: work routed to OpenCode now goes through `lean-gate delegate`, not a Claude agent.
+
+Added:
+- Global-only config key `opencode_go` (`""` keeps Go off, or an `opencode-go/<model>` id). A project's `.lean-gate.json` drops it, because it spends your subscription. Panel button `wf-go` in Workflow and limits (`OpenCode Go: off` or `OpenCode Go: <model>`): a press switches between off and `opencode-go/glm-5.3`; another Go model is set by editing `opencode_go`.
+- Routing value `go`, for a routing section and for the per-task `route` button. It is offered only while Go is on, shows no effort button (like `free`) and is grey like `free`.
+- Session prompt lines for routed work: a line per section routed to `free` or `go` (write a brief, run `lean-gate delegate run <brief> <output> <tier>`, verify, start no Claude agent), and, when Go is on but nothing is routed to a runner, a line that bulk reading, sweeps, fixtures and lint loops may go to `go` first. A per-task `route` of `free` or `go` gives the same text.
+- Rule `opencode-routed-work` (block, group Agents and models): while a routing section is `free` or `go`, an Agent call that matches no Claude section is refused; while the per-task route is `free` or `go`, every Agent call from the main session is refused. It acts only when OpenCode routing is in use.
+- `lean-gate delegate run <brief> <output> [free|go]`: the optional tier forces OpenCode whatever the project's `.lean-project` runner says. A `go` run tries the Go model, then the free model, then exits 3; with Go off it stops and says so. The success line names the model. `delegate set opencode_model` accepts `opencode-go/*` while Go is on, and `delegate config` prints an `OpenCode Go:` line.
+- The OpenCode CLI falls back to `opencode` on the PATH when the desktop app folder has none (macOS, Linux, npm installs).
+- `delegate-more` points at `lean-gate delegate run ... <tier>` instead of a subagent while Reading and writing is routed to `free` or `go`, and a Bash or PowerShell command that runs `lean-gate delegate run` resets the read count.
+
+Changed:
+- Rule `free-opencode-only` lets an `opencode-go/` model through while `opencode_go` is set (paid Zen models still stop), and its refusal then mentions Go.
+
+Fixed:
+- `free-opencode-only` did not check `opencode-cli`, the desktop app's command, so a paid model run through it passed.
+
 ## 2.0.0 (2026-11-26)
 
 A generic card tracker module (Planka first, for the Nashenski hub), a secrets rule, a shared board, and the removal of everything 1.x kept only for the rename and for runners nobody uses. Breaking, so a new major version.

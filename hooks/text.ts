@@ -21,7 +21,7 @@ export const PRESETS = [
 
 // The details view lists rules by group, each with a one-line meaning.
 export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
+  ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'opencode-routed-work', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
   ['Every session', ['lean-gate-first', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
   ['Releases and git', ['release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
   ['Tracker rules', ['tracker-card-first', 'tracker-git-codes', 'tracker-sync-after-push', 'tracker-brief']],
@@ -30,7 +30,8 @@ export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
 export const RULE_INFO: Record<string, string> = {
   'agent-needs-model-effort': 'Agent calls must set a model and effort',
   'no-haiku-coding': 'Haiku never writes code',
-  'free-opencode-only': 'OpenCode runs must use a free model',
+  'free-opencode-only': 'OpenCode runs use a free model, or Go when it is on',
+  'opencode-routed-work': 'Work routed to OpenCode goes through lean-gate delegate, not a Claude agent',
   'delegate-more': 'Long runs of reads go to a subagent',
   'max-agents': 'Limit on subagents per turn',
   'review-edited-files-only': 'A review agent is scoped to files',
@@ -74,11 +75,11 @@ export const SECTION_COLOR: Record<string, string> = {
 }
 export const GROUP_COLOR: Record<string, string> = { 'Agents and models': 'permission', 'Every session': 'suggestion', 'Releases and git': 'claude', 'Tracker rules': 'permission', 'WordPress and docs': 'success', 'Your rules': 'warning' }
 export const LEVEL_COLOR: Record<string, string> = { off: 'inactive', warn: 'warning', block: 'error' }
-export const MODEL_COLOR: Record<string, string> = { haiku: 'success', sonnet: 'suggestion', opus: 'permission', fable: 'claude', free: 'inactive' }
+export const MODEL_COLOR: Record<string, string> = { haiku: 'success', sonnet: 'suggestion', opus: 'permission', fable: 'claude', free: 'inactive', go: 'inactive' }
 
 // Hover help on the info icons (desktop app only; the terminal has Explain instead).
 export const GROUP_HELP: Record<string, string> = {
-  'Agents and models': 'Checked on every Agent call: model and effort set, no Haiku for code, free OpenCode models only, agent caps, scoped reviews, session names.',
+  'Agents and models': 'Checked on every Agent call: model and effort set, no Haiku for code, free OpenCode models (or Go when on), work routed to OpenCode kept off Claude agents, agent caps, scoped reviews, session names.',
   'Every session': 'Checked as a session works: the lean-gate skill first, ponytail on, the state file and tests kept current, no em dashes, no secrets in files, commands or commits.',
   'Releases and git': 'Checked on tags and pushes: review before release, a changelog before a tag, a push after a tag, no demo files public.',
   'Tracker rules': 'Checked in folders a tracker in the global config covers: a card started and claimed before edits, card branches and codes in commits, a sync after pushing mirrored docs, card briefs for agents.',
@@ -141,13 +142,14 @@ export const EXPLAIN: Record<string, string> = {
   'rb-del': 'Deletes this rule of yours.',
   'rb-ask': 'Asks Claude to write a custom rule for something the presets do not cover.',
   // Model routing
-  'rt-model': 'Model for this kind of work; agents of that kind must use it.',
+  'rt-model': 'Model for this kind of work; agents of that kind must use it. free and go send it to OpenCode through lean-gate delegate run (go only while OpenCode Go is on).',
   'rt-effort': 'Effort for this kind of work.',
   'rt-cap': 'How many agents with this model and effort may run in one turn.',
   // Workflow and limits
   'wf-agents': 'Most subagents in one turn.',
   'wf-delegate': 'Reads in a row before delegate-more asks for a subagent.',
   'wf-context': 'The size the context meter counts against.',
+  'wf-go': 'OpenCode Go (your subscription): on lets go routing and opencode-go/ models; the model is opencode_go in the global file.',
   'wf-edit': 'Asks Claude to write the workflow note added to every session prompt.',
   // Helpers
   'hk-startup_notes': 'The standing rules printed at session start.',

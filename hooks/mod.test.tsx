@@ -1106,6 +1106,27 @@ test('the route button picks a model, then an effort', async ($, on) => {
   await ui.unmount()
 })
 
+test('OpenCode Go: the switch saves globally, go routing refuses Claude agents for routed work, a Go run passes', async ($, on) => {
+  const w = world(on, config({ mode: 'block', routing: { read: 'go' } }))
+  const run = 'opencode run -m opencode-go/glm-5.3 "x"'
+  expect((await $.tool.call(BASH(run))).deny).toContain('free model')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'details' })
+  await ui.press({ key: 'wf-go' })
+  expect(JSON.parse(w.files[CONFIG] ?? '{}').opencode_go).toBe('opencode-go/glm-5.3')
+  expect((await $.tool.call(BASH(run))).deny).toBeUndefined()
+  // read work is routed to Go, so an agent with no Claude section's model:effort is refused; a code agent passes.
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toContain('lean-gate delegate run')
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' })).deny).toBeUndefined()
+  // The route button reaches go only while Go is on; a task routed there refuses every agent.
+  for (let i = 0; i < 6; i++) await ui.press({ key: 'route' })
+  expect(await ui.find({ type: 'Button', label: 'route go' })).toBeDefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' })).deny).toContain('routed to OpenCode Go')
+  await ui.press({ key: 'wf-go' })
+  expect(JSON.parse(w.files[CONFIG] ?? '{}').opencode_go).toBe('')
+  await ui.unmount()
+})
+
 test('helper buttons switch the shell helpers in the global config', async ($, on) => {
   const w = world(on, config({ mode: 'warn' }))
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })

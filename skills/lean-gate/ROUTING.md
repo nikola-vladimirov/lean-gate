@@ -13,7 +13,7 @@ The gate (the panel settings) outranks this table. Its Model routing (read, code
 | Review of every Sonnet or OpenCode output before it is used | Opus at high effort |
 
 - Effort is set per task by how important it is. Paid models: at least medium. Free models: the effort that passed their trial, logged in the handoff.
-- Free models: probe a few on small trial tasks, keep the one that passes, and prefer it. Only `-free` models.
+- Free models: probe a few on small trial tasks, keep the one that passes, and prefer it. Only `-free` models, or `opencode-go/` models while the user has turned OpenCode Go on in the global config.
 - A worker's output is not used until the reviewer signs it off and the task's acceptance checks pass.
 - Log the routing line (job, model, effort) in the handoff for the session.
 

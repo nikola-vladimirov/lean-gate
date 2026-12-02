@@ -267,6 +267,17 @@ cmd_selftest() {
   [ "$(grep -c 'runner llama .*removed in 2.0' "$dl/err")" = 1 ] || { echo "FAIL removed runner not named once: $(cat "$dl/err")"; fail=1; }
   (cd "$dl" && cmd_delegate set runner llama) > /dev/null 2>&1 && { echo "FAIL delegate set took a removed runner"; fail=1; }
   (cd "$dl" && run_on nosuchrunner "$dl/brief" "$dl/out" 2>/dev/null) && { echo "FAIL unknown runner reported success"; fail=1; }
+  # OpenCode Go: a go run and a Go model need opencode_go in the global config; the free tier keeps the project's free model
+  printf '{"opencode_go":"opencode/paid"}\n' > "$dl/lean-gate.json"
+  [ -z "$(CLAUDE_CONFIG_DIR="$dl" go_model)" ] || { echo "FAIL go_model took a non-Go model"; fail=1; }
+  (cd "$dl" && CLAUDE_CONFIG_DIR="$dl" cmd_delegate run "$dl/.lean-project" "$dl/out" go) > /dev/null 2>&1 && { echo "FAIL go run with Go off"; fail=1; }
+  (cd "$dl" && CLAUDE_CONFIG_DIR="$dl" cmd_delegate set opencode_model opencode-go/x) > /dev/null 2>&1 && { echo "FAIL Go model set with Go off"; fail=1; }
+  printf '{\n  "opencode_go": "opencode-go/glm-5.3"\n}\n' > "$dl/lean-gate.json"
+  [ "$(CLAUDE_CONFIG_DIR="$dl" go_model)" = opencode-go/glm-5.3 ] || { echo "FAIL go_model did not read the global file"; fail=1; }
+  printf 'opencode_model=opencode-go/kimi-k3\n' > "$dl/.lean-project"
+  [ "$(cd "$dl" && CLAUDE_CONFIG_DIR="$dl" tier_model '')" = opencode-go/kimi-k3 ] || { echo "FAIL project Go model not used with Go on"; fail=1; }
+  [ "$(cd "$dl" && CLAUDE_CONFIG_DIR="$tmp/none" tier_model '')" = "$DEFAULT_OPENCODE_MODEL" ] || { echo "FAIL project Go model used with Go off"; fail=1; }
+  [ "$(cd "$dl" && tier_model free)" = "$DEFAULT_OPENCODE_MODEL" ] || { echo "FAIL free tier took a Go model"; fail=1; }
   # opencode runs with --auto only when opencode_auto=1
   grep -q 'opencode_auto' "$(dirname "$0")/lib/delegate.sh" || { echo "FAIL opencode_auto key missing"; fail=1; }
   # session-end draft: nothing under two user messages; one dated draft otherwise, never overwritten

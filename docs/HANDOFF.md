@@ -1,6 +1,6 @@
 # lean-gate hub: handoff
 
-Updated 2026-11-26. `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
+Updated 2026-12-02. `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
 
 Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec).
 
@@ -18,6 +18,15 @@ Asked for by the user: make lean-gate fit the Nashenski hub's Planka workflow, r
 - Done outside the repo: memory consolidated (8 notes archived), boards archived (Nashenski Commerce and TokenForge locally; Pro committed `70972a1` on its `main`, not pushed), hub `docs/RULES.md` line about the checks committed `c49c393` on nashenski-hub `main`, not pushed (then `node planka/sync.mjs` for each project). Boards left: Groundhogg, Shop and temu have open cards; `nashenski-pro-wt-bridge` holds its branch's copy.
 - Full review (two Opus reviewers, the whole hooks and shell code): hooks 12 findings (high: git commands inside `{ }`, `then` or `do` were invisible to every git rule, PowerShell `if ($?) { ... }` included; also a repo's `routing` value could inject prompt text, a pre-2.0 bug), CLI 8 findings (draft archiving could move non-draft notes, `board archive` could lose a line). All fixed with failing-first tests by two Opus agents; checked here. Left on purpose: the before-call code-edit checks ignore MultiEdit (pre-2.0; Claude Code no longer has that tool).
 - Checks: 107 tests, selftest ok, validate, tsc (37 old `mod.test.tsx` errors only), repo scan for key-shaped strings 0 hits. Not run on macOS or Linux (CI does that on push).
+
+## 2.1.0: OpenCode Go (2026-12-02, not released)
+
+Uncommitted on `hub`. Not released on its own: it is the base for 3.0 (`docs/PLAN-3.0.md`, grilled 2026-12-02, decisions D1 to D10, D14 to D31 and D33 to D51 decided; D11 to D13 and D32 proposed and waiting on the owner's confirmation before any build).
+
+- Global-only config key `opencode_go` (`""` or `opencode-go/<model>`; a project file drops it) and panel button `wf-go` (off or `opencode-go/glm-5.3`). Routing value `go` beside `free`, offered only while Go is on.
+- Rule `opencode-routed-work` (block): while a section or the per-task route is `free` or `go`, Agent calls that match no Claude section (or any, for the per-task route) are refused; the session prompt tells Claude to use `lean-gate delegate run <brief> <output> <tier>`. `free-opencode-only` lets `opencode-go/` through while Go is on and now also checks `opencode-cli` (a gap before).
+- `delegate run` takes a tier (`free` or `go`); go tries the Go model, then free, then exit 3. `set opencode_model` accepts Go models while Go is on; `config` shows the Go line; the CLI falls back to `opencode` on the PATH. `delegate-more` points at the runner when read work is routed to it, and a `delegate run` command resets its count.
+- Done: 110 plugin tests pass, selftest has Go checks; MANUAL, CHANGELOG, README, skill guides and `plugin.json` (2.1.0) are updated. Left: commit, review of the changed code, tag, push, `claude plugin update lean-gate` (needs the user's OK).
 
 ## Next
 
