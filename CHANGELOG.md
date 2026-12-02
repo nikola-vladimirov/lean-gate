@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0-beta.5 (2026-12-02)
+
+Build step 5 of `docs/PLAN-3.0.md`: board cards, verdicts and lessons for delegation, and the plain-file protocol. A public beta; the marketplace default stays 2.x.
+
+Added:
+- A card per delegated run (D24): every `lean-gate delegate run` that gets an answer adds a card `D<n>` with a `run` line (model, kind, brief, output, the `@file` files, tokens). A run with no answer makes no card.
+- Verdicts (D24, D25): `lean-gate board verdict <card> accepted|fixed|redone [why]`; fixed and redone need a reason of 8 or more characters; only the lead writes them.
+- Nothing moves on without a verdict: `delegate run` refuses (exit 4) while a run card is open, and the rule `verdict-before-next` (block) holds a `git commit` and the next delegation in Claude Code and names open cards at the end of a turn.
+- Lessons from verdicts (D25): a fixed or redone reason becomes a lesson tagged `<kind>/<model>`; the same reason twice becomes a local rule and demotes that model for that kind of work (`lean-gate scan demote <kind> <model> [--undo]`): it runs last in its chain and is not proposed while another model qualifies.
+- The plain-file protocol (D31): `core/board.ts` reads the board the same way for the CLI and the gate, and the AGENTS.md rules block ends with a "Board and lessons" card (line formats, verbs, verdicts), so a model without lean-gate can append the same lines.
+
 ## 3.0.0-beta.4 (2026-12-02)
 
 Build step 4 of `docs/PLAN-3.0.md`: modes keyed by git remote then path, the lead session, Mine. A public beta; the marketplace default stays 2.x.

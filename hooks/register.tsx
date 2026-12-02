@@ -24,6 +24,7 @@ import {
   effective,
   hasEmDash,
   isGitPush,
+  isGitCommit,
   shellCommand,
   releaseActions,
   isLeanSkill,
@@ -71,6 +72,7 @@ import { loadLayers, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
+import { findBoard, openRuns, parseBoard } from '../core/board'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
 const EMPTY: LeanGateBand = {
@@ -283,6 +285,16 @@ async function folderMode($: EngineInterface, global: Record<string, unknown>): 
   return choice
 }
 const modeLayerOf = (c: ModeChoice) => (c.mode === undefined ? {} : modeLayer(c.mode))
+
+// D24: delegated runs on this folder's board with no verdict yet (the board the bash CLI writes: $LEAN_BOARD, else the main
+// checkout's docs/BOARD.md). Read only for a commit, a delegation or the end of a turn.
+async function openCards($: EngineInterface): Promise<string[]> {
+  const read = (p: string) => readText($, p)
+  const isDir = async (p: string) => (await $.fs.exists(p).catch(() => false)) && (await readFile($, p)).kind !== 'ok'
+  const file = await findBoard(read, isDir, norm(await $.session.cwd()), (await $.env.get('LEAN_BOARD')) ?? undefined)
+  const text = await read(file)
+  return text === undefined ? [] : openRuns(parseBoard(text)).map(r => r.id)
+}
 
 // D62: the project file may only raise rule levels; then the rule layers apply in their precedence order. The folder's mode
 // merges after the global file, as the owner's own choice.
@@ -806,6 +818,13 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
 
   const cmd = shellCommand(tool, rec)
   if (cmd !== undefined) {
+    if (effective(cfg, 'verdict-before-next') !== 'off' && (isGitCommit(cmd) || DELEGATE_RUN.test(cmd))) {
+      const open = await openCards($).catch(() => [])
+      if (open.length > 0) {
+        const deny = await trip($, mem, cfg, 'verdict-before-next', `no verdict on ${open.join(', ')}`, `lean-gate: give the verdict on ${open.join(', ')} first: lean-gate board verdict <card> accepted|fixed|redone [why] (fixed and redone say why; it becomes a lesson)`)
+        if (deny !== undefined) return deny
+      }
+    }
     if (effective(cfg, 'no-demo-files-public') !== 'off' && isGitPush(cmd)) {
       const files = await publicDemoFiles($, norm(await $.session.cwd()), cfg.demo_pattern)
       if (files.length > 0) {
@@ -1030,6 +1049,10 @@ export const register: Register = on => {
           notes.push(`${rule}: ${detail}${level === 'block' ? ' (set to block: fix this before you report the work done)' : ''}`)
         }
         if (unpushed) await miss('push-after-tag', 'a tag was made this turn and nothing was pushed')
+        if (effective(cfg, 'verdict-before-next') !== 'off') {
+          const open = await openCards($).catch(() => [])
+          if (open.length > 0) await miss('verdict-before-next', `delegated run card(s) ${open.join(', ')} have no verdict: give it with lean-gate board verdict <card> accepted|fixed|redone [why] before you report the work done`)
+        }
         for (const name of unsynced) await miss('tracker-sync-after-push', `pushed to a ${name} repo after editing mirrored docs, and ${cfg.trackers.find(t => t.name === name)?.sync || 'the tracker sync'} did not run after the push`)
         // Warned once, then quiet until a turn fixes it (touches the state file, runs tests or PHPCS), which re-arms it.
         // A folder that is not a project (a scratch chat) has no state file or tests to keep, so it is never judged.

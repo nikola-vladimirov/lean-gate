@@ -3,66 +3,74 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 70-84: How to keep this manual current
-- 85-119: Install, update and the old names
-- 120-456: The panel
-  - 124-134: Opening, closing, folding
-  - 135-148: Explain
-  - 149-169: The top row
-  - 170-187: Project
-  - 188-199: Tracker
-  - 200-211: Rules
-  - 212-235: Rule builder
-  - 236-253: Model routing
-  - 254-265: Workflow and limits
-  - 266-287: Settings
-  - 288-299: Built-in helpers
-  - 300-313: Project memory
-  - 314-324: Board
-  - 325-337: Lessons and local rules
-  - 338-346: Review
-  - 347-357: Ponytail
-  - 358-375: WordPress checks
-  - 376-392: Packs
-  - 393-403: Rule stats (7 days)
-  - 404-412: Recent violations
-  - 413-456: Tabs (3.0)
-- 457-537: Rules
-  - 525-537: Custom rules
-- 538-611: Rule layers and git hooks
-  - 542-549: Rule files
-  - 550-558: Where layers live
-  - 559-572: Precedence
-  - 573-580: The generated block in `AGENTS.md`
-  - 581-588: Changed-line checks and waivers
-  - 589-598: Git hooks
-  - 599-611: CLI commands
-- 612-652: Migrating from 2.x
-  - 616-621: Dry run, apply and undo
-  - 622-631: Standing rules
-  - 632-642: Memory notes
-  - 643-652: Backups
-- 653-730: Modes and the lead session
-  - 657-671: Presets and custom modes
-  - 672-697: Which mode a folder uses
-  - 698-703: How a mode applies
-  - 704-707: The lead session
-  - 708-718: Outside delegation scope in practice
-  - 719-730: Commands
-- 731-811: Machine scan and delegation
-  - 735-740: The catalog
-  - 741-750: Tiers and pay-per-token
-  - 751-760: Ranking, proposal and approval
-  - 761-768: The allowlist and trials
-  - 769-774: Toolchains and versions
-  - 775-788: Sandboxed runs
-  - 789-811: Commands
-- 812-923: Configuration
-  - 866-904: Trackers
-  - 905-923: Files
-- 924-958: CLI reference
-- 959-987: Hooks and helpers
-- 988-1017: Skills and vendored tools
+- 78-92: How to keep this manual current
+- 93-127: Install, update and the old names
+- 128-464: The panel
+  - 132-142: Opening, closing, folding
+  - 143-156: Explain
+  - 157-177: The top row
+  - 178-195: Project
+  - 196-207: Tracker
+  - 208-219: Rules
+  - 220-243: Rule builder
+  - 244-261: Model routing
+  - 262-273: Workflow and limits
+  - 274-295: Settings
+  - 296-307: Built-in helpers
+  - 308-321: Project memory
+  - 322-332: Board
+  - 333-345: Lessons and local rules
+  - 346-354: Review
+  - 355-365: Ponytail
+  - 366-383: WordPress checks
+  - 384-400: Packs
+  - 401-411: Rule stats (7 days)
+  - 412-420: Recent violations
+  - 421-464: Tabs (3.0)
+- 465-546: Rules
+  - 534-546: Custom rules
+- 547-620: Rule layers and git hooks
+  - 551-558: Rule files
+  - 559-567: Where layers live
+  - 568-581: Precedence
+  - 582-589: The generated block in `AGENTS.md`
+  - 590-597: Changed-line checks and waivers
+  - 598-607: Git hooks
+  - 608-620: CLI commands
+- 621-661: Migrating from 2.x
+  - 625-630: Dry run, apply and undo
+  - 631-640: Standing rules
+  - 641-651: Memory notes
+  - 652-661: Backups
+- 662-739: Modes and the lead session
+  - 666-680: Presets and custom modes
+  - 681-706: Which mode a folder uses
+  - 707-712: How a mode applies
+  - 713-716: The lead session
+  - 717-727: Outside delegation scope in practice
+  - 728-739: Commands
+- 740-820: Machine scan and delegation
+  - 744-749: The catalog
+  - 750-759: Tiers and pay-per-token
+  - 760-769: Ranking, proposal and approval
+  - 770-777: The allowlist and trials
+  - 778-783: Toolchains and versions
+  - 784-797: Sandboxed runs
+  - 798-820: Commands
+- 821-884: Delegation cards, verdicts and lessons
+  - 823-830: Board format and 3.0 verbs
+  - 831-842: Cards for delegated runs
+  - 843-852: Verdicts
+  - 853-859: Waiting for a verdict
+  - 860-869: Lessons and model demotion
+  - 870-873: Workflow card in `AGENTS.md`
+  - 874-884: Commands
+- 885-996: Configuration
+  - 939-977: Trackers
+  - 978-996: Files
+- 997-1031: CLI reference
+- 1032-1060: Hooks and helpers
+- 1061-1090: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -477,6 +485,7 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | `free-opencode-only` | block | OpenCode runs use a free model, or Go when it is on. A Bash command that runs `opencode`, `opencode-ai` or `opencode-cli` (the desktop app's command) must name a model (from `-m` or `--model`) whose name ends in `-free`, or starts with `opencode-go/` while `opencode_go` is set (`wf-go`); `run` with no model counts as a problem. Paid Zen models such as `opencode/claude-...` stay refused. The refusal adds "or an opencode-go/ model" while Go is on. `--help`, `models`, `auth` and a bare `opencode` are not checked. |
 | `opencode-routed-work` | block | Work routed to OpenCode goes through `lean-gate delegate`, not a Claude agent. It acts only when OpenCode routing is in use. While any routing section is `free` or `go`, an Agent call whose model and effort match no Claude section is refused (so read work routed to Go cannot quietly run on a Sonnet agent); an agent that matches a Claude section passes. While the per-task `route` is `free` or `go`, every Agent call from the main session is refused. The refusal tells Claude to use `lean-gate delegate run <brief> <output> <tier>`. |
 | `lead-only` | block | An Agent call whose model and effort equal the lead's (`lead`, set by the folder's mode, D53) is refused, so the lead session is the only one at that level. No mode or an empty `lead`: the rule does nothing. See [Modes and the lead session](#modes-and-the-lead-session). |
+| `verdict-before-next` | block | While the board has a delegated run card with no verdict (a `run` line and no `verdict` line), a `git commit` or a `lean-gate delegate run` is refused, and at the end of the turn Claude is told to give the verdict before reporting the work done. `lean-gate board verdict` itself always passes. See [Delegation cards, verdicts and lessons](#delegation-cards-verdicts-and-lessons). |
 | `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent"; while Reading and writing is routed to `free` or `go`, the message points at `lean-gate delegate run <brief> <output> <tier>` instead of a subagent. Edit, Write, an Agent call, a new prompt and a Bash or PowerShell command that runs `lean-gate delegate run` reset the count. |
 | `max-agents` | warn | The overall limit on Agent calls per turn (`wf-agents`) and the per-section caps (`rt-cap`). A refused agent does not count. |
 | `review-edited-files-only` | warn | An Agent whose task says review or audit must scope it: name `review-scope`, "edited files", "changed files", `git diff`, or a code file. |
@@ -809,6 +818,70 @@ Any path that tries to leave the project (using `..` segments, resolving outside
 | `lean-gate delegate trial <model>` | Run the machine-checked JSON trial against `<model>` and record `pass` or `fail` in `~/.claude/lean-gate/machine.json`. |
 | `lean-gate delegate run <brief> <output> <read\|code\|review> [model]` | Run `<brief>` in a sandbox through the runnable chain (the named model, the preferred one, then by rank), or exit `3` so the main model does the work. |
 
+## Delegation cards, verdicts and lessons
+
+### Board format and 3.0 verbs
+
+The shared task board lives at `$LEAN_BOARD`, or `docs/BOARD.md` in the main checkout (shared by every worktree of a repo), or `docs/BOARD.md` in the current folder. It is an append-only markdown log. Each entry is one line with five fields separated by ` | `:
+
+`- YYYY-MM-DD HH:MM | <who> | <verb> | <card> | <text>`
+
+The 2.x verbs are `add`, `move` and `note`. Version 3.0 adds `run` (a delegated run) and `verdict`. Because the file is plain text, any model can append a line by hand, and `lean-gate` reads the same file. `lean-gate board` shows `run` and `verdict` lines alongside the notes.
+
+### Cards for delegated runs
+
+Every `lean-gate delegate run` that gets an answer creates its own card `D<n>`, numbered one above the highest `D` card on the board. It appends three lines for that card:
+
+- `add` with the title `<kind or tier> run: <brief file name>`
+- `move` to `doing`
+- `run` with the run facts: `model <id>; kind <kind or tier>; brief <path>; output <path>; files <the @file paths or none>; tokens <n>`
+
+A run that gets no answer (every model failed, exit 3) makes no card and records no lesson.
+
+The card goes on the board of the folder `delegate run` starts in. Start it in the project, or set `LEAN_BOARD`, so the card lands where the gate looks. Cards and verdicts need node (they read the board through the core, the same way the gate does); without node, `delegate run` makes no card and `board verdict` stops.
+
+### Verdicts
+
+Every run card needs a verdict: `accepted`, `fixed` or `redone`. Record one with:
+
+`lean-gate board verdict <card> accepted|fixed|redone [why]`
+
+The card must have a `run` line. The command appends `verdict | <card> | <verdict>: <why>` and moves the card to `done`. An `accepted` verdict needs no reason. A `fixed` or `redone` verdict requires a `why` of 8 or more characters, because that reason becomes a lesson.
+
+Only the lead writes verdicts. If `LEAN_AS` is set to anything other than `lead`, `lean-gate board verdict` refuses.
+
+### Waiting for a verdict
+
+Open run cards (cards with a `run` line and no `verdict` line yet) hold the next step until the lead judges the work:
+
+- `lean-gate delegate run` refuses to start (exit 4, naming the open cards) while any run card has no verdict. Runs started together in one batch are fine, because cards are written when each run ends.
+- The `verdict-before-next` rule (default `block`) in the Claude Code gate blocks `git commit` and `lean-gate delegate run` while the board has an open run card. At the end of a turn with an open card, it tells Claude to record the verdict before reporting the work done.
+
+### Lessons and model demotion
+
+When you record a `fixed` or `redone` verdict, its `why` is written under `## Entries` in the lessons file (`lean-gate lessons` prints its path) in this format:
+
+`- YYYY-MM-DD | <project> | <kind>/<model> | <why>`
+
+This is the same entry written by `lean-gate lesson "<why>" --project <project> --mode <kind>/<model>`.
+
+When the same `why` is recorded a second time, it is promoted to "Local rules" at the top of the lessons file, and the run's model is automatically demoted for that kind of work (`lean-gate scan demote <kind> <model>`). Automatic demotion applies to the `read`, `code` and `review` kinds once the machine has been scanned. A demoted model runs last in its kind's fallback chain, even if preferred, and is not proposed while another model qualifies. Run `lean-gate scan status` to see active demotions, and `lean-gate scan demote <kind> <model> --undo` to lift one.
+
+### Workflow card in `AGENTS.md`
+
+The rules block generated by `lean-gate rules build` for `AGENTS.md` ends with a "Board and lessons" card. It lists the five-field board line format with its verbs and verdicts, the four-field lesson line format, and the rule that only the lead writes verdicts, so models running without `lean-gate` can follow the same workflow by editing `docs/BOARD.md` and the lessons file directly.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `lean-gate delegate run <brief> <output> <kind\|tier> [model]` | Runs a delegated task and logs a `D<n>` card when it gets an answer; exits 4 if an earlier run card has no verdict, or 3 if every model fails. |
+| `lean-gate board verdict <card> accepted\|fixed\|redone [why]` | Appends a verdict for `<card>`, moves it to `done`, and logs a lesson when `fixed` or `redone` (requires an 8+ character `why`; lead only). |
+| `lean-gate lesson "<text>" [--project <p>] [--mode <kind>/<model>]` | Records a lesson line; a second sighting promotes `<text>` to a local rule. |
+| `lean-gate scan demote <kind> <model> [--undo]` | Demotes `<model>` to the end of `<kind>`'s chain, or lifts the demotion with `--undo`. |
+| `lean-gate scan status` | Shows scan results and any demoted models per kind. |
+| `lean-gate rules build` | Builds the rules block (including the board and lessons card) for `AGENTS.md`. |
+
 ## Configuration
 
 Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). Since 3.0 it may only raise a rule's level, never lower it (D62): a lowering is ignored, and never silently: session start shows a toast naming those rules, the top row shows `project lowering ignored n`, and the Project section lists them. A level `set-target` saves to the project file therefore only counts when it is higher than the global one; lower a rule in the global file or the panel's global target. The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)) apply after both files.
@@ -934,7 +1007,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `selftest` | `selftest` | Checks the tool on this machine, including that this manual names every rule, config key, command and panel button. |
 | `sessions` | `sessions [n] [--here]` | The newest session drafts: date, project, path. `--here` keeps this project's only. Newest by the date in the draft's name; one pass over all drafts, so it stays fast as they pile up. |
 | `review-scope` | `review-scope [--full-done]` | The code changed since the last release tag, and whether a full review is due (a new major version, or 5 or more minor releases since the last full one); after the "Full review due" line, `Cards in this release: CM2 EN8 EN10` lists the card codes (two to four capitals and a number) that start commit subjects since the last tag, sorted by prefix then number, and nothing when there are none. `--full-done` records one. Pre-release tags (`v1.0.0-beta.2`) sort before their release, and the record lives in the plugin data folder, also when run from the Bash tool or the panel. Needs a release tag. |
-| `board` | `board`, `board <id>`, `board add <id> <title>`, `board move <id> todo, doing, blocked or done [why]`, `board note <id> <text>`, `board files <id> <paths>`, `board archive [--force]`, `board export [ids]` | The shared task board. No argument: columns and the latest notes, and an archive hint when every card is done or the board passes 60 lines (`Archive hint: every card is done. Run lean-gate board archive ...`). With an id: that card's history. `add` makes a card, `move` changes its status (a reason after blocked shows on the card), `note` posts a one-line fact, `files` records the files a card changes (paths with spaces work); `move ... done` runs `check gate` on them. A repeat of the same writer's newest line for that card (same verb, same text) is skipped, so a retry does not post twice; a status that comes back (doing, blocked, doing) is written. `archive` appends the board verbatim to `BOARD-ARCHIVE.md` beside it (`# Board archive` on creation, each board under `## Archived YYYY-MM-DD HH:MM`) and removes `BOARD.md`; it is refused while a card is doing or blocked (it lists them, then says to finish them or archive anyway with `--force`). `export` prints markdown for a tracker card comment and writes nothing: one `- **<id>** <title>: <status> (<owner>): <why>` line per card (every card when no id is given) and one `  - <who>: <note>` line per note; an unknown id prints `no card <id>` on stderr and exits 1. The board file is `LEAN_BOARD` when set, else `docs/BOARD.md` of the main checkout (the parent of `git rev-parse --git-common-dir`), so every worktree shares one board; a submodule or bare repo uses its own top level, and outside git it is `docs/BOARD.md` here. That path applies to `board`, `check gate` and `handoff`. `LEAN_AS` is the writer's name (default `lead`). |
+| `board` | `board`, `board <id>`, `board add <id> <title>`, `board move <id> todo, doing, blocked or done [why]`, `board note <id> <text>`, `board files <id> <paths>`, `board verdict <card> accepted, fixed or redone [why]` (the lead's verdict on a delegated run, see [Delegation cards, verdicts and lessons](#delegation-cards-verdicts-and-lessons)), `board archive [--force]`, `board export [ids]` | The shared task board. No argument: columns and the latest notes, and an archive hint when every card is done or the board passes 60 lines (`Archive hint: every card is done. Run lean-gate board archive ...`). With an id: that card's history. `add` makes a card, `move` changes its status (a reason after blocked shows on the card), `note` posts a one-line fact, `files` records the files a card changes (paths with spaces work); `move ... done` runs `check gate` on them. A repeat of the same writer's newest line for that card (same verb, same text) is skipped, so a retry does not post twice; a status that comes back (doing, blocked, doing) is written. `archive` appends the board verbatim to `BOARD-ARCHIVE.md` beside it (`# Board archive` on creation, each board under `## Archived YYYY-MM-DD HH:MM`) and removes `BOARD.md`; it is refused while a card is doing or blocked (it lists them, then says to finish them or archive anyway with `--force`). `export` prints markdown for a tracker card comment and writes nothing: one `- **<id>** <title>: <status> (<owner>): <why>` line per card (every card when no id is given) and one `  - <who>: <note>` line per note; an unknown id prints `no card <id>` on stderr and exits 1. The board file is `LEAN_BOARD` when set, else `docs/BOARD.md` of the main checkout (the parent of `git rev-parse --git-common-dir`), so every worktree shares one board; a submodule or bare repo uses its own top level, and outside git it is `docs/BOARD.md` here. That path applies to `board`, `check gate` and `handoff`. `LEAN_AS` is the writer's name (default `lead`). |
 | `check` | `check gate <id> [files...]` | Run the done gate by hand: `php -l` and, when installed, `phpcs` with the `phpcs_standard` setting (or the project's `phpcs.xml`). PHP and PHPCS are found as `lean-gate phpcs` finds them (Laragon, the global Composer bin, `./vendor/bin`). A failure sends the card back to todo with the output on the card. |
 | `handoff` | `handoff [docs/PLAN.md]` | Prints a draft of the state file: branch, next open tasks, cards in flight. Writes nothing. |
 | `audit` | `audit waste [dir] [--apply]`, `audit security [dir or files...]`, `audit perf [dir or files...]`, `audit wporg [dir or zip]` | `waste`: comment blocks of 8 or more lines (never a block that starts on line 1 or 2: a file header, which some scripts print as their usage), debug `error_log()` calls and repeated hooks; dry run unless `--apply`, which moves comment blocks verbatim into `docs/ARCHIVE.md` (git repos only). `security`: read-only scan of PHP and JS for WordPress anti-patterns (unescaped output, SQL without `prepare`, missing nonce or capability checks). `perf`: performance and HPOS scan of WordPress and WooCommerce code. Pass the files `review-scope` lists at release. | `wporg`: the WordPress.org review checks on a plugin folder or its release zip (see WordPress checks).
@@ -952,7 +1025,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
 | `migrate` | `migrate`, `migrate --apply`, `migrate --undo`, `--workspace <dir>` | The 2.x to 3.0 migration (see [Migrating from 2.x](#migrating-from-2x)): a dry-run report, then the conversion after a verified backup, and the undo. Needs node. |
 | `mode` | `mode [show [folder]]`, `mode scope [folder]`, `mode list`, `mode use <name> --default\|--here\|--path <folder>\|--remote [<url>]`, `mode forget ...`, `mode edit <name> <key>=<value>...`, `mode reset <name>` | The folder's mode (see [Modes and the lead session](#modes-and-the-lead-session)): which mode applies and why, the presets and your own modes, mapping folders and remotes, editing. Writes only `~/.claude/lean-gate.json`, after a backup. |
-| `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
+| `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan demote <kind> <id> [--undo]`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
 

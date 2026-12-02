@@ -168,7 +168,12 @@ test('compileBlock orders and labels rules while filtering layers', () => {
     '- Private task (from: pack:demo)',
   ])
 
+  // D31: the board and lesson formats close the block, public or private.
+  expect(block).toContain('## Board and lessons')
+  expect(block.indexOf('## Board and lessons')).toBeLessThan(block.indexOf(BLOCK_END))
+
   const shareable = compileBlock(layers, levels, true)
+  expect(shareable).toContain('Only the lead writes verdicts.')
   expect(shareable.split('\n').filter(line => line.startsWith('- '))).toEqual([
     '- Shared task (from: global:a.md)',
     '- Same duplicate (from: global:a.md)',

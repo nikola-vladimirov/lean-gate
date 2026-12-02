@@ -67,10 +67,19 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Found: on Windows real OpenCode runs left the sandbox folder busy for a moment (`rm: Device or resource busy`); removal is quiet now with an hourly sweep. Three empty `/tmp/lean-gate-run.*` folders from this build remain until the next run sweeps them.
 - Checks: 184 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e of `lean-gate mode` and the scope in a scratch config dir.
 
+## 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/board.ts` (board lines, run facts, open runs, next card id, verdict check, `findBoard` like `board_file`), `core/board-cli.mjs` (helpers the bash CLI calls). Kept the 2.x board line format (`- date time | who | verb | card | text`) and added the verbs `run` and `verdict`, instead of the plan's proposed field order, so the existing CLI, panel and tests keep working (D31 only fixes "plain markdown with an append format").
+- `delegate run` makes the card and refuses while one is open (exit 4); `board verdict` records it, writes the lesson (`--mode <kind>/<model>`) and demotes on promotion (`scan demote`, new `demoted` in machine.json, `propose` and `chain` put demoted models last). Gate rule `verdict-before-next` (block) with `isGitCommit`; the AGENTS.md block ends with the "Board and lessons" card (`WORKFLOW_CARD` in `core/rules.ts`), so every existing generated block reads as stale until `lean-gate rules build`.
+- For this build's own delegations: run them from the scratch folder with `LEAN_BOARD` set to this repo's `docs/BOARD.md`, so the cards land on the real board, and give each a verdict with `lean-gate board verdict`.
+- Delegated: D14 tests on kimi (accepted, 10 tests), D15 manual on gemini-4-argon (accepted with two notes added: which board, node needed).
+- A patch slip fixed before commit: a JavaScript `replace` turned bash `$'	'` into spliced text in `bin/lean-gate`; restored from HEAD and reapplied with a function replacer (lesson recorded).
+- Checks: 194 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e in scratch: card, refusal, short reason, subagent verdict refused, lesson, second sighting promoted and demoted, chain reordered, a non-run card refused.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.4` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 5 of "Build order" in `docs/PLAN-3.0.md`: board cards, verdicts, lessons for delegation; the plain-file protocol (D24, D25, D31).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.5` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 6 of "Build order" in `docs/PLAN-3.0.md`: memory in three homes, inbox merge, layered memory (D26, D27).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

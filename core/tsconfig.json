@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "files": ["rules.ts", "migrate.ts", "tabs.ts", "scan.ts", "modes.ts"]
+  "files": ["rules.ts", "migrate.ts", "tabs.ts", "scan.ts", "modes.ts", "board.ts"]
 }

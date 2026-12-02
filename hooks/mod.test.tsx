@@ -1593,3 +1593,20 @@ test('modes: the folder mode applies by git remote, then path, then the default;
   w.files[CONFIG] = JSON.stringify({ mode: 'block' })
   expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toBeUndefined()
 })
+
+test('verdict-before-next: a delegated run with no verdict holds a commit and the next delegation, not other commands', async ($, on) => {
+  const board = 'C:/proj/docs/BOARD.md'
+  const w = world(on, {
+    ...config({ mode: 'block' }),
+    [board]: '# Board\n\n- 2026-12-02 16:17 | lead | add | D4 | code run: b.md\n- 2026-12-02 16:17 | lead | run | D4 | model opencode-go/kimi; kind code; brief b.md; output o.md; files none; tokens 9\n',
+  })
+  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toContain('give the verdict on D4 first')
+  expect((await $.tool.call(BASH('bash lean-gate delegate run b.md o.md code'))).deny).toContain('D4')
+  expect((await $.tool.call(BASH('git status'))).deny).toBeUndefined()
+  expect((await $.tool.call(BASH('lean-gate board verdict D4 accepted'))).deny).toBeUndefined()
+  w.files[board] += '- 2026-12-02 16:30 | lead | verdict | D4 | accepted\n'
+  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toBeUndefined()
+  // A verdict line with another word does not close the card.
+  w.files[board] += '- 2026-12-02 16:31 | lead | run | D5 | model m; kind read\n- 2026-12-02 16:32 | lead | verdict | D5 | maybe\n'
+  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toContain('D5')
+})

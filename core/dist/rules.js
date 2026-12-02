@@ -33,6 +33,7 @@ export const RULES = [
     'no-secrets-outward',
     'opencode-routed-work',
     'lead-only',
+    'verdict-before-next',
 ];
 // The level each built-in rule has before any config file or rule layer speaks (the mode levels' defaults).
 export const DEFAULT_LEVELS = {
@@ -63,6 +64,7 @@ export const DEFAULT_LEVELS = {
     'no-secrets-outward': 'block',
     'opencode-routed-work': 'block',
     'lead-only': 'block',
+    'verdict-before-next': 'block',
 };
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
 export function effectiveLevel(mode, own) {
@@ -250,9 +252,20 @@ export function compileBlock(layers, levels, shareableOnly) {
         '',
         ...hard,
         ...rest,
+        '',
+        ...WORKFLOW_CARD,
         BLOCK_END,
     ].join('\n');
 }
+// D31: the board and lesson formats, so a model without lean-gate can append the same lines lean-gate reads (core/board.ts).
+// Plain labelled lines, not bullets: the block's bullets are its rules.
+export const WORKFLOW_CARD = [
+    '## Board and lessons',
+    '',
+    'Board: append one line to `docs/BOARD.md` of the main checkout: `- YYYY-MM-DD HH:MM | <who> | <verb> | <card> | <text>`. Verbs: add (a title), move (todo, doing, blocked or done), note, run, verdict.',
+    'Delegated runs: each gets a card `D<n>` with a `run` line. The lead judges it with a `verdict` line: accepted, fixed or redone, and fixed or redone say why. Only the lead writes verdicts. No commit, next delegation or done report while a run has no verdict.',
+    'Lessons: `- YYYY-MM-DD | <project> | <kind>/<model> | <what to do differently>` under `## Entries` in the lessons file (`lean-gate lessons` names it). The same lesson twice becomes a local rule.',
+];
 // The file with its block replaced, or the block appended when there is none. Nothing outside the markers changes.
 export function applyBlock(text, block) {
     const s = text.indexOf(BLOCK_START);

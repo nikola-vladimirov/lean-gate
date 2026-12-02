@@ -87,6 +87,11 @@ async function main() {
     await runMigrate(args.slice(1));
     return;
   }
+  if (args[0] === 'board') {
+    const { runBoard } = await import('./board-cli.mjs');
+    await runBoard(args.slice(1));
+    return;
+  }
   if (args[0] === 'mode') {
     const { runMode } = await import('./mode-cli.mjs');
     await runMode(args.slice(1));

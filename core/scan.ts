@@ -49,9 +49,13 @@ export function rank(models: Model[], rows: SkillRow[], kind: Kind): Model[] {
 }
 
 // The proposal the owner approves once per machine (D4): the best model per kind of work, or none.
-export function propose(models: Model[], rows: SkillRow[]): Record<Kind, string | undefined> {
-  return { read: rank(models, rows, 'read')[0]?.id, code: rank(models, rows, 'code')[0]?.id, review: rank(models, rows, 'review')[0]?.id }
+// A demoted model (D25: the same lesson twice for it) is not proposed while another model qualifies.
+export function propose(models: Model[], rows: SkillRow[], demoted: Partial<Record<Kind, string[]>> = {}): Record<Kind, string | undefined> {
+  const top = (k: Kind) => lastDemoted(rank(models, rows, k).map(x => x.id), demoted[k] ?? [])[0]
+  return { read: top('read'), code: top('code'), review: top('review') }
 }
+// Demoted ids keep their order among themselves, after every other id.
+export const lastDemoted = (ids: string[], demoted: string[]) => [...ids.filter(id => !demoted.includes(id)), ...ids.filter(id => demoted.includes(id))]
 
 // ---- The machine file and the allowlist (D57)
 
@@ -68,9 +72,11 @@ export type Machine = {
   prefer: Record<Kind, string | undefined>
   trials: Record<string, Trial>
   confirmedTools: string[]
+  // D25: models a repeated lesson demoted for one kind of work; they run last in its chain, even when preferred.
+  demoted: Record<Kind, string[]>
 }
 
-export const emptyMachine = (): Machine => ({ scanned: '', signature: '', found: [], models: [], proposal: { read: undefined, code: undefined, review: undefined }, approved: [], prefer: { read: undefined, code: undefined, review: undefined }, trials: {}, confirmedTools: [] })
+export const emptyMachine = (): Machine => ({ scanned: '', signature: '', found: [], models: [], proposal: { read: undefined, code: undefined, review: undefined }, approved: [], prefer: { read: undefined, code: undefined, review: undefined }, trials: {}, confirmedTools: [], demoted: { read: [], code: [], review: [] } })
 
 // The machine file as read from disk; anything malformed reads as empty, so a broken file approves nothing.
 export function parseMachine(text: string | undefined): Machine {
@@ -107,6 +113,8 @@ export function parseMachine(text: string | undefined): Machine {
   for (const k of KINDS) if (typeof p[k] === 'string') m.proposal[k] = p[k] as string
   const pr = (o.prefer ?? {}) as Record<string, unknown>
   for (const k of KINDS) if (typeof pr[k] === 'string') m.prefer[k] = pr[k] as string
+  const dm = (o.demoted ?? {}) as Record<string, unknown>
+  for (const k of KINDS) m.demoted[k] = strs(dm[k])
   return m
 }
 
@@ -125,7 +133,7 @@ export function canRun(m: Machine, id: string): { ok: boolean; why?: string } {
 export function chain(m: Machine, rows: SkillRow[], kind: Kind): string[] {
   const ranked = rank(m.models, rows, kind).map(x => x.id)
   const p = m.prefer[kind]
-  return [...new Set([...(p !== undefined ? [p] : []), ...ranked])].filter(id => canRun(m, id).ok)
+  return lastDemoted([...new Set([...(p !== undefined ? [p] : []), ...ranked])], m.demoted[kind]).filter(id => canRun(m, id).ok)
 }
 
 // D4: what the scan found, as one string; a new signature means the found tools changed and the proposal needs a new look.

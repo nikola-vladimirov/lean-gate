@@ -18,7 +18,7 @@ function exit(code) {
 }
 
 function usage() {
-  err('usage: lean-gate scan [status | approve | revoke | approved | tools | model | can-run | chain | trial-brief | trial-record | sandbox | env | versions]');
+  err('usage: lean-gate scan [status | approve | revoke | approved | demote | tools | model | can-run | chain | trial-brief | trial-record | sandbox | env | versions]');
   return exit(2);
 }
 
@@ -406,6 +406,9 @@ function printReport(machine, payLeftOut, changed = false) {
   }
 
   out(proposalLine(machine));
+  for (const kind of S.KINDS) {
+    if (machine.demoted[kind].length > 0) out(`demoted for ${kind} (a lesson seen twice): ${machine.demoted[kind].join(', ')}`);
+  }
 
   if (changed) {
     out('the found tools changed since the last scan: look at the proposal again');
@@ -562,7 +565,7 @@ export async function runScan(args = []) {
       signature,
       found,
       models,
-      proposal: S.propose(models, rows),
+      proposal: S.propose(models, rows, machine.demoted),
     };
 
     saveMachine(machineFile, next);
@@ -678,6 +681,17 @@ export async function runScan(args = []) {
       return exit(1);
     }
     out(`${model.provider}\t${model.tier}`);
+    return 0;
+  }
+
+  // D25: a lesson seen twice for a model demotes it for that kind of work; --undo lifts it.
+  if (command === 'demote') {
+    const [, kind, id, flag] = args;
+    if (!S.KINDS.includes(kind) || typeof id !== 'string' || (flag !== undefined && flag !== '--undo') || args.length > 4) return usage();
+    const list = machine.demoted[kind].filter(x => x !== id);
+    if (flag === undefined) list.push(id);
+    saveMachine(machineFile, { ...machine, demoted: { ...machine.demoted, [kind]: list } });
+    out(`${flag === undefined ? 'demoted' : 'no longer demoted'} for ${kind}: ${id}`);
     return 0;
   }
 

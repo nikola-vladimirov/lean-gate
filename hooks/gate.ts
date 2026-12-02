@@ -322,6 +322,18 @@ export const isBuilderCode = (path: string, text: string) => isWpCode(path, text
 // changelog-before-tag: none of the files changed since the last tag is a changelog or readme.
 export const changelogMissing = (changed: string[]) => changed.length > 0 && !changed.some(f => /(^|\/)(changelog|changes|history|readme)[^/]*$/i.test(f.trim()))
 
+// True when a segment is `git commit` (verdict-before-next holds it while a delegated run has no verdict).
+export function isGitCommit(command: string): boolean {
+  return allSegments(command).some(seg => {
+    const t = exe(seg)
+    if (progName(t[0]?.v ?? '') !== 'git') return false
+    const a = t.slice(1).map(x => x.v)
+    let i = 0
+    while (i < a.length && (a[i] ?? '').startsWith('-')) i += ['-C', '-c', '--git-dir', '--work-tree', '--namespace'].includes(a[i] ?? '') ? 2 : 1
+    return a[i] === 'commit'
+  })
+}
+
 // True when a segment is `git push` that sends commits (not `--delete`). A directory from -C or cd is not followed: the session cwd is used.
 export function isGitPush(command: string): boolean {
   return allSegments(command).some(seg => {

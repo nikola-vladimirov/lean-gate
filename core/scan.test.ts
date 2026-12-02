@@ -151,6 +151,7 @@ test('parseMachine rejects malformed input and keeps only valid fields', () => {
     prefer: { read: 'preferred', code: undefined, review: undefined },
     trials: { good: { result: 'pass', date: '2026-12-02' } },
     confirmedTools: ['php'],
+    demoted: { read: [], code: [], review: [] },
   })
 })
 

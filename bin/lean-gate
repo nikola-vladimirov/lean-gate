@@ -10,6 +10,7 @@
 #   lean-gate ignore [dir] [--apply]  .ignore lines for big unregistered folders, backups, archives, releases, zips (dry run unless --apply)
 #   lean-gate board [id]              shared task board (all cards, or one card's history)
 #   lean-gate board add|move|note|files <id> ...   add <id> <title> | move <id> todo|doing|blocked|done [why] | note <id> <text> | files <id> <paths>
+#   lean-gate board verdict <card> accepted|fixed|redone [why]   the lead's verdict on a delegated run; fixed or redone also records a lesson
 #   lean-gate board archive [--force] | export [ids]   move the board to BOARD-ARCHIVE.md | a markdown summary for a tracker comment
 #   lean-gate check gate <id> [files...]   php syntax and WordPress standards on a card's files; failure sends the card back to todo
 #   lean-gate audit waste [dir] [--apply]  comment blocks, debug logs, repeated hooks; dry run unless --apply
@@ -355,6 +356,30 @@ cmd_board() {
       fi
       board_append "$verb" "$id" "$text"
       ;;
+    verdict)
+      # D24, D25: only the lead judges a delegated run; fixed and redone carry a why that becomes a lesson.
+      local v why run kind model proj out
+      id="${2:-}"; v="${3:-}"
+      case "$id" in ''|*[!A-Za-z0-9._-]*) die "board verdict: card id is letters, digits, . _ - (like D3)" ;; esac
+      [ "$who" = lead ] || die "board verdict: only the lead writes verdicts (LEAN_AS is $who)"
+      shift; [ $# -gt 0 ] && shift; [ $# -gt 0 ] && shift
+      why=$(printf '%s ' "$@" | tr '\r\n' '  ' | sed 's/ *$//')
+      command -v node >/dev/null 2>&1 || die "board verdict: node is needed (it reads the board the way the gate does)"
+      node "$(cd "$(dirname "$0")/.." && pwd)/core/cli.mjs" board check-verdict "$v" "$why" || return 1
+      run=$(node "$(cd "$(dirname "$0")/.." && pwd)/core/cli.mjs" board run-of "$f" "$id") || die "board verdict: $id has no run line (verdicts are for delegated runs)"
+      kind=${run%%$'\t'*}; model=${run#*$'\t'}
+      board_append verdict "$id" "$v${why:+: $why}"
+      board_append move "$id" "done $v"
+      echo "verdict $v on $id ($model, $kind)"
+      if [ "$v" != accepted ]; then
+        proj=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+        out=$(cmd_lesson "$why" --project "$proj" --mode "$kind/$model"); echo "$out"
+        # The same why a second time: a local rule, and this model runs last for this kind of work (D25 feeds D5).
+        case "$out:$kind" in promoted*:read|promoted*:code|promoted*:review)
+          [ -f "$(machine_file)" ] && scan_cli demote "$kind" "$model" ;;
+        esac
+      fi
+      ;;
     archive)
       [ -f "$f" ] || die "board archive: $f not found"
       fl=$(board_flight "$f")
@@ -383,7 +408,7 @@ cmd_board() {
           if (!(id in st)) { order[++n] = id; st[id] = "todo" }
           if (v == "add") title[id] = x
           else if (v == "move") { s = x; sub(/ .*/, "", s); st[id] = s; owner[id] = w; r = x; why[id] = sub(/^[^ ]+ /, "", r) ? r : "" }
-          else if (v == "note") { nt[++nn] = substr(t, 6) " " w " " id ": " x; gsub(/\t/, ", ", x); cn[id, ++cc[id]] = w ": " x }
+          else if (v == "note" || v == "run" || v == "verdict") { if (v != "note") x = v ": " x; nt[++nn] = substr(t, 6) " " w " " id ": " x; gsub(/\t/, ", ", x); cn[id, ++cc[id]] = w ": " x }
           if (id == want) hist[++h] = "  " t "  " w "  " v "  " x
         }
         function line(i) { return title[i] ": " st[i] (owner[i] != "" ? " (" owner[i] ")" : "") (why[i] != "" ? ": " why[i] : "") }

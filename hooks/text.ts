@@ -21,7 +21,7 @@ export const PRESETS = [
 
 // The details view lists rules by group, each with a one-line meaning.
 export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'opencode-routed-work', 'lead-only', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
+  ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'opencode-routed-work', 'lead-only', 'verdict-before-next', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
   ['Every session', ['lean-gate-first', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
   ['Releases and git', ['release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
   ['Tracker rules', ['tracker-card-first', 'tracker-git-codes', 'tracker-sync-after-push', 'tracker-brief']],
@@ -33,6 +33,7 @@ export const RULE_INFO: Record<string, string> = {
   'free-opencode-only': 'OpenCode runs use a free model, or Go when it is on',
   'opencode-routed-work': 'Work routed to OpenCode goes through lean-gate delegate, not a Claude agent',
   'lead-only': 'No agent runs at the model and effort of the lead session',
+  'verdict-before-next': 'A delegated run gets its verdict before the next run, a commit or a done report',
   'delegate-more': 'Long runs of reads go to a subagent',
   'max-agents': 'Limit on subagents per turn',
   'review-edited-files-only': 'A review agent is scoped to files',

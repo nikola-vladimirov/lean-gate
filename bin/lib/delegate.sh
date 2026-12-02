@@ -88,6 +88,22 @@ make_sandbox() {
   fi
   echo "$dir"
 }
+# Run cards with no verdict yet, one per line (card, model, kind); empty without node or a board.
+board_open() {
+  command -v node >/dev/null 2>&1 && [ -f "$(lg_root)/core/dist/board.js" ] && node "$(lg_root)/core/cli.mjs" board open "$(board_file)" 2>/dev/null
+}
+# A card for a run that answered (D24): add, move doing, and the run line with model, kind, brief, output, files and tokens.
+card_run() {
+  local kind="$1" brief="$2" out="$3" model="$4" tokens="$5" id text f files=()
+  command -v node >/dev/null 2>&1 && [ -f "$(lg_root)/core/dist/board.js" ] || return 0
+  id=$(node "$(lg_root)/core/cli.mjs" board next-id "$(board_file)") || return 0
+  while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done < <(sed -n 's/^@file[[:space:]]\{1,\}//p' "$brief" | tr -d '\r' | sed 's/[[:space:]]*$//')
+  text=$(node "$(lg_root)/core/cli.mjs" board run-text "$model" "$kind" "$brief" "$out" "$tokens" ${files[@]+"${files[@]}"}) || return 0
+  board_append add "$id" "$kind run: $(basename "$brief")"
+  board_append move "$id" "doing awaiting a verdict"
+  board_append run "$id" "$text"
+  echo "card $id: give the verdict with lean-gate board verdict $id accepted|fixed|redone [why]"
+}
 # Send the sandboxed brief (<dir>/brief.md) to one provider and model. Non-zero when it fails, so the caller tries the next.
 run_on() {
   local provider="$1" dir="$2" out="$3" model="$4" cli auto
@@ -155,7 +171,13 @@ cmd_delegate() {
       # it uses OpenCode whatever this project chose. Either way an allowlist is in force once the machine is scanned (D57).
       { [ $# -ge 2 ] && [ $# -le 4 ]; } || die "delegate run: give <brief file> <output file> [read|code|review|free|go] [model]"
       [ -f "$1" ] || die "delegate run: no brief at $1"
-      local out pairs="" p prov dir scope
+      local out pairs="" p prov dir scope open
+      open=$(board_open)
+      if [ -n "$open" ]; then
+        echo "lean-gate: run card(s) without a verdict: $(printf '%s\n' "$open" | cut -f1 | tr '\n' ' ')" >&2
+        echo "lean-gate: give each one first (lean-gate board verdict <card> accepted|fixed|redone [why]), then delegate again" >&2
+        return 4
+      fi
       case "$2" in /*|[A-Za-z]:*) out="$2" ;; *) out="$PWD/$2" ;; esac
       scope=$(mode_scope)
       case "$scope:${3:-}" in
@@ -210,7 +232,8 @@ cmd_delegate() {
         while IFS='	' read -r prov m; do
           [ -n "$m" ] || continue
           if run_on "$prov" "$dir" "$out" "$m"; then
-            drop_sandbox "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."; return 0
+            drop_sandbox "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."
+            card_run "${3:-default}" "$1" "$2" "$m" "$(tok "$out")"; return 0
           fi
           echo "lean-gate: $prov ($m) gave no answer, trying the next one" >&2
         done <<PAIRS

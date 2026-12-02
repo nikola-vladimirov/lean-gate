@@ -39,10 +39,14 @@ export function rank(models, rows, kind) {
         .sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || skillScore(rows, b.id, kind) - skillScore(rows, a.id, kind) || a.id.localeCompare(b.id));
 }
 // The proposal the owner approves once per machine (D4): the best model per kind of work, or none.
-export function propose(models, rows) {
-    return { read: rank(models, rows, 'read')[0]?.id, code: rank(models, rows, 'code')[0]?.id, review: rank(models, rows, 'review')[0]?.id };
+// A demoted model (D25: the same lesson twice for it) is not proposed while another model qualifies.
+export function propose(models, rows, demoted = {}) {
+    const top = (k) => lastDemoted(rank(models, rows, k).map(x => x.id), demoted[k] ?? [])[0];
+    return { read: top('read'), code: top('code'), review: top('review') };
 }
-export const emptyMachine = () => ({ scanned: '', signature: '', found: [], models: [], proposal: { read: undefined, code: undefined, review: undefined }, approved: [], prefer: { read: undefined, code: undefined, review: undefined }, trials: {}, confirmedTools: [] });
+// Demoted ids keep their order among themselves, after every other id.
+export const lastDemoted = (ids, demoted) => [...ids.filter(id => !demoted.includes(id)), ...ids.filter(id => demoted.includes(id))];
+export const emptyMachine = () => ({ scanned: '', signature: '', found: [], models: [], proposal: { read: undefined, code: undefined, review: undefined }, approved: [], prefer: { read: undefined, code: undefined, review: undefined }, trials: {}, confirmedTools: [], demoted: { read: [], code: [], review: [] } });
 // The machine file as read from disk; anything malformed reads as empty, so a broken file approves nothing.
 export function parseMachine(text) {
     const m = emptyMachine();
@@ -89,6 +93,9 @@ export function parseMachine(text) {
     for (const k of KINDS)
         if (typeof pr[k] === 'string')
             m.prefer[k] = pr[k];
+    const dm = (o.demoted ?? {});
+    for (const k of KINDS)
+        m.demoted[k] = strs(dm[k]);
     return m;
 }
 // D57 and D5: a model runs only when the scan found it, it is not pay-per-token, the owner approved it and it passed its trial.
@@ -109,7 +116,7 @@ export function canRun(m, id) {
 export function chain(m, rows, kind) {
     const ranked = rank(m.models, rows, kind).map(x => x.id);
     const p = m.prefer[kind];
-    return [...new Set([...(p !== undefined ? [p] : []), ...ranked])].filter(id => canRun(m, id).ok);
+    return lastDemoted([...new Set([...(p !== undefined ? [p] : []), ...ranked])], m.demoted[kind]).filter(id => canRun(m, id).ok);
 }
 // D4: what the scan found, as one string; a new signature means the found tools changed and the proposal needs a new look.
 export function signature(found, models) {
