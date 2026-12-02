@@ -48,6 +48,10 @@ lg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate"
 if [ ! -f "$lg/migrated-3.0" ] && { [ -d "$HOME/.claude/lean-gate/memory" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then
   echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); convert with lean-gate migrate --apply only on the owner's yes."
 fi
+# Toolchains (D12): tools the owner confirmed after a machine scan join the PATH of this session's shell.
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -f "$lg/machine.json" ] && command -v node >/dev/null 2>&1; then
+  node "$root/core/cli.mjs" scan env 2>/dev/null >> "$CLAUDE_ENV_FILE"
+fi
 # Rule layers (D16): a project whose AGENTS.md holds the generated rules block hears when a source changed since the last build.
 if [ -f AGENTS.md ] && grep -q 'lean-gate rules: start' AGENTS.md 2>/dev/null && command -v node >/dev/null 2>&1; then
   node "$root/core/cli.mjs" rules check --quiet 2>/dev/null

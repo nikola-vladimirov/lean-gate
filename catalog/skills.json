@@ -1,0 +1,11 @@
+[
+  { "match": "opencode-go/kimi-k3.1-pro", "read": 7, "code": 9, "review": 7, "note": "D58 trial: correct and the most concise; bulk code pick" },
+  { "match": "opencode-go/gemini-4-argon", "read": 9, "code": 6, "review": 6, "note": "D58 trial: correct and the fastest; reading and doc drafts pick" },
+  { "match": "opencode-go/gpt-6-luna", "read": 7, "code": 7, "review": 8, "note": "D58 trial: correct; second-opinion review pick" },
+  { "match": "opencode/deepseek-v4.1-flash-free", "read": 6, "code": 6, "review": 5, "note": "D58 trial: correct; free fallback" },
+  { "match": "opencode-go/glm-5.3", "read": 2, "code": 2, "review": 2, "note": "D58 trial: timed out at 7 minutes" },
+  { "match": "opencode-go/grok-4.7", "read": 2, "code": 2, "review": 2, "note": "D58 trial: timed out at 7 minutes" },
+  { "match": "opencode-go/deepseek-v4-pro", "read": 1, "code": 1, "review": 1, "note": "D58 trial: no answer" },
+  { "match": "opencode-go/qwen4-max", "read": 1, "code": 1, "review": 1, "note": "D58 trial: ran shell commands on its own, narration mixed into its answer" },
+  { "match": "*", "read": 5, "code": 4, "review": 3, "note": "Unknown models: reading first; a trial still gates real work" }
+]

@@ -1,0 +1,219 @@
+// lean-gate core: the machine scan's rules (D3 to D6, D12, D38, D39, D57, D64, D65). Pure: core/scan-cli.mjs looks at the
+// machine and writes ~/.claude/lean-gate/machine.json (local only, never synced); bin/lib/delegate.sh asks before every run.
+export const TIER_ORDER = ['local', 'free', 'subscription'];
+export const KINDS = ['read', 'code', 'review'];
+// The tier of one model from its provider and the auth mode the scan read. Unknown auth counts as pay-per-token (S2).
+// `goOn`: the global opencode_go key is set (the owner pays the Go subscription). `localPrefixes`: OpenCode providers whose
+// base URL is on this machine (an Ollama or LM Studio server set up inside OpenCode).
+export function tierOf(provider, id, auth, goOn = false, localPrefixes = []) {
+    switch (provider) {
+        case 'lmstudio':
+        case 'ollama':
+            return 'local';
+        case 'opencode': {
+            const prefix = id.split('/')[0] ?? '';
+            if (prefix === 'opencode' && /-free$/.test(id))
+                return 'free';
+            if (prefix === 'opencode-go')
+                return goOn ? 'subscription' : 'pay';
+            return localPrefixes.includes(prefix) ? 'local' : 'pay';
+        }
+        case 'gemini':
+            return auth === 'oauth-personal' ? 'free' : 'pay';
+        case 'codex':
+            return auth === 'chatgpt' ? 'subscription' : 'pay';
+        default:
+            return 'pay';
+    }
+}
+export const MIN_SCORE = 3;
+const glob = (p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
+export function skillScore(rows, id, kind) {
+    const row = rows.find(r => glob(r.match).test(id));
+    return row?.[kind] ?? 5;
+}
+// Models for one kind of work, best first: tier, then skill, then name. Pay-per-token and low scores never appear.
+export function rank(models, rows, kind) {
+    return models
+        .filter(m => m.tier !== 'pay' && skillScore(rows, m.id, kind) >= MIN_SCORE)
+        .sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || skillScore(rows, b.id, kind) - skillScore(rows, a.id, kind) || a.id.localeCompare(b.id));
+}
+// The proposal the owner approves once per machine (D4): the best model per kind of work, or none.
+export function propose(models, rows) {
+    return { read: rank(models, rows, 'read')[0]?.id, code: rank(models, rows, 'code')[0]?.id, review: rank(models, rows, 'review')[0]?.id };
+}
+export const emptyMachine = () => ({ scanned: '', signature: '', found: [], models: [], proposal: { read: undefined, code: undefined, review: undefined }, approved: [], prefer: { read: undefined, code: undefined, review: undefined }, trials: {}, confirmedTools: [] });
+// The machine file as read from disk; anything malformed reads as empty, so a broken file approves nothing.
+export function parseMachine(text) {
+    const m = emptyMachine();
+    let o;
+    try {
+        const v = JSON.parse(text ?? '');
+        if (v === null || typeof v !== 'object' || Array.isArray(v))
+            return m;
+        o = v;
+    }
+    catch {
+        return m;
+    }
+    const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+    if (typeof o.scanned === 'string')
+        m.scanned = o.scanned;
+    if (typeof o.signature === 'string')
+        m.signature = o.signature;
+    m.approved = strs(o.approved);
+    m.confirmedTools = strs(o.confirmedTools);
+    if (Array.isArray(o.models)) {
+        for (const x of o.models) {
+            if (x && typeof x.id === 'string' && typeof x.provider === 'string' && typeof x.auth === 'string' && ['local', 'free', 'subscription', 'pay'].includes(x.tier))
+                m.models.push({ id: x.id, provider: x.provider, tier: x.tier, auth: x.auth });
+        }
+    }
+    if (Array.isArray(o.found)) {
+        for (const x of o.found) {
+            if (x && typeof x.name === 'string' && typeof x.path === 'string')
+                m.found.push({ name: x.name, kind: String(x.kind ?? ''), path: x.path, version: String(x.version ?? ''), drivable: x.drivable !== false });
+        }
+    }
+    if (o.trials && typeof o.trials === 'object') {
+        for (const [k, v] of Object.entries(o.trials)) {
+            if (v && (v.result === 'pass' || v.result === 'fail') && typeof v.date === 'string')
+                m.trials[k] = { result: v.result, date: v.date };
+        }
+    }
+    const p = (o.proposal ?? {});
+    for (const k of KINDS)
+        if (typeof p[k] === 'string')
+            m.proposal[k] = p[k];
+    const pr = (o.prefer ?? {});
+    for (const k of KINDS)
+        if (typeof pr[k] === 'string')
+            m.prefer[k] = pr[k];
+    return m;
+}
+// D57 and D5: a model runs only when the scan found it, it is not pay-per-token, the owner approved it and it passed its trial.
+export function canRun(m, id) {
+    const model = m.models.find(x => x.id === id);
+    if (!model)
+        return { ok: false, why: `${id} was not found by the last scan (lean-gate scan)` };
+    if (model.tier === 'pay')
+        return { ok: false, why: `${id} is pay-per-token or its auth mode is unknown; it is never delegated to` };
+    if (!m.approved.includes(id))
+        return { ok: false, why: `${id} is not approved on this machine (lean-gate scan approve ${id})` };
+    if (m.trials[id]?.result !== 'pass')
+        return { ok: false, why: `${id} has not passed its trial (lean-gate delegate trial ${id})` };
+    return { ok: true };
+}
+// G3: the order a delegated run tries models for one kind of work: every runnable model, best first. The caller adds the main
+// model last (exit 3: do the work here).
+export function chain(m, rows, kind) {
+    const ranked = rank(m.models, rows, kind).map(x => x.id);
+    const p = m.prefer[kind];
+    return [...new Set([...(p !== undefined ? [p] : []), ...ranked])].filter(id => canRun(m, id).ok);
+}
+// D4: what the scan found, as one string; a new signature means the found tools changed and the proposal needs a new look.
+export function signature(found, models) {
+    return [...found.map(f => `${f.name}@${f.version}@${f.path}`), ...models.map(x => `${x.id}:${x.tier}`)].sort().join('|');
+}
+// Models found that the owner has not approved yet (and that could be approved: not pay-per-token).
+export const unapproved = (m) => m.models.filter(x => x.tier !== 'pay' && !m.approved.includes(x.id)).map(x => x.id);
+// ---- Toolchain versions (D39): the project says which versions it supports.
+export const parts = (v) => (v.match(/\d+/g) ?? []).slice(0, 3).map(Number);
+export function compareVersions(a, b) {
+    const x = parts(a);
+    const y = parts(b);
+    for (let i = 0; i < 3; i++)
+        if ((x[i] ?? 0) !== (y[i] ?? 0))
+            return (x[i] ?? 0) - (y[i] ?? 0);
+    return 0;
+}
+// The lowest version a constraint allows (`>=8.1`, `^8.1`, `~7.4`, `8.1.*`, `7.4`, `>=18 <21`, `8.1 || 8.2`), or undefined.
+export function minVersion(constraint) {
+    const found = constraint.split('||').map(c => /(\d+(?:\.\d+){0,2})/.exec(c.trim())?.[1]).filter((v) => v !== undefined);
+    return found.sort(compareVersions)[0];
+}
+// The minimum version of each tool the project names: a plugin header (`Requires PHP:`), composer.json, package.json engines,
+// `.nvmrc`, `.tool-versions`. `files` are the file names (or `plugin.php` for a main plugin file) and their text.
+export function requiredVersions(files) {
+    const out = {};
+    const set = (tool, c) => {
+        const v = c === undefined ? undefined : minVersion(c);
+        if (v !== undefined && out[tool] === undefined)
+            out[tool] = v;
+    };
+    for (const f of files) {
+        const base = f.name.split('/').pop() ?? '';
+        if (base === 'composer.json' || base === 'package.json') {
+            let j;
+            try {
+                j = JSON.parse(f.text);
+            }
+            catch {
+                continue;
+            }
+            if (base === 'composer.json')
+                set('php', typeof j.require?.php === 'string' ? j.require.php : undefined);
+            else
+                set('node', typeof j.engines?.node === 'string' ? j.engines.node : undefined);
+        }
+        else if (base === '.nvmrc')
+            set('node', f.text.trim().replace(/^v/, ''));
+        else if (base === '.tool-versions') {
+            for (const line of f.text.split('\n')) {
+                const [tool, version] = line.trim().split(/\s+/);
+                if (tool && version)
+                    set(tool === 'nodejs' ? 'node' : tool, version);
+            }
+        }
+        else if (/\.php$/.test(base))
+            set('php', /^[ \t/*#@]*Requires PHP:\s*(\S+)/im.exec(f.text)?.[1]);
+    }
+    return out;
+}
+// D39 and G5: the lowest installed version that still meets the minimum runs the tests, the newest installed runs the tools.
+// Each answer is a path, so Status can name the binary used.
+export function pickVersions(min, installed) {
+    const sorted = [...installed].sort((a, b) => compareVersions(a.version, b.version));
+    const ok = min === undefined ? sorted : sorted.filter(i => compareVersions(i.version, min) >= 0);
+    return { tests: ok[0]?.path, tools: sorted.at(-1)?.path };
+}
+// ---- Sandboxed runs (D64): files a brief may hand an outside model.
+const DENY = [
+    /(^|\/)\.env(\.[^/]*)?$/i,
+    /(^|\/)wp-config\.php$/i,
+    /(^|\/)[^/]*ACCESS[^/]*$/,
+    /\.(pem|key|p12|pfx|kdbx|keystore|jks)$/i,
+    /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
+    /(^|\/)(credentials|secrets?)(\.[a-z]+)?$/i,
+    /(^|\/)\.(git-credentials|npmrc|pypirc|netrc)$/i,
+    /(^|\/)auth\.json$/i,
+    /(^|\/)lean-gate\.json$/i,
+];
+// Paths are checked with forward slashes; `..` segments are refused too, so a brief cannot reach above its project.
+export const denied = (path) => {
+    const p = path.replace(/\\/g, '/');
+    return p.split('/').includes('..') || DENY.some(re => re.test(p));
+};
+// Files a brief asks to have copied into its sandbox: one `@file <path>` line each, relative to the project.
+export function briefFiles(brief) {
+    return [...new Set(brief.replace(/\r/g, '').split('\n').flatMap(l => /^@file\s+(\S.*?)\s*$/.exec(l)?.[1] ?? []))];
+}
+// ---- The trial (D5): one small brief with an answer a machine can check.
+export const TRIAL_BRIEF = [
+    'Reply with exactly one line of JSON and nothing else, with these three keys:',
+    '"sum": the value of 17 * 23 + 4,',
+    '"word": the word gate written backwards,',
+    '"list": the numbers 3, 1 and 2 sorted from smallest to largest, as a JSON array.',
+].join('\n');
+export function trialPassed(answer) {
+    const m = /\{[^{}]*\}/.exec(answer);
+    if (!m)
+        return false;
+    try {
+        const j = JSON.parse(m[0]);
+        return j.sum === 395 && j.word === 'etag' && JSON.stringify(j.list) === '[1,2,3]';
+    }
+    catch {
+        return false;
+    }
+}

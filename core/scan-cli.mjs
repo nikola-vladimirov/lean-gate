@@ -1,0 +1,755 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath, URL } from 'node:url';
+import * as S from './dist/scan.js';
+
+const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const isWindows = process.platform === 'win32';
+
+const slash = value => value.replace(/\\/g, '/');
+const out = line => process.stdout.write(`${line}\n`);
+const err = line => process.stderr.write(`${line}\n`);
+
+function exit(code) {
+  process.exitCode = code;
+  return code;
+}
+
+function usage() {
+  err('usage: lean-gate scan [status | approve | revoke | approved | tools | model | can-run | chain | trial-brief | trial-record | sandbox | env | versions]');
+  return exit(2);
+}
+
+function readText(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+function readPrefix(file) {
+  try {
+    return fs.readFileSync(file).subarray(0, 8192).toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+function parseJson(text) {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function record(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectory(folder) {
+  try {
+    return fs.statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function dirNames(folder) {
+  try {
+    return fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
+function run(command, args, timeoutMs) {
+  try {
+    let file = command;
+    let argv = args;
+    let verbatim = false;
+    if (isWindows && /\.(?:cmd|bat)$/i.test(command)) {
+      // cmd.exe /s strips one outer pair of quotes, so a path with spaces needs the whole line quoted once more.
+      const quote = value => `"${String(value).replace(/"/g, '')}"`;
+      argv = ['/d', '/s', '/c', `"${[file, ...args].map(quote).join(' ')}"`];
+      file = 'cmd.exe';
+      verbatim = true;
+    }
+    return execFileSync(file, argv, {
+      encoding: 'utf8',
+      stdio: 'pipe',
+      windowsHide: true,
+      windowsVerbatimArguments: verbatim,
+      timeout: timeoutMs,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function executable(folder, command) {
+  const candidates = isWindows
+    ? [`${command}.exe`, `${command}.cmd`, `${command}.bat`, command]
+    : [command];
+  for (const name of candidates) {
+    const file = path.join(folder, name);
+    if (isFile(file)) return file;
+  }
+  return undefined;
+}
+
+function pathHits(command) {
+  const hits = [];
+  const folders = (process.env.PATH || '').split(isWindows ? ';' : ':');
+  for (const folder of folders) {
+    if (!folder) continue;
+    const file = executable(folder, command);
+    if (!file) continue;
+    if (slash(file).toLowerCase().includes('/windowsapps/')) continue;
+    hits.push(file);
+  }
+  return hits;
+}
+
+function expandFolder(pattern, home) {
+  let expanded = pattern.startsWith('~') ? home + pattern.slice(1) : pattern;
+  expanded = slash(expanded);
+  if (!expanded.includes('*')) {
+    return isDirectory(expanded) ? [path.normalize(expanded)] : [];
+  }
+
+  const root = path.parse(expanded).root;
+  const rest = expanded.slice(root.length);
+  let folders = [root || '.'];
+
+  for (const segment of rest.split('/').filter(Boolean)) {
+    const next = [];
+    if (segment.includes('*')) {
+      const source = segment
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*');
+      const matcher = new RegExp(`^${source}$`, isWindows ? 'i' : '');
+      for (const folder of folders) {
+        for (const name of dirNames(folder).sort()) {
+          if (!matcher.test(name)) continue;
+          const candidate = path.join(folder, name);
+          if (isDirectory(candidate)) next.push(candidate);
+        }
+      }
+    } else {
+      for (const folder of folders) {
+        const candidate = path.join(folder, segment);
+        if (isDirectory(candidate)) next.push(candidate);
+      }
+    }
+    folders = next;
+    if (folders.length === 0) break;
+  }
+
+  return folders;
+}
+
+function validEntry(value) {
+  return value !== null
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && typeof value.name === 'string'
+    && typeof value.kind === 'string'
+    && Array.isArray(value.commands)
+    && Array.isArray(value.folders);
+}
+
+function loadCatalog(userTools) {
+  const shipped = parseJson(readText(path.join(pluginRoot, 'catalog', 'catalog.json')));
+  const entries = new Map();
+  for (const entry of Array.isArray(shipped) ? shipped : []) {
+    if (validEntry(entry)) entries.set(entry.name, entry);
+  }
+
+  for (const file of dirNames(userTools).filter(name => /\.json$/i.test(name)).sort()) {
+    const value = parseJson(readText(path.join(userTools, file)));
+    for (const entry of Array.isArray(value) ? value : [value]) {
+      if (validEntry(entry)) entries.set(entry.name, entry);
+    }
+  }
+
+  return [...entries.values()];
+}
+
+function loadSkills() {
+  const value = parseJson(readText(path.join(pluginRoot, 'catalog', 'skills.json')));
+  return Array.isArray(value)
+    ? value.filter(row => row && typeof row.match === 'string')
+    : [];
+}
+
+function findTools(catalog, home) {
+  const found = [];
+
+  for (const entry of catalog) {
+    const commands = entry.commands.filter(command => typeof command === 'string');
+    const patterns = entry.folders.filter(folder => typeof folder === 'string');
+    const folders = patterns.flatMap(pattern => expandFolder(pattern, home));
+    const candidates = [];
+    const seen = new Set();
+
+    const add = candidate => {
+      if (!candidate) return;
+      const normalized = slash(path.normalize(candidate));
+      const key = isWindows ? normalized.toLowerCase() : normalized;
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push(normalized);
+    };
+
+    for (const command of commands) {
+      for (const hit of pathHits(command)) add(hit);
+    }
+
+    if (commands.length > 0) {
+      for (const folder of folders) {
+        for (const command of commands) add(executable(folder, command));
+      }
+    } else {
+      for (const folder of folders) add(folder);
+    }
+
+    const versionArgs = Array.isArray(entry.version)
+      ? entry.version.filter(argument => typeof argument === 'string')
+      : [];
+
+    for (const candidate of candidates) {
+      let version = '';
+      if (versionArgs.length > 0) {
+        const output = run(candidate, versionArgs, 10000);
+        version = output === undefined ? '' : (/\d+(?:\.\d+)+/.exec(output)?.[0] || '');
+      }
+      found.push({
+        name: entry.name,
+        kind: entry.kind,
+        path: candidate,
+        version,
+        drivable: entry.drivable !== false,
+      });
+    }
+  }
+
+  return found;
+}
+
+function readOpenCodeConfig(home) {
+  const folder = path.join(home, '.config', 'opencode');
+  const text = readText(path.join(folder, 'opencode.json'))
+    ?? readText(path.join(folder, 'opencode.jsonc'));
+  if (text === undefined) return {};
+
+  try {
+    const cleaned = text
+      .replace(/^[ \t]*\/\/.*$/gm, '')
+      .replace(/,(\s*[}\]])/g, '$1');
+    return record(JSON.parse(cleaned));
+  } catch {
+    return {};
+  }
+}
+
+function openCodeSettings(home) {
+  const config = readOpenCodeConfig(home);
+  const disabled = new Set(
+    Array.isArray(config.disabled_providers)
+      ? config.disabled_providers.filter(value => typeof value === 'string')
+      : [],
+  );
+  const localPrefixes = [];
+
+  for (const [prefix, value] of Object.entries(record(config.provider))) {
+    const baseURL = record(record(value).options).baseURL;
+    if (typeof baseURL !== 'string') continue;
+    try {
+      const host = new URL(baseURL).hostname.toLowerCase();
+      if (['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)) {
+        localPrefixes.push(prefix);
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return { disabled, localPrefixes };
+}
+
+function findModels(found, home, claudeDir) {
+  const models = [];
+  const providers = new Set();
+
+  const add = (provider, id, auth, goOn = false, localPrefixes = []) => {
+    models.push({
+      id,
+      provider,
+      tier: S.tierOf(provider, id, auth, goOn, localPrefixes),
+      auth,
+    });
+  };
+
+  for (const tool of found) {
+    if (tool.kind !== 'provider' || !tool.drivable || providers.has(tool.name)) continue;
+    providers.add(tool.name);
+
+    if (tool.name === 'lmstudio') {
+      const output = run(tool.path, ['ls', '--json'], 30000);
+      const value = parseJson(output);
+      if (!Array.isArray(value)) continue;
+      for (const item of value) {
+        if (item === null || typeof item !== 'object') continue;
+        const key = typeof item.modelKey === 'string'
+          ? item.modelKey
+          : typeof item.path === 'string' ? item.path : undefined;
+        if (key !== undefined) add('lmstudio', `lmstudio/${key}`, 'local');
+      }
+    } else if (tool.name === 'ollama') {
+      const output = run(tool.path, ['list'], 30000);
+      if (output === undefined) continue;
+      for (const line of output.replace(/\r/g, '').split('\n').slice(1)) {
+        if (!line.trim()) continue;
+        const name = line.trim().split(/\s+/)[0];
+        if (name) add('ollama', `ollama/${name}`, 'local');
+      }
+    } else if (tool.name === 'opencode') {
+      const output = run(tool.path, ['models'], 90000);
+      if (output === undefined) continue;
+      const { disabled, localPrefixes } = openCodeSettings(home);
+      const globalConfig = record(parseJson(readText(path.join(claudeDir, 'lean-gate.json'))));
+      const goOn = typeof globalConfig.opencode_go === 'string' && globalConfig.opencode_go.length > 0;
+
+      for (const line of output.replace(/\r/g, '').split('\n')) {
+        const id = line.trim();
+        if (!id || !/^[\w.-]+\/[\w.:/-]+$/.test(id)) continue;
+        if (disabled.has(id.split('/')[0])) continue;
+        add('opencode', id, 'opencode', goOn, localPrefixes);
+      }
+    } else if (tool.name === 'gemini') {
+      const settings = record(parseJson(readText(path.join(home, '.gemini', 'settings.json'))));
+      const nested = record(record(settings.security).auth).selectedType;
+      const auth = typeof nested === 'string'
+        ? nested
+        : typeof settings.selectedAuthType === 'string' ? settings.selectedAuthType : 'unknown';
+      add('gemini', 'gemini/default', auth);
+    } else if (tool.name === 'codex') {
+      const authFile = record(parseJson(readText(path.join(home, '.codex', 'auth.json'))));
+      const hasTokens = authFile.tokens !== null
+        && typeof authFile.tokens === 'object'
+        && !Array.isArray(authFile.tokens);
+      const auth = hasTokens
+        ? 'chatgpt'
+        : typeof authFile.OPENAI_API_KEY === 'string' && authFile.OPENAI_API_KEY.length > 0
+          ? 'api-key'
+          : 'unknown';
+      add('codex', 'codex/default', auth);
+    }
+  }
+
+  return models;
+}
+
+function saveMachine(file, machine) {
+  const normalized = {
+    ...machine,
+    found: machine.found.map(tool => ({ ...tool, path: slash(tool.path) })),
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
+}
+
+function proposalLine(machine) {
+  const proposal = machine.proposal;
+  return `proposal: read ${proposal.read ?? 'none'}, code ${proposal.code ?? 'none'}, review ${proposal.review ?? 'none'}`;
+}
+
+function preferLine(machine) {
+  const prefer = machine.prefer;
+  return `prefer: read ${prefer.read ?? 'none'}, code ${prefer.code ?? 'none'}, review ${prefer.review ?? 'none'}`;
+}
+
+function confirmedLine(machine) {
+  return `confirmed tools: ${machine.confirmedTools.join(', ') || 'none'}`;
+}
+
+function printApproval(machine) {
+  out(`approved: ${machine.approved.join(', ') || 'none'}`);
+  out(preferLine(machine));
+}
+
+function printReport(machine, payLeftOut, changed = false) {
+  for (const tool of machine.found) {
+    out(`${tool.name} ${tool.version} ${slash(tool.path)}${tool.drivable ? '' : ' (found, not drivable)'}`);
+  }
+
+  out(`models: ${machine.models.length} usable${payLeftOut === undefined ? '' : `, ${payLeftOut} pay-per-token left out`}`);
+
+  for (const model of machine.models) {
+    let line = `${model.tier} ${model.id}`;
+    if (machine.approved.includes(model.id)) line += ' approved';
+    if (machine.trials[model.id]) line += ` trial ${machine.trials[model.id].result}`;
+    out(line);
+  }
+
+  out(proposalLine(machine));
+
+  if (changed) {
+    out('the found tools changed since the last scan: look at the proposal again');
+  }
+
+  const unapproved = S.unapproved(machine);
+  if (unapproved.length > 0) {
+    out(`not approved yet: ${unapproved.join(', ')}; approve with lean-gate scan approve --proposal or lean-gate scan approve <model>`);
+  }
+
+  const unconfirmed = [...new Set(
+    machine.found
+      .filter(tool => tool.kind !== 'provider' && !machine.confirmedTools.includes(tool.name))
+      .map(tool => tool.name),
+  )];
+  if (unconfirmed.length > 0) {
+    out(`tools not confirmed for the PATH: ${unconfirmed.join(', ')}; lean-gate scan tools confirm <name>... or all`);
+  }
+}
+
+function localDate() {
+  const date = new Date();
+  const pad = value => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function makeSandbox(briefFile, projectDir, sandboxDir) {
+  const project = path.resolve(projectDir);
+  const sandbox = path.resolve(sandboxDir);
+  fs.mkdirSync(sandbox, { recursive: true });
+
+  const brief = readText(briefFile);
+  if (brief === undefined) {
+    err(`no brief at ${slash(briefFile)}`);
+    return exit(1);
+  }
+  fs.writeFileSync(path.join(sandbox, 'brief.md'), brief, 'utf8');
+  let realProject;
+  try {
+    realProject = fs.realpathSync(project);
+  } catch {
+    err(`no project folder at ${slash(project)}`);
+    return exit(1);
+  }
+
+  let copied = 0;
+  for (const name of S.briefFiles(brief ?? '')) {
+    const display = slash(name);
+    if (S.denied(name)) {
+      err(`refused (secret or outside the project): ${display}`);
+      continue;
+    }
+
+    const source = path.resolve(project, name);
+    const relative = path.relative(project, source);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      err(`refused (secret or outside the project): ${display}`);
+      continue;
+    }
+
+    if (!isFile(source)) {
+      out(`missing: ${display}`);
+      continue;
+    }
+    // A link inside the project could point at a secret elsewhere, so the real target is checked too.
+    const real = fs.realpathSync(source);
+    const realRelative = path.relative(realProject, real);
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative) || S.denied(slash(realRelative))) {
+      err(`refused (secret or outside the project): ${display}`);
+      continue;
+    }
+
+    const destination = path.join(sandbox, relative);
+    try {
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.copyFileSync(source, destination);
+      copied += 1;
+    } catch {
+      continue;
+    }
+  }
+
+  out(`sandbox: ${copied} files copied to ${slash(sandbox)}`);
+  return 0;
+}
+
+function printEnvironment(machine) {
+  const dirs = [];
+  const seen = new Set();
+
+  for (const name of machine.confirmedTools) {
+    for (const tool of machine.found) {
+      if (tool.name !== name) continue;
+      const toolPath = slash(tool.path);
+      const dir = isDirectory(toolPath) ? toolPath : slash(path.dirname(toolPath));
+      const key = isWindows ? dir.toLowerCase() : dir;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      dirs.push(dir);
+    }
+  }
+
+  if (dirs.length === 0) return;
+  const posix = dirs.map(dir => isWindows
+    ? dir.replace(/^([A-Za-z]):\//, (_, drive) => `/${drive.toLowerCase()}/`)
+    : dir);
+  out(`export PATH="${posix.join(':')}:$PATH"`);
+}
+
+function printVersions(machine, projectDir) {
+  const project = path.resolve(projectDir);
+  const names = ['composer.json', 'package.json', '.nvmrc', '.tool-versions'];
+  const phpFiles = dirNames(project)
+    .filter(name => name.endsWith('.php') && isFile(path.join(project, name)))
+    .sort();
+  const files = [];
+
+  for (const name of [...names, ...phpFiles]) {
+    const text = readPrefix(path.join(project, name));
+    if (text !== undefined) files.push({ name, text });
+  }
+
+  const required = S.requiredVersions(files);
+  for (const tool of ['php', 'node']) {
+    const installed = machine.found
+      .filter(candidate => candidate.name === tool)
+      .map(candidate => ({ version: candidate.version, path: slash(candidate.path) }));
+    const picked = S.pickVersions(required[tool], installed);
+    out(`${tool}: needs >= ${required[tool] ?? 'any'}; tests ${picked.tests ?? 'none'}, tools ${picked.tools ?? 'none'}`);
+  }
+}
+
+export async function runScan(args = []) {
+  process.exitCode = 0;
+
+  const home = os.homedir();
+  const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const leanDir = path.join(claudeDir, 'lean-gate');
+  const machineFile = path.join(leanDir, 'machine.json');
+  const userTools = path.join(leanDir, 'tools');
+  const oldText = readText(machineFile);
+  const machine = S.parseMachine(oldText);
+  const rows = loadSkills();
+
+  if (args.length === 0) {
+    const found = findTools(loadCatalog(userTools), home);
+    const allModels = findModels(found, home, claudeDir);
+    const models = allModels.filter(model => model.tier !== 'pay');
+    const payLeftOut = allModels.length - models.length;
+    const signature = S.signature(found, models);
+    const next = {
+      ...machine,
+      scanned: new Date().toISOString(),
+      signature,
+      found,
+      models,
+      proposal: S.propose(models, rows),
+    };
+
+    saveMachine(machineFile, next);
+    printReport(next, payLeftOut, machine.signature !== '' && machine.signature !== signature);
+    return 0;
+  }
+
+  const command = args[0];
+
+  if (command === 'status') {
+    if (args.length !== 1) return usage();
+    if (oldText === undefined) {
+      out('no scan yet: run lean-gate scan');
+      return 0;
+    }
+    printReport(machine);
+    out(preferLine(machine));
+    out(confirmedLine(machine));
+    return 0;
+  }
+
+  if (command === 'approve') {
+    if (args[1] === '--proposal' && args.length === 2) {
+      const proposed = Object.values(machine.proposal).filter(id => id !== undefined);
+      const next = {
+        ...machine,
+        approved: [...new Set([...machine.approved, ...proposed])],
+        prefer: { ...machine.proposal },
+      };
+      saveMachine(machineFile, next);
+      printApproval(next);
+      return 0;
+    }
+
+    if (args[1] === '--for') {
+      const kind = args[2];
+      const id = args[3];
+      if (args.length !== 4 || !S.KINDS.includes(kind)) return usage();
+      if (!machine.models.some(model => model.id === id)) {
+        out(`not found or pay-per-token: ${id}`);
+        return exit(1);
+      }
+      const next = {
+        ...machine,
+        approved: [...new Set([...machine.approved, id])],
+        prefer: { ...machine.prefer, [kind]: id },
+      };
+      saveMachine(machineFile, next);
+      printApproval(next);
+      return 0;
+    }
+
+    if (args.length < 2 || args[1].startsWith('--')) return usage();
+    const ids = args.slice(1);
+    for (const id of ids) {
+      if (!machine.models.some(model => model.id === id)) {
+        out(`not found or pay-per-token: ${id}`);
+        return exit(1);
+      }
+    }
+    const next = { ...machine, approved: [...new Set([...machine.approved, ...ids])] };
+    saveMachine(machineFile, next);
+    printApproval(next);
+    return 0;
+  }
+
+  if (command === 'revoke') {
+    if (args.length !== 2) return usage();
+    const id = args[1];
+    const prefer = { ...machine.prefer };
+    for (const kind of S.KINDS) {
+      if (prefer[kind] === id) prefer[kind] = undefined;
+    }
+    const next = {
+      ...machine,
+      approved: machine.approved.filter(approved => approved !== id),
+      prefer,
+    };
+    saveMachine(machineFile, next);
+    out(`revoked: ${id}`);
+    return 0;
+  }
+
+  if (command === 'tools') {
+    if (args[1] !== 'confirm' || args.length < 3) return usage();
+    const available = [...new Set(
+      machine.found.filter(tool => tool.kind !== 'provider').map(tool => tool.name),
+    )];
+    const requested = args.slice(2);
+    const names = requested.length === 1 && requested[0] === 'all' ? available : requested;
+    const confirmed = [...machine.confirmedTools];
+
+    for (const name of names) {
+      if (!available.includes(name)) {
+        out(`not found: ${name}`);
+        continue;
+      }
+      if (!confirmed.includes(name)) confirmed.push(name);
+    }
+
+    const next = { ...machine, confirmedTools: confirmed };
+    saveMachine(machineFile, next);
+    out(confirmedLine(next));
+    return 0;
+  }
+
+  if (command === 'model') {
+    if (args.length !== 2) return usage();
+    const id = args[1];
+    const model = machine.models.find(candidate => candidate.id === id);
+    if (!model) {
+      err(`not found or pay-per-token: ${id}`);
+      return exit(1);
+    }
+    out(`${model.provider}\t${model.tier}`);
+    return 0;
+  }
+
+  if (command === 'approved') {
+    if (args.length !== 2) return usage();
+    return machine.approved.includes(args[1]) ? 0 : exit(1);
+  }
+
+  if (command === 'can-run') {
+    if (args.length !== 2) return usage();
+    const id = args[1];
+    const result = S.canRun(machine, id);
+    if (!result.ok) {
+      err(result.why);
+      return exit(4);
+    }
+    out(machine.models.find(model => model.id === id).provider);
+    return 0;
+  }
+
+  if (command === 'chain') {
+    if (args.length !== 2 || !S.KINDS.includes(args[1])) return usage();
+    for (const id of S.chain(machine, rows, args[1])) {
+      const model = machine.models.find(candidate => candidate.id === id);
+      if (model) out(`${model.provider}\t${id}`);
+    }
+    return 0;
+  }
+
+  if (command === 'trial-brief') {
+    if (args.length !== 1) return usage();
+    out(S.TRIAL_BRIEF);
+    return 0;
+  }
+
+  if (command === 'trial-record') {
+    if (args.length !== 3) return usage();
+    const id = args[1];
+    if (!machine.models.some(model => model.id === id)) {
+      err(`not found or pay-per-token: ${id}`);
+      return exit(1);
+    }
+    const answer = readText(args[2]) ?? '';
+    const result = S.trialPassed(answer) ? 'pass' : 'fail';
+    const next = {
+      ...machine,
+      trials: {
+        ...machine.trials,
+        [id]: { result, date: localDate() },
+      },
+    };
+    saveMachine(machineFile, next);
+    out(`trial ${result}: ${id}`);
+    return result === 'pass' ? 0 : exit(5);
+  }
+
+  if (command === 'sandbox') {
+    if (args.length !== 4) return usage();
+    return makeSandbox(args[1], args[2], args[3]);
+  }
+
+  if (command === 'env') {
+    if (args.length !== 1) return usage();
+    printEnvironment(machine);
+    return 0;
+  }
+
+  if (command === 'versions') {
+    if (args.length > 2) return usage();
+    printVersions(machine, args[1] ?? process.cwd());
+    return 0;
+  }
+
+  return usage();
+}

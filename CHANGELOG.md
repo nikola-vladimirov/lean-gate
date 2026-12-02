@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.0-beta.3 (2026-12-02)
+
+Build step 3 of `docs/PLAN-3.0.md`: one machine scan, the allowlist, sandboxed runs and trials. A public beta; the marketplace default stays 2.x.
+
+Added:
+- `lean-gate scan` (D3, D4, D12, D38): finds model providers and toolchains from one catalog that is data (`catalog/catalog.json`; your own entries in `~/.claude/lean-gate/tools/*.json`), lists each provider's models, sorts them into local, free, subscription and pay tiers (D6: pay-per-token is never used; auth files are read for their mode only), and writes `~/.claude/lean-gate/machine.json`. A rescan keeps the approvals, preferences, trials and confirmed tools and says when the found tools changed. Antigravity is listed as found, not drivable (D12).
+- Ranking and approval (D5): tier first, then the skill table `catalog/skills.json` (the D58 trial scores); `scan approve --proposal`, `scan approve <id>`, `scan approve --for <kind> <id>`, `scan revoke`.
+- The allowlist (D57): once `machine.json` exists, `delegate run` uses only models found by the scan, not pay, approved and past their trial, with tiers too. `delegate trial <model>` runs one small brief a machine checks.
+- `delegate run <brief> <output> read|code|review [model]` runs the machine's chain for that kind of work: the named model, the preferred one, the rest by rank, then exit 3. Adapters for OpenCode, the Gemini CLI, the Codex CLI and Ollama; LM Studio models are listed but skipped until it has a one-shot prompt.
+- Sandboxed runs (D64): every run starts in its own temporary folder with copies of the brief and the files it names with `@file <path>` lines; secret files, paths outside the project and links whose real target is either are refused.
+- Toolchains (D38, D39): `scan tools confirm` puts confirmed tools on every session's shell PATH (session start writes `scan env` to the session's env file); `scan versions` picks the lowest supported install for tests and the newest for tools from the project's requirements.
+
+Changed:
+- `delegate run` copies only the files a brief names with `@file` lines; a brief that relied on files in the current folder must list them.
+- `selftest` checks every compiled core module, not only `rules.js`.
+
 ## 3.0.0-beta.2 (2026-12-02)
 
 Build step 2 of `docs/PLAN-3.0.md`: migration from 2.x and the tab model. A public beta; the marketplace default stays 2.x.

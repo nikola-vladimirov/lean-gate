@@ -3,51 +3,59 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 55-69: How to keep this manual current
-- 70-104: Install, update and the old names
-- 105-441: The panel
-  - 109-119: Opening, closing, folding
-  - 120-133: Explain
-  - 134-154: The top row
-  - 155-172: Project
-  - 173-184: Tracker
-  - 185-196: Rules
-  - 197-220: Rule builder
-  - 221-238: Model routing
-  - 239-250: Workflow and limits
-  - 251-272: Settings
-  - 273-284: Built-in helpers
-  - 285-298: Project memory
-  - 299-309: Board
-  - 310-322: Lessons and local rules
-  - 323-331: Review
-  - 332-342: Ponytail
-  - 343-360: WordPress checks
-  - 361-377: Packs
-  - 378-388: Rule stats (7 days)
-  - 389-397: Recent violations
-  - 398-441: Tabs (3.0)
-- 442-521: Rules
-  - 509-521: Custom rules
-- 522-595: Rule layers and git hooks
-  - 526-533: Rule files
-  - 534-542: Where layers live
-  - 543-556: Precedence
-  - 557-564: The generated block in `AGENTS.md`
-  - 565-572: Changed-line checks and waivers
-  - 573-582: Git hooks
-  - 583-595: CLI commands
-- 596-636: Migrating from 2.x
-  - 600-605: Dry run, apply and undo
-  - 606-615: Standing rules
-  - 616-626: Memory notes
-  - 627-636: Backups
-- 637-743: Configuration
-  - 686-724: Trackers
-  - 725-743: Files
-- 744-776: CLI reference
-- 777-805: Hooks and helpers
-- 806-835: Skills and vendored tools
+- 63-77: How to keep this manual current
+- 78-112: Install, update and the old names
+- 113-449: The panel
+  - 117-127: Opening, closing, folding
+  - 128-141: Explain
+  - 142-162: The top row
+  - 163-180: Project
+  - 181-192: Tracker
+  - 193-204: Rules
+  - 205-228: Rule builder
+  - 229-246: Model routing
+  - 247-258: Workflow and limits
+  - 259-280: Settings
+  - 281-292: Built-in helpers
+  - 293-306: Project memory
+  - 307-317: Board
+  - 318-330: Lessons and local rules
+  - 331-339: Review
+  - 340-350: Ponytail
+  - 351-368: WordPress checks
+  - 369-385: Packs
+  - 386-396: Rule stats (7 days)
+  - 397-405: Recent violations
+  - 406-449: Tabs (3.0)
+- 450-529: Rules
+  - 517-529: Custom rules
+- 530-603: Rule layers and git hooks
+  - 534-541: Rule files
+  - 542-550: Where layers live
+  - 551-564: Precedence
+  - 565-572: The generated block in `AGENTS.md`
+  - 573-580: Changed-line checks and waivers
+  - 581-590: Git hooks
+  - 591-603: CLI commands
+- 604-644: Migrating from 2.x
+  - 608-613: Dry run, apply and undo
+  - 614-623: Standing rules
+  - 624-634: Memory notes
+  - 635-644: Backups
+- 645-725: Machine scan and delegation
+  - 649-654: The catalog
+  - 655-664: Tiers and pay-per-token
+  - 665-674: Ranking, proposal and approval
+  - 675-682: The allowlist and trials
+  - 683-688: Toolchains and versions
+  - 689-702: Sandboxed runs
+  - 703-725: Commands
+- 726-832: Configuration
+  - 775-813: Trackers
+  - 814-832: Files
+- 833-866: CLI reference
+- 867-895: Hooks and helpers
+- 896-925: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -634,6 +642,87 @@ Before `--apply` changes anything, it creates `~/.claude/lean-gate/migrate-backu
 
 Each copy is verified byte-for-byte against the original and `manifest.json` is written before any target file is touched. If any copy or byte check fails, the migration stops and changes nothing.
 
+## Machine scan and delegation
+
+`lean-gate scan` finds the model providers and toolchains installed on this machine, scores their models and writes the result to `~/.claude/lean-gate/machine.json`. That file is local to this machine and is never synced. When you run `lean-gate scan` again, it updates the found tools, models, signature and proposal while keeping your existing `approved` list, `prefer` picks, `trials` and `confirmedTools`. If the set of found tools or models changed since the last scan, the signature changes and `lean-gate scan` announces that you should look at the proposal again.
+
+### The catalog
+
+Providers and toolchains live together in one list in `catalog/catalog.json`. Each entry is a JSON object with `name`, `kind` (such as `provider`, `language`, `package-manager`, `server`, `container`, `editor` or `cli`), `commands`, `folders` (`~` expands to your home directory and `*` matches within one path segment), `version` (the arguments passed to read a version string) and optional `drivable` and `note` fields.
+
+You can add your own entries by placing JSON files in `~/.claude/lean-gate/tools/`. An entry with the same `name` as a shipped entry replaces the shipped one. Some tools are detected for awareness even when they cannot run headless tasks: `antigravity` has `drivable: false`, so the scan reports it as `(found, not drivable)` and never delegates work to it.
+
+### Tiers and pay-per-token
+
+Every discovered model gets one of four tiers, from cheapest to most expensive: `local`, `free`, `subscription` and `pay`. Models in the `pay` tier are pay-per-token (or have an unknown auth mode) and are never delegated to. Auth files are inspected for their auth mode only and their contents are never printed.
+
+Each provider's tier is decided as follows:
+- `lmstudio` and `ollama`: always `local`. LM Studio models come from `lms ls --json`, Ollama models from `ollama list`. LM Studio has no one-shot prompt command yet, so its models are listed but skipped when a run tries them.
+- `opencode`: models come from `opencode models`. Providers listed in `disabled_providers` in `~/.config/opencode/opencode.json` are left out. Models matching `opencode/*-free` are `free`. Models under `opencode-go/*` are `subscription` when the `opencode_go` key is active, and `pay` otherwise. Providers configured in `~/.config/opencode/opencode.json` with a local base URL (such as a local Ollama or LM Studio server) are `local`. All other OpenCode models are `pay`.
+- `gemini`: reads `~/.gemini/settings.json`. The `oauth-personal` mode is `free`; an API key or unknown auth is `pay`.
+- `codex`: reads `~/.codex/auth.json`. A `chatgpt` sign-in is `subscription`; an API key or unknown auth is `pay`.
+
+### Ranking, proposal and approval
+
+Models are ranked separately for three kinds of work: `read`, `code` and `review`. Ranking sorts usable models by tier first (`local`, then `free`, then `subscription`), then by their score in `catalog/skills.json`, and then by model ID. In `catalog/skills.json`, each row has a `match` glob (`*` matches any characters) and scores for `read`, `code` and `review`. The first matching row wins (defaulting to `5` if a field is omitted). Any model with `pay` tier or a score under `3` for that kind of work is left out.
+
+From those rankings, `lean-gate scan` builds a `proposal` naming the top model for `read`, `code` and `review`. The owner approves models once per machine:
+- `lean-gate scan approve --proposal` approves every model in the proposal and sets `prefer` to match the proposal.
+- `lean-gate scan approve <id>...` adds one or more found, non-pay models to the `approved` list.
+- `lean-gate scan approve --for <read|code|review> <id>` approves `<id>` and sets it as the preferred model (`prefer`) for that kind of work.
+- `lean-gate scan revoke <id>` removes `<id>` from `approved` and clears it from any `prefer` slot.
+
+### The allowlist and trials
+
+The approved list is the allowlist. It is in force as soon as `~/.claude/lean-gate/machine.json` exists: from then on every delegated run, with a kind of work or with the `free` or `go` tier, uses only a model that was found by the last scan, is not `pay`, is approved and passed its trial. A model that fails a check is skipped with the reason on stderr. Before the first scan, `delegate run` with a kind of work exits `3`, and the `free` and `go` tiers work as in 2.x. A malformed `machine.json` counts as empty, so nothing is approved. `lean-gate scan approved <id>` exits `0` only for an approved model.
+
+Run `lean-gate delegate trial <model>` to test an approved model (it refuses one that is not approved). The trial sends a short brief asking for one line of JSON with three machine-checked keys (`sum` equal to `395` for `17 * 23 + 4`, `word` equal to `"etag"` for `gate` backwards, and `list` equal to `[1,2,3]`) and records `pass` or `fail` with the date in `~/.claude/lean-gate/machine.json`.
+
+When work is delegated for `read`, `code` or `review`, `lean-gate delegate run <brief> <output> <read|code|review>` builds the fallback chain: the `prefer` model for that kind of work first (if runnable), followed by the remaining runnable models in rank order. A model named after the kind (`delegate run <brief> <output> code <model>`) is tried first when it can run. OpenCode models run through the OpenCode CLI, `gemini/default` through `gemini -p`, `codex/default` through `codex exec --sandbox read-only`, and Ollama models through `ollama run` with the copied files pasted after the brief. If every model in the chain fails or none is runnable, the command exits with code `3` so the main model does the work itself.
+
+### Toolchains and versions
+
+Non-provider tools found by the scan (such as `php`, `node`, `python`, `composer`, `npm`, `mysql`, `git`, `gh` and `wp-cli`) are not added to the session `PATH` automatically. Confirm the ones you want with `lean-gate scan tools confirm <name>...` or `lean-gate scan tools confirm all`. The session-start hook calls `lean-gate scan env`, which prints an `export PATH="..."` line containing the de-duplicated POSIX directories of your `confirmedTools` so every session shell can run them.
+
+When a project installs or tests against multiple versions of `php` or `node`, `lean-gate scan versions [project dir]` reads the minimum required version from `composer.json` (`require.php`), `package.json` (`engines.node`), `.nvmrc`, `.tool-versions` and the `Requires PHP:` header in the project's top-level `*.php` files. Among the installed binaries found by the scan, it picks the lowest version that satisfies the minimum requirement to run tests (`tests`), and the newest installed version to run static tools (`tools`).
+
+### Sandboxed runs
+
+Every delegated run, trials included, gets its own temporary folder, and the model is started there. `delegate run` calls `lean-gate scan sandbox <brief file> <project dir> <sandbox dir>`, which creates a fresh sandbox directory, copies the brief into it as `brief.md` and scans the brief for `@file <path>` lines (each relative to the project directory). Each allowed file is copied to the same relative path inside the sandbox so the outside model works on copies. A brief must name every file the model needs with an `@file` line: nothing else is copied. The folder is removed after the run. The sandbox keeps the project out of the model's working folder; it is not an operating system jail, so a model whose own tools read absolute paths is held back only by its CLI's permissions (OpenCode asks first unless `opencode_auto` is true).
+
+Any path that tries to leave the project (using `..` segments, resolving outside the project root, or a link whose real target is outside it or secret) or matches the secret deny list is refused and skipped, with `refused (secret or outside the project): <path>` on stderr. The refused secret patterns are:
+- `.env` and `.env.*` files
+- `wp-config.php`
+- Any file whose name contains `ACCESS`
+- Key, certificate and keystore files ending in `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`, `.keystore` or `.jks`
+- SSH keys named `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519` (and their `.pub` files)
+- Files named `credentials`, `secret` or `secrets` (with any letter extension or none)
+- `.git-credentials`, `.npmrc`, `.pypirc` and `.netrc`
+- `auth.json` and `lean-gate.json`
+
+### Commands
+
+| Command | Description |
+| --- | --- |
+| `lean-gate scan` | Scan for providers, models and tools, update `~/.claude/lean-gate/machine.json` and print the report and proposal. |
+| `lean-gate scan status` | Print the last scan report, `prefer` picks and `confirmedTools` from `~/.claude/lean-gate/machine.json` without scanning. |
+| `lean-gate scan approve --proposal` | Approve every model in the current proposal and set `prefer` for `read`, `code` and `review` to match. |
+| `lean-gate scan approve <id>...` | Add one or more found, non-pay models to the `approved` list. |
+| `lean-gate scan approve --for <read\|code\|review> <id>` | Approve `<id>` and set it as the preferred model (`prefer`) for that kind of work. |
+| `lean-gate scan approved <id>` | Exit `0` when `<id>` is approved, else `1`. |
+| `lean-gate scan revoke <id>` | Remove `<id>` from `approved` and clear it from any `prefer` slot. |
+| `lean-gate scan tools confirm <name>... \| all` | Confirm found non-provider tools (or `all` of them) so `scan env` adds their folders to `PATH`. |
+| `lean-gate scan model <id>` | Print `<provider>` and `<tier>` (tab-separated) for a found model, or exit `1` if missing or pay-per-token. |
+| `lean-gate scan can-run <id>` | Print the model's `<provider>` and exit `0` if it is runnable, or print the reason on stderr and exit `4`. |
+| `lean-gate scan chain <read\|code\|review>` | Print runnable models for that kind of work as `<provider>` and `<id>` (tab-separated), preferred first, then by rank. |
+| `lean-gate scan trial-brief` | Print the one-line-JSON trial prompt sent to verify a model. |
+| `lean-gate scan trial-record <id> <answer file>` | Check `<answer file>` against the trial answers, record `pass` (exit `0`) or `fail` (exit `5`) in `machine.json`. |
+| `lean-gate scan sandbox <brief file> <project dir> <sandbox dir>` | Copy `<brief file>` as `brief.md` and every allowed `@file <path>` into `<sandbox dir>`, refusing secrets and outside paths. |
+| `lean-gate scan env` | Print `export PATH="...:$PATH"` with POSIX directories for all `confirmedTools` for the session-start hook. |
+| `lean-gate scan versions [project dir]` | Print the required minimum and picked `tests` (lowest matching) and `tools` (newest) binary paths for `php` and `node`. |
+| `lean-gate delegate trial <model>` | Run the machine-checked JSON trial against `<model>` and record `pass` or `fail` in `~/.claude/lean-gate/machine.json`. |
+| `lean-gate delegate run <brief> <output> <read\|code\|review> [model]` | Run `<brief>` in a sandbox through the runnable chain (the named model, the preferred one, then by rank), or exit `3` so the main model does the work. |
+
 ## Configuration
 
 Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). Since 3.0 it may only raise a rule's level, never lower it (D62): a lowering is ignored, and never silently: session start shows a toast naming those rules, the top row shows `project lowering ignored n`, and the Project section lists them. A level `set-target` saves to the project file therefore only counts when it is higher than the global one; lower a rule in the global file or the panel's global target. The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)) apply after both files.
@@ -761,7 +850,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `frontier` | `frontier [docs/PLAN.md]` | The decisions to ask now (status open, every prerequisite decided) and what waits on them. |
 | `lesson` | `lesson "<text>" [--mode M] [--project P]` | Records a lesson. The second sighting of the same text becomes a line under "Local rules" and its entries move to `LESSONS-ARCHIVE.md`. |
 | `lessons` | `lessons`, `lessons review [days]`, `lessons drop "<text>"`, `lessons export <file> [--force]` | No argument: the local rules and where the lessons file is. `review`: unpromoted lessons older than `days` (default 14), a whole number. `drop`: move the entries with that text to the archive, marked superseded (never deleted). `export`: write the lessons as a markdown note with frontmatter, for example into a vault; an existing note is kept without `--force`. |
-| `delegate` | `delegate config`, `delegate set <key> <value>`, `delegate check`, `delegate pick`, `delegate run <brief> <output> [free\|go] [model]` | Sends bulk work to the runner this project chose. The runners are `none` (Claude does the work) and `opencode` (free OpenCode models, or OpenCode Go while `opencode_go` is set); the llama, ollama, unsloth, aider and goose runners and their keys were removed in 2.0, and a `.lean-project` that still names one prints `lean-gate: runner <name> in .lean-project was removed in 2.0; falling back (runners now: none, opencode)` and falls back. `config` shows the choice, or says `no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'`, then a line `OpenCode Go: <model or off> (global; the panel's Workflow and limits switches it)`. `set` saves a key in `.lean-project`: `runner` (none or opencode), `fallback` (opencode or none, default opencode) and `opencode_model` (an `opencode/*-free` model, or an `opencode-go/*` model while Go is on; otherwise it says `delegate set: OpenCode Go is off ...`); another value or key is refused. The program that runs and whether it may act without asking are global only, since a repo's `.lean-project` could otherwise name its own program: `opencode_cli` (a path) and `opencode_auto` (true lets OpenCode act without asking; off by default) live in `~/.claude/lean-gate.json`, and `set` refuses both. Those keys in a `.lean-project` are ignored. `check` says whether the runner is up, or `<runner> is not available: delegation falls back in order (<chain or none>)`. `pick` prints the runner in use now (first one up in the fallback order, else none). `run` writes the answer to a file and prints `delegated to opencode (<model>): N tokens in <out>. Verify it before using it.`; exit status 3 means no runner is up, so Claude does the work. The optional tier forces OpenCode whatever the project's `.lean-project` runner says (this is the gate's routing speaking). `go` needs `opencode_go` set, else it stops with `delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)`; a go run tries the Go model first, then the free model (Go has 5-hour, weekly and monthly limits), then exits 3. `free` uses the project's `opencode_model` if it is an `opencode/*-free` model, else the default `opencode/deepseek-v4.1-flash-free`. A model after the tier is tried first for that run only, then the tier's own models: it must belong to the tier (`go`: an `opencode-go/` model, `free`: an `opencode/*-free` model), else the run stops with `delegate run: the model must belong to the tier ...`. The 3.0 build uses it to pick `opencode-go/kimi-k3.1-pro` for bulk code and `opencode-go/gemini-4-argon` for reading while `opencode_go` names another default. With no tier the project's runner chain applies as before, and its `opencode_model` may be an `opencode-go/` model only while Go is on (otherwise the free default is used). The OpenCode CLI is found in the desktop app folder, then as `opencode` on the PATH (macOS, Linux, npm installs). Examples: `lean-gate delegate run brief.md answer.md`, `lean-gate delegate run brief.md answer.md go`. |
+| `delegate` | `delegate config`, `delegate set <key> <value>`, `delegate check`, `delegate pick`, `delegate run <brief> <output> [read\|code\|review\|free\|go] [model]`, `delegate trial <model>` | Sends bulk work to the runner this project chose. The runners are `none` (Claude does the work) and `opencode` (free OpenCode models, or OpenCode Go while `opencode_go` is set); the llama, ollama, unsloth, aider and goose runners and their keys were removed in 2.0, and a `.lean-project` that still names one prints `lean-gate: runner <name> in .lean-project was removed in 2.0; falling back (runners now: none, opencode)` and falls back. `config` shows the choice, or says `no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'`, then a line `OpenCode Go: <model or off> (global; the panel's Workflow and limits switches it)`. `set` saves a key in `.lean-project`: `runner` (none or opencode), `fallback` (opencode or none, default opencode) and `opencode_model` (an `opencode/*-free` model, or an `opencode-go/*` model while Go is on; otherwise it says `delegate set: OpenCode Go is off ...`); another value or key is refused. The program that runs and whether it may act without asking are global only, since a repo's `.lean-project` could otherwise name its own program: `opencode_cli` (a path) and `opencode_auto` (true lets OpenCode act without asking; off by default) live in `~/.claude/lean-gate.json`, and `set` refuses both. Those keys in a `.lean-project` are ignored. `check` says whether the runner is up, or `<runner> is not available: delegation falls back in order (<chain or none>)`. `pick` prints the runner in use now (first one up in the fallback order, else none). `run` writes the answer to a file and prints `delegated to opencode (<model>): N tokens in <out>. Verify it before using it.`; exit status 3 means no runner is up, so Claude does the work. The optional tier forces OpenCode whatever the project's `.lean-project` runner says (this is the gate's routing speaking). `go` needs `opencode_go` set, else it stops with `delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)`; a go run tries the Go model first, then the free model (Go has 5-hour, weekly and monthly limits), then exits 3. `free` uses the project's `opencode_model` if it is an `opencode/*-free` model, else the default `opencode/deepseek-v4.1-flash-free`. A model after the tier is tried first for that run only, then the tier's own models: it must belong to the tier (`go`: an `opencode-go/` model, `free`: an `opencode/*-free` model), else the run stops with `delegate run: the model must belong to the tier ...`. The 3.0 build uses it to pick `opencode-go/kimi-k3.1-pro` for bulk code and `opencode-go/gemini-4-argon` for reading while `opencode_go` names another default. With no tier the project's runner chain applies as before, and its `opencode_model` may be an `opencode-go/` model only while Go is on (otherwise the free default is used). The OpenCode CLI is found in the desktop app folder, then as `opencode` on the PATH (macOS, Linux, npm installs). Since 3.0 every run is sandboxed: the brief and the files it names with `@file <path>` lines are copied into a temporary folder and the model starts there (secret files and paths outside the project are refused). A kind of work (`read`, `code`, `review`) runs the machine's chain for it, and once `~/.claude/lean-gate/machine.json` exists every run, tiers included, uses only approved models that passed `delegate trial` (see [Machine scan and delegation](#machine-scan-and-delegation)). Examples: `lean-gate delegate run brief.md answer.md`, `lean-gate delegate run brief.md answer.md go`, `lean-gate delegate run brief.md answer.md code`. |
 | `pack` | `pack status`, `pack on <name>`, `pack off <name>` | Skill packs and plugins that stay off until needed (names: bricks, wp, ui-ux). Takes effect in the next session. |
 | `vendor` | `vendor status`, `vendor update ponytail`, `vendor update icm`, `vendor retire` | `status`: vendored versions and which standalone plugins are still enabled. `update`: fetch the latest ponytail (needs `gh`) or icm-architect into `vendor/`; review the diff, run the tests, commit. `retire`: switch off the standalone plugins the hub contains (the old `settings.json` is kept as `settings.json.bak`; a later run keeps the first backup). |
 | `phpcs` | `phpcs status`, `phpcs [files...]`, `phpcs fix [files...]` | PHP_CodeSniffer with the WordPress standard. `status`: version and whether the standard is installed. Without files: PHP changed since the last tag plus uncommitted ones. `fix` uses PHPCBF. Finds Laragon PHP and a global Composer install when they are not on the PATH. It reads `phpcs_standard` from the global file only. |
@@ -771,6 +860,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md`, whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
 | `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
 | `migrate` | `migrate`, `migrate --apply`, `migrate --undo`, `--workspace <dir>` | The 2.x to 3.0 migration (see [Migrating from 2.x](#migrating-from-2x)): a dry-run report, then the conversion after a verified backup, and the undo. Needs node. |
+| `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
 

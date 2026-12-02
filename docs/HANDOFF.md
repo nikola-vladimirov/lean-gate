@@ -50,10 +50,19 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - On Windows the CLI's home is `os.homedir()` (USERPROFILE), memory.sh uses `$HOME`; they agree on this machine. Tests of the CLI must set both, plus `LEAN_MEMORY`.
 - Checks: 130 tests, selftest ok, validate ok, ESLint 0 errors on core, e2e migrate in a fake home (apply, refuse a second apply, undo byte for byte, second undo is a no-op).
 
+## 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/scan.ts` (pure: tiers, ranking, proposal, machine file, allowlist `canRun`, `chain`, versions, deny list, trial check), `core/scan-cli.mjs` (finding, model listing, machine.json, sandbox, env, versions; dispatched as `lean-gate scan`), `catalog/catalog.json` and `catalog/skills.json`. `bin/lib/delegate.sh`: kinds, allowlist filter, sandbox, `delegate trial`, adapters (opencode, gemini, codex, ollama). Session start exports confirmed tools' PATH through `CLAUDE_ENV_FILE`.
+- Real scan of this machine (into a scratch config dir, so the real `~/.claude/lean-gate/machine.json` is **not written**); report in the session notes folder as `machine-scan-2026-12-02.txt`: 24 tools found (6 PHP 8.0 to 8.5, 2 node, 3 python, Laragon, VSCodium, git, gh; Antigravity found, not drivable; LM Studio found with no models), 40 usable models (2 local through OpenCode's ollama providers, 29 Go, 9 free), 37 pay left out. The proposal picks the local `ollama/gemma4-uncensored:latest` for all three kinds, because tier comes first (D5) and unknown models score 5/4/3; Ollama was deleted from this machine, so those two OpenCode providers would fail their trial. The owner should approve with `--for` (kimi-k3.1-pro for code, gemini-4-argon for read, gpt-6-luna for review) or drop the ollama providers from OpenCode.
+- Once `machine.json` exists, `delegate run ... go` stops using a model the owner has not approved and trialed; the 3.0 build's own delegations then need `scan approve` plus `delegate trial` for kimi-k3.1-pro and gemini-4-argon. Briefs now list files with `@file` lines.
+- Delegated: D7 scan-cli on kimi (fixed: symlinks out of the sandbox, a missing brief passed silently, cmd.exe quoting for `.cmd` paths with spaces, `approved` added), D8 tests on kimi (accepted, two mutations caught), D9 manual on gemini-4-argon (fixed: an invented `lms server status` check, an overclaimed sandbox).
+- Not verified: the gemini, codex and ollama adapters (no gemini or codex CLI here, Ollama deleted); symlink refusal (Git Bash makes copies, not links). Verified e2e with a fake OpenCode CLI: no scan exits 3, a failing preferred model falls over, secrets and outside paths refused, unapproved and untrialed models skipped, a trial passes and unlocks the model, sandboxes removed.
+- Checks: 140 tests, selftest ok, validate ok, ESLint 0 errors on core.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` and `v3.0.0-beta.2` and publish the GitHub pre-releases (D55); and, separately, run `lean-gate migrate --apply` on this machine after reading the report.
-2. Build step 3 of "Build order" in `docs/PLAN-3.0.md`: one machine scan for providers and toolchains from one catalog, approval and the allowlist, sandboxed runs, trials, fallbacks (D3 to D6, D12, D38, D39, D57, D64).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.3` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; and run `lean-gate scan`, then approve models and confirm tools (the owner's choice, see beta.3 above).
+2. Build step 4 of "Build order" in `docs/PLAN-3.0.md`: modes keyed by git remote then path, the lead session, Mine (D7, D53, D65).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

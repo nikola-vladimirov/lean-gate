@@ -30,6 +30,10 @@ _Avoid_: runner (kept only in the `.lean-project` file's key)
 
 **Trial**: one small brief a model new to the machine must pass before it gets real work.
 
+**Allowlist**: the models the owner approved after a machine scan; once the machine is scanned, no other model gets delegated work.
+
+**Sandbox**: the temporary folder a delegated run starts in, holding copies of the brief and the files it names, never secret files.
+
 **Verdict**: Claude's judgment on a delegated run: accepted, fixed or redone.
 
 ## Releases

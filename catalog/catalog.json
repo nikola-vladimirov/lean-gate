@@ -1,0 +1,23 @@
+[
+  { "name": "lmstudio", "kind": "provider", "commands": ["lms"], "folders": ["~/.lmstudio/bin", "~/AppData/Local/Programs/LM Studio"], "version": ["version"], "tier": "local", "note": "Models from `lms ls`; runs only while `lms server status` says the local server is up." },
+  { "name": "ollama", "kind": "provider", "commands": ["ollama"], "folders": [], "version": ["--version"], "tier": "local", "note": "Detected by the command only; its port is never probed unless the command exists." },
+  { "name": "opencode", "kind": "provider", "commands": ["opencode-cli", "opencode"], "folders": ["~/AppData/Roaming/ai.opencode.desktop/cli/*", "~/.opencode/bin"], "version": ["--version"], "tier": "free", "note": "Models from `opencode models`: opencode/*-free are free, opencode-go/* need the Go subscription (opencode_go), the rest are pay-per-token. disabled_providers in ~/.config/opencode/opencode.json are left out." },
+  { "name": "gemini", "kind": "provider", "commands": ["gemini"], "folders": [], "version": ["--version"], "tier": "free", "note": "Auth from ~/.gemini/settings.json: oauth-personal is free, an API key is pay-per-token." },
+  { "name": "codex", "kind": "provider", "commands": ["codex"], "folders": [], "version": ["--version"], "tier": "subscription", "note": "Auth from ~/.codex/auth.json: a ChatGPT sign-in is a subscription, an API key is pay-per-token." },
+  { "name": "antigravity", "kind": "provider", "commands": [], "folders": ["~/AppData/Local/Programs/antigravity", "/Applications/Antigravity.app"], "drivable": false, "tier": "subscription", "note": "Found, not drivable: no headless mode (Phase 0, D12)." },
+
+  { "name": "php", "kind": "language", "commands": ["php"], "folders": ["C:/laragon/bin/php/*", "/opt/homebrew/opt/php*/bin", "~/.config/herd/bin", "/usr/bin"], "version": ["-r", "echo PHP_VERSION;"] },
+  { "name": "node", "kind": "language", "commands": ["node"], "folders": ["C:/Program Files/nodejs", "C:/laragon/bin/nodejs/*", "~/.nvm/versions/node/*/bin", "/opt/homebrew/bin"], "version": ["--version"] },
+  { "name": "python", "kind": "language", "commands": ["python3", "python"], "folders": ["C:/laragon/bin/python/*", "/opt/homebrew/bin"], "version": ["--version"], "note": "The Windows Store placeholder in WindowsApps does not count." },
+  { "name": "composer", "kind": "package-manager", "commands": ["composer"], "folders": ["C:/laragon/bin/composer", "~/AppData/Roaming/Composer/vendor/bin"], "version": ["--version", "--no-ansi"] },
+  { "name": "npm", "kind": "package-manager", "commands": ["npm"], "folders": ["C:/Program Files/nodejs"], "version": ["--version"] },
+  { "name": "mysql", "kind": "server", "commands": ["mysql"], "folders": ["C:/laragon/bin/mysql/*/bin"], "version": ["--version"] },
+  { "name": "laragon", "kind": "server", "commands": ["laragon"], "folders": ["C:/laragon"], "version": [] },
+  { "name": "docker", "kind": "container", "commands": ["docker"], "folders": [], "version": ["--version"] },
+  { "name": "podman", "kind": "container", "commands": ["podman"], "folders": [], "version": ["--version"] },
+  { "name": "vscode", "kind": "editor", "commands": ["code"], "folders": [], "version": ["--version"] },
+  { "name": "vscodium", "kind": "editor", "commands": ["codium"], "folders": ["C:/Program Files/VSCodium/bin"], "version": ["--version"] },
+  { "name": "git", "kind": "cli", "commands": ["git"], "folders": [], "version": ["--version"] },
+  { "name": "gh", "kind": "cli", "commands": ["gh"], "folders": ["C:/Program Files/GitHub CLI"], "version": ["--version"] },
+  { "name": "wp-cli", "kind": "cli", "commands": ["wp"], "folders": [], "version": ["--version"] }
+]

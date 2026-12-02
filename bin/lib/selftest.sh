@@ -430,12 +430,14 @@ doc_coverage() {
     grep -qF "\`$x\`" "$man" || miss="$miss $x"
   done
   [ -z "$miss" ] || { echo "FAIL docs/MANUAL.md does not name:$miss"; fail=1; }
-  # The compiled core (core/dist/rules.js, run by the CLI and git hooks) has every function core/rules.ts exports: a stale copy fails.
-  miss=""
-  for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/rules.ts" | awk '{print $NF}'); do
-    grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/rules.js" 2>/dev/null || miss="$miss $x"
+  # The compiled core (core/dist/*.js, run by the CLI and git hooks) has every function its source exports: a stale copy fails.
+  for m in rules migrate tabs scan; do
+    miss=""
+    for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/$m.ts" | awk '{print $NF}'); do
+      grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/$m.js" 2>/dev/null || miss="$miss $x"
+    done
+    [ -z "$miss" ] || { echo "FAIL core/dist/$m.js is stale (run lean-gate core build):$miss"; fail=1; }
   done
-  [ -z "$miss" ] || { echo "FAIL core/dist/rules.js is stale (run lean-gate core build):$miss"; fail=1; }
   # Every gb('key') button in the panel has an Explain line (dynamic keys map to a shared entry, as explainFor does).
   miss=""
   for x in $(grep -o "gb('[^']*'" "$reg" | sed "s/gb('//; s/'//" | sort -u); do

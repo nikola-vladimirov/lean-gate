@@ -87,6 +87,11 @@ async function main() {
     await runMigrate(args.slice(1));
     return;
   }
+  if (args[0] === 'scan') {
+    const { runScan } = await import('./scan-cli.mjs');
+    await runScan(args.slice(1));
+    return;
+  }
   let project = slash(process.cwd());
   const run = (command, commandArgs, timeout) => {
     try {
@@ -132,6 +137,7 @@ async function main() {
       'lean-gate hooks uninstall',
       'lean-gate hooks status',
       'lean-gate migrate [--apply | --undo] [--workspace <dir>]',
+      'lean-gate scan [status | approve | revoke | tools | versions | env | chain <kind>]',
     ].join('\n'));
     process.exitCode = 2;
   };
