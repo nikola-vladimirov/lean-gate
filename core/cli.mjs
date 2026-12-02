@@ -82,6 +82,11 @@ cli="ROOT/core/cli.mjs"
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args[0] === 'migrate') {
+    const { runMigrate } = await import('./migrate-cli.mjs');
+    await runMigrate(args.slice(1));
+    return;
+  }
   let project = slash(process.cwd());
   const run = (command, commandArgs, timeout) => {
     try {
@@ -126,6 +131,7 @@ async function main() {
       'lean-gate hooks install',
       'lean-gate hooks uninstall',
       'lean-gate hooks status',
+      'lean-gate migrate [--apply | --undo] [--workspace <dir>]',
     ].join('\n'));
     process.exitCode = 2;
   };

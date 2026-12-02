@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0-beta.2 (2026-12-02)
+
+Build step 2 of `docs/PLAN-3.0.md`: migration from 2.x and the tab model. A public beta; the marketplace default stays 2.x.
+
+Added:
+- `lean-gate migrate` (D52, D54, D56): a dry-run report of what becomes what; `--apply` backs up every touched file, the global config, the registry, the lessons and the whole memory tree (each copy checked byte for byte, the manifest written first), then converts and leaves a marker; `--undo` restores from the newest backup, moves files the migration created into the backup and keeps edits made since in `undo-replaced/`. `--workspace <dir>` names the workspace.
+- What it converts: the outermost parent `CLAUDE.md` "## Standing rules" section becomes `~/.claude/lean-gate/rules/workspace.md` (private, gate tags without levels where a bullet names a gate rule) and the section keeps a pointer and an `@` import between lean-gate markers; memory decision notes go to the project's one plan file, the newest state note to its one state file, moved notes to `notes-archive.md`; notes and links stay in the inbox (`notes.md`). A project with no folder, several candidate files or an unreadable one keeps its notes.
+- Session start says once per session that the 2.x settings are not migrated yet, until the marker exists.
+- The tab model (D1, D2) in `core/tabs.ts`: the top row, Status, Work, Project and Rules, Simple and Advanced, and where each 2.x panel section went. The panel draws it from build step 11.
+
 ## 3.0.0-beta.1 (2026-12-02)
 
 Build step 1 of `docs/PLAN-3.0.md`: the host-neutral rule core. A public beta; the marketplace default stays 2.x until 3.0.0.

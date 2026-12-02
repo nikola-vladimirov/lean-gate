@@ -32,7 +32,8 @@
 #   lean-gate selftest                check the tool on this machine
 #   lean-gate rules show|build [--dry-run]|check [--quiet]|waivers [base]   rule layers, the AGENTS.md rules block, waivers since a tag
 #   lean-gate hooks install|uninstall|status   git pre-commit and pre-push checks of the changed lines (chains existing hooks)
-#   lean-gate core build              recompile core/rules.ts to core/dist/rules.js (needs npx)
+#   lean-gate core build              recompile the core (core/*.ts) to core/dist (needs npx)
+#   lean-gate migrate [--apply|--undo] [--workspace <dir>]   2.x to 3.0: dry-run report, convert after a backup, undo
 set -u
 # Command groups live in bin/lib; sourcing them defines their functions before the dispatch below runs.
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib"
@@ -961,7 +962,7 @@ cmd_core() {
   command -v node >/dev/null 2>&1 || { echo "lean-gate: node not found, lean-gate $* skipped (fail open)" >&2; return 0; }
   if [ "${1:-}" = core ]; then
     [ "${2:-}" = build ] || die "core: only 'core build'"
-    (cd "$root/core" && npx --yes -p typescript@5 tsc -p tsconfig.json) && echo "core/dist/rules.js rebuilt"; return
+    (cd "$root/core" && npx --yes -p typescript@5 tsc -p tsconfig.json) && echo "core/dist rebuilt"; return
   fi
   node "$root/core/cli.mjs" "$@"
 }
@@ -1006,5 +1007,6 @@ case "$cmd" in
   rules) cmd_core rules "$@" ;;
   hooks) cmd_core hooks "$@" ;;
   core) cmd_core core "$@" ;;
+  migrate) cmd_core migrate "$@" ;;
   *) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -1,6 +1,6 @@
 # lean-gate hub: handoff
 
-Updated 2026-12-02 (3.0.0-beta.1 committed on `hub`, see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
+Updated 2026-12-02 (3.0.0-beta.1 and beta.2 committed on `hub`, not pushed; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
 
 Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec), `docs/PLAN-3.0.md` (the 3.0 plan), `docs/GLOSSARY.md` (terms).
 
@@ -42,10 +42,18 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Left for later steps: the panel's per-project save of a lower level now has no effect (fix with modes keyed by folder, step 4); pack security rules and more line checks (step 9); `@AGENTS.md` index line (step 7); the board's plain-file protocol and lessons format (step 5).
 - Checks: 121 tests, selftest ok, validate ok, tsc only the 41 old `mod.test.tsx` errors, ESLint on `core/cli.mjs` clean (warnings only), e2e of the git hooks in a scratch repo (block, waiver, chaining, uninstall, pre-push, node missing, dist missing).
 
+## 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/migrate.ts` (pure plan: standing rules to the workspace layer, memory notes to plan and state files, name matching by word) and `core/migrate-cli.mjs` (gather, report, backup, apply, undo), dispatched as `lean-gate migrate`. `core/tabs.ts` holds the 4-tab model as data.
+- Owner's real dry run (read-only, 2026-12-02): 14 standing rules from `E:/Claude Sessions/CLAUDE.md` (9 tagged), 16 files written and 5 archives for arthdecor, groundhogg-custom, lean-project (state only), Nashenski Engine and nashenski-pro; nashenski, tokenforge and lean-project keep their decisions because they have several plan files. Report saved in the session notes folder as `migrate-dry-run-2026-12-02.txt`. **Not applied**: `lean-gate migrate --apply` waits for the owner's yes.
+- Delegated: D4 migrate-cli on kimi (fixed: loose name match, undo kept later edits), D5 tests on kimi (accepted, mutation caught), D6 manual on gemini-4-argon (fixed). Board in `docs/BOARD.md` (git-ignored).
+- On Windows the CLI's home is `os.homedir()` (USERPROFILE), memory.sh uses `$HOME`; they agree on this machine. Tests of the CLI must set both, plus `LEAN_MEMORY`.
+- Checks: 130 tests, selftest ok, validate ok, ESLint 0 errors on core, e2e migrate in a fake home (apply, refuse a second apply, undo byte for byte, second undo is a no-op).
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` and publish the GitHub pre-release (D55).
-2. Build step 2 of "Build order" in `docs/PLAN-3.0.md`: migration (D52, D54, D56) and the tab model in the core (D1, D2).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` and `v3.0.0-beta.2` and publish the GitHub pre-releases (D55); and, separately, run `lean-gate migrate --apply` on this machine after reading the report.
+2. Build step 3 of "Build order" in `docs/PLAN-3.0.md`: one machine scan for providers and toolchains from one catalog, approval and the allowlist, sandboxed runs, trials, fallbacks (D3 to D6, D12, D38, D39, D57, D64).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

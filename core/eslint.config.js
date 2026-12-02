@@ -7,5 +7,5 @@ export default tseslint.config(
   js.configs.recommended,
   tseslint.configs.recommended,
   pluginSecurity.configs.recommended,
-  { files: ['cli.mjs'], languageOptions: { globals: { process: 'readonly', console: 'readonly' } } },
+  { files: ['*.mjs'], languageOptions: { globals: { process: 'readonly', console: 'readonly' } } },
 )

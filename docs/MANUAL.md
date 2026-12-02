@@ -3,45 +3,51 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 49-63: How to keep this manual current
-- 64-98: Install, update and the old names
-- 99-391: The panel
-  - 103-113: Opening, closing, folding
-  - 114-127: Explain
-  - 128-148: The top row
-  - 149-166: Project
-  - 167-178: Tracker
-  - 179-190: Rules
-  - 191-214: Rule builder
-  - 215-232: Model routing
-  - 233-244: Workflow and limits
-  - 245-266: Settings
-  - 267-278: Built-in helpers
-  - 279-292: Project memory
-  - 293-303: Board
-  - 304-316: Lessons and local rules
-  - 317-325: Review
-  - 326-336: Ponytail
-  - 337-354: WordPress checks
-  - 355-371: Packs
-  - 372-382: Rule stats (7 days)
-  - 383-391: Recent violations
-- 392-471: Rules
-  - 459-471: Custom rules
-- 472-545: Rule layers and git hooks
-  - 476-483: Rule files
-  - 484-492: Where layers live
-  - 493-506: Precedence
-  - 507-514: The generated block in `AGENTS.md`
-  - 515-522: Changed-line checks and waivers
-  - 523-532: Git hooks
-  - 533-545: CLI commands
-- 546-652: Configuration
-  - 595-633: Trackers
-  - 634-652: Files
-- 653-684: CLI reference
-- 685-713: Hooks and helpers
-- 714-743: Skills and vendored tools
+- 55-69: How to keep this manual current
+- 70-104: Install, update and the old names
+- 105-441: The panel
+  - 109-119: Opening, closing, folding
+  - 120-133: Explain
+  - 134-154: The top row
+  - 155-172: Project
+  - 173-184: Tracker
+  - 185-196: Rules
+  - 197-220: Rule builder
+  - 221-238: Model routing
+  - 239-250: Workflow and limits
+  - 251-272: Settings
+  - 273-284: Built-in helpers
+  - 285-298: Project memory
+  - 299-309: Board
+  - 310-322: Lessons and local rules
+  - 323-331: Review
+  - 332-342: Ponytail
+  - 343-360: WordPress checks
+  - 361-377: Packs
+  - 378-388: Rule stats (7 days)
+  - 389-397: Recent violations
+  - 398-441: Tabs (3.0)
+- 442-521: Rules
+  - 509-521: Custom rules
+- 522-595: Rule layers and git hooks
+  - 526-533: Rule files
+  - 534-542: Where layers live
+  - 543-556: Precedence
+  - 557-564: The generated block in `AGENTS.md`
+  - 565-572: Changed-line checks and waivers
+  - 573-582: Git hooks
+  - 583-595: CLI commands
+- 596-636: Migrating from 2.x
+  - 600-605: Dry run, apply and undo
+  - 606-615: Standing rules
+  - 616-626: Memory notes
+  - 627-636: Backups
+- 637-743: Configuration
+  - 686-724: Trackers
+  - 725-743: Files
+- 744-776: CLI reference
+- 777-805: Hooks and helpers
+- 806-835: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -389,6 +395,50 @@ The last five rule hits, newest first, each as block or warn, the rule and a sho
 | `once-allow` | Allow once: rule | Lets the next hit of this rule through, even a block. Spent on the first hit that would really have blocked. |
 | `once-block` | Block once: rule | Refuses the next hit of this rule, even a warning. Not available for the warn-only rules (a toast says so). |
 
+### Tabs (3.0)
+
+In 3.0 the panel model (`core/tabs.ts`) organizes every view (the Claude Code panel, and from build step 10 the terminal and web settings views) into a top row and four tabs: `Status` (the default tab), `Work`, `Project` and `Rules`. The `Advanced` switch is off by default (`Simple` view) and hides advanced items until turned on. The panel draws these tabs from build step 11 on; until then the 2.x panel stays.
+
+| Location | Item (`id`) | Label | View | 2.x section (`was`) |
+| --- | --- | --- | --- | --- |
+| Top row | `mode` | Mode | Simple | The top row |
+| Top row | `context` | Context meter | Simple | The top row |
+| Top row | `advanced` | Advanced | Simple | |
+| Top row | `hide` | Hide | Simple | The top row |
+| `Status` | `state-age` | State file age | Simple | Project |
+| `Status` | `tests` | Tests | Simple | Review |
+| `Status` | `review-due` | Review due or reviewed | Simple | Review |
+| `Status` | `setup-needed` | Setup needed | Simple | Project |
+| `Status` | `next-action` | Next action | Simple | |
+| `Status` | `migration` | Migration to 3.0 | Simple | |
+| `Work` | `mode-presets` | Mode presets | Simple | |
+| `Work` | `delegation` | Outside delegation | Simple | |
+| `Work` | `models` | Approved model per kind of work | Simple | |
+| `Work` | `opencode-go` | OpenCode Go | Simple | Workflow and limits |
+| `Work` | `agents` | Agents per turn | Simple | Workflow and limits |
+| `Work` | `routing` | Effort and caps per section | Advanced | Model routing |
+| `Work` | `delegate-after` | Delegate after reads | Advanced | Workflow and limits |
+| `Work` | `context-limit` | Context limit | Advanced | Workflow and limits |
+| `Work` | `helpers` | Built-in helpers | Advanced | Built-in helpers |
+| `Work` | `ponytail` | Ponytail | Advanced | Ponytail |
+| `Work` | `settings` | Settings (save target, reset, export and import, settings repo) | Advanced | Settings |
+| `Project` | `registry` | Registry and setup | Simple | Project |
+| `Project` | `memory` | Memory | Simple | Project memory |
+| `Project` | `lessons` | Lessons | Simple | Lessons and local rules |
+| `Project` | `board` | Board | Simple | Board |
+| `Project` | `tracker` | Tracker | Simple | Tracker |
+| `Project` | `review-scope` | Review scope | Simple | Review |
+| `Project` | `walk-test` | Walk test | Advanced | Project |
+| `Project` | `memory-import` | Memory import | Advanced | Project memory |
+| `Rules` | `rule-levels` | Rules by group | Simple | Rules |
+| `Rules` | `rule-layers` | Rule layers and the `AGENTS.md` block | Simple | |
+| `Rules` | `stats` | Rule stats | Simple | Rule stats (7 days) |
+| `Rules` | `violations` | Recent violations | Simple | Recent violations |
+| `Rules` | `rule-builder` | Rule builder | Advanced | Rule builder |
+| `Rules` | `custom-rules` | Custom rules | Advanced | Rules |
+| `Rules` | `packs` | Packs | Advanced | Packs |
+| `Rules` | `wordpress` | WordPress checks | Advanced | WordPress checks |
+
 ## Rules
 
 Each rule has a level: block (the tool call is refused and Claude sees the message; it must fix the problem and try again), warn (the call goes through; the hit is logged, shown as a toast once per rule and turn, and counted in `⚠`), or off. The master `mode` caps them: at off nothing is checked, at warn every rule only warns, at block a rule uses its own level. Warn-only rules are judged after the work, at the end of a turn: `state-file-fresh`, `tests-before-done`, `phpcs-before-done`, `push-after-tag` and `tracker-sync-after-push`. They cannot block, and `once-block` does nothing for them.
@@ -543,6 +593,47 @@ If `node`, `core/cli.mjs` or `core/dist/rules.js` cannot be found, or a check fa
 | `lean-gate hooks status` | Prints the state of `pre-commit` and `pre-push`: `ours`, `ours, chaining <name>.lean-gate-chained`, `other hook (not ours)` or `none`. |
 | `lean-gate core build` | Recompiles `core/rules.ts` into `core/dist/rules.js` with `tsc` (via `npx`) for the CLI and git hooks. |
 
+## Migrating from 2.x
+
+`lean-gate migrate` converts a 2.x workspace and project memory notes to the 3.0 layout. Run `lean-gate migrate [--apply | --undo] [--workspace <dir>]`. Until it runs, session start prints one line saying the 2.x settings are not migrated yet (the report writes nothing; convert only on the owner's yes). Without `--workspace <dir>`, the command starts from the git root of the current directory (or the current directory) and walks up to find the workspace `CLAUDE.md`.
+
+### Dry run, apply and undo
+
+- `lean-gate migrate` (no flag): prints a dry-run report of what becomes what, each file to write and each archive to append. Nothing is written. If `~/.claude/lean-gate/migrated-3.0` already exists, it prints the active backup stamp and tells you how to undo.
+- `lean-gate migrate --apply`: backs up every affected file first, writes the converted files (via `<path>.lean-gate-tmp` and rename) and appends the archives, then writes the marker `~/.claude/lean-gate/migrated-3.0` with the backup stamp. It refuses if the marker already exists.
+- `lean-gate migrate --undo`: restores from the newest backup folder in `~/.claude/lean-gate/migrate-backup/` that holds `manifest.json`. Backed-up files are copied back; a file edited after the migration is first copied to `<backup folder>/undo-replaced/<n>`, so those edits are not lost. Files that the migration created did not exist before and are moved into `<backup folder>/created/<n>`, never deleted. The marker `~/.claude/lean-gate/migrated-3.0` is moved into `<backup folder>/migrated-3.0` and `manifest.json` is renamed to `manifest-undone.json` so a later undo picks an older backup.
+
+### Standing rules
+
+The migration looks for the outermost `CLAUDE.md` above the project (or in `--workspace <dir>`) that contains a `## Standing rules` section without `<!-- lean-gate: start -->`.
+
+- Its top-level bullets (`-` or `*`) are written to `~/.claude/lean-gate/rules/workspace.md`. That file is private and never reaches a public repo.
+- Where a bullet matches a known gate rule, a `[gate: <id>]` tag without a level is added at the end of the line so the panel's current rule levels do not change on migration. Bullets with no match stay guidance.
+- In `CLAUDE.md`, the section body is replaced by a pointer and an `@~/.claude/lean-gate/rules/workspace.md` import wrapped between `<!-- lean-gate: start -->` and `<!-- lean-gate: end -->`.
+- Any other non-empty lines in the section (indented lines or prose) are not moved; they are kept only in the backup and their count is named in the report.
+- An existing `~/.claude/lean-gate/rules/workspace.md` is never overwritten; the report notes that it exists and leaves the section for you to move by hand.
+
+### Memory notes
+
+For each project in `~/.claude/lean-gate/memory/<key>/notes.md` (with folder paths taken from `~/.claude/lean-projects.json`):
+
+- `[decision]` notes are appended to the project's plan file under `## Decisions from lean-gate memory (migrated <date>)`. The target is `docs/PLAN.md` or `PLAN.md` if present (in that order), or else the only file whose name holds PLAN as a word (`Nashenski-PLAN.md`, never `explanation.md`; archives never count).
+- Only the newest `[state]` note (by date) is appended to the project's state file under `## Last lean-gate memory state (migrated <date>)`. The target is `docs/HANDOFF.md`, `HANDOFF.md`, `docs/STATE.md` or `STATE.md` if present (in that order), or else the only file whose name holds HANDOFF or STATE as a word (never `ESTATE.md`; archives never count).
+- Every moved `[decision]` note and all `[state]` notes (newest and older) are removed from `notes.md` and appended to `~/.claude/lean-gate/memory/<key>/notes-archive.md` with `(migrated <date>)` at the end of each line.
+- Other notes and links stay in `notes.md` (the inbox).
+- If a project has no registered folder, no single target file (none found, or several non-preferred candidates) or a target file that could not be read, those decision or state notes stay in `notes.md` instead of being archived unwritten.
+- Linked projects are named in the report with a hint that shared facts belong in a common parent folder's `RULES.md` or a pack; the links are kept.
+
+### Backups
+
+Before `--apply` changes anything, it creates `~/.claude/lean-gate/migrate-backup/<stamp>/` (`YYYYMMDD-HHMMSS` in local time) and copies:
+
+- Every file to be written or appended, into `files/<n>` (recorded in `manifest.json`, with `null` for files the migration creates).
+- Extra copies into `extra/` when they exist: `~/.claude/lean-gate.json`, `~/.claude/lean-projects.json`, and `LESSONS.md` and `LESSONS-ARCHIVE.md` from `~/.claude/plugins/data/lean-gate-lean-gate` (or `CLAUDE_PLUGIN_DATA`).
+- The full `~/.claude/lean-gate/memory` tree (or `LEAN_MEMORY`) into `memory-tree/`.
+
+Each copy is verified byte-for-byte against the original and `manifest.json` is written before any target file is touched. If any copy or byte check fails, the migration stops and changes nothing.
+
 ## Configuration
 
 Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). Since 3.0 it may only raise a rule's level, never lower it (D62): a lowering is ignored, and never silently: session start shows a toast naming those rules, the top row shows `project lowering ignored n`, and the Project section lists them. A level `set-target` saves to the project file therefore only counts when it is higher than the global one; lower a rule in the global file or the panel's global target. The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)) apply after both files.
@@ -679,6 +770,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `gain` | `gain [dir]` | Appends one line per run to `gain.tsv` in the plugin data folder: date, project, auto-loaded tokens, session-start hook tokens (without the skill block it loads), change since the last run for that project. Run it before and after a change to the guides. |
 | `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md`, whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
 | `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
+| `migrate` | `migrate`, `migrate --apply`, `migrate --undo`, `--workspace <dir>` | The 2.x to 3.0 migration (see [Migrating from 2.x](#migrating-from-2x)): a dry-run report, then the conversion after a verified backup, and the undo. Needs node. |
 | `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
 

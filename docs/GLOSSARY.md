@@ -15,6 +15,10 @@ _Avoid_: preset, profile (for rules)
 **Mode**: a named setting for how work is routed and delegated (Lean, Balanced, Quality, Offline). Each folder has a default mode.
 _Avoid_: profile
 
+**Inbox**: where notes wait before they are merged into the three memory homes (state file, PLAN decisions, LESSONS local rules): lean-gate memory notes (`notes.md`), Claude's own memory and session drafts.
+
+**Tab**: one of the panel's four pages (Status, Work, Project, Rules); Advanced shows the items Simple hides.
+
 ## Delegation
 
 **Outside delegation**: sending work to a model that is not Claude (local, free, or a subscription already paid). Off means Claude does it all.
