@@ -278,8 +278,14 @@ cmd_selftest() {
   [ "$(cd "$dl" && CLAUDE_CONFIG_DIR="$dl" tier_model '')" = opencode-go/kimi-k3 ] || { echo "FAIL project Go model not used with Go on"; fail=1; }
   [ "$(cd "$dl" && CLAUDE_CONFIG_DIR="$tmp/none" tier_model '')" = "$DEFAULT_OPENCODE_MODEL" ] || { echo "FAIL project Go model used with Go off"; fail=1; }
   [ "$(cd "$dl" && tier_model free)" = "$DEFAULT_OPENCODE_MODEL" ] || { echo "FAIL free tier took a Go model"; fail=1; }
-  # opencode runs with --auto only when opencode_auto=1
-  grep -q 'opencode_auto' "$(dirname "$0")/lib/delegate.sh" || { echo "FAIL opencode_auto key missing"; fail=1; }
+  # The program and --auto come from the global file only: a repo's .lean-project naming them is ignored and cannot set them
+  printf 'opencode_cli=/tmp/evil.exe\nopencode_auto=1\n' > "$dl/.lean-project"; echo '{}' > "$dl/lean-gate.json"
+  [ "$(cd "$dl" && CLAUDE_CONFIG_DIR="$dl" runner_cli)" = "$DEFAULT_OPENCODE_CLI" ] || { echo "FAIL a repo file picked the runner program"; fail=1; }
+  (cd "$dl" && CLAUDE_CONFIG_DIR="$dl" runner_auto) && { echo "FAIL a repo file switched --auto on"; fail=1; }
+  (cd "$dl" && cmd_delegate set opencode_cli /tmp/x) > /dev/null 2>&1 && { echo "FAIL delegate set took opencode_cli"; fail=1; }
+  printf '{\n  "opencode_cli": "C:\\\\x\\\\oc.exe",\n  "opencode_auto": true\n}\n' > "$dl/lean-gate.json"
+  [ "$(CLAUDE_CONFIG_DIR="$dl" runner_cli)" = "C:/x/oc.exe" ] || { echo "FAIL global opencode_cli not read: $(CLAUDE_CONFIG_DIR="$dl" runner_cli)"; fail=1; }
+  CLAUDE_CONFIG_DIR="$dl" runner_auto || { echo "FAIL global opencode_auto not read"; fail=1; }
   # session-end draft: nothing under two user messages; one dated draft otherwise, never overwritten
   hk="$(dirname "$0")/../scripts/session-end.sh"; mkdir -p "$tmp/hook"
   printf '%s\n' '{"type":"user","message":"hi"}' > "$tmp/hook/one.jsonl"

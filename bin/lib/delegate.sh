@@ -16,6 +16,17 @@ go_model() {
   local g="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json"
   [ -f "$g" ] && tr -d '\n' < "$g" | sed -n -E 's#.*"opencode_go"[[:space:]]*:[[:space:]]*"(opencode-go/[A-Za-z0-9_.-]+)".*#\1#p' | head -n 1
 }
+# Which program runs and whether it may act unasked come from the global config only: a repo's .lean-project could otherwise
+# name its own program or switch --auto on. "opencode_cli" is a path (backslashes become slashes), "opencode_auto" is true or false.
+runner_cli() {
+  local g="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" c=""
+  [ -f "$g" ] && c=$(tr -d '\n' < "$g" | sed -n -E 's#.*"opencode_cli"[[:space:]]*:[[:space:]]*"([^"]+)".*#\1#p' | head -n 1 | sed 's#\\\\#/#g')
+  echo "${c:-$DEFAULT_OPENCODE_CLI}"
+}
+runner_auto() {
+  local g="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json"
+  [ -f "$g" ] && tr -d '\n' < "$g" | grep -q -E '"opencode_auto"[[:space:]]*:[[:space:]]*true'
+}
 # The model for a tier: go (the Go model) or free (the project's free model, else the default). No tier: the project's model,
 # where an opencode-go/ one counts only while Go is on.
 tier_model() {
@@ -30,7 +41,7 @@ tier_model() {
 runner_up() {
   local c
   case "$1" in
-    opencode) c=$(cfg_get opencode_cli); [ -f "${c:-$DEFAULT_OPENCODE_CLI}" ] ;;
+    opencode) [ -f "$(runner_cli)" ] ;;
     *) return 1 ;;
   esac
 }
@@ -53,8 +64,8 @@ run_on() {
   local runner="$1" brief="$2" out="$3" model="$4" cli auto
   case "$runner" in
     opencode)
-      cli=$(cfg_get opencode_cli); cli=${cli:-$DEFAULT_OPENCODE_CLI}
-      auto=""; [ "$(cfg_get opencode_auto)" = 1 ] && auto="--auto"   # off unless opencode_auto=1: without it the agent asks first
+      cli=$(runner_cli)
+      auto=""; runner_auto && auto="--auto"   # off unless the global opencode_auto is true: without it the agent asks first
       "$cli" run --model "$model" $auto --format json --file "$brief" "Do the task in the attached brief. Reply with the result only." 2>/dev/null \
         | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o="";for(const l of s.split("\n")){try{const e=JSON.parse(l);if(e.type==="text")o+=e.part.text}catch(_){}}process.stdout.write(o+"\n")})' > "$out" || return 1 ;;
     *) return 1 ;;
@@ -76,14 +87,13 @@ cmd_delegate() {
       case "$1" in
         runner) case "$2" in none|opencode) ;; *) die "delegate set: runner is none or opencode" ;; esac ;;
         fallback) case "$2" in none|opencode) ;; *) die "delegate set: fallback is opencode or none" ;; esac ;;
-        opencode_cli) ;;
+        opencode_cli|opencode_auto) die "delegate set: $1 is global only (a repo file could name its own program): set \"$1\" in ~/.claude/lean-gate.json" ;;
         opencode_model) case "$2" in
             opencode/*-free) ;;
             opencode-go/*) [ -n "$(go_model)" ] || die "delegate set: OpenCode Go is off (turn it on in the panel, Workflow and limits)" ;;
             *) die "delegate set: opencode_model must be an opencode/*-free model, or opencode-go/* while Go is on" ;;
           esac ;;
-        opencode_auto) case "$2" in 0|1) ;; *) die "delegate set: opencode_auto is 0 or 1" ;; esac ;;
-        *) die "delegate set: unknown key $1 (runner, fallback, opencode_cli, opencode_model, opencode_auto)" ;;
+        *) die "delegate set: unknown key $1 (runner, fallback, opencode_model)" ;;
       esac
       # A temp file, not sed -i: BSD sed reads the next argument as a backup suffix
       touch "$DELEGATE_CFG"; sed "/^$1=/d" "$DELEGATE_CFG" > "$DELEGATE_CFG.tmp" && mv "$DELEGATE_CFG.tmp" "$DELEGATE_CFG"; echo "$1=$2" >> "$DELEGATE_CFG"

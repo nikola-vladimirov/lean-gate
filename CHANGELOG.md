@@ -18,6 +18,7 @@ Changed:
 
 Fixed:
 - `free-opencode-only` did not check `opencode-cli`, the desktop app's command, so a paid model run through it passed.
+- Security: `opencode_cli` (the program delegation runs) and `opencode_auto` (`--auto`) were read from the project's `.lean-project`, so a cloned repo could name its own program or let the outside agent act unasked. Both are now read from `~/.claude/lean-gate.json` only; `delegate set` refuses them and a `.lean-project` that has them is ignored.
 
 ## 2.0.0 (2026-11-26)
 

@@ -154,7 +154,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled (you can
 | `lean-gate sessions [n] [--here]` | The newest session drafts: date, project, path. `--here` keeps this project's only |
 | `lean-gate handoff [docs/PLAN.md]` | Draft of the state file: branch, next tasks, cards in flight (prints only) |
 | `lean-gate delegate config` | Show the project's delegation choice, or that none is set yet |
-| `lean-gate delegate set <key> <value>` | Save a key in `.lean-project`: `runner` (`none`, `opencode`), `fallback` (`opencode` or `none`), `opencode_cli`, `opencode_model` (a `-free` model) and `opencode_auto` (`1` lets OpenCode act without asking; off by default) |
+| `lean-gate delegate set <key> <value>` | Save a key in `.lean-project`: `runner` (`none`, `opencode`), `fallback` (`opencode` or `none`) and `opencode_model` (a `-free` model, or `opencode-go/*` while Go is on). The program (`opencode_cli`) and `opencode_auto` (`true` lets OpenCode act without asking; off by default) are set only in `~/.claude/lean-gate.json`, so a cloned repo cannot choose them |
 | `lean-gate delegate check` | Check whether the chosen runner is up, and which runners would be tried |
 | `lean-gate delegate pick` | Print the runner in use right now (the first one up in the fallback order, or `none`) |
 | `lean-gate delegate run <brief> <output> [free\|go]` | Send a brief to the runner and write the answer to a file; the optional tier forces OpenCode free or Go |
