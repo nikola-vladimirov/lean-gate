@@ -19,6 +19,8 @@ _Avoid_: profile
 
 **Inbox**: where notes wait before they are merged into the three memory homes (state file, PLAN decisions, LESSONS local rules): lean-gate memory notes (`notes.md`), Claude's own memory and session drafts.
 
+**Memory layer**: notes for every project under a group folder, or every project using a pack (D27); replaces project links.
+
 **Tab**: one of the panel's four pages (Status, Work, Project, Rules); Advanced shows the items Simple hides.
 
 ## Delegation

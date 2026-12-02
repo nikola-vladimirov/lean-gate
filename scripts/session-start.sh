@@ -43,6 +43,9 @@ latest=$(bash "$root/bin/lean-gate" sessions 1 --here 2>/dev/null | cut -f3)
 # Memory: one line (counts, newest note, linked projects); the notes themselves load only on `lean-gate memory recall`.
 mem=$(bash "$root/bin/lean-gate" memory index 2>/dev/null)
 [ -n "$mem" ] && echo "lean-gate: $mem. Run lean-gate memory recall when the task touches past work."
+# D26: what waits outside the three homes (newer session drafts, Claude project notes, notes with no single target file).
+inbox=$(bash "$root/bin/lean-gate" memory inbox --line 2>/dev/null)
+[ -n "$inbox" ] && echo "$inbox"
 # Migration (D52): 2.x files and no 3.0 marker get one line; the report and the conversion wait for the owner.
 lg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate"
 if [ ! -f "$lg/migrated-3.0" ] && { [ -d "$HOME/.claude/lean-gate/memory" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then

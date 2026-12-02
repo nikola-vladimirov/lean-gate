@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0-beta.6 (2026-12-02)
+
+Build step 6 of `docs/PLAN-3.0.md`: memory in three homes, the inbox merge, layered memory. A public beta; the marketplace default stays 2.x.
+
+Added:
+- Three homes, three inboxes (D26): the state file, the plan's decisions and the lessons' local rules are the homes; lean-gate memory notes, session drafts and Claude's own memory are inboxes.
+- Session end merges what needs no judgment (`lean-gate memory merge --apply --quiet`): decision notes join `## Decisions from lean-gate memory` in the project's one plan file, the newest state note replaces `## Latest lean-gate memory state` in its one state file, moved notes are archived, and drafts the state file already covers move to the drafts `archive/`. `lean-gate memory merge` alone is a dry run.
+- What needs judgment waits (newer session drafts, Claude project notes newer than the state file, notes with no single target): one session-start line, `lean-gate memory inbox` lists them and `lean-gate memory done <file>` archives one after the model folds it in. Claude feedback notes are never moved: since D56 each is a workspace rule's why.
+- Layered memory (D27): `lean-gate memory add "<text>" --layer group|group:<name>|pack:<name>` keeps a fact for every project under a group folder or using a pack; `memory recall` and the session-start index show the layers' notes; `memory layers` lists them. `memory link` still works and says layers replace it.
+
+Changed:
+- The session-end hook merges memory even when session drafts are off (only the gate's `mode: off` skips it).
+
 ## 3.0.0-beta.5 (2026-12-02)
 
 Build step 5 of `docs/PLAN-3.0.md`: board cards, verdicts and lessons for delegation, and the plain-file protocol. A public beta; the marketplace default stays 2.x.

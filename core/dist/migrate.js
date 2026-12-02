@@ -105,7 +105,8 @@ export function appendSection(text, heading, lines) {
 }
 // decision notes go to the plan file, the newest state note to the state file, every moved or older state note to the archive;
 // notes and links stay in the inbox (notes.md). A project with no folder, or no single target file, keeps those notes.
-export function migrateMemory(m, date) {
+// verb names the run in headings and archive lines: migrated (2.x to 3.0) or merged (the session-end inbox merge, D26).
+export function migrateMemory(m, date, verb = 'migrated') {
     const notes = parseNotes(m.notes);
     // A target whose text could not be read is no target: its notes stay in the inbox rather than be archived unwritten.
     const target = (c, pref, text) => {
@@ -142,13 +143,13 @@ export function migrateMemory(m, date) {
         archived,
         kept,
         notes: m.notes.replace(/\r/g, '').split('\n').filter(l => !NOTE.test(l) || keptRaw.has(l)).join('\n'),
-        archive: archived.map(n => `${n.raw} (migrated ${date})`),
+        archive: archived.map(n => `${n.raw} (${verb} ${date})`),
         report,
     };
     if (plan.file && toPlan.length > 0 && m.planText !== undefined)
-        out.plan = { file: plan.file, text: appendSection(m.planText, `## Decisions from lean-gate memory (migrated ${date})`, toPlan.map(n => `- ${n.date}: ${n.text}`)) };
+        out.plan = { file: plan.file, text: appendSection(m.planText, `## Decisions from lean-gate memory (${verb} ${date})`, toPlan.map(n => `- ${n.date}: ${n.text}`)) };
     if (state.file && toState && m.stateText !== undefined)
-        out.state = { file: state.file, text: appendSection(m.stateText, `## Last lean-gate memory state (migrated ${date})`, [`- ${toState.date}: ${toState.text}`]) };
+        out.state = { file: state.file, text: appendSection(m.stateText, `## Last lean-gate memory state (${verb} ${date})`, [`- ${toState.date}: ${toState.text}`]) };
     return out;
 }
 export function planMigration(i) {

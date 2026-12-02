@@ -76,10 +76,18 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - A patch slip fixed before commit: a JavaScript `replace` turned bash `$'	'` into spliced text in `bin/lean-gate`; restored from HEAD and reapplied with a function replacer (lesson recorded).
 - Checks: 194 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e in scratch: card, refusal, short reason, subagent verdict refused, lesson, second sighting promoted and demoted, chain reordered, a non-run card refused.
 
+## 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/memory.ts` (`upsertSection`, `mergeNotes` on the migration's sorting with stable sections, `draftItems`, `claudeItems`, `inboxLine`, `memoryLayers`, `pickLayer`), `core/memory-cli.mjs` (merge, inbox, done, layers). `bin/lib/memory.sh`: `--layer`, layer notes in recall and index, the link notice, pass-through to node. Session end runs `memory merge --apply --quiet`; session start prints `memory inbox --line`. `migrateMemory` takes a verb (migrated or merged).
+- D26 and D56 meet on Claude's feedback notes: D26 archives inboxes after merging, D56 keeps feedback notes as each rule's why. Built: feedback notes are never moved (`memory done` refuses them); Claude project notes and newer drafts wait for the model (judgment), then `memory done` archives them. lean-gate notes merge automatically.
+- Layer notes live in `~/.claude/lean-gate/memory/_layers/<group-name|pack-name>/`, keyed by the group folder's own name (shortcut noted in code: two group folders with one name would share notes).
+- Delegated: D16 memory-cli on kimi (fixed: an empty notes.md and memory folder created when only drafts were archived, the index rewritten with nothing moved, a hand-rolled URL parse that ESLint rejected), D17 tests on kimi (accepted, 23 tests, two mutations caught), D18 manual on gemini-4-argon (fixed: the lessons file is not in the repo, `memory forget` takes a number). The three runs made their own run cards on the scratch boards, so the card code worked in real use.
+- Checks: 217 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e in scratch: dry run, apply, stable sections on a second merge from the session-end hook, inbox line and list, done refusing feedback and archiving a project note with its index line, layers, recall, index.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.5` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 6 of "Build order" in `docs/PLAN-3.0.md`: memory in three homes, inbox merge, layered memory (D26, D27).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.6` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 7 of "Build order" in `docs/PLAN-3.0.md`: tokens (start budget, AGENTS.md index with the `@AGENTS.md` line, path-only briefs, ledger, auto handoff, read cache, MCP parking, output limiter, script promotion; D28 to D30, D33 to D37).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands
