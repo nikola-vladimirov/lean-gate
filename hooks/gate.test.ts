@@ -129,6 +129,7 @@ test('release review: option names, nonce actions, code that builds a PEM and a 
   // A value that mixes cases and digits is still one, whatever the case of its name.
   expect(secretKind(`private const OPTION_TOKEN = '${'nP7'.repeat(7)}';`)).toBe('a hardcoded secret')
   expect(secretKind(`apiKey: "${'Qw3'.repeat(7)}"`)).toBe('a hardcoded secret')
+  expect(secretKind(`{ "token": "${'Qw3'.repeat(7)}" }`)).toBe('a hardcoded secret')
 })
 
 test('briefProblems: a card code and AGENT_NAME are needed, AGENT_MODEL and AGENT_EFFORT must match the call', () => {

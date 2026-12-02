@@ -53,6 +53,14 @@ lg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate"
 if [ ! -f "$lg/migrated-3.0" ] && { [ -d "$HOME/.claude/lean-gate/memory" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then
   echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); convert with lean-gate migrate --apply only on the owner's yes."
 fi
+# D13: a machine with no global file and no setup mark gets one line pointing at the first-run setup.
+if [ ! -f "$lg/setup-done" ] && [ ! -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; then
+  echo "lean-gate: first run on this machine. lean-gate setup shows the setup (mode, tracker preset, machine scan); --yes does it."
+fi
+# D9: the settings repo, when set up, fast-forwards at startup (10 s cap, never blocks; prints only on a change or failure).
+if [ "$src" != resume ] && [ "$src" != compact ] && [ -d "$lg/settings-repo/.git" ] && command -v node >/dev/null 2>&1; then
+  node "$root/core/cli.mjs" sync pull --quiet 2>/dev/null
+fi
 # Toolchains (D12): tools the owner confirmed after a machine scan join the PATH of this session's shell.
 if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -f "$lg/machine.json" ] && command -v node >/dev/null 2>&1; then
   node "$root/core/cli.mjs" scan env 2>/dev/null >> "$CLAUDE_ENV_FILE"

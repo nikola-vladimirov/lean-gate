@@ -1068,5 +1068,9 @@ case "$cmd" in
   tokens) cmd_tokens "$@" ;;
   release) cmd_release "$@" ;;
   checks) cmd_checks "$@" ;;
+  sync) cmd_core sync "$@" ;;
+  setup) cmd_core setup "$@" ;;
+  settings) cmd_core settings "$@" ;;
+  adapters) cmd_core adapters "$@" ;;
   *) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

@@ -1,0 +1,306 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import * as os from 'node:os'
+import { spawnSync } from 'node:child_process'
+import * as S from './dist/sync.js'
+import { secretKind } from './dist/rules.js'
+
+const slash = p => p.replace(/\\/g, '/')
+const join = (...parts) => slash(path.join(...parts))
+const lf = text => text.replace(/\r\n/g, '\n')
+const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+const read = file => {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+const isDir = file => {
+  try {
+    return fs.statSync(file).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+const pad = n => String(n).padStart(2, '0')
+const localDate = now => `${String(now.getFullYear()).padStart(4, '0')}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+const timestamp = now => `${localDate(now).replace(/-/g, '')}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
+
+function writeAtomic(file, text) {
+  fs.mkdirSync(slash(path.dirname(file)), { recursive: true })
+  const temporary = `${file}.lean-gate-tmp`
+  fs.writeFileSync(temporary, text, 'utf8')
+  fs.renameSync(temporary, file)
+}
+
+function loadGlobal(file) {
+  const raw = read(file)
+  if (raw === undefined) return { settings: {}, exists: false, bad: false }
+  try {
+    const value = JSON.parse(raw)
+    if (isObject(value)) return { settings: value, exists: true, bad: false }
+  } catch {
+    // reported as bad below
+  }
+  return { settings: {}, exists: true, bad: true }
+}
+
+// Rule files as { 'packs/x.md': text }; symlinks are skipped, line endings are LF so Windows checkouts compare equal.
+function readRules(dir) {
+  const files = {}
+  const walk = (folder, prefix) => {
+    let entries
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const rel = `${prefix}${entry.name}`
+      if (entry.isDirectory()) walk(join(folder, entry.name), `${rel}/`)
+      else if (entry.isFile() && S.safeRulePath(rel)) {
+        const text = read(join(folder, entry.name))
+        if (text !== undefined) files[rel] = lf(text)
+      }
+    }
+  }
+  walk(dir, '')
+  return files
+}
+
+function git(args, timeout = 60000) {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  if (!env.GIT_SSH_COMMAND) env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes'
+  const run = spawnSync('git', args, { env, encoding: 'utf8', timeout, windowsHide: true })
+  if (run.error) return { ok: false, out: '', err: run.error.code === 'ETIMEDOUT' ? 'timed out' : run.error.message }
+  return { ok: run.status === 0, out: (run.stdout ?? '').trim(), err: S.gitErrorLine(run.stderr ?? '') }
+}
+
+const gitIn = (paths, args, timeout) => git(['-C', paths.clone, ...args], timeout)
+const isClone = paths => fs.existsSync(join(paths.clone, '.git'))
+
+// A commit needs an identity; borrow a neutral one only when the owner has none.
+function identity(paths) {
+  return gitIn(paths, ['config', 'user.email']).out === '' ? ['-c', 'user.name=lean-gate', '-c', 'user.email=lean-gate@localhost'] : []
+}
+
+function unpushed(paths) {
+  const upstream = gitIn(paths, ['rev-list', '--count', '@{u}..HEAD'])
+  const run = upstream.ok ? upstream : gitIn(paths, ['rev-list', '--count', 'HEAD'])
+  return run.ok ? Number(run.out) : 0
+}
+
+function fail(message) {
+  console.error(message)
+  process.exitCode = 1
+}
+
+// Writes the local synced keys and rule files into the clone (a mirror: files the owner removed are removed there too).
+function exportToClone(paths, text, files) {
+  writeAtomic(join(paths.clone, 'settings.json'), text)
+  const rulesDir = join(paths.clone, 'rules')
+  const { write, remove } = S.fileChanges(readRules(rulesDir), files)
+  for (const rel of write) writeAtomic(join(rulesDir, rel), files[rel])
+  for (const rel of remove) fs.rmSync(join(rulesDir, rel), { force: true })
+}
+
+function commitClone(paths, message) {
+  const added = gitIn(paths, ['add', '-A'])
+  if (!added.ok) return added
+  if (gitIn(paths, ['status', '--porcelain']).out === '') return { ok: true, out: '', err: '' }
+  return gitIn(paths, [...identity(paths), 'commit', '--quiet', '-m', message])
+}
+
+// Merges the clone's synced keys into the global file and copies its rule files in; backups first, nothing deleted.
+function applyClone(paths) {
+  const cloneText = read(join(paths.clone, 'settings.json'))
+  const remote = cloneText === undefined ? undefined : S.parseSettings(cloneText)
+  if (cloneText !== undefined && remote === undefined) return { error: 'settings.json in the clone is not a JSON object' }
+  const stamp = timestamp(new Date())
+  let keys = 0
+  if (remote !== undefined) {
+    const global = loadGlobal(paths.globalFile)
+    if (global.bad) return { error: 'lean-gate.json is not a JSON object; fix it by hand first' }
+    const { merged, changed } = S.mergeSynced(global.settings, remote)
+    if (changed.length > 0) {
+      if (global.exists) {
+        fs.mkdirSync(paths.backups, { recursive: true })
+        fs.copyFileSync(paths.globalFile, join(paths.backups, `lean-gate.json.${stamp}`))
+      }
+      writeAtomic(paths.globalFile, `${JSON.stringify(merged, null, 2)}\n`)
+    }
+    keys = changed.length
+  }
+  const local = readRules(paths.rules)
+  const cloneRules = readRules(join(paths.clone, 'rules'))
+  const { write } = S.fileChanges(local, cloneRules)
+  for (const rel of write) {
+    const target = join(paths.rules, rel)
+    if (Object.prototype.hasOwnProperty.call(local, rel)) {
+      const saved = join(paths.backups, `rules-${stamp}`, rel)
+      fs.mkdirSync(slash(path.dirname(saved)), { recursive: true })
+      fs.copyFileSync(target, saved)
+    }
+    writeAtomic(target, cloneRules[rel])
+  }
+  return { keys, files: write.length }
+}
+
+const summary = result => `sync: pulled, ${result.keys} key(s) and ${result.files} rule file(s) changed`
+
+function init(paths, url) {
+  if (fs.existsSync(paths.clone)) return fail(`sync: already set up (${paths.clone}); remove that folder to start over`)
+  let source = url
+  if (S.remoteKind(url) === undefined) {
+    if (url.startsWith('-') || !isDir(path.resolve(url))) {
+      return fail('sync: the url must be https://..., ssh://..., git@host:path or an existing local folder')
+    }
+    source = slash(path.resolve(url))
+  }
+  fs.mkdirSync(slash(path.dirname(paths.clone)), { recursive: true })
+  const cloned = git(['clone', '--quiet', '-c', 'core.autocrlf=false', '--', source, paths.clone])
+  if (!cloned.ok) return fail(`sync: clone failed (${cloned.err})`)
+
+  if (!fs.existsSync(join(paths.clone, 'settings.json'))) {
+    const global = loadGlobal(paths.globalFile)
+    if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
+    exportToClone(paths, S.settingsText(S.pickSynced(global.settings)), readRules(paths.rules))
+    const committed = commitClone(paths, 'lean-gate settings')
+    if (!committed.ok) return fail(`sync: commit failed (${committed.err})`)
+    console.log('sync: set up; your settings and rules are committed in the clone, not published')
+    console.log('outward: ask the owner, then run lean-gate sync push --yes to publish them')
+    return
+  }
+  const result = applyClone(paths)
+  if (result.error !== undefined) return fail(`sync: ${result.error}`)
+  console.log(`sync: set up from ${S.maskUrl(source)}`)
+  console.log(summary(result))
+}
+
+// Runs at session start: it prints at most one line and never fails the session.
+function pull(paths, quiet) {
+  if (!isClone(paths)) return
+  const before = gitIn(paths, ['rev-parse', 'HEAD']).out
+  const run = gitIn(paths, ['pull', '--ff-only', '--quiet'], 10000)
+  if (!run.ok) {
+    console.log(`sync: pull failed (${run.err})`)
+    return
+  }
+  // Applying only when the clone moved keeps a local change that is not pushed yet.
+  if (gitIn(paths, ['rev-parse', 'HEAD']).out !== before) {
+    const result = applyClone(paths)
+    if (result.error !== undefined) {
+      console.log(`sync: ${result.error}`)
+      return
+    }
+    if (result.keys + result.files > 0) {
+      console.log(summary(result))
+      return
+    }
+  }
+  if (!quiet) console.log('sync: up to date')
+}
+
+function push(paths, yes) {
+  if (!isClone(paths)) return fail('sync: not set up; run lean-gate sync init <url>')
+  const global = loadGlobal(paths.globalFile)
+  if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
+  const text = S.settingsText(S.pickSynced(global.settings))
+  const files = readRules(paths.rules)
+
+  for (const [name, content] of [['settings.json', text], ...Object.entries(files).map(([rel, body]) => [`rules/${rel}`, body])]) {
+    const kind = secretKind(content)
+    if (kind !== undefined) return fail(`sync: refused, ${name} holds ${kind}; remove it, then run sync push again`)
+  }
+
+  // A push on top of a stale clone would be refused by git and leave the clone diverged, so check first.
+  const fetched = gitIn(paths, ['fetch', '--quiet'], 15000)
+  if (!fetched.ok) {
+    if (yes) return fail(`sync: fetch failed (${fetched.err})`)
+    console.log(`sync: fetch failed (${fetched.err}); the remote was not checked`)
+  }
+  const behind = gitIn(paths, ['rev-list', '--count', 'HEAD..@{u}'])
+  if (behind.ok && Number(behind.out) > 0) return fail('sync: the remote has newer settings; run lean-gate sync pull first')
+
+  const list = []
+  if (lf(read(join(paths.clone, 'settings.json')) ?? '') !== text) list.push('settings.json')
+  const changes = S.fileChanges(readRules(join(paths.clone, 'rules')), files)
+  for (const rel of changes.write) list.push(`rules/${rel}`)
+  for (const rel of changes.remove) list.push(`rules/${rel} (removed)`)
+  const ahead = unpushed(paths)
+  if (list.length === 0 && ahead === 0) {
+    console.log('sync: nothing to push')
+    return
+  }
+  for (const line of list) console.log(`  ${line}`)
+  if (ahead > 0) console.log(`  ${ahead} commit(s) in the clone not published yet`)
+  if (!yes) {
+    console.log('outward: ask the owner, then run lean-gate sync push --yes')
+    return
+  }
+
+  if (list.length > 0) {
+    exportToClone(paths, text, files)
+    const committed = commitClone(paths, `lean-gate settings ${localDate(new Date())}`)
+    if (!committed.ok) return fail(`sync: commit failed (${committed.err})`)
+  }
+  const pushed = gitIn(paths, ['push', '--quiet', '-u', 'origin', 'HEAD'])
+  if (!pushed.ok) return fail(`sync: push failed (${pushed.err})`)
+  console.log('sync: pushed')
+}
+
+function status(paths, fetch) {
+  if (!isClone(paths)) {
+    console.log('sync: not set up; run lean-gate sync init <url>')
+    return
+  }
+  if (fetch) {
+    const run = gitIn(paths, ['fetch', '--quiet'], 15000)
+    if (!run.ok) console.log(`sync: fetch failed (${run.err})`)
+  }
+  console.log(`remote: ${S.maskUrl(gitIn(paths, ['remote', 'get-url', 'origin']).out)}`)
+  console.log(`branch: ${gitIn(paths, ['rev-parse', '--abbrev-ref', 'HEAD']).out || 'none yet'}`)
+  const counts = gitIn(paths, ['rev-list', '--left-right', '--count', 'HEAD...@{u}'])
+  const [ahead, behind] = counts.out.split(/\s+/)
+  console.log(counts.ok ? `ahead ${ahead}, behind ${behind}${fetch ? '' : ' (as of the last fetch)'}` : 'ahead and behind: no upstream yet')
+
+  const global = loadGlobal(paths.globalFile)
+  if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
+  const cloneText = read(join(paths.clone, 'settings.json'))
+  const remote = cloneText === undefined ? {} : S.parseSettings(cloneText) ?? {}
+  const keys = S.diffKeys(S.pickSynced(global.settings), remote)
+  console.log(keys.length === 0 ? 'keys: in sync' : `keys differing: ${keys.join(', ')}`)
+  const changes = S.fileChanges(readRules(join(paths.clone, 'rules')), readRules(paths.rules))
+  const files = [...changes.write.map(rel => `rules/${rel}`), ...changes.remove.map(rel => `rules/${rel} (clone only)`)]
+  console.log(files.length === 0 ? 'rule files: in sync' : `rule files differing: ${files.join(', ')}`)
+}
+
+function usage() {
+  for (const line of [
+    'lean-gate sync init <url>',
+    'lean-gate sync pull [--quiet]',
+    'lean-gate sync push [--yes]',
+    'lean-gate sync status [--fetch]',
+  ]) console.error(line)
+  process.exitCode = 2
+}
+
+export async function runSync(args) {
+  const home = slash(os.homedir())
+  const claudeDir = slash(process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'))
+  const paths = {
+    globalFile: join(claudeDir, 'lean-gate.json'),
+    backups: join(claudeDir, 'lean-gate', 'backups'),
+    rules: join(claudeDir, 'lean-gate', 'rules'),
+    clone: join(claudeDir, 'lean-gate', 'settings-repo'),
+  }
+  const [command, ...rest] = args
+  const only = flag => rest.length === 0 || (rest.length === 1 && rest[0] === flag)
+  if (command === 'init' && rest.length === 1) return init(paths, rest[0])
+  if (command === 'pull' && only('--quiet')) return pull(paths, rest.length === 1)
+  if (command === 'push' && only('--yes')) return push(paths, rest.length === 1)
+  if (command === 'status' && only('--fetch')) return status(paths, rest.length === 1)
+  usage()
+}

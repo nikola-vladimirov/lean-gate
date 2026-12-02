@@ -391,7 +391,7 @@ const SECRETS: [string, RegExp][] = [
   ['a Slack token', /xox[baprs]-[A-Za-z0-9-]{10,}/g],
   ['an Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/g],
   ['a GitLab token', /glpat-[A-Za-z0-9_-]{20,}/g],
-  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
+  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}["']?\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
 ]
 const PLACEHOLDER = /example|xxxx|dummy|fake|0000/i
 // The name of the first real key-shaped string in the text, never the string: a placeholder (EXAMPLE, xxxx, dummy, ...) passes.

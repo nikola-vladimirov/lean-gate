@@ -8,6 +8,26 @@ History (verbatim in `docs/HANDOFF-ARCHIVE.md`): the rename and betas, **1.0.0**
 
 Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch switch: other sessions share the folder), Reviewed mark, tag, `lean-gate review-scope --full-done` only after a full review, push `main`, `hub` and the tag (needs the user's OK), `gh release create` with the CHANGELOG entry, `claude plugin marketplace update lean-gate` and `claude plugin update lean-gate`.
 
+Contents table below: open only the section you need.
+
+<!-- toc -->
+- 31-41: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 42-51: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 52-55: 3.0.0: the plan (grilled 2026-12-02)
+- 56-64: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, committed on `hub`, not pushed or tagged)
+- 65-72: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, committed on `hub`, not pushed or tagged)
+- 73-81: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, committed on `hub`, not pushed or tagged)
+- 82-89: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, committed on `hub`, not pushed or tagged)
+- 90-98: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, committed on `hub`, not pushed or tagged)
+- 99-106: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, committed on `hub`, not pushed or tagged)
+- 107-117: 3.0.0-beta.7: build step 7, tokens (2026-12-02, committed on `hub`, not pushed or tagged)
+- 118-127: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, committed on `hub`, not pushed or tagged)
+- 128-138: 3.0.0-beta.9: build step 9, releases (2026-12-02, committed on `hub`, not pushed or tagged)
+- 139-148: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, committed on `hub`, not pushed or tagged)
+- 149-154: Next
+- 155-157: Commands
+<!-- /toc -->
+
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
 
 Asked for by the user: make lean-gate fit the Nashenski hub's Planka workflow, remove what is dead, improve local work. Spec and decisions: `docs/PLAN-2.0.md`. Built by two Opus coding agents (hooks; CLI and scripts) in parallel, docs by Sonnet, checked here.
@@ -116,10 +136,20 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Mistake: `bin/lean-gate` was edited while D25 ran; bash read the shifted file after the run and printed a syntax error at the end (the answer and card were already written). Lesson recorded.
 - Checks: 252 tests, selftest ok, validate ok, ESLint 0 errors; e2e in scratch: plan, requirements, a walk that stops at the review, creates the findings file, blocks on an open important finding, passes a fixed one, stops at an audit finding until `--ack`, tags once, stops before the push, and stops when the push fails.
 
+## 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- Built by three Sonnet xhigh agents (owner's choice for this step), one lane each with disjoint files; the lead wired dispatch, session start, the selftest drift list and the docs, and verified each lane (code read, own e2e in temp `CLAUDE_CONFIG_DIR`s).
+- `core/sync.ts` and `core/sync-cli.mjs` (D9): `sync init|pull|push|status`; clone in `~/.claude/lean-gate/settings-repo` (`settings.json` plus `rules/`). Deliberate choices: pull applies only when HEAD moved (keeps unpushed local edits), push fetches first and refuses a stale clone, push mirrors rule removals into the clone but pull never deletes, `core.autocrlf=false`. Session start runs `sync pull --quiet` when the clone exists (not on resume or compact).
+- `core/setup.ts` and `core/setup-cli.mjs` (D13, D49): `setup`, `setup status`, `adapters`; tracker presets none, github, linear, planka (anchored command patterns). Session start points at `lean-gate setup` on a machine with no global file and no `setup-done`. The lead added the `CLAUDECODE` check so Claude Code counts as found when claude is not on the PATH.
+- `core/settings.ts` and `core/settings-cli.mjs` (D51): terminal view and menu, `get` and `set`, and `--web` (127.0.0.1, 32-byte token, Host, Origin and JSON checks, CSP, 30 minute idle stop). Lead e2e: no token, a wrong token, a rebinding Host, a cross-origin POST and a POST without the header token all refused; a good POST written.
+- Fix: the hardcoded-secret pattern now catches a quoted JSON key (`"token": "..."`), found while checking `sync push`.
+- Not wired yet: the gate's "warns until setup" (D65 G4) can read `setup-done`; `setup` does not register `folder_modes`. Both belong to step 11 (detect-first setup, D14). Not checked: the 30 minute idle stop and the TTY menu by hand (the agent drove it with a faked TTY).
+- Checks: 293 tests, selftest ok, validate ok, ESLint 0 errors.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.9` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 10 of "Build order" in `docs/PLAN-3.0.md`: settings repo, other-user presets, terminal and web settings views (token), adapters for other apps as Phase 0 allows (D9, D13, D49, D51).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.10` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 11 of "Build order" in `docs/PLAN-3.0.md`: detect-first setup and the mandatory gate (D8, D14; wire `setup-done` into the gate's "warns until setup", D65 G4), then the 4-tab panel in Simple and Advanced (D1, D2).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

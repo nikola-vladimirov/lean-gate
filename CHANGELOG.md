@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0-beta.10 (2026-12-02)
+
+Build step 10 of `docs/PLAN-3.0.md`: settings repo, setup, settings views and other apps. A public beta; the marketplace default stays 2.x.
+
+Added:
+- The settings repo (D9): `lean-gate sync init <url>` clones your private repo; session start fast-forwards it (10 second cap, never blocks) and applies new synced keys and rule files after a backup, deleting nothing; `sync push` lists what would be published, refuses secrets and a stale clone, and publishes only with `--yes` after the owner's yes; `sync status` shows what differs. Machine choices (`opencode_go`, approved models, `machine.json`) never sync.
+- First-run setup (D13): `lean-gate setup` sets the default mode, adds a tracker preset (`none`, `github`, `linear`, `planka`), runs the machine scan and writes a setup mark; a dry run without `--yes`. Session start on a new machine points at it. `setup status` lists what is left.
+- `lean-gate adapters` (D49): which agent apps are found and what each gets in this repo under Phase 0 (Claude Code full; the others the `AGENTS.md` instructions and the git hooks), with the commands that fill a gap.
+- Settings views (D51): `lean-gate settings` shows the four tabs with current values (a numbered menu in a real terminal), `settings get` and `settings set` for scripts, and `settings --web` serves the same tabs on 127.0.0.1 behind a random token (Host, Origin and content-type checks, a strict Content-Security-Policy, a 30 minute idle stop). Every view writes the global file after a backup.
+
+Fixed:
+- `no-secrets-outward` (and `sync push`) now catch a hardcoded secret under a quoted JSON key (`"token": "..."`).
+
 ## 3.0.0-beta.9 (2026-12-02)
 
 Build step 9 of `docs/PLAN-3.0.md`: releases. A public beta; the marketplace default stays 2.x.

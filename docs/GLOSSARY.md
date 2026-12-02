@@ -50,6 +50,10 @@ _Avoid_: runner (kept only in the `.lean-project` file's key)
 
 **Verdict**: Claude's judgment on a delegated run: accepted, fixed or redone.
 
+**Settings repo**: the owner's private git repo holding the synced keys of the global file and the rule files, so every machine gets the same settings; machine choices never go in it.
+
+**Tracker preset**: a ready tracker entry (GitHub Issues, Linear, Planka) that first-run setup adds to the global file.
+
 ## Releases
 
 **Recipe**: the ordered release steps for one target, named from the step library.
