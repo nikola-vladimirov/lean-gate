@@ -114,6 +114,7 @@ const EMPTY: LeanGateBand = {
   explain: false,
   tab: 'status',
   advanced: false,
+  migrateReport: [],
   target: 'global',
 }
 const band = atom({ plugin: 'lean-gate', key: 'band' } as const, EMPTY)
@@ -192,12 +193,63 @@ function sane(raw: unknown): LeanGateBand {
     explain: r.explain === true,
     tab: TAB_IDS.includes(r.tab as TabId) ? (r.tab as TabId) : DEFAULT_TAB,
     advanced: r.advanced === true,
+    migrateReport: Array.isArray(r.migrateReport) ? r.migrateReport.filter((l): l is string => typeof l === 'string').slice(0, 200) : [],
     target: r.target === 'project' ? 'project' : 'global',
     lessons: Array.isArray(r.lessons) ? r.lessons.filter((n): n is string => typeof n === 'string').slice(0, 12) : [],
     stats: Array.isArray(r.stats) ? r.stats.filter((n): n is string => typeof n === 'string').slice(0, 60) : [],
   }
 }
 const load = async ($: EngineInterface): Promise<LeanGateBand> => sane(await read($, band))
+
+// D65 G4: the owner's presses for the one-time machine steps. The desktop app runs no `!` lines from the chat box, so the panel and
+// the pill run them; each toasts its result line. One run at a time per command: a double press must not migrate twice.
+const ownerRunning = new Set<string>()
+async function ownerRun($: EngineInterface, command: string, ms: number, pick: (out: string[]) => string | undefined): Promise<string[]> {
+  if (ownerRunning.has(command)) {
+    $.ui.toast(`lean-gate: ${command} is already running`)
+    return []
+  }
+  ownerRunning.add(command)
+  try {
+    $.ui.toast(`lean-gate: running ${command}`)
+    const r = await shell($, norm(await $.session.cwd()), command, ms)
+    const out = `${r?.stdout ?? ''}\n${r?.stderr ?? ''}`.trim().split('\n').filter(Boolean)
+    const line = r === undefined ? 'lean-gate not found or timed out' : (pick(out) ?? out.at(-1) ?? 'done')
+    $.ui.toast(`lean-gate: ${r !== undefined && r.exitCode !== 0 ? 'failed: ' : ''}${cut(line, 120)}`)
+    return out
+  } finally {
+    ownerRunning.delete(command)
+    // The markers are files, not state, so the band and the pill are told to draw again.
+    $.ui.invalidate('ui.render')
+  }
+}
+async function runMigrateReport($: EngineInterface) {
+  const out = await ownerRun($, 'lean-gate migrate', 60000, o => o.find(l => l.startsWith('Files written')))
+  // Kept in the band state, so the Status tab redraws with it and Migrate appears.
+  if (out.length > 0) await patch($, { migrateReport: out.slice(0, 200) })
+}
+const runMigrate = ($: EngineInterface) => ownerRun($, 'lean-gate migrate --apply', 120000, out => out.find(l => /^migrated|undo/i.test(l)))
+const runSetup = ($: EngineInterface) => ownerRun($, 'lean-gate setup --yes', 180000, out => out.find(l => l === 'setup done'))
+
+// The machine and folder facts the Status tab and the pill share: what waits, and the one next action.
+async function statusFacts($: EngineInterface, b: LeanGateBand, cfg: Config) {
+  const claude = await claudeDir($)
+  const lg = `${claude}/lean-gate`
+  const isSetUp = await $.fs.exists(`${lg}/setup-done`).catch(() => false)
+  // A machine that never ran 2.x (no global file, no 2.x memory) has nothing to migrate; setup marks it, as session start judges.
+  const has2x = (await $.fs.exists(`${claude}/lean-gate.json`).catch(() => false)) || (await $.fs.exists(`${lg}/memory`).catch(() => false))
+  const migrated = !has2x || (await $.fs.exists(`${lg}/migrated-3.0`).catch(() => false))
+  const registered = b.proj !== '' && cfg.mode_name !== ''
+  const now = await $.clock.now()
+  const stale = b.codeAt > b.stateAt || (b.stateAt > 0 && now - b.stateAt > 3600000)
+  const next = !isSetUp ? 'run lean-gate setup (machine setup, once)'
+    : !registered ? 'register this folder with a mode (Project tab)'
+    : stale ? 'update the state file'
+    : b.tests !== 'pass' ? 'run the tests'
+    : b.release === 'due' ? 'review before the release'
+    : 'nothing waiting'
+  return { isSetUp, migrated, registered, stale, next }
+}
 const patch = ($: EngineInterface, change: Partial<LeanGateBand>) => update($, band, b => ({ ...sane(b), ...change }))
 
 // What the lead session did, kept in module memory and updated before any await, so parallel tool calls cannot lose a count.
@@ -876,7 +928,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   // D65 G4: registering folders, mapping modes, the machine setup and model approvals are the owner's, whoever calls.
   const owner = ownerOnly(tool, rec)
   if (owner !== undefined) {
-    const deny = await trip($, mem, cfg, 'owner-only', `${owner} by Claude`, `lean-gate: ${owner} is the owner's choice: show the dry run and ask; the owner runs it (with ! in the prompt) or presses the panel button`)
+    const deny = await trip($, mem, cfg, 'owner-only', `${owner} by Claude`, `lean-gate: ${owner} is the owner's choice: show the dry run and ask; the owner presses its button in the lean-gate panel (Status tab) or runs the command in a terminal`)
     if (deny !== undefined) return deny
   }
 
@@ -1280,7 +1332,7 @@ export const register: Register = on => {
     const { panel_start } = await loadConfig($)
     if (panel_start !== 'closed') {
       await patch($, { details: panel_start === 'details' }).catch(() => undefined)
-      void $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
+      void $.ui.open({ id: PANE, title: 'lean-gate' }).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
     }
     // Log housekeeping and git work run after the session has started, not in front of it.
     void (async () => {
@@ -1318,6 +1370,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'lean-gate' }, async $ => {
     const r = await $.ui.open({ id: PANE, title: 'lean-gate' })
+    $.ui.invalidate('ui.render')
     return { text: r.isPlaced ? 'lean-gate panel opened' : `lean-gate panel not shown: ${r.reason}` }
   })
 
@@ -1342,19 +1395,61 @@ export const register: Register = on => {
     return sections.length === result.sections.length ? result : { sections }
   }).catch(($, e, next) => next(e))
 
-  // While the panel is closed, a one-button row above the prompt reopens it (the app has no toolbar slot for a mod).
+  // The pill (3.0.1): one rounded row floating above the prompt with the mode, the one next action, tests, review, warnings and
+  // context, and a button that opens or closes the full panel. It yields to a survey; other mods' rows draw below it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const open = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE)
-    if (open) return next(e)
-    // Other mods share this slot: draw theirs below ours. next(e) rejects only when nothing answers beneath (the test harness).
+    if (e.props.hasSurvey) return next(e)
+    // next(e) rejects only when nothing answers beneath (the test harness).
     const below = await next(e).catch(() => undefined)
-    const { Box, Button } = $.ui.resolve(e)
-    return (
-      <Box flexDirection="column">
-        <Button key="open-panel" variant="primary" label="Open lean-gate panel" onPress={() => void $.ui.open({ id: PANE, title: 'lean-gate' }).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)} />
-        {below}
+    const cfg = await loadConfig($)
+    const b = await load($)
+    const s = await statusFacts($, b, cfg)
+    const open = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE && p.isPlaced)
+    const project = await inProject($)
+    const tokens = (await $.session.usage().catch(() => undefined))?.context.tokens
+    const pct = tokens === undefined ? undefined : Math.round((tokens / cfg.context_limit) * 100)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const chip = (key: string, text: string, color?: string) => <Text key={key} color={color} dimColor={color === undefined}>{text}</Text>
+    const openOn = (tab: LeanGateBand['tab']) => async () => {
+      await patch($, { tab, details: true })
+      await $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
+      $.ui.invalidate('ui.render')
+    }
+    const togglePanel = async () => {
+      if (open) await $.ui.close({ id: PANE }).catch(() => undefined)
+      else {
+        await patch($, { details: true })
+        await $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
+      }
+      $.ui.invalidate('ui.render')
+    }
+    const ask = (text: string) => async () => { await $.prompt.submit({ text, asUser: true }).catch(() => $.ui.toast(text)) }
+    // The one action the pill offers. The migration opens the Status tab, where the report shows before Migrate; setup runs here.
+    // With the gate off nothing nags; outside a project folder only the machine steps do.
+    const action = cfg.mode === 'off' ? undefined
+      : !s.migrated ? { key: 'pill-migrate', label: 'Migrate 2.x settings', run: openOn('status') }
+      : !s.isSetUp ? { key: 'pill-setup', label: 'Run machine setup', run: () => runSetup($) }
+      : !project ? undefined
+      : !s.registered ? { key: 'pill-register', label: 'Register folder', run: openOn('project') }
+      : s.stale ? { key: 'pill-state', label: 'Update state', run: ask('Update the project state file (HANDOFF or STATE) with the current progress.') }
+      : b.tests !== 'pass' ? { key: 'pill-tests', label: 'Run tests', run: ask("Run the project's tests and report the result.") }
+      : b.release === 'due' ? { key: 'pill-review', label: 'Review due', run: openOn('status') }
+      : undefined
+    const waiting = !s.migrated ? '2.x settings not migrated' : s.next
+    const warn = b.violations.length
+    const pill = (
+      <Box key="lean-gate-pill" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" borderStyle="round" borderColor={action === undefined ? 'success' : 'warning'} paddingX={1}>
+        <Text key="pill-name" bold color={cfg.mode === 'off' ? undefined : 'success'}>{`● lean-gate${cfg.mode_name ? ` · ${cfg.mode_name}` : ''}`}</Text>
+        {chip('pill-next', action === undefined ? 'nothing waiting' : `next: ${waiting}`, action === undefined ? 'success' : 'warning')}
+        {chip('pill-tests-chip', `tests ${b.tests}`, b.tests === 'pass' ? 'success' : b.tests === 'fail' ? 'error' : undefined)}
+        {b.release === 'ok' && chip('pill-reviewed', 'reviewed', 'success')}
+        {warn > 0 && chip('pill-warn', `⚠ ${warn}`, 'warning')}
+        {pct !== undefined && chip('pill-ctx', `ctx ${pct}%`, pct >= 90 ? 'error' : pct >= 70 ? 'warning' : undefined)}
+        {action !== undefined && <Button key={action.key} variant="primary" label={action.label} onPress={() => void action.run()} />}
+        <Button key="open-panel" variant="secondary" label={open ? 'Hide panel' : 'Panel'} onPress={() => void togglePanel()} />
       </Box>
     )
+    return below === undefined || below === null ? pill : <Box flexDirection="column">{pill}{below}</Box>
   }).catch(($, e, next) => next(e))
 
   on('ui.close', async ($, e, next) => {
@@ -1589,6 +1684,9 @@ export const register: Register = on => {
       else $.ui.toast(`lean-gate: ${cut(r.stdout.trim().split('\n').pop() ?? 'setup done', 80)}`)
       await detectProject($)
     }
+    const migrateReport = () => runMigrateReport($)
+    const migrateApply = () => runMigrate($)
+    const setupRun = () => runSetup($)
     const unregisterHere = async () => {
       const dir = await here()
       await editRegistry($, mem, list => list.filter(p => p.path.toLowerCase() !== projectAt(list, dir)?.path.toLowerCase()))
@@ -1738,16 +1836,7 @@ export const register: Register = on => {
     }
 
     // Status (D2): what waits, and the one next action.
-    const lg = `${await claudeDir($)}/lean-gate`
-    const isSetUp = await $.fs.exists(`${lg}/setup-done`).catch(() => false)
-    const migrated = await $.fs.exists(`${lg}/migrated-3.0`).catch(() => false)
-    const registered = b.proj !== '' && cfg.mode_name !== ''
-    const next = !isSetUp ? 'run lean-gate setup (machine setup, once)'
-      : !registered ? 'register this folder with a mode (Project tab)'
-      : stale ? 'update the state file'
-      : b.tests !== 'pass' ? 'run the tests'
-      : b.release === 'due' ? 'review before the release'
-      : 'nothing waiting'
+    const { isSetUp, migrated, next } = await statusFacts($, b, cfg)
     const modeLines = shown.has('mode-presets') ? modeText(await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))) : []
     const tabBar = (
       <Box flexDirection={rowDir} gap={1} flexWrap="wrap" marginTop={1}>
@@ -1766,7 +1855,15 @@ export const register: Register = on => {
           note(<Text dimColor wrap="truncate-end">{`state file: ${b.stateAt === 0 ? 'not touched this session' : stale ? `stale (${age(stateAge)})` : `fresh (${age(stateAge)})`}`}</Text>),
           note(<Text dimColor wrap="truncate-end">{`tests: ${b.tests}; review: ${b.release === 'due' ? 'due' : b.release === 'ok' ? 'reviewed' : 'unknown'}`}</Text>),
           note(<Text dimColor wrap="truncate-end">{`setup: machine ${isSetUp ? 'done' : 'not done'}; folder ${b.proj === '' ? 'not registered' : `registered as ${b.proj}`}; mode ${cfg.mode_name || 'none'}`}</Text>),
-          !migrated && note(<Text color="warning" wrap="wrap">2.x settings not migrated: lean-gate migrate shows the report; lean-gate migrate --apply converts them (the owner's yes)</Text>)
+          !migrated && note(<Text color="warning" wrap="wrap">2.x settings not migrated: press Migration report to see what would change (writes nothing); Migrate then converts them after a backup (lean-gate migrate --undo restores)</Text>),
+          ...(!migrated ? b.migrateReport.map((l, i) => <Text key={`mr-${i}`} dimColor wrap="wrap">{l}</Text>) : []),
+          (!migrated || !isSetUp) && (
+            <Box flexDirection={rowDir} gap={1} flexWrap="wrap">
+              {!migrated && gb('migrate-report', 'Migration report', migrateReport)}
+              {!migrated && b.migrateReport.length > 0 && gb('migrate-apply', 'Migrate 2.x settings', migrateApply, true)}
+              {!isSetUp && gb('setup-run', 'Run machine setup', setupRun)}
+            </Box>
+          )
         )}
         {section(
           'mode', 'Mode for this folder',

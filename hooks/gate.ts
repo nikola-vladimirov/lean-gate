@@ -107,7 +107,7 @@ export const DEFAULTS: Config = {
   reminders: {},
   scope: 'projects',
   quiet: false,
-  panel_start: 'compact',
+  panel_start: 'closed',
 }
 
 export const norm = (p: string) => p.replace(/\\/g, '/')
@@ -366,7 +366,7 @@ function ownerVerb(a: string[]): string | undefined {
 }
 // Windows reaches the same file through `name.json.`, `name.json ` and `name.json::$DATA`.
 const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
-const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan' }
+const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
 const ownerFile = (p: string) => OWNER_FILES[plainName(p)]
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '['])

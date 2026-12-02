@@ -136,7 +136,7 @@ test('view follows the tab model: Simple drops advanced items, rows show file, d
 })
 
 test('lookup gives the effective value and refuses unknown keys', () => {
-  expect(lookup({}, 'panel_start')).toMatchObject({ value: 'compact', source: 'default' })
+  expect(lookup({}, 'panel_start')).toMatchObject({ value: 'closed', source: 'default' })
   expect(lookup({ panel_start: 'closed' }, 'panel_start')).toMatchObject({ value: 'closed', source: 'file' })
   expect(lookup({ helpers: { ponytail: false } }, 'helpers.ponytail')).toMatchObject({ value: 'false', source: 'file' })
   expect(lookup({}, 'workflow')).toBe(undefined)

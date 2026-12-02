@@ -51,7 +51,7 @@ inbox=$(bash "$root/bin/lean-gate" memory inbox --line 2>/dev/null)
 # Migration (D52): 2.x files and no 3.0 marker get one line; the report and the conversion wait for the owner.
 lg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate"
 if [ ! -f "$lg/migrated-3.0" ] && { [ -d "${LEAN_MEMORY:-$HOME/.claude/lean-gate/memory}" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then
-  echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); convert with lean-gate migrate --apply only on the owner's yes."
+  echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); the owner converts them with Migrate 2.x settings in the panel (Status tab) or lean-gate migrate --apply in a terminal."
 fi
 # D13: a machine with no global file and no setup mark gets one line pointing at the first-run setup.
 if [ ! -f "$lg/setup-done" ] && [ ! -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; then

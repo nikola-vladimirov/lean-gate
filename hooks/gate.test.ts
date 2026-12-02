@@ -512,6 +512,8 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
     'lean-gate migrate --apply',
     'echo {} > ~/.claude/lean-gate.json',
     "sed -i 's/a/b/' C:/Users/me/.claude/lean-projects.json",
+    'rm ~/.claude/lean-gate/setup-done',
+    'touch C:/u/.claude/lean-gate/migrated-3.0',
   ]) expect(B(c)).toBeDefined()
   expect(ownerOnly('PowerShell', { command: '& "E:\\x\\bin\\lean-gate" mode use Lean --here' })).toBeDefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {

@@ -45,7 +45,7 @@ export const FIELDS: Field[] = [
   flag('helpers', 'helpers.guard_hints', 'Guard hints', true),
   flag('helpers', 'helpers.session_drafts', 'Session drafts', true),
   flag('ponytail', 'helpers.ponytail', 'Ponytail', true),
-  field('settings', 'panel_start', 'How the panel opens', 'compact', oneOf(['details', 'compact', 'closed'])),
+  field('settings', 'panel_start', 'How the panel opens', 'closed', oneOf(['details', 'compact', 'closed'])),
   field('settings', 'scope', 'Folders the session rules judge', 'projects', oneOf(['projects', 'everywhere'])),
   flag('settings', 'quiet', 'Warnings without a pop-up', false),
   flag('memory', 'auto_memory', 'Claude records project memory by itself', false),

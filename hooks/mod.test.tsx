@@ -761,6 +761,31 @@ test('tabs (D1, D2): Status opens first, each tab shows its sections, Advanced a
   await ui.unmount()
 })
 
+test('Status: Migrate shows only after the owner has seen the report; setup runs from its button; both hide once done (D65 G4)', async ($, on) => {
+  const w = world(on, config({ mode: 'warn' }))
+  w.stdout = cmd => (cmd.endsWith('lean-gate migrate') ? 'lean-gate 3.0 migration: what becomes what\nFiles written: 2; archives appended: 0.' : '')
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'details' })
+  await settle()
+  expect(await ui.find({ key: 'migrate-apply' })).toBeUndefined()
+  await ui.press({ key: 'migrate-report' })
+  await settle()
+  expect(w.shells.some(s => s.endsWith('lean-gate migrate'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /Files written: 2/ })).toBeDefined()
+  await ui.press({ key: 'migrate-apply' })
+  await settle()
+  expect(w.shells.some(s => s.endsWith('lean-gate migrate --apply'))).toBe(true)
+  await ui.press({ key: 'setup-run' })
+  await settle()
+  expect(w.shells.some(s => s.endsWith('lean-gate setup --yes'))).toBe(true)
+  w.files[`${CLAUDE}/lean-gate/migrated-3.0`] = 'x'
+  setUp(w)
+  await ui.press({ key: 'tab-status' })
+  await settle()
+  expect(await ui.find({ key: 'migrate-report' })).toBeUndefined()
+  expect(await ui.find({ key: 'setup-run' })).toBeUndefined()
+})
+
 test('a closed panel leaves an Open button above the prompt that reopens it', async ($, on) => {
   world(on, {})
   const opened: string[] = []
@@ -772,6 +797,57 @@ test('a closed panel leaves an Open button above the prompt that reopens it', as
   await ui.press({ key: 'open-panel' })
   await settle()
   expect(opened).toEqual(['lean-gate'])
+  await ui.unmount()
+})
+
+test('the pill above the prompt: mode, the one next action as a button, and Panel; nothing to migrate on a fresh machine', async ($, on) => {
+  const w = world(on, config({ mode: 'warn' }))
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { isPlaced: true }
+  })
+  const mount = () => $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
+  let ui = await mount()
+  expect(await ui.find({ type: 'Text', text: /lean-gate/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /next: 2\.x settings not migrated/ })).toBeDefined()
+  // The migration opens the Status tab for the report; it never converts from the pill.
+  await ui.press({ key: 'pill-migrate' })
+  await settle()
+  expect(opened).toEqual(['lean-gate'])
+  expect(w.shells.some(s => s.includes('migrate --apply'))).toBe(false)
+  await ui.unmount()
+
+  w.files[`${CLAUDE}/lean-gate/migrated-3.0`] = 'x'
+  ui = await mount()
+  await ui.press({ key: 'pill-setup' })
+  await settle()
+  expect(w.shells.some(s => s.endsWith('lean-gate setup --yes'))).toBe(true)
+  await ui.unmount()
+
+  // A project folder that is not registered gets Register; a plain folder gets no project action.
+  setUp(w)
+  ui = await mount()
+  expect(await ui.find({ key: 'pill-register' })).toBeUndefined()
+  await ui.unmount()
+  w.dirs['C:/proj'] = ['.git']
+  ui = await mount()
+  expect(await ui.find({ key: 'pill-register' })).toBeDefined()
+  expect(await ui.find({ key: 'open-panel' })).toBeDefined()
+  await ui.unmount()
+
+  // With the gate off the pill shows no action.
+  w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), mode: 'off' })
+  ui = await mount()
+  expect(await ui.find({ key: 'pill-register' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the pill on a machine that never ran 2.x offers setup, not a migration', async ($, on) => {
+  world(on, {})
+  const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
+  expect(await ui.find({ key: 'pill-migrate' })).toBeUndefined()
+  expect(await ui.find({ key: 'pill-setup' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1597,7 +1673,7 @@ test('session start names unknown and retired config names once, and the Setting
 })
 
 test('a tracker folder: session start tells Claude to run the tracker start, and the panel shows a Tracker section', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER] }))
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], panel_start: 'compact' }))
   const PENDING = `${CLAUDE}/lean-gate/pending/sess-1.txt`
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()

@@ -161,12 +161,21 @@ Two per-project files keep their old names for good: the delegation file `.lean-
 
 ## The panel
 
-The panel is the control surface. It sits in a docked pane beside the chat, shows how the session is going, and lets you change every setting with a button press. Everything it does is also stored in plain JSON (see [Configuration](#configuration)).
+The panel is the control surface. A floating pill above the prompt shows the essentials and the one next action; the full panel sits in a docked pane beside the chat, shows how the session is going, and lets you change every setting with a button press. Everything it does is also stored in plain JSON (see [Configuration](#configuration)).
+
+### The pill above the prompt
+
+A rounded row floats above the chat box in every session (since 3.0.1). It shows `lean-gate` and the folder's mode, `next:` the one thing waiting, the tests result, `reviewed` once the release review is done, the warning count and the context use. Its border is green when nothing waits and orange when something does. It steps aside while a question card holds the space above the prompt; other mods' rows draw below it.
+
+Its buttons:
+
+- The next action, one at a time, in this order: `pill-migrate` (Migrate 2.x settings, opens the Status tab, where Migration report shows what would change and Migrate then appears; a machine that never ran 2.x has nothing to migrate), `pill-setup` (Run machine setup, runs `lean-gate setup --yes`), `pill-register` (Register folder, opens the panel on the Project tab), `pill-state` (Update state, asks Claude), `pill-tests` (Run tests, asks Claude), `pill-review` (Review due, opens the panel on the Status tab). Migrate and setup are the owner's presses (D65 G4): they run the command and toast its result line, one run at a time, and Claude may not run them. With `mode` off the pill shows no action; outside a project folder it shows only the machine steps.
+- `open-panel` (Panel, or Hide panel while it is open) opens or closes the docked panel.
 
 ### Opening, closing, folding
 
-- The panel opens by itself at session start, as the Settings button `set-panel` says (default: compact). `/lean-gate` opens it again.
-- `hide` (Close lean-gate panel, the last button) closes it. While it is closed, an Open lean-gate panel button shows above the prompt.
+- The docked panel opens at session start only when the Settings button `set-panel` says so (default since 3.0.1: closed, so the pill is the only thing shown). The pill's Panel button or `/lean-gate` opens it.
+- `hide` (Close lean-gate panel, the last button) closes it; the pill stays.
 - `details` shows the sections below the top row; the button then reads Compact, and pressing it hides them again.
 - Each section title (▾ open, ▸ closed) is a button that folds it. Folds are remembered for the session only.
 - A button that steps through choices (a level, a model, an effort, a cap) moves to the next choice on each press and writes the config file at once.
@@ -317,7 +326,7 @@ A line in warning colour under the title, `unknown or retired config names, igno
 | `set-rem` | state reminder, test reminder, PHPCS reminder: once or every turn | One button per end-of-turn rule (`state-file-fresh`, `tests-before-done`, `phpcs-before-done`), stored in `reminders`. Once: one warning a session until a turn fixes it. Every turn: a warning each turn. |
 | `set-scope` | rules judge: projects only or everywhere | `scope`. Projects only: the session rules (`lean-gate-first`, `state-file-fresh`, `tests-before-done`, `phpcs-before-done`) skip folders that are not projects, such as a scratch chat. Everywhere: scratch chats too. |
 | `set-quiet` | quiet warnings: on or off | `quiet`. On: warnings are counted and listed under Recent violations without a pop-up. Blocks still show. |
-| `set-panel` | panel at start: compact | `panel_start`. How the panel opens at session start: details, compact or closed (the Open button above the prompt still shows). |
+| `set-panel` | panel at start: closed | `panel_start`. How the docked panel opens at session start: details, compact or closed (the default; the pill above the prompt always shows). |
 | `set-statefile` | state file: HANDOFF or STATE | `state_file`. Steps: any file named HANDOFF or STATE, `docs/PLAN.md`, `AGENTS.md`. The gate watches this file for `state-file-fresh` and the stale marker. Saved in this project's file. |
 | `set-demo` | public push blocks: folders and files | `demo_pattern`. Two presets: folders and files (demo folders, also zip, sql, log and env files), or folders only (demo, example, sample, screenshot, scratch, backup and fixture folders). Shows "custom pattern" when you set another by hand. Global only. |
 | `set-reset` | Reset to defaults | Copies the global file to `lean-gate.json.reset-bak`, then writes `{}` so every value is its default. A second press (the file is already empty) keeps the backup, and an unreadable file is not reset. Project files, memory and lessons are untouched. |
@@ -458,7 +467,7 @@ In 3.0 the panel model (`core/tabs.ts`) organizes every view (the Claude Code pa
 
 Since build step 11 (D1, D2) the panel draws them. The top row stays as it was; with `Details` open a tab bar follows it: `tab-status`, `tab-work`, `tab-project` and `tab-rules` (the open tab is the primary button) and the `advanced` switch (`Advanced: off` or `Advanced: on`). Each section below shows only on its tab, and an advanced one only with Advanced on. The open tab and the switch are kept in the panel state for the session. Three sections are new:
 
-- **Status** (Status tab): `next:` the one next action (run the machine setup, register this folder with a mode, update the state file, run the tests, review before the release, or nothing waiting), then the state file age, tests and review, the setup (machine setup done or not, the folder's registration and mode), and a warning while 2.x settings are not migrated.
+- **Status** (Status tab): `next:` the one next action (run the machine setup, register this folder with a mode, update the state file, run the tests, review before the release, or nothing waiting), then the state file age, tests and review, the setup (machine setup done or not, the folder's registration and mode), and a warning while 2.x settings are not migrated. Buttons for the owner's one-time steps show while they wait: `migrate-report` (Migration report, runs `lean-gate migrate`, writes nothing), `migrate-apply` (Migrate 2.x settings, shown once a report has run this session; the report lines show above it; runs `lean-gate migrate --apply` after a backup) and `setup-run` (Run machine setup, runs `lean-gate setup --yes`). Each toasts its result line. The desktop app runs no `!` lines from the chat box, so these presses (or a terminal) are how the owner runs them.
 - **Mode for this folder** (Work tab): which mode applies and why (`lean-gate mode show` says the same), and the commands for presets, outside delegation and approved models.
 - **Rule layers and the AGENTS.md block** (Rules tab): `lean-gate rules show` and `lean-gate rules build`.
 
@@ -547,7 +556,7 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | Rule | Default | What it checks |
 | --- | --- | --- |
 | `lean-gate-first` | block | D8, the mandatory gate: in a folder the rules judge (a project folder, or any folder with `scope` everywhere), no Write, Edit, MultiEdit, NotebookEdit, Agent or delegated run (`lean-gate delegate run`, `opencode run`) until the lean-gate skill is loaded and the folder is registered with a mode (in `lean-projects.json`, and a mode resolves by remote, path or `default_mode`). Reads and other commands stay allowed so Claude can orient, and edits of Claude's own files (under the Claude folder or a temp folder) pass. Until the machine setup is done (`~/.claude/lean-gate/setup-done`, written by `lean-gate setup --yes`) it only warns (D65 G4). The skill counts as loaded from the session-start marker `[lean-gate skill loaded at session start]` (as hook context or a user row of the transcript) or a Skill call earlier in the transcript, so a plugin update or resume does not ask again; a compaction runs session start again. The old skill name lean-project no longer counts. |
-| `owner-only` | block | D65 G4: what only the owner decides is refused to Claude: `lean-gate project setup ... --yes`, `lean-gate setup ... --yes`, `lean-gate mode use` and `mode forget`, `lean-gate mode edit` and `mode reset`, `lean-gate scan approve`, `revoke`, `demote` and `tools confirm`, `lean-gate settings set` and `settings --web`, `lean-gate migrate --apply` and `--undo`, any edit of `lean-projects.json`, `lean-gate.json` or `machine.json` (also by a shell write or redirect; Windows aliases such as a trailing dot or `::$DATA` count), however the program is spelled (quoted, a path, `.cmd`, upper case, or `node .../cli.mjs`). The command is read, not its text: a commit message or heredoc that only mentions these passes. The dry runs, `--help` and read-only forms pass. The owner runs them with `!` in the prompt or presses the panel button. |
+| `owner-only` | block | D65 G4: what only the owner decides is refused to Claude: `lean-gate project setup ... --yes`, `lean-gate setup ... --yes`, `lean-gate mode use` and `mode forget`, `lean-gate mode edit` and `mode reset`, `lean-gate scan approve`, `revoke`, `demote` and `tools confirm`, `lean-gate settings set` and `settings --web`, `lean-gate migrate --apply` and `--undo`, any edit or removal of `lean-projects.json`, `lean-gate.json`, `machine.json`, or the `setup-done` and `migrated-3.0` marks (also by a shell write or redirect; Windows aliases such as a trailing dot or `::$DATA` count), however the program is spelled (quoted, a path, `.cmd`, upper case, or `node .../cli.mjs`). The command is read, not its text: a commit message or heredoc that only mentions these passes. The dry runs, `--help` and read-only forms pass. The owner presses the panel button (Register on the Project tab; Migration report, Migrate 2.x settings and Run machine setup on the Status tab) or runs the command in a terminal. |
 | `ponytail-active` | warn | Ponytail is on (not `off` in `~/.claude/.ponytail-active`) before code is edited. |
 | `state-file-fresh` | warn, warn only | The state file is touched in a turn that edited code. Project folders only, once per session. |
 | `tests-before-done` | warn, warn only | A test command ran in a turn that edited code. A test command is a test runner (phpunit, pytest, vitest, jest, pest, mocha, ava), `bun`, `deno`, `go`, `cargo`, `dotnet` or `make test`, `npm`, `pnpm`, `yarn` or `composer test`, `node --test`, `php artisan test`, `claude plugin test`, or an interpreter running a script in a `tests/` folder or named test, check or harness. Lint and typecheck are not tests. The result also feeds the top row `tests` item. |
@@ -1309,7 +1318,7 @@ Order: defaults, then the global file, then the project file. `rules`, `routing`
 | `reminders` | How end-of-turn reminders repeat | none (every rule: once) | per rule id: once or every | Both | `"reminders": {"tests-before-done": "every"}` |
 | `scope` | Which folders session rules judge | `projects` | projects or everywhere | Both | `"scope": "everywhere"` |
 | `quiet` | Warnings without a pop-up | false | true or false | Both | `"quiet": true` |
-| `panel_start` | How the panel opens at session start | `compact` | details, compact or closed | Both | `"panel_start": "closed"` |
+| `panel_start` | How the panel opens at session start | `closed` | details, compact or closed | Both | `"panel_start": "closed"` |
 
 Everything the panel does maps to one of these keys, so a hand-edited file and the buttons never disagree. The panel writes the file with the rest of your keys kept. A file that is unreadable or not a JSON object is never overwritten (a toast says so).
 

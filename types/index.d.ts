@@ -49,6 +49,8 @@ export type LeanGateBand = {
   /** The open tab (D2) and whether Advanced shows every item (D1). */
   tab: 'status' | 'work' | 'project' | 'rules'
   advanced: boolean
+  /** The last migration report the owner ran (lean-gate migrate), shown on the Status tab; Migrate shows once it is there. */
+  migrateReport: string[]
   /** Explain lines under every button, on or off. */
   explain: boolean
   /** Where panel presses save: the global config, or this project's .lean-gate.json. Session only. */

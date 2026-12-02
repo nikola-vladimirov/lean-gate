@@ -11,23 +11,24 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 33-43: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 44-53: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 54-57: 3.0.0: the plan (grilled 2026-12-02)
-- 58-66: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
-- 67-74: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
-- 75-83: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
-- 84-91: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
-- 92-100: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
-- 101-108: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
-- 109-119: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
-- 120-129: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
-- 130-140: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
-- 141-150: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
-- 151-159: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
-- 160-166: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
-- 167-172: Next
-- 173-175: Commands
+- 34-44: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 45-54: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 55-58: 3.0.0: the plan (grilled 2026-12-02)
+- 59-67: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
+- 68-75: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
+- 76-84: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
+- 85-92: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
+- 93-101: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
+- 102-109: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
+- 110-120: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
+- 121-130: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
+- 131-141: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
+- 142-151: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
+- 152-160: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
+- 161-167: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+- 168-175: 3.0.1: the pill and owner buttons (2026-12-02, committed on `hub`)
+- 176-181: Next
+- 182-184: Commands
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -163,6 +164,14 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Lead fixes: C1 repo-kind parent layers (and the hook's folder list keeps `.git`), C2 and I2 `ownerOnly` on the tokenizer with `OWNER_FILES`, C3 the walk as a release action and `REAL_REMOTE`, I1 owner levels after packs, I3 dot segments in `ownFile`, I4 and I5 em dash and secret coverage, I6 bounded regexes, I7 `/clear`, minors. Each has a test that failed when the fix was reverted (mutation checked).
 - Docs: README "New in 3.0" and "Upgrading from 2.x", HUB tabs, MANUAL rows for every behavior change, CHANGELOG 3.0.0, GLOSSARY "Owner's choice", `plugin.json` 3.0.0.
 - Checks: 312 tests, selftest ok, validate ok.
+
+## 3.0.1: the pill and owner buttons (2026-12-02, committed on `hub`)
+
+- The 3.0.0 migration could not be run by the owner from the desktop app: `!` lines in the chat box do not run, `owner-only` refuses Claude, and the panel had no button. 3.0.1 adds Migrate 2.x settings, Run machine setup and Migration report (Status tab and pill), module-level `ownerRun` and `statusFacts` in `hooks/register.tsx`.
+- The pill (owner asked for "a floating pill above the chatbox"): the `AbovePrompt` hook draws one rounded row; `panel_start` defaults to `closed`. Engine note: `$` may not be passed into an object's method (`OBJ.fn($)` fails the module load); plain functions are fine.
+- Tooling note: never put text with `$` patterns through `String.replace` with a string replacement (`$`, then a backtick, inserts the text before the match); insert by index or use a replacer function.
+- Review: one Opus xhigh reviewer on the diff; 3 important and 5 minor findings, all fixed (findings in the plugin data folder, `reviews/lean-project/3.0.1.md`).
+- Checks: 315 tests, selftest ok, validate ok.
 
 ## Next
 

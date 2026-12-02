@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.1 (2026-12-02)
+
+Added:
+- A floating pill above the prompt: lean-gate and the folder's mode, the one next action as a button, tests, review, warnings and context use, and a Panel button that opens or closes the full panel. It is the default view; the docked panel no longer opens at session start (`panel_start` default `closed`).
+- Buttons for the owner's one-time steps, in the pill and on the Status tab: Migrate 2.x settings (`lean-gate migrate --apply`), Run machine setup (`lean-gate setup --yes`) and Migration report (`lean-gate migrate`). The desktop app runs no `!` lines from the chat box, so these presses (or a terminal) are how the owner runs them.
+
+Fixed:
+- The `owner-only` refusal, STARTUP.md and session start no longer tell the owner to run commands with `!` in the prompt; they point to the panel buttons or a terminal.
+- Migrate shows only after the owner has run Migration report this session, and the report lines show above it; the pill's Migrate opens that Status tab instead of converting in one press.
+- A machine that never ran 2.x is not offered a migration (no global file and no 2.x memory), as session start already judged.
+- Each owner command runs once at a time, so a double press cannot migrate twice.
+- With `mode` off the pill offers no action, and outside a project folder only the machine steps; the pill reads the panel as open only while it is drawn.
+- `owner-only` also refuses Claude edits or removal of the `setup-done` and `migrated-3.0` marks.
+
 ## 3.0.0 (2026-12-02)
 
 lean-gate 3.0: one rule core for every app, modes per folder, a machine scan with approved models, sandboxed delegation, layered memory, the token budget, release recipes, the settings repo and the 4-tab panel. The betas below list each part; this release adds the full review (D45: two Opus reviewers plus a free OpenCode second opinion) and its fixes. Upgrading from 2.x: `lean-gate migrate` (dry run first), then `lean-gate setup --yes`; see README, "Upgrading from 2.x".
