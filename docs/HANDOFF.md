@@ -1,6 +1,6 @@
 # lean-gate hub: handoff
 
-Updated 2026-12-02. `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
+Updated 2026-12-02 (3.0.0-beta.1 committed on `hub`, see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
 
 Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec), `docs/PLAN-3.0.md` (the 3.0 plan), `docs/GLOSSARY.md` (terms).
 
@@ -33,10 +33,20 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 
 `docs/PLAN-3.0.md` holds 65 decisions, all decided, and the build order; terms in `docs/GLOSSARY.md`. Prep done: model trial (D58 picks: kimi-k3.1-pro bulk code, gemini-4-argon reading and docs, gpt-6-luna second opinion, deepseek-v4.1-flash-free fallback), local Phase 0, an Opus plan review folded in as D61 to D65, migration grilled (D52 to D56), text rules (D59, D60), lessons trimmed to 50 lines (49 entries to `LESSONS-ARCHIVE.md`, backups `*.bak-2026-12-02` in the plugin data folder).
 
+## 3.0.0-beta.1: build step 1, the rule core (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/rules.ts` (pure, host-neutral), compiled by `lean-gate core build` to `core/dist/rules.js` (committed; `selftest` catches a stale copy). `core/cli.mjs` (node CLI: `rules show|build|check|waivers`, `hook pre-commit|pre-push`, `hooks install|uninstall|status`), dispatched from `bin/lean-gate` (`rules`, `hooks`, `core`). `core/package.json` + `eslint.config.js` exist because the owner's node guard hook demands ESLint for a Node folder (`core/node_modules/` ignored).
+- `hooks/gate.ts` now imports `RULES`, `LEVELS`, `DEFAULT_LEVELS`, `secretKind` and the master switch from the core; `register.tsx` `loadConfig` applies tighten-only (D62) and the rule layers (cached 30 s). Three `mod.test.tsx` tests were changed on purpose: a project file can no longer lower a rule.
+- Shipped data: `rules/hard.md`, `packs/wordpress.md`, `packs/public-repo.md`. Group layers are any parent `RULES.md` or `docs/RULES.md` (so `Nashenski/docs/RULES.md` applies to its products; it has no shareable marker, so it stays out of public repos).
+- Delegated (D58 models, scratch folders, briefs path-only): D1 cli.mjs on kimi-k3.1-pro (fixed: 4 bugs, 2 from the brief), D2 core tests on kimi (accepted, 11 tests, mutation caught), D3 manual draft on gemini-4-argon (fixed: wording). Board `docs/BOARD.md` (git-ignored here per D61). `delegate run` got an optional model argument for this.
+- Left for later steps: the panel's per-project save of a lower level now has no effect (fix with modes keyed by folder, step 4); pack security rules and more line checks (step 9); `@AGENTS.md` index line (step 7); the board's plain-file protocol and lessons format (step 5).
+- Checks: 121 tests, selftest ok, validate ok, tsc only the 41 old `mod.test.tsx` errors, ESLint on `core/cli.mjs` clean (warnings only), e2e of the git hooks in a scratch repo (block, waiver, chaining, uninstall, pre-push, node missing, dist missing).
+
 ## Next
 
-1. Build 3.0 in a fresh session, step 1 of "Build order" in `docs/PLAN-3.0.md`. Each step ends green and as a public pre-release `3.0.0-beta.N` from a `beta` branch (D55); every push, tag and release needs the owner's yes.
-2. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` and publish the GitHub pre-release (D55).
+2. Build step 2 of "Build order" in `docs/PLAN-3.0.md`: migration (D52, D54, D56) and the tab model in the core (D1, D2).
+3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands
 

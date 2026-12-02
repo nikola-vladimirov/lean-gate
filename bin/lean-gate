@@ -30,6 +30,9 @@
 #   lean-gate memory add|list|recall|forget|link|unlink|index|projects   per-project memory, linked across projects; session start prints only its one-line index
 #   lean-gate stats [days]            rule hits per rule and per project from the violation log (default 7 days)
 #   lean-gate selftest                check the tool on this machine
+#   lean-gate rules show|build [--dry-run]|check [--quiet]|waivers [base]   rule layers, the AGENTS.md rules block, waivers since a tag
+#   lean-gate hooks install|uninstall|status   git pre-commit and pre-push checks of the changed lines (chains existing hooks)
+#   lean-gate core build              recompile core/rules.ts to core/dist/rules.js (needs npx)
 set -u
 # Command groups live in bin/lib; sourcing them defines their functions before the dispatch below runs.
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib"
@@ -951,6 +954,18 @@ EOF
 }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
+# The host-neutral core (core/cli.mjs) runs the rule layers, the AGENTS.md block and the git hooks. Without node it fails open,
+# loudly: the gate inside the agent app still works, only these commands and the git hook checks are skipped.
+cmd_core() {
+  local root; root="$(cd "$(dirname "$0")/.." && pwd)"
+  command -v node >/dev/null 2>&1 || { echo "lean-gate: node not found, lean-gate $* skipped (fail open)" >&2; return 0; }
+  if [ "${1:-}" = core ]; then
+    [ "${2:-}" = build ] || die "core: only 'core build'"
+    (cd "$root/core" && npx --yes -p typescript@5 tsc -p tsconfig.json) && echo "core/dist/rules.js rebuilt"; return
+  fi
+  node "$root/core/cli.mjs" "$@"
+}
+
 case "$cmd" in
   map)
     if [ "${1:-}" = predict ]; then shift; [ $# -gt 0 ] || die "map predict: give a file"; cmd_predict "$@"; else cmd_map "$@"; fi ;;
@@ -988,5 +1003,8 @@ case "$cmd" in
   memory) cmd_memory "$@" || exit 1 ;;
   gain) cmd_gain "$@" ;;
   stats) cmd_stats "$@" ;;
+  rules) cmd_core rules "$@" ;;
+  hooks) cmd_core hooks "$@" ;;
+  core) cmd_core core "$@" ;;
   *) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

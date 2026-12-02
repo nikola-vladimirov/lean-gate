@@ -1,2 +1,5 @@
 backups/
 tsconfig.json
+core/node_modules/
+docs/BOARD.md
+docs/BOARD-ARCHIVE.md

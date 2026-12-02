@@ -52,6 +52,7 @@ import {
   nextLevel,
   norm,
   projectLayer,
+  tightenOnly,
   loweredRules,
   opencodeProblem,
   isRunner,
@@ -66,6 +67,8 @@ import {
   statsView,
 } from './gate'
 import type { Config, Level, Project, Release, RoutingKey } from './gate'
+import { loadLayers, resolveLevels } from '../core/rules'
+import type { Layer } from '../core/rules'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
 const EMPTY: LeanGateBand = {
@@ -247,12 +250,34 @@ const layers = async ($: EngineInterface) => {
   return { global: parseJson(await text(`${await claudeDir($)}/lean-gate.json`)), project: parseJson(await text(`${norm(await $.session.cwd())}/.lean-gate.json`)) }
 }
 
-async function loadConfig($: EngineInterface): Promise<Config> {
-  const { global, project } = await layers($)
-  return mergeConfig(global, projectLayer(project))
+// The rule files (hard, global, group folders, packs, AGENTS.md; core/rules.ts) for this folder, kept 30 s so a burst of tool
+// calls reads them once.
+let ruleCache: { key: string; at: number; layers: Layer[] } | undefined
+async function ruleLayers($: EngineInterface): Promise<Layer[]> {
+  const project = norm(await $.session.cwd())
+  const pluginRoot = norm($.plugin.root ?? '')
+  const key = `${project}|${pluginRoot}`
+  if (ruleCache?.key === key && Date.now() - ruleCache.at < 30000) return ruleCache.layers
+  const io = {
+    read: (p: string) => readText($, p),
+    list: async (d: string) => (await $.fs.list(d).catch(() => [])).filter(e => e.kind === 'file').map(e => e.name),
+  }
+  const { layers: ls } = await loadLayers(io, { project, claudeDir: await claudeDir($), pluginRoot })
+  ruleCache = { key, at: Date.now(), layers: ls }
+  return ls
 }
 
-// The rules this folder's .lean-gate.json turns down against the global file; a repo can ship that file, so it is shown, never silent.
+// D62: the project file may only raise rule levels; then the rule layers apply in their precedence order.
+async function loadConfig($: EngineInterface): Promise<Config> {
+  const { global, project } = await layers($)
+  const c = mergeConfig(global, projectLayer(project))
+  c.rules = tightenOnly(mergeConfig(global).rules, c.rules).levels
+  c.rules = resolveLevels(c.rules, await ruleLayers($).catch(() => []), id => id in c.rules).levels
+  return c
+}
+
+// The rules this folder's .lean-gate.json asks to turn down against the global file. A repo may only raise a rule (D62), so the
+// lowering is ignored, and named so it is never silent.
 async function projectLowers($: EngineInterface): Promise<string[]> {
   const { global, project } = await layers($)
   return loweredRules(mergeConfig(global), mergeConfig(global, projectLayer(project)))
@@ -1046,7 +1071,7 @@ export const register: Register = on => {
       await readTools($)
       await detectProject($)
       const lowered = await projectLowers($)
-      if (lowered.length > 0) $.ui.toast(`lean-gate: this project's .lean-gate.json turns down: ${cut(lowered.join(', '), 120)}`)
+      if (lowered.length > 0) $.ui.toast(`lean-gate: this project's .lean-gate.json asks to turn down (ignored, a repo may only raise a rule): ${cut(lowered.join(', '), 100)}`)
       const unknown = await unknownConfig($)
       if (unknown.length > 0) $.ui.toast(`lean-gate: unknown or retired config names, ignored: ${cut(unknown.join(', '), 120)}`)
     })().catch(() => undefined)
@@ -1234,7 +1259,7 @@ export const register: Register = on => {
     if (b.release === 'due') parts.push(pill('review due', 'warning'), gb('review', 'Review', review), gb('reviewed', 'Reviewed', reviewed, true))
     else if (b.release === 'ok') parts.push(pill('reviewed', 'success'))
     parts.push(pill(`⚠ ${b.violations.length}`, b.violations.length > 0 ? 'warning' : undefined))
-    if (lowered.length > 0) parts.push(pill(`project lowers ${lowered.length}`, 'warning'))
+    if (lowered.length > 0) parts.push(pill(`project lowering ignored ${lowered.length}`, 'warning'))
     parts.push(gb('details', b.details ? 'Compact' : 'Details', toggle))
     parts.push(gb('explain', b.explain ? 'Hide help' : 'Explain', () => patch($, { explain: !b.explain })))
 
@@ -1477,7 +1502,7 @@ export const register: Register = on => {
         {section(
           'project', 'Project',
           note(<Text dimColor wrap="truncate-end">{b.proj ? `registered: ${b.proj}` : b.projNew ? 'a project folder that is not registered' : 'no project detected in this folder'}</Text>),
-          lowered.length > 0 && note(<Text color="warning" wrap="wrap">this folder's .lean-gate.json turns down: {lowered.map(r => `${r} (${cfg.rules[r] ?? 'off'})`).join(', ')}</Text>),
+          lowered.length > 0 && note(<Text color="warning" wrap="wrap">this folder's .lean-gate.json asks to turn down (ignored, a repo may only raise a rule): {lowered.join(', ')}</Text>),
           <Box flexDirection={rowDir} gap={1} flexWrap="wrap">
             {b.proj === '' ? gb('proj-add', 'Register this folder', registerHere, true) : gb('proj-remove', 'Unregister', unregisterHere)}
             {gb('proj-all', 'Register folders here', registerAll)}

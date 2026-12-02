@@ -110,7 +110,7 @@ cmd_delegate() {
       echo none ;;
     run)
       # A tier (free or go) is the gate's routing speaking: it uses OpenCode whatever this project chose.
-      [ $# -eq 2 ] || [ $# -eq 3 ] || die "delegate run: give <brief file> <output file> [free|go]"
+      { [ $# -ge 2 ] && [ $# -le 4 ]; } || die "delegate run: give <brief file> <output file> [free|go] [model]"
       [ -f "$1" ] || die "delegate run: no brief at $1"
       case "${3:-}" in
         '') chain=$(delegate_chain); models=$(tier_model '') ;;
@@ -120,6 +120,14 @@ cmd_delegate() {
             chain=opencode; models="$(go_model) $(tier_model free)" ;;
         *) die "delegate run: the tier is free or go" ;;
       esac
+      # A model of that tier for this run only, tried first (D58 picks one per kind of work); the tier's models stay the fallback.
+      if [ -n "${4:-}" ]; then
+        printf %s "$4" | grep -Eq '^opencode(-go)?/[A-Za-z0-9_.-]{1,60}$' || die "delegate run: bad model name"
+        case "${3:-}:$4" in
+          go:opencode-go/*|free:opencode/*-free) models="$4 $models" ;;
+          *) die "delegate run: the model must belong to the tier (go: opencode-go/..., free: opencode/...-free)" ;;
+        esac
+      fi
       for r in $chain; do
         runner_up "$r" || { echo "lean-gate: $r is down, trying the next runner" >&2; continue; }
         for m in $models; do
@@ -132,6 +140,6 @@ cmd_delegate() {
       [ -n "$chain" ] && echo "lean-gate: no delegation runner is up: do the work here" >&2 \
         || echo "lean-gate: delegation is off for this project: do the work here" >&2
       return 3 ;;
-    *) die "delegate: 'config', 'set <key> <value>', 'check', 'pick' or 'run <brief> <output> [free|go]'" ;;
+    *) die "delegate: 'config', 'set <key> <value>', 'check', 'pick' or 'run <brief> <output> [free|go] [model]'" ;;
   esac
 }

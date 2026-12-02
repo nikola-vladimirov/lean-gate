@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.0-beta.1 (2026-12-02)
+
+Build step 1 of `docs/PLAN-3.0.md`: the host-neutral rule core. A public beta; the marketplace default stays 2.x until 3.0.0.
+
+Added:
+- `core/rules.ts`, the rule model with no host calls (D49): rule ids and default levels, the master switch, rule files with `[hard]` and `[gate: <id>, <level>]` tags (D18), private or shareable files (D61), layers (the plugin's `rules/hard.md`, `~/.claude/lean-gate/rules/*.md`, `RULES.md` or `docs/RULES.md` in parent folders, packs a project's AGENTS.md lists with `lean-gate packs: ...`, the project's AGENTS.md lines), one precedence order (D62), hard floors (D17), changed-line checks and inline waivers (D63). Compiled to `core/dist/rules.js` for the CLI and git hooks; `lean-gate core build` refreshes it and `selftest` fails on a stale copy.
+- The generated rules block in AGENTS.md (D16): `lean-gate rules build` writes it between `<!-- lean-gate rules: start -->` and `<!-- lean-gate rules: end -->` (public repos get shareable layers only), `rules check` says when it is stale (session start runs it), `rules show` prints what loads and resolves, `rules waivers` lists the waivers since a tag.
+- Git hooks (D50): `lean-gate hooks install|uninstall|status` writes `pre-commit` and `pre-push` hooks that check the changed lines for `no-secrets-outward` and `no-em-dashes`, chain any hook already there (also under `core.hooksPath`) and fail open with a message when node or the core is missing.
+- Shipped rule files: `rules/hard.md` (secrets, no pay-per-token delegation, review before release, backups on live sites) and the packs `wordpress` and `public-repo`.
+- `lean-gate delegate run <brief> <output> <tier> [model]`: a model of that tier is tried first for one run.
+
+Changed:
+- A project's `.lean-gate.json` may only raise rule levels (D62); a lowering is ignored and named (toast, `project lowering ignored n`, the Project section). The Claude Code gate applies the rule layers after the config files.
+- `no-secrets-outward`, `free-opencode-only` and `release-needs-review` are hard rules: no layer, repo or panel level can lower them below block (the master `mode` still can).
+- The board files (`docs/BOARD.md`, `docs/BOARD-ARCHIVE.md`) are git-ignored in this public repo.
+
+
 ## 2.1.0 (2026-12-02)
 
 OpenCode Go support, and forced delegation: work routed to OpenCode now goes through `lean-gate delegate`, not a Claude agent.

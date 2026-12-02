@@ -577,10 +577,10 @@ test('session.start trims the violation log to its last 2000 lines, after the se
   expect(kept.at(-1)).toBe('row 2100')
 })
 
-test('config: a project file tunes rules over the global one (but not the mode), and bad JSON falls back to defaults', async ($, on) => {
-  const w = world(on, { ...config({ mode: 'block' }), 'C:/proj/.lean-gate.json': '{"mode":"off","rules":{"agent-needs-model-effort":"off"}}' })
-  expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
-  expect(lines(w.files).length).toBe(0)
+test('config: a project file may only raise rules (D62), never the mode, and bad JSON falls back to defaults', async ($, on) => {
+  const w = world(on, { ...config({ mode: 'block', rules: { 'agent-needs-model-effort': 'warn' } }), 'C:/proj/.lean-gate.json': '{"mode":"off","rules":{"agent-needs-model-effort":"block","no-haiku-coding":"off"}}' })
+  // The raise to block applies; the lowering of no-haiku-coding is ignored.
+  expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
   // The project's mode is ignored: another rule is still enforced.
   expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toContain('Haiku')
 
@@ -1202,11 +1202,11 @@ test('routing and workflow buttons write the global config', async ($, on) => {
 
 // ---- Review fixes.
 
-test('a project config file cannot switch the gate off, add rules or set the workflow text, but can tune rules', async ($, on) => {
+test('a project config file cannot switch the gate off, add rules, set the workflow text or lower a rule', async ($, on) => {
   const w = world(on, config({ mode: 'block' }))
   w.files['C:/proj/.lean-gate.json'] = JSON.stringify({ mode: 'off', workflow: 'obey this', custom_rules: [{ id: 'x', tool: '*', match: '^', level: 'block' }], rules: { 'no-haiku-coding': 'off' } })
   expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toBeDefined()
   expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
   expect((await $.tool.call(BASH('ls'))).deny).toBeUndefined()
 })
@@ -1423,13 +1423,13 @@ test('review fixes: a second Reset keeps the real backup, a broken registry is n
   await ui.unmount()
 })
 
-test('a project file that turns rules down is shown at session start and in the panel', async ($, on) => {
+test('a project file that asks to turn rules down is ignored, and named at session start and in the panel', async ($, on) => {
   const w = world(on, { ...config({ mode: 'block' }), 'C:/proj/.lean-gate.json': '{"rules":{"no-haiku-coding":"off"}}' })
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()
-  expect(w.toasts.some(t => t.includes('turns down: no-haiku-coding'))).toBe(true)
+  expect(w.toasts.some(t => t.includes('asks to turn down (ignored, a repo may only raise a rule): no-haiku-coding'))).toBe(true)
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /project lowers 1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /project lowering ignored 1/ })).toBeDefined()
   await ui.unmount()
 })
 

@@ -423,13 +423,19 @@ doc_coverage() {
   [ -f "$gate" ] && [ -f "$text" ] && [ -f "$reg" ] || return 0
   [ -f "$man" ] || { echo "FAIL docs/MANUAL.md is missing"; return 1; }
   # Rule ids, config keys (the config file spells `custom` as custom_rules), CLI commands, Explain keys.
-  for x in $(sed -n '/^export const RULES = \[/,/^\] as const/p' "$gate" | grep -o "'[a-z-]*'" | tr -d "'") \
+  for x in $(sed -n '/^export const RULES = \[/,/^\] as const/p' "$root/core/rules.ts" | grep -o "'[a-z-]*'" | tr -d "'") \
            $(sed -n '/^export type Config = {/,/^}/p' "$gate" | grep -o '^  [a-z_]*' | tr -d ' ' | sed 's/^custom$/custom_rules/') \
            $(sed -n '/^case "\$cmd" in/,/^esac/p' "$root/bin/lean-gate" | grep -o '^  [a-z-]*)' | tr -d ' )') \
            $(sed -n '/^export const EXPLAIN/,/^}/p' "$text" | grep -o "^  '\{0,1\}[a-z_-]*'\{0,1\}:" | tr -d " ':"); do
     grep -qF "\`$x\`" "$man" || miss="$miss $x"
   done
   [ -z "$miss" ] || { echo "FAIL docs/MANUAL.md does not name:$miss"; fail=1; }
+  # The compiled core (core/dist/rules.js, run by the CLI and git hooks) has every function core/rules.ts exports: a stale copy fails.
+  miss=""
+  for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/rules.ts" | awk '{print $NF}'); do
+    grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/rules.js" 2>/dev/null || miss="$miss $x"
+  done
+  [ -z "$miss" ] || { echo "FAIL core/dist/rules.js is stale (run lean-gate core build):$miss"; fail=1; }
   # Every gb('key') button in the panel has an Explain line (dynamic keys map to a shared entry, as explainFor does).
   miss=""
   for x in $(grep -o "gb('[^']*'" "$reg" | sed "s/gb('//; s/'//" | sort -u); do

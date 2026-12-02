@@ -3,37 +3,45 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 41-55: How to keep this manual current
-- 56-90: Install, update and the old names
-- 91-383: The panel
-  - 95-105: Opening, closing, folding
-  - 106-119: Explain
-  - 120-140: The top row
-  - 141-158: Project
-  - 159-170: Tracker
-  - 171-182: Rules
-  - 183-206: Rule builder
-  - 207-224: Model routing
-  - 225-236: Workflow and limits
-  - 237-258: Settings
-  - 259-270: Built-in helpers
-  - 271-284: Project memory
-  - 285-295: Board
-  - 296-308: Lessons and local rules
-  - 309-317: Review
-  - 318-328: Ponytail
-  - 329-346: WordPress checks
-  - 347-363: Packs
-  - 364-374: Rule stats (7 days)
-  - 375-383: Recent violations
-- 384-463: Rules
-  - 451-463: Custom rules
-- 464-570: Configuration
-  - 513-551: Trackers
-  - 552-570: Files
-- 571-599: CLI reference
-- 600-628: Hooks and helpers
-- 629-658: Skills and vendored tools
+- 49-63: How to keep this manual current
+- 64-98: Install, update and the old names
+- 99-391: The panel
+  - 103-113: Opening, closing, folding
+  - 114-127: Explain
+  - 128-148: The top row
+  - 149-166: Project
+  - 167-178: Tracker
+  - 179-190: Rules
+  - 191-214: Rule builder
+  - 215-232: Model routing
+  - 233-244: Workflow and limits
+  - 245-266: Settings
+  - 267-278: Built-in helpers
+  - 279-292: Project memory
+  - 293-303: Board
+  - 304-316: Lessons and local rules
+  - 317-325: Review
+  - 326-336: Ponytail
+  - 337-354: WordPress checks
+  - 355-371: Packs
+  - 372-382: Rule stats (7 days)
+  - 383-391: Recent violations
+- 392-471: Rules
+  - 459-471: Custom rules
+- 472-545: Rule layers and git hooks
+  - 476-483: Rule files
+  - 484-492: Where layers live
+  - 493-506: Precedence
+  - 507-514: The generated block in `AGENTS.md`
+  - 515-522: Changed-line checks and waivers
+  - 523-532: Git hooks
+  - 533-545: CLI commands
+- 546-652: Configuration
+  - 595-633: Trackers
+  - 634-652: Files
+- 653-684: CLI reference
+- 685-713: Hooks and helpers
+- 714-743: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -461,9 +469,83 @@ Your own rules sit in `custom_rules` (global file only) and appear under Your ru
 - `match`: a case-insensitive regular expression over the call's text (the command for Bash, the new text for Edit or Write, the description and prompt for Agent, else the input as JSON). At most 300 characters. Patterns that could hang the client (nested quantifiers, backreferences, three or more unbounded `.*` or `.+`) are refused. Only the first 4000 characters of the text are tested.
 - `message`: shown on a block (up to 200 characters). `level`: warn (default) or block.
 
+## Rule layers and git hooks
+
+Since 3.0 the rule model is host-neutral (`core/rules.ts`, compiled to `core/dist/rules.js`). The panel gate in Claude Code, the CLI commands `rules`, `hooks` and `core`, and the git hooks all use it. In Claude Code the gate applies the layers after the config files on every check (read again at most every 30 seconds).
+
+### Rule files
+
+Rule files are markdown. Each rule is a top-level list line (`- ` or `* `); lines inside fenced code blocks are ignored.
+
+A line can hold `[hard]` and `[gate: <id>, <level>]` tags anywhere on the line (`<level>` is `off`, `warn` or `block`, optional). An untagged line is plain guidance for the compiled block. A rule file is private by default. Add `<!-- lean-gate: shareable -->` to let it appear in public repositories.
+
+A project's `AGENTS.md` can request rule packs with a `lean-gate packs: a, b` line (with or without a leading `-` or `*`).
+
+### Where layers live
+
+The rule core reads five layer kinds for a project:
+- Hard rules: `rules/hard.md` inside the plugin folder.
+- Global rules: `~/.claude/lean-gate/rules/*.md` (sorted by file name).
+- Group folders: `RULES.md` and `docs/RULES.md` in any strict parent folder of the project, outermost first.
+- Packs: for each pack named in `AGENTS.md`, `~/.claude/lean-gate/rules/packs/<name>.md` first, else `packs/<name>.md` in the plugin folder.
+- Repo additions: list lines in the project's `AGENTS.md` outside the generated block.
+
+### Precedence
+
+Every source resolves in one order, highest first:
+1. Hard rules (`rules/hard.md`, plus `[hard]` tags in global, group or pack layers)
+2. Global layers (`~/.claude/lean-gate/rules/*.md`)
+3. Group folders (`RULES.md` or `docs/RULES.md` in parent folders; the inner folder wins over an outer one)
+4. Packs (`lean-gate packs: ...`)
+5. Repo additions (`AGENTS.md` lines outside the generated block)
+6. Mode levels (the panel, `~/.claude/lean-gate.json` and `.lean-gate.json`)
+
+Global and group layers can both raise and lower a rule's level. Packs and the repo may only raise a level. A `[hard]` tag in a repo's `AGENTS.md` counts as a plain raise only, never a hard floor, so a cloned repo cannot pin a rule you cannot lower. A project's `.lean-gate.json` may only raise rule levels too (before 3.0 it could lower them; now a lowering is ignored and named in `lean-gate rules show`). Hard rules set a floor that no layer can lower.
+
+The master `mode` still applies on top of the resolved level: `off` always turns every rule off, and `warn` turns every `block` into `warn`.
+
+### The generated block in `AGENTS.md`
+
+`lean-gate rules build` writes the compiled rules into `AGENTS.md` between `<!-- lean-gate rules: start -->` and `<!-- lean-gate rules: end -->`. If `AGENTS.md` has no markers yet, the block is appended. Nothing outside the markers changes, and the repo's own lines stay above the block without being repeated inside it.
+
+Inside the block, hard rules come first, then the remaining rules in layer order, deduplicated by gate id or normalized text. Each rule sits on one line with its resolved `[hard]` and `[gate: <id>, <level>]` tags and `(from: <layer>)`.
+
+Public repositories get shareable layers only (layers with `<!-- lean-gate: shareable -->`). A repo with no git remote gets all layers; otherwise `lean-gate rules build` checks `gh repo view` and keeps private layers only when the repo is confirmed private (`lean-gate rules check` stays offline and treats any repo with a remote as shareable-only).
+
+### Changed-line checks and waivers
+
+Git hooks check added lines in unified diffs against two line rules:
+- `no-secrets-outward`: detects live keys and tokens (Stripe live keys, webhook secrets, PEM private keys with key data, GitHub, GitLab, AWS, Slack and Anthropic tokens, and mixed-case hardcoded secrets) without printing the secret text. Placeholders matching `example`, `xxxx`, `dummy`, `fake` or `0000` pass.
+- `no-em-dashes`: flags any added line containing an em dash (U+2014).
+
+An inline comment `lean-gate: allow <rule> <reason>` waives one line for one rule. The reason must be at least 8 characters long. Waived lines pass the hook and are listed at release by `lean-gate rules waivers`.
+
+### Git hooks
+
+`lean-gate hooks install` installs `pre-commit` and `pre-push` in the folder returned by `git rev-parse --git-path hooks`. This follows `core.hooksPath`, so tools like husky work automatically. If a non-lean-gate hook is already there, `hooks install` renames it to `pre-commit.lean-gate-chained` or `pre-push.lean-gate-chained` and runs it before checking the changed lines.
+
+`lean-gate hooks uninstall` removes the managed hooks and puts a `.lean-gate-chained` hook back under its own name (only when no other hook has taken that name since). `lean-gate hooks status` reports whether each hook is ours, ours with a chained hook, another hook or none.
+
+`pre-commit` checks the staged lines; `pre-push` checks the lines of the commits being pushed (for a new branch, those on no remote yet). A finding at `block` refuses the commit or push; one at `warn` is printed. If `core.hooksPath` points to a tracked folder, the hooks are written there; a tool that regenerates that folder (`husky install`) replaces them, so run `lean-gate hooks install` again.
+
+If `node`, `core/cli.mjs` or `core/dist/rules.js` cannot be found, or a check fails unexpectedly, the git hook prints a message to stderr and exits 0 (fail open).
+
+### CLI commands
+
+| Command | What it does |
+| --- | --- |
+| `lean-gate rules show` | Prints the active `mode`, each loaded layer (`private` or `shareable` and rule count), non-default resolved rule levels (with `[hard]`), ignored lowerings from `.lean-gate.json` or layers, unknown gate ids and missing packs. |
+| `lean-gate rules build [--dry-run]` | Compiles the layers and updates the generated rules block in `AGENTS.md` (or prints the block without writing when `--dry-run` is passed). |
+| `lean-gate rules check [--quiet]` | Checks offline whether the generated block in `AGENTS.md` matches the current layers; exits 1 if out of date, or 0 when current or when no markers exist. |
+| `lean-gate rules waivers [base]` | Lists every inline `lean-gate: allow <rule> <reason>` waiver added between `base` (default: the latest tag, or the empty tree) and `HEAD` as `<file>:<line> <rule>: <reason>`. |
+| `lean-gate hooks install` | Installs managed `pre-commit` and `pre-push` hooks in the repo's hooks path (honoring `core.hooksPath`) and chains any existing hook as `<name>.lean-gate-chained`. |
+| `lean-gate hooks uninstall` | Removes the lean-gate `pre-commit` and `pre-push` hooks and restores any chained `.lean-gate-chained` hooks. |
+| `lean-gate hooks status` | Prints the state of `pre-commit` and `pre-push`: `ours`, `ours, chaining <name>.lean-gate-chained`, `other hook (not ours)` or `none`. |
+| `lean-gate core build` | Recompiles `core/rules.ts` into `core/dist/rules.js` with `tsc` (via `npx`) for the CLI and git hooks. |
+
 ## Configuration
 
-Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). It may turn rules down (that is how `set-target` saves per project), but never silently: session start shows a toast naming the rules it lowers, the top row shows `project lowers n`, and the Project section lists them with their level here.
+Order: defaults, then the global file, then the project file. `rules`, `routing`, `agent_caps`, `helpers` and `reminders` merge per key. A wrong-typed value is ignored. A project's `.lean-gate.json` may arrive with a cloned repo, so it cannot set `mode`, `workflow`, `custom_rules`, `demo_pattern`, `person`, `trackers` or `opencode_go`; those come from the global file only (a tracker's start and sync text reaches the session prompt, which a cloned repo must not control, and `opencode_go` spends your subscription). Since 3.0 it may only raise a rule's level, never lower it (D62): a lowering is ignored, and never silently: session start shows a toast naming those rules, the top row shows `project lowering ignored n`, and the Project section lists them. A level `set-target` saves to the project file therefore only counts when it is higher than the global one; lower a rule in the global file or the panel's global target. The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)) apply after both files.
 
 | Key | Meaning | Default | Allowed | Where | Example |
 | --- | --- | --- | --- | --- | --- |
@@ -588,13 +670,16 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `frontier` | `frontier [docs/PLAN.md]` | The decisions to ask now (status open, every prerequisite decided) and what waits on them. |
 | `lesson` | `lesson "<text>" [--mode M] [--project P]` | Records a lesson. The second sighting of the same text becomes a line under "Local rules" and its entries move to `LESSONS-ARCHIVE.md`. |
 | `lessons` | `lessons`, `lessons review [days]`, `lessons drop "<text>"`, `lessons export <file> [--force]` | No argument: the local rules and where the lessons file is. `review`: unpromoted lessons older than `days` (default 14), a whole number. `drop`: move the entries with that text to the archive, marked superseded (never deleted). `export`: write the lessons as a markdown note with frontmatter, for example into a vault; an existing note is kept without `--force`. |
-| `delegate` | `delegate config`, `delegate set <key> <value>`, `delegate check`, `delegate pick`, `delegate run <brief> <output> [free\|go]` | Sends bulk work to the runner this project chose. The runners are `none` (Claude does the work) and `opencode` (free OpenCode models, or OpenCode Go while `opencode_go` is set); the llama, ollama, unsloth, aider and goose runners and their keys were removed in 2.0, and a `.lean-project` that still names one prints `lean-gate: runner <name> in .lean-project was removed in 2.0; falling back (runners now: none, opencode)` and falls back. `config` shows the choice, or says `no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'`, then a line `OpenCode Go: <model or off> (global; the panel's Workflow and limits switches it)`. `set` saves a key in `.lean-project`: `runner` (none or opencode), `fallback` (opencode or none, default opencode) and `opencode_model` (an `opencode/*-free` model, or an `opencode-go/*` model while Go is on; otherwise it says `delegate set: OpenCode Go is off ...`); another value or key is refused. The program that runs and whether it may act without asking are global only, since a repo's `.lean-project` could otherwise name its own program: `opencode_cli` (a path) and `opencode_auto` (true lets OpenCode act without asking; off by default) live in `~/.claude/lean-gate.json`, and `set` refuses both. Those keys in a `.lean-project` are ignored. `check` says whether the runner is up, or `<runner> is not available: delegation falls back in order (<chain or none>)`. `pick` prints the runner in use now (first one up in the fallback order, else none). `run` writes the answer to a file and prints `delegated to opencode (<model>): N tokens in <out>. Verify it before using it.`; exit status 3 means no runner is up, so Claude does the work. The optional tier forces OpenCode whatever the project's `.lean-project` runner says (this is the gate's routing speaking). `go` needs `opencode_go` set, else it stops with `delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)`; a go run tries the Go model first, then the free model (Go has 5-hour, weekly and monthly limits), then exits 3. `free` uses the project's `opencode_model` if it is an `opencode/*-free` model, else the default `opencode/deepseek-v4.1-flash-free`. With no tier the project's runner chain applies as before, and its `opencode_model` may be an `opencode-go/` model only while Go is on (otherwise the free default is used). The OpenCode CLI is found in the desktop app folder, then as `opencode` on the PATH (macOS, Linux, npm installs). Examples: `lean-gate delegate run brief.md answer.md`, `lean-gate delegate run brief.md answer.md go`. |
+| `delegate` | `delegate config`, `delegate set <key> <value>`, `delegate check`, `delegate pick`, `delegate run <brief> <output> [free\|go] [model]` | Sends bulk work to the runner this project chose. The runners are `none` (Claude does the work) and `opencode` (free OpenCode models, or OpenCode Go while `opencode_go` is set); the llama, ollama, unsloth, aider and goose runners and their keys were removed in 2.0, and a `.lean-project` that still names one prints `lean-gate: runner <name> in .lean-project was removed in 2.0; falling back (runners now: none, opencode)` and falls back. `config` shows the choice, or says `no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'`, then a line `OpenCode Go: <model or off> (global; the panel's Workflow and limits switches it)`. `set` saves a key in `.lean-project`: `runner` (none or opencode), `fallback` (opencode or none, default opencode) and `opencode_model` (an `opencode/*-free` model, or an `opencode-go/*` model while Go is on; otherwise it says `delegate set: OpenCode Go is off ...`); another value or key is refused. The program that runs and whether it may act without asking are global only, since a repo's `.lean-project` could otherwise name its own program: `opencode_cli` (a path) and `opencode_auto` (true lets OpenCode act without asking; off by default) live in `~/.claude/lean-gate.json`, and `set` refuses both. Those keys in a `.lean-project` are ignored. `check` says whether the runner is up, or `<runner> is not available: delegation falls back in order (<chain or none>)`. `pick` prints the runner in use now (first one up in the fallback order, else none). `run` writes the answer to a file and prints `delegated to opencode (<model>): N tokens in <out>. Verify it before using it.`; exit status 3 means no runner is up, so Claude does the work. The optional tier forces OpenCode whatever the project's `.lean-project` runner says (this is the gate's routing speaking). `go` needs `opencode_go` set, else it stops with `delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)`; a go run tries the Go model first, then the free model (Go has 5-hour, weekly and monthly limits), then exits 3. `free` uses the project's `opencode_model` if it is an `opencode/*-free` model, else the default `opencode/deepseek-v4.1-flash-free`. A model after the tier is tried first for that run only, then the tier's own models: it must belong to the tier (`go`: an `opencode-go/` model, `free`: an `opencode/*-free` model), else the run stops with `delegate run: the model must belong to the tier ...`. The 3.0 build uses it to pick `opencode-go/kimi-k3.1-pro` for bulk code and `opencode-go/gemini-4-argon` for reading while `opencode_go` names another default. With no tier the project's runner chain applies as before, and its `opencode_model` may be an `opencode-go/` model only while Go is on (otherwise the free default is used). The OpenCode CLI is found in the desktop app folder, then as `opencode` on the PATH (macOS, Linux, npm installs). Examples: `lean-gate delegate run brief.md answer.md`, `lean-gate delegate run brief.md answer.md go`. |
 | `pack` | `pack status`, `pack on <name>`, `pack off <name>` | Skill packs and plugins that stay off until needed (names: bricks, wp, ui-ux). Takes effect in the next session. |
 | `vendor` | `vendor status`, `vendor update ponytail`, `vendor update icm`, `vendor retire` | `status`: vendored versions and which standalone plugins are still enabled. `update`: fetch the latest ponytail (needs `gh`) or icm-architect into `vendor/`; review the diff, run the tests, commit. `retire`: switch off the standalone plugins the hub contains (the old `settings.json` is kept as `settings.json.bak`; a later run keeps the first backup). |
 | `phpcs` | `phpcs status`, `phpcs [files...]`, `phpcs fix [files...]` | PHP_CodeSniffer with the WordPress standard. `status`: version and whether the standard is installed. Without files: PHP changed since the last tag plus uncommitted ones. `fix` uses PHPCBF. Finds Laragon PHP and a global Composer install when they are not on the PATH. It reads `phpcs_standard` from the global file only. |
 | `icm` | `icm links [root]`, `icm index <folder>`, `icm viz [root]` | The ICM checks on a hub project (needs Python 3). `links`: every relative link and input path that does not resolve; exit 1 if any. `index`: write `_index.md` in the folder. `viz`: draw the workspace as one interactive graph. |
 | `memory` | `memory add "<text>" [--tag decision, state, link or note] [--project P]`, `memory list`, `memory recall`, `memory forget <n>`, `memory link <other>`, `memory unlink <other>`, `memory index`, `memory projects` | Per-project memory. `add` writes a dated note; with `--tag decision`, when the git top (else this folder) has `docs/PLAN.md`, a `*PLAN*.md` at the top or a `docs/*PLAN*.md`, it also prints `Also record it in <file>'s decision log: the repo is the source of truth.` `list` numbers the notes. `recall` prints the notes plus the newest three of each linked project. `forget` moves note n to `notes-archive.md`. `link` and `unlink` tie projects together (both need notes). `index` is the one line session start prints. `projects` lists every project with its note count. The project is the git top-level folder name, lowercased. |
 | `gain` | `gain [dir]` | Appends one line per run to `gain.tsv` in the plugin data folder: date, project, auto-loaded tokens, session-start hook tokens (without the skill block it loads), change since the last run for that project. Run it before and after a change to the guides. |
+| `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md`, whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
+| `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
+| `core` | `core build` | Recompiles `core/rules.ts` to `core/dist/rules.js` (needs npx). `selftest` fails while the compiled copy lacks a function the source exports. |
 | `stats` | `stats [days]` | Rule hits from `~/.claude/lean-violations.tsv` over the last `days` (default 7): the total, then hits per rule (split by block, warn and allow-once) and per project folder, most first. The old rule id `lean-project-first` counts as `lean-gate-first`; retired rules still show. `LEAN_VIOLATIONS` points it at another log. Example: `lean-gate stats 30`. |
 
 ## Hooks and helpers

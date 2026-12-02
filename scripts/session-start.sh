@@ -43,6 +43,10 @@ latest=$(bash "$root/bin/lean-gate" sessions 1 --here 2>/dev/null | cut -f3)
 # Memory: one line (counts, newest note, linked projects); the notes themselves load only on `lean-gate memory recall`.
 mem=$(bash "$root/bin/lean-gate" memory index 2>/dev/null)
 [ -n "$mem" ] && echo "lean-gate: $mem. Run lean-gate memory recall when the task touches past work."
+# Rule layers (D16): a project whose AGENTS.md holds the generated rules block hears when a source changed since the last build.
+if [ -f AGENTS.md ] && grep -q 'lean-gate rules: start' AGENTS.md 2>/dev/null && command -v node >/dev/null 2>&1; then
+  node "$root/core/cli.mjs" rules check --quiet 2>/dev/null
+fi
 # Setup: a project with docs or git but no recorded setup, or no delegation choice, gets one line. It is printed in
 # up to three sessions per project (a count in the mark file in the plugin data folder), then stops.
 needs_setup=""

@@ -1,37 +1,10 @@
 // Pure rule logic for lean-gate: config merge and command checks. No engine calls here.
 
-export type Level = 'off' | 'warn' | 'block'
-export const LEVELS: Level[] = ['off', 'warn', 'block']
-
-export const RULES = [
-  'agent-needs-model-effort',
-  'no-haiku-coding',
-  'free-opencode-only',
-  'release-needs-review',
-  'state-file-fresh',
-  'tests-before-done',
-  'delegate-more',
-  'no-em-dashes',
-  'lean-gate-first',
-  'ponytail-active',
-  'wp-skills-for-wp-code',
-  'no-demo-files-public',
-  'review-edited-files-only',
-  'max-agents',
-  'docs-before-builder',
-  'changelog-before-tag',
-  'push-after-tag',
-  'distinctive-session-names',
-  'phpcs-before-done',
-  'wporg-audit-before-release',
-  'tracker-card-first',
-  'tracker-git-codes',
-  'tracker-sync-after-push',
-  'tracker-brief',
-  'no-secrets-outward',
-  'opencode-routed-work',
-] as const
-export type Rule = (typeof RULES)[number]
+// The rule model (levels, rule ids, defaults, secrets, precedence) is host-neutral and lives in core/rules.ts.
+import { DEFAULT_LEVELS, LEVELS, RULES, effectiveLevel, isLevel } from '../core/rules'
+export { LEVELS, RULES, secretKind, tightenOnly } from '../core/rules'
+export type { Level, Rule } from '../core/rules'
+import type { Level, Rule } from '../core/rules'
 // Config keys that no longer do anything: named at session start and in the panel, never read.
 export const RETIRED_KEYS = ['pr_repos']
 
@@ -109,34 +82,7 @@ export const DEFAULTS: Config = {
   mode: 'warn',
   custom: [],
   demo_pattern: '(^|/)(demos?|examples?|samples?|screenshots?|scratch|backups?|fixtures)/|\\.(zip|sql|log|env)$',
-  rules: {
-    'no-em-dashes': 'warn',
-    'lean-gate-first': 'warn',
-    'ponytail-active': 'warn',
-    'wp-skills-for-wp-code': 'warn',
-    'no-demo-files-public': 'warn',
-    'review-edited-files-only': 'warn',
-    'agent-needs-model-effort': 'block',
-    'no-haiku-coding': 'block',
-    'free-opencode-only': 'block',
-    'release-needs-review': 'block',
-    'state-file-fresh': 'warn',
-    'tests-before-done': 'warn',
-    'delegate-more': 'warn',
-    'max-agents': 'warn',
-    'docs-before-builder': 'warn',
-    'changelog-before-tag': 'warn',
-    'push-after-tag': 'warn',
-    'distinctive-session-names': 'block',
-    'phpcs-before-done': 'warn',
-    'wporg-audit-before-release': 'warn',
-    'tracker-card-first': 'warn',
-    'tracker-git-codes': 'warn',
-    'tracker-sync-after-push': 'warn',
-    'tracker-brief': 'warn',
-    'no-secrets-outward': 'block',
-    'opencode-routed-work': 'block',
-  },
+  rules: { ...DEFAULT_LEVELS },
   max_agents: 0,
   workflow: '',
   person: '',
@@ -171,7 +117,6 @@ export function parseStrict(text: string): Record<string, unknown> | undefined {
 
 export const parseJson = (text: string): Record<string, unknown> => parseStrict(text) ?? {}
 
-const isLevel = (v: unknown): v is Level => v === 'off' || v === 'warn' || v === 'block'
 const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {})
 
 // Defaults, then global, then project; `rules` and `routing` merge per key. Wrong-typed values are ignored.
@@ -298,11 +243,7 @@ export function loweredRules(global: Config, merged: Config): string[] {
 }
 
 // off if the mode or the rule is off; warn if the mode is warn; else the rule's own value.
-export function effective(c: Config, rule: string): Level {
-  const own = c.rules[rule] ?? 'off'
-  if (c.mode === 'off' || own === 'off') return 'off'
-  return c.mode === 'warn' ? 'warn' : own
-}
+export const effective = (c: Config, rule: string): Level => effectiveLevel(c.mode, c.rules[rule])
 
 // ---- Rules added from your recurring reminders. Pure checks; register.tsx supplies the session facts.
 
@@ -430,25 +371,6 @@ export function briefProblems(t: Tracker, input: Record<string, unknown>): strin
 // no-secrets-outward: key-shaped strings, each with a name the message can use instead of the secret itself.
 // A hardcoded value counts only when it mixes lower case, upper case and digits (an option name or nonce action does not), and a
 // PEM header only with key data after it (code that builds a PEM does not).
-const anyCase = (s: string) => s.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
-const SECRETS: [string, RegExp][] = [
-  ['a Stripe live key', /\b(sk|rk)_live_[A-Za-z0-9]{16,}/g],
-  ['a webhook secret', /whsec_[A-Za-z0-9]{16,}/g],
-  ['a private key', /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----\s*[A-Za-z0-9+/]{40}/g],
-  ['a GitHub token', /gh[pousr]_[A-Za-z0-9]{30,}/g],
-  ['a GitHub token', /github_pat_[A-Za-z0-9_]{30,}/g],
-  ['an AWS key', /AKIA[0-9A-Z]{16}/g],
-  ['a Slack token', /xox[baprs]-[A-Za-z0-9-]{10,}/g],
-  ['an Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/g],
-  ['a GitLab token', /glpat-[A-Za-z0-9_-]{20,}/g],
-  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
-]
-const PLACEHOLDER = /example|xxxx|dummy|fake|0000/i
-// The name of the first real key-shaped string in the text, never the string: a placeholder (EXAMPLE, xxxx, dummy, ...) passes.
-export function secretKind(text: string): string | undefined {
-  for (const [kind, re] of SECRETS) for (const m of text.matchAll(re)) if (!PLACEHOLDER.test(m[0])) return kind
-  return undefined
-}
 
 // The text a call sends out: a shell command, or the new text of an Edit, Write or MultiEdit.
 export function outwardText(tool: string, input: Record<string, unknown>): string | undefined {

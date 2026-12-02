@@ -1,0 +1,347 @@
+// lean-gate core: the host-neutral rule model (3.0, D15 to D18, D49, D61 to D63). No host, engine or node calls: callers pass
+// file text in through `RuleIO`. The Claude Code adapter (hooks/gate.ts, hooks/register.tsx) imports this file; the CLI and the
+// git hooks run its compiled copy in core/dist (`lean-gate core build` refreshes it).
+export const LEVELS = ['off', 'warn', 'block'];
+export const isLevel = (v) => v === 'off' || v === 'warn' || v === 'block';
+const rank = (l) => LEVELS.indexOf(l ?? 'off');
+export const maxLevel = (a, b) => (rank(a) >= rank(b) ? a : b);
+export const RULES = [
+    'agent-needs-model-effort',
+    'no-haiku-coding',
+    'free-opencode-only',
+    'release-needs-review',
+    'state-file-fresh',
+    'tests-before-done',
+    'delegate-more',
+    'no-em-dashes',
+    'lean-gate-first',
+    'ponytail-active',
+    'wp-skills-for-wp-code',
+    'no-demo-files-public',
+    'review-edited-files-only',
+    'max-agents',
+    'docs-before-builder',
+    'changelog-before-tag',
+    'push-after-tag',
+    'distinctive-session-names',
+    'phpcs-before-done',
+    'wporg-audit-before-release',
+    'tracker-card-first',
+    'tracker-git-codes',
+    'tracker-sync-after-push',
+    'tracker-brief',
+    'no-secrets-outward',
+    'opencode-routed-work',
+];
+// The level each built-in rule has before any config file or rule layer speaks (the mode levels' defaults).
+export const DEFAULT_LEVELS = {
+    'no-em-dashes': 'warn',
+    'lean-gate-first': 'warn',
+    'ponytail-active': 'warn',
+    'wp-skills-for-wp-code': 'warn',
+    'no-demo-files-public': 'warn',
+    'review-edited-files-only': 'warn',
+    'agent-needs-model-effort': 'block',
+    'no-haiku-coding': 'block',
+    'free-opencode-only': 'block',
+    'release-needs-review': 'block',
+    'state-file-fresh': 'warn',
+    'tests-before-done': 'warn',
+    'delegate-more': 'warn',
+    'max-agents': 'warn',
+    'docs-before-builder': 'warn',
+    'changelog-before-tag': 'warn',
+    'push-after-tag': 'warn',
+    'distinctive-session-names': 'block',
+    'phpcs-before-done': 'warn',
+    'wporg-audit-before-release': 'warn',
+    'tracker-card-first': 'warn',
+    'tracker-git-codes': 'warn',
+    'tracker-sync-after-push': 'warn',
+    'tracker-brief': 'warn',
+    'no-secrets-outward': 'block',
+    'opencode-routed-work': 'block',
+};
+// The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
+export function effectiveLevel(mode, own) {
+    if (mode === 'off' || own === undefined || own === 'off')
+        return 'off';
+    return mode === 'warn' ? 'warn' : own;
+}
+// D62 for a repo's own config file: it may raise a level, never lower it. Returns the levels and the rules it tried to lower.
+export function tightenOnly(base, wanted) {
+    const levels = { ...base };
+    const ignored = [];
+    for (const [k, v] of Object.entries(wanted)) {
+        if (rank(v) > rank(levels[k]))
+            levels[k] = v;
+        else if (rank(v) < rank(levels[k]))
+            ignored.push(k);
+    }
+    return { levels, ignored };
+}
+export const BLOCK_START = '<!-- lean-gate rules: start -->';
+export const BLOCK_END = '<!-- lean-gate rules: end -->';
+const SHAREABLE = /<!--\s*lean-gate:\s*shareable\s*-->/i;
+const TAG = /\[(hard|gate:\s*([a-z0-9][a-z0-9-]{0,60})\s*(?:,\s*(off|warn|block))?)\]/gi;
+const PACKS = /^[-*]?\s*lean-gate packs:\s*(.+)$/i;
+export const PACK_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+// The file text without the generated block, so compiled lines are never read back as sources.
+export function withoutBlock(text) {
+    const s = text.indexOf(BLOCK_START);
+    const e = text.indexOf(BLOCK_END);
+    return s >= 0 && e > s ? text.slice(0, s) + text.slice(e + BLOCK_END.length) : text;
+}
+// One rule per top-level list line (`- ` or `* `), outside fenced code. Tags anywhere on the line: `[hard]` and
+// `[gate: <id>, <level>]` (D18); the rest is the rule's text. A file is private unless it holds `<!-- lean-gate: shareable -->` (D61).
+export function parseLayer(text, name, kind) {
+    const body = withoutBlock(text.replace(/\r/g, ''));
+    const rules = [];
+    const packs = [];
+    let fenced = false;
+    for (const raw of body.split('\n')) {
+        if (/^\s*(```|~~~)/.test(raw))
+            fenced = !fenced;
+        if (fenced)
+            continue;
+        const p = PACKS.exec(raw.trim());
+        if (p) {
+            for (const n of (p[1] ?? '').split(/[,\s]+/))
+                if (PACK_NAME.test(n.toLowerCase()) && !packs.includes(n.toLowerCase()))
+                    packs.push(n.toLowerCase());
+            continue;
+        }
+        const m = /^[-*]\s+(.+)$/.exec(raw);
+        if (!m)
+            continue;
+        let gate;
+        let level;
+        let hard = false;
+        const textPart = (m[1] ?? '').replace(TAG, (_all, inner, id, lv) => {
+            if (inner.toLowerCase() === 'hard')
+                hard = true;
+            else if (id !== undefined) {
+                gate = id.toLowerCase();
+                level = isLevel(lv?.toLowerCase()) ? lv.toLowerCase() : undefined;
+            }
+            return '';
+        }).replace(/\s+/g, ' ').trim();
+        if (textPart === '' && gate === undefined)
+            continue;
+        rules.push({ text: textPart, gate, level, hard });
+    }
+    return { name, kind, shareable: SHAREABLE.test(text), rules, packs };
+}
+// Hard rules may come from the plugin, the owner's layers and packs (packs ship with the plugin or sit in ~/.claude, never in a
+// repo). A repo's `[hard]` counts as a plain raise, so a cloned repo cannot pin a rule the owner could not lower.
+const trustedHard = (k) => k !== 'repo';
+// One order for every source, highest first: hard rules, global, group folders, packs, repo additions, mode levels (D62).
+// `base` is the mode levels (the panel and the config files). Packs and the repo may only raise; group folders (outer to inner,
+// so the more specific one wins, D17) and then the global layer may also lower; a hard rule is a floor nothing lowers.
+// `layers` come in any order; gate ids that `known` rejects are listed, never applied.
+export function resolveLevels(base, layers, known) {
+    const levels = { ...base };
+    const hardFloor = {};
+    const ignored = [];
+    const unknown = [];
+    const tagged = (kinds) => layers.filter(l => kinds.includes(l.kind)).flatMap(l => l.rules.filter(r => r.gate !== undefined).map(r => ({ r, l })));
+    for (const { r, l } of tagged(['hard', 'global', 'group', 'pack', 'repo'])) {
+        if (!known(r.gate))
+            unknown.push({ gate: r.gate, layer: l.name });
+        else if ((r.hard || l.kind === 'hard') && trustedHard(l.kind))
+            hardFloor[r.gate] = maxLevel(hardFloor[r.gate] ?? 'off', r.level ?? 'block');
+    }
+    const apply = (kinds, mayLower) => {
+        for (const { r, l } of tagged(kinds)) {
+            const g = r.gate;
+            if (r.level === undefined || !known(g))
+                continue;
+            if (rank(r.level) >= rank(levels[g]) || mayLower)
+                levels[g] = r.level;
+            else
+                ignored.push({ gate: g, layer: l.name, level: r.level, why: `a ${l.kind} may only raise a rule` });
+        }
+    };
+    apply(['repo'], false);
+    apply(['pack'], false);
+    apply(['group'], true);
+    apply(['global'], true);
+    for (const [g, floor] of Object.entries(hardFloor)) {
+        if (rank(levels[g]) < rank(floor)) {
+            for (const l of layers)
+                for (const r of l.rules)
+                    if (r.gate === g && r.level !== undefined && rank(r.level) < rank(floor))
+                        ignored.push({ gate: g, layer: l.name, level: r.level, why: 'a hard rule cannot be lowered' });
+            levels[g] = floor;
+        }
+    }
+    return { levels, hardFloor, ignored, unknown };
+}
+const slash = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+// The strict parents of a folder, outermost first (`E:/a/b` gives `E:`, `E:/a`).
+export function parents(dir) {
+    const parts = slash(dir).split('/');
+    const out = [];
+    for (let i = 1; i < parts.length; i++)
+        out.push(parts.slice(0, i).join('/') || '/');
+    return out.filter(p => p !== '');
+}
+// Every layer for a project, in precedence-neutral order (hard, global, groups outer to inner, packs, repo). A pack the project
+// names is read from ~/.claude/lean-gate/rules/packs first, then the plugin's packs folder; an unknown pack is reported.
+export async function loadLayers(io, w) {
+    const project = slash(w.project);
+    const rulesDir = `${slash(w.claudeDir)}/lean-gate/rules`;
+    const layers = [];
+    const add = async (path, name, kind) => {
+        const t = await io.read(path);
+        if (t !== undefined)
+            layers.push(parseLayer(t, name, kind));
+    };
+    await add(`${slash(w.pluginRoot)}/rules/hard.md`, 'hard', 'hard');
+    for (const f of (await io.list(rulesDir)).filter(n => /\.md$/i.test(n)).sort())
+        await add(`${rulesDir}/${f}`, `global:${f}`, 'global');
+    for (const p of parents(project)) {
+        await add(`${p}/RULES.md`, `group:${p}/RULES.md`, 'group');
+        await add(`${p}/docs/RULES.md`, `group:${p}/docs/RULES.md`, 'group');
+    }
+    const agents = await io.read(`${project}/AGENTS.md`);
+    const repo = agents === undefined ? undefined : parseLayer(agents, 'repo:AGENTS.md', 'repo');
+    const missingPacks = [];
+    for (const n of repo?.packs ?? []) {
+        const own = await io.read(`${rulesDir}/packs/${n}.md`);
+        const shipped = own ?? (await io.read(`${slash(w.pluginRoot)}/packs/${n}.md`));
+        if (shipped === undefined)
+            missingPacks.push(n);
+        else
+            layers.push(parseLayer(shipped, `pack:${n}`, 'pack'));
+    }
+    if (repo !== undefined)
+        layers.push(repo);
+    return { layers, missingPacks };
+}
+// ---- The generated block in AGENTS.md (D16, D61)
+const norm = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Hard rules first, then the rest in layer order; one line each with its source. The repo's own lines stay above the block, so
+// they are not repeated. `shareableOnly` (a public repo) leaves out every private layer.
+export function compileBlock(layers, levels, shareableOnly) {
+    const seen = new Set();
+    const hard = [];
+    const rest = [];
+    for (const l of layers) {
+        if (l.kind === 'repo' || (shareableOnly && !l.shareable))
+            continue;
+        for (const r of l.rules) {
+            const key = r.gate ?? norm(r.text);
+            if (seen.has(key))
+                continue;
+            seen.add(key);
+            const isHard = (r.hard || l.kind === 'hard') && trustedHard(l.kind);
+            const tag = r.gate === undefined ? '' : ` [gate: ${r.gate}, ${levels[r.gate] ?? r.level ?? 'off'}]`;
+            (isHard ? hard : rest).push(`- ${r.text}${isHard ? ' [hard]' : ''}${tag} (from: ${l.name})`);
+        }
+    }
+    return [
+        BLOCK_START,
+        '## Rules',
+        '',
+        'Generated by lean-gate from the rule layers: edit the sources, then run `lean-gate rules build`. No project can loosen a [hard] rule; a line with a gate tag is enforced at that level.',
+        '',
+        ...hard,
+        ...rest,
+        BLOCK_END,
+    ].join('\n');
+}
+// The file with its block replaced, or the block appended when there is none. Nothing outside the markers changes.
+export function applyBlock(text, block) {
+    const s = text.indexOf(BLOCK_START);
+    const e = text.indexOf(BLOCK_END);
+    if (s >= 0 && e > s)
+        return text.slice(0, s) + block + text.slice(e + BLOCK_END.length);
+    return text === '' ? `${block}\n` : `${text.replace(/\n*$/, '\n\n')}${block}\n`;
+}
+// Added lines of a unified diff (any context size), with the new file's line numbers. Deleted files add nothing.
+export function addedLines(diff) {
+    const out = [];
+    let file = '';
+    let n = 0;
+    for (const raw of diff.replace(/\r/g, '').split('\n')) {
+        if (raw.startsWith('+++ ')) {
+            const p = raw.slice(4).trim();
+            file = p === '/dev/null' ? '' : p.replace(/^b\//, '');
+            continue;
+        }
+        const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+        if (h) {
+            n = Number(h[1]);
+            continue;
+        }
+        if (file === '' || raw.startsWith('--- '))
+            continue;
+        if (raw.startsWith('+'))
+            out.push({ file, line: n++, text: raw.slice(1) });
+        else if (raw.startsWith(' '))
+            n++;
+    }
+    return out;
+}
+// An inline waiver passes one line for one rule: `lean-gate: allow <rule> <reason>`, the reason at least 8 characters.
+const WAIVER = /lean-gate:\s*allow\s+([a-z0-9-]+)\s+(\S.{7,}?)\s*(?:\*\/|-->|$)/i;
+export function waiverFor(text, rule) {
+    const m = WAIVER.exec(text);
+    return m && m[1]?.toLowerCase() === rule ? (m[2] ?? '').trim() : undefined;
+}
+// no-secrets-outward: key-shaped strings, each with a name the message can use instead of the secret itself.
+// A hardcoded value counts only when it mixes lower case, upper case and digits (an option name or nonce action does not), and a
+// PEM header only with key data after it (code that builds a PEM does not).
+const anyCase = (s) => s.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`);
+const SECRETS = [
+    ['a Stripe live key', /\b(sk|rk)_live_[A-Za-z0-9]{16,}/g],
+    ['a webhook secret', /whsec_[A-Za-z0-9]{16,}/g],
+    ['a private key', /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----\s*[A-Za-z0-9+/]{40}/g],
+    ['a GitHub token', /gh[pousr]_[A-Za-z0-9]{30,}/g],
+    ['a GitHub token', /github_pat_[A-Za-z0-9_]{30,}/g],
+    ['an AWS key', /AKIA[0-9A-Z]{16}/g],
+    ['a Slack token', /xox[baprs]-[A-Za-z0-9-]{10,}/g],
+    ['an Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/g],
+    ['a GitLab token', /glpat-[A-Za-z0-9_-]{20,}/g],
+    ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
+];
+const PLACEHOLDER = /example|xxxx|dummy|fake|0000/i;
+// The name of the first real key-shaped string in the text, never the string: a placeholder (EXAMPLE, xxxx, dummy, ...) passes.
+export function secretKind(text) {
+    for (const [kind, re] of SECRETS)
+        for (const m of text.matchAll(re))
+            if (!PLACEHOLDER.test(m[0]))
+                return kind;
+    return undefined;
+}
+// The rules a single added line can be checked against; each answers what it found, never the matched text.
+export const LINE_CHECKS = {
+    'no-secrets-outward': text => secretKind(text),
+    'no-em-dashes': text => (text.includes(String.fromCharCode(0x2014)) ? 'an em dash' : undefined),
+};
+// Every line check whose rule is on, over the changed lines only. A waived line is returned apart, for the release review.
+export function checkLines(lines, levels, mode) {
+    const findings = [];
+    const waived = [];
+    for (const [rule, check] of Object.entries(LINE_CHECKS)) {
+        const level = effectiveLevel(mode, levels[rule]);
+        if (level === 'off')
+            continue;
+        for (const l of lines) {
+            const detail = check(l.text, l.file);
+            if (detail === undefined)
+                continue;
+            const w = waiverFor(l.text, rule);
+            (w === undefined ? findings : waived).push({ rule, level, file: l.file, line: l.line, detail, ...(w === undefined ? {} : { waiver: w }) });
+        }
+    }
+    return { findings, waived };
+}
+// Every waiver in the added lines, whatever rule it names: the release review lists them all (D63).
+export function waivers(lines) {
+    return lines.flatMap(l => {
+        const m = WAIVER.exec(l.text);
+        return m ? [{ file: l.file, line: l.line, rule: (m[1] ?? '').toLowerCase(), reason: (m[2] ?? '').trim() }] : [];
+    });
+}

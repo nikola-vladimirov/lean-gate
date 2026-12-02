@@ -1,0 +1,350 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+// lean-gate core CLI: rule layers, the AGENTS.md rules block, waivers and the git hooks (D16, D50, D63). The rule model is
+// imported at run time, so a missing core/dist lets a git hook fail open instead of refusing every commit.
+let R;
+
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const MANAGED = '# lean-gate managed hook';
+const slash = value => value.replace(/\\/g, '/');
+const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+
+const read = file => {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+const list = dir => {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+const io = {
+  read: async file => read(file),
+  list: async dir => list(dir),
+};
+
+const asObject = text => {
+  try {
+    const value = JSON.parse(text ?? '');
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+};
+
+const validRules = value => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([, level]) => R.isLevel(level)));
+};
+
+const ours = file => {
+  const text = read(file);
+  return text !== undefined && (text.split('\n')[1] ?? '').startsWith(MANAGED);
+};
+
+// Only pre-push gets its ref lines on stdin; pre-commit keeps the terminal's stdin, so reading it there would hang a commit.
+const hookText = name => {
+  const push = name === 'pre-push';
+  const text = String.raw`#!/bin/sh
+# lean-gate managed hook: runs the hook it replaced first, then checks the changed lines (lean-gate hooks uninstall restores it).
+d=$(dirname "$0")
+` + (push ? String.raw`input=$(cat)
+if [ -x "$d/NAME.lean-gate-chained" ]; then printf '%s\n' "$input" | "$d/NAME.lean-gate-chained" "$@" || exit $?; fi
+` : String.raw`if [ -x "$d/NAME.lean-gate-chained" ]; then "$d/NAME.lean-gate-chained" "$@" || exit $?; fi
+`) + String.raw`command -v node >/dev/null 2>&1 || { echo "lean-gate: node not found, hard-rule checks skipped (fail open)" >&2; exit 0; }
+cli="ROOT/core/cli.mjs"
+[ -f "$cli" ] || cli=$(ls -d "$HOME"/.claude/plugins/cache/lean-gate/lean-gate/*/core/cli.mjs 2>/dev/null | sort -V | tail -n 1)
+{ [ -n "$cli" ] && [ -f "$cli" ]; } || { echo "lean-gate: core not found, hard-rule checks skipped (fail open)" >&2; exit 0; }
+` + (push ? `printf '%s\\n' "$input" | node "$cli" hook NAME "$@"\n` : `node "$cli" hook NAME "$@" </dev/null\n`);
+  return text.replaceAll('ROOT', slash(pluginRoot)).replaceAll('NAME', name);
+};
+
+async function main() {
+  const args = process.argv.slice(2);
+  let project = slash(process.cwd());
+  const run = (command, commandArgs, timeout) => {
+    try {
+      return execFileSync(command, commandArgs, {
+        cwd: project,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024 * 1024,
+        ...(timeout === undefined ? {} : { timeout }),
+      });
+    } catch {
+      return undefined;
+    }
+  };
+
+  const top = run('git', ['rev-parse', '--show-toplevel']);
+  if (top !== undefined && top.trim() !== '') project = slash(top.trim());
+
+  const globalConfig = asObject(read(join(claudeDir, 'lean-gate.json')));
+  const projectConfig = asObject(read(join(project, '.lean-gate.json')));
+  const mode = R.isLevel(globalConfig.mode) ? globalConfig.mode : 'warn';
+  const tightened = R.tightenOnly(
+    { ...R.DEFAULT_LEVELS, ...validRules(globalConfig.rules) },
+    validRules(projectConfig.rules),
+  );
+  const customRules = Array.isArray(globalConfig.custom_rules) ? globalConfig.custom_rules : [];
+  const known = id => R.RULES.includes(id) || customRules.some(rule =>
+    rule !== null && typeof rule === 'object' && !Array.isArray(rule) && rule.id === id
+  );
+  const { layers, missingPacks } = await R.loadLayers(io, { project, claudeDir, pluginRoot });
+  const resolved = R.resolveLevels(tightened.levels, layers, known);
+  const agentsPath = join(project, 'AGENTS.md');
+
+  const usage = () => {
+    console.error([
+      'lean-gate rules show',
+      'lean-gate rules build [--dry-run]',
+      'lean-gate rules check [--quiet]',
+      'lean-gate rules waivers [base]',
+      'lean-gate hook pre-commit',
+      'lean-gate hook pre-push',
+      'lean-gate hooks install',
+      'lean-gate hooks uninstall',
+      'lean-gate hooks status',
+    ].join('\n'));
+    process.exitCode = 2;
+  };
+
+  if (args[0] === 'rules' && args[1] === 'show' && args.length === 2) {
+    const output = [`mode: ${mode}`];
+    for (const layer of layers) {
+      output.push(`${layer.name} (${layer.kind}, ${layer.shareable ? 'shareable' : 'private'}): ${layer.rules.length} rules`);
+    }
+    for (const [id, level] of Object.entries(resolved.levels)) {
+      if (level === R.DEFAULT_LEVELS[id]) continue;
+      const hard = Object.prototype.hasOwnProperty.call(resolved.hardFloor, id) ? ' [hard]' : '';
+      output.push(`${id}: ${level}${hard}`);
+    }
+    for (const id of tightened.ignored) {
+      output.push(`ignored: ${id} (a project's .lean-gate.json may only raise a rule)`);
+    }
+    for (const item of resolved.ignored) {
+      output.push(`ignored: ${item.gate} ${item.level} from ${item.layer} (${item.why})`);
+    }
+    for (const item of resolved.unknown) output.push(`unknown gate id: ${item.gate} in ${item.layer}`);
+    for (const name of missingPacks) output.push(`missing pack: ${name}`);
+    console.log(output.join('\n'));
+    return;
+  }
+
+  const dryRun = args.length === 3 && args[2] === '--dry-run';
+  if (args[0] === 'rules' && args[1] === 'build' && (args.length === 2 || dryRun)) {
+    let shareableOnly = true;
+    const remotes = run('git', ['remote']);
+    if (remotes === undefined || remotes.trim() === '') {
+      shareableOnly = false;
+      console.log('rules build: all layers (local-only repository, no remote)');
+    } else {
+      const privacy = run('gh', ['repo', 'view', '--json', 'isPrivate', '-q', '.isPrivate'], 15000)?.trim();
+      if (privacy === 'true') {
+        shareableOnly = false;
+        console.log('rules build: all layers (GitHub repository is private)');
+      } else {
+        const why = privacy === 'false' ? 'GitHub repository is public' : 'repository privacy is not confirmed';
+        console.log(`rules build: shareable layers only (${why})`);
+      }
+    }
+    const block = R.compileBlock(layers, resolved.levels, shareableOnly);
+    const old = read(agentsPath) ?? '';
+    const next = R.applyBlock(old, block);
+    if (dryRun) {
+      console.log(block);
+      return;
+    }
+    if (next === old) {
+      console.log('AGENTS.md rules block already current');
+      return;
+    }
+    writeFileSync(agentsPath, next, 'utf8');
+    const count = block.split('\n').filter(line => line.startsWith('- ')).length;
+    console.log(`AGENTS.md rules block updated (${count} rule lines, ${shareableOnly ? 'shareable layers only' : 'all layers'})`);
+    return;
+  }
+
+  const quiet = args.length === 3 && args[2] === '--quiet';
+  if (args[0] === 'rules' && args[1] === 'check' && (args.length === 2 || quiet)) {
+    const shareableOnly = (run('git', ['remote']) ?? '').trim() !== '';
+    const block = R.compileBlock(layers, resolved.levels, shareableOnly);
+    const old = read(agentsPath);
+    if (old === undefined) return;
+    const start = old.indexOf(R.BLOCK_START);
+    if (start < 0) return;
+    const end = old.indexOf(R.BLOCK_END, start + R.BLOCK_START.length);
+    if (end < 0) return;
+    const current = old.slice(start, end + R.BLOCK_END.length);
+    if (current === block) {
+      if (!quiet) console.log('rules block current');
+      return;
+    }
+    console.log('lean-gate: the AGENTS.md rules block is out of date; run lean-gate rules build');
+    process.exitCode = 1;
+    return;
+  }
+
+  if (args[0] === 'rules' && args[1] === 'waivers' && (args.length === 2 || args.length === 3)) {
+    const base = args.length === 3
+      ? args[2]
+      : (run('git', ['describe', '--tags', '--abbrev=0'])?.trim() || EMPTY_TREE);
+    const diff = run('git', ['diff', '-U0', '--no-color', base, 'HEAD']) ?? '';
+    const found = R.waivers(R.addedLines(diff));
+    if (found.length === 0) {
+      console.log(`no waivers since ${base}`);
+      return;
+    }
+    for (const item of found) console.log(`${item.file}:${item.line} ${item.rule}: ${item.reason}`);
+    return;
+  }
+
+  if (
+    // git passes pre-push the remote name and URL after the hook name.
+    args[0] === 'hook' && args.length >= 2 &&
+    (args[1] === 'pre-commit' || args[1] === 'pre-push')
+  ) {
+    let diff;
+    if (args[1] === 'pre-commit') {
+      diff = run('git', ['diff', '--cached', '-U0', '--no-color']) ?? '';
+    } else {
+      const input = readFileSync(0, 'utf8');
+      const diffs = [];
+      for (const line of input.split(/\r?\n/)) {
+        const fields = line.trim().split(/\s+/);
+        if (fields.length < 4) continue;
+        const [, localSha, , remoteSha] = fields;
+        if (/^0+$/.test(localSha)) continue;
+        let from = remoteSha;
+        if (/^0+$/.test(remoteSha)) {
+          const listed = run('git', ['rev-list', localSha, '--not', '--remotes']);
+          const commits = (listed ?? '').trim().split(/\s+/).filter(Boolean);
+          if (commits.length === 0) continue;
+          // rev-list is newest first.
+          const oldest = commits[commits.length - 1];
+          const parent = `${oldest}^`;
+          from = run('git', ['rev-parse', '--verify', '-q', parent]) === undefined ? EMPTY_TREE : parent;
+        }
+        diffs.push(run('git', ['diff', '-U0', '--no-color', from, localSha]) ?? '');
+      }
+      diff = diffs.join('\n');
+    }
+
+    const { findings, waived } = R.checkLines(R.addedLines(diff), resolved.levels, mode);
+    for (const finding of findings) {
+      console.error(`lean-gate ${finding.level} ${finding.rule}: ${finding.detail} at ${finding.file}:${finding.line}`);
+    }
+    if (waived.length !== 0) {
+      console.error(`lean-gate: ${waived.length} waived line(s), listed at release (lean-gate rules waivers)`);
+    }
+    if (findings.some(finding => finding.level === 'block')) {
+      const action = args[1] === 'pre-push' ? 'push' : 'commit';
+      console.error(`lean-gate: ${action} refused. Fix the line, or add "lean-gate: allow <rule> <reason>" on it.`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (
+    args[0] === 'hooks' && args.length === 2 &&
+    ['install', 'uninstall', 'status'].includes(args[1])
+  ) {
+    const action = args[1];
+    const gitHooks = run('git', ['rev-parse', '--git-path', 'hooks']);
+    if (gitHooks === undefined || gitHooks.trim() === '') {
+      console.error('lean-gate: not a git repository');
+      process.exitCode = 2;
+      return;
+    }
+    const dir = resolve(project, gitHooks.trim());
+    mkdirSync(dir, { recursive: true });
+
+    for (const name of ['pre-commit', 'pre-push']) {
+      const file = join(dir, name);
+      const chained = join(dir, `${name}.lean-gate-chained`);
+      const present = existsSync(file);
+      const managed = present && ours(file);
+
+      if (action === 'status') {
+        if (managed && existsSync(chained)) console.log(`${name}: ours, chaining ${name}.lean-gate-chained`);
+        else if (managed) console.log(`${name}: ours`);
+        else if (present) console.log(`${name}: other hook (not ours)`);
+        else console.log(`${name}: none`);
+        continue;
+      }
+
+      if (action === 'install') {
+        let renamed = false;
+        if (present && !managed) {
+          if (existsSync(chained)) {
+            console.error(`lean-gate: ${name} left unchanged: both ${file} and ${chained} exist`);
+            process.exitCode = 2;
+            continue;
+          }
+          renameSync(file, chained);
+          renamed = true;
+        }
+        writeFileSync(file, hookText(name), { encoding: 'utf8', mode: 0o755 });
+        chmodSync(file, 0o755);
+        if (managed) console.log(`updated ${name}`);
+        else console.log(`installed ${name} in ${dir}${renamed ? ' (chained the existing hook)' : ''}`);
+        continue;
+      }
+
+      if (managed) {
+        unlinkSync(file);
+        if (existsSync(chained)) {
+          renameSync(chained, file);
+          console.log(`uninstalled ${name} and restored ${name}.lean-gate-chained`);
+        } else {
+          console.log(`uninstalled ${name}`);
+        }
+      } else if (existsSync(chained) && !present) {
+        renameSync(chained, file);
+        console.log(`restored ${name}.lean-gate-chained`);
+      } else if (present) {
+        console.log(`left ${name} unchanged (not ours)`);
+      } else {
+        console.log(`${name}: none`);
+      }
+    }
+    return;
+  }
+
+  usage();
+}
+
+try {
+  R = await import('./dist/rules.js');
+  await main();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (process.argv[2] === 'hook') {
+    console.error(`lean-gate: check failed (${message}), skipped (fail open)`);
+    process.exitCode = 0;
+  } else {
+    console.error(`lean-gate: ${message}`);
+    process.exitCode = 2;
+  }
+}

@@ -1,0 +1,358 @@
+import { expect, test } from 'claude-code/testing'
+
+import type { Level } from './rules'
+import {
+  BLOCK_END,
+  BLOCK_START,
+  addedLines,
+  applyBlock,
+  checkLines,
+  compileBlock,
+  effectiveLevel,
+  loadLayers,
+  parents,
+  parseLayer,
+  resolveLevels,
+  tightenOnly,
+  waivers,
+} from './rules'
+
+test('parseLayer reads list rules and skips non-source content', () => {
+  const layer = parseLayer([
+    '<!-- lean-gate: shareable -->',
+    'Introductory prose',
+    '- Alpha [hard] [gate: no-em-dashes, block]',
+    '* Beta [gate: tests-before-done]',
+    '```md',
+    '- Hidden [hard]',
+    '```',
+    '  - Indented',
+    BLOCK_START,
+    '- Generated [gate: ponytail-active, block]',
+    BLOCK_END,
+    'lean-gate packs: wordpress, WPorg bad!name',
+  ].join('\n'), 'global:a.md', 'global')
+
+  expect(layer.rules).toEqual([
+    { text: 'Alpha', gate: 'no-em-dashes', level: 'block', hard: true },
+    { text: 'Beta', gate: 'tests-before-done', level: undefined, hard: false },
+  ])
+  expect(layer.packs).toEqual(['wordpress', 'wporg'])
+  expect(layer.shareable).toBe(true)
+  expect(parseLayer('- Private', 'repo', 'repo').shareable).toBe(false)
+})
+
+test('resolveLevels applies source precedence and reports ignored or unknown gates', () => {
+  const base: Record<string, Level> = {
+    'no-em-dashes': 'warn',
+    'lean-gate-first': 'block',
+    'ponytail-active': 'warn',
+    'wp-skills-for-wp-code': 'block',
+    'no-demo-files-public': 'block',
+    'review-edited-files-only': 'warn',
+    'tests-before-done': 'block',
+  }
+  const layers = [
+    parseLayer([
+      '- Repo raises [gate: no-em-dashes, block]',
+      '- Repo lowers [gate: lean-gate-first, off]',
+    ].join('\n'), 'repo', 'repo'),
+    parseLayer([
+      '- Pack raises [gate: ponytail-active, block]',
+      '- Pack lowers [gate: wp-skills-for-wp-code, off]',
+    ].join('\n'), 'pack:demo', 'pack'),
+    parseLayer([
+      '- Group lowers [gate: no-demo-files-public, warn]',
+      '- Outer group [gate: review-edited-files-only, block]',
+      '- Group loses [gate: tests-before-done, block]',
+    ].join('\n'), 'group:outer', 'group'),
+    parseLayer('- Inner group [gate: review-edited-files-only, off]', 'group:inner', 'group'),
+    parseLayer([
+      '- Global wins [gate: tests-before-done, off]',
+      '- Unknown [gate: mystery-gate, block]',
+    ].join('\n'), 'global', 'global'),
+  ]
+
+  const result = resolveLevels(base, layers, id => id in base)
+
+  expect(result.levels).toEqual({
+    'no-em-dashes': 'block',
+    'lean-gate-first': 'block',
+    'ponytail-active': 'block',
+    'wp-skills-for-wp-code': 'block',
+    'no-demo-files-public': 'warn',
+    'review-edited-files-only': 'off',
+    'tests-before-done': 'off',
+  })
+  expect(result.ignored).toEqual([
+    { gate: 'lean-gate-first', layer: 'repo', level: 'off', why: 'a repo may only raise a rule' },
+    { gate: 'wp-skills-for-wp-code', layer: 'pack:demo', level: 'off', why: 'a pack may only raise a rule' },
+  ])
+  expect(result.unknown).toEqual([{ gate: 'mystery-gate', layer: 'global' }])
+  expect(result.hardFloor).toEqual({})
+})
+
+test('trusted hard rules set floors but repo hard tags do not', () => {
+  for (const kind of ['hard', 'global', 'group', 'pack'] as const) {
+    const hardTag = kind === 'hard' ? '' : ' [hard]'
+    const floor = `- Floor${hardTag} [gate: no-em-dashes, block]`
+    const lower = '- Lower [gate: no-em-dashes, off]'
+    const layers = kind === 'global'
+      ? [parseLayer(`${floor}\n${lower}`, 'global', 'global')]
+      : [parseLayer(floor, 'floor', kind), parseLayer(lower, 'global', 'global')]
+
+    const result = resolveLevels({ 'no-em-dashes': 'warn' }, layers, id => id === 'no-em-dashes')
+
+    expect(result.levels['no-em-dashes']).toBe('block')
+    expect(result.hardFloor).toEqual({ 'no-em-dashes': 'block' })
+    expect(result.ignored).toEqual([
+      { gate: 'no-em-dashes', layer: 'global', level: 'off', why: 'a hard rule cannot be lowered' },
+    ])
+  }
+
+  const result = resolveLevels(
+    { 'no-em-dashes': 'warn' },
+    [
+      parseLayer('- Repo floor [hard] [gate: no-em-dashes, block]', 'repo', 'repo'),
+      parseLayer('- Owner lowering [gate: no-em-dashes, off]', 'global', 'global'),
+    ],
+    id => id === 'no-em-dashes',
+  )
+  expect(result.levels['no-em-dashes']).toBe('off')
+  expect(result.hardFloor).toEqual({})
+  expect(result.ignored).toEqual([])
+})
+
+test('tightenOnly applies raises and reports only lowerings', () => {
+  const result = tightenOnly(
+    { 'no-em-dashes': 'warn', 'lean-gate-first': 'block', 'ponytail-active': 'warn' },
+    { 'no-em-dashes': 'block', 'lean-gate-first': 'off', 'ponytail-active': 'warn' },
+  )
+
+  expect(result.levels).toEqual({
+    'no-em-dashes': 'block',
+    'lean-gate-first': 'block',
+    'ponytail-active': 'warn',
+  })
+  expect(result.ignored).toEqual(['lean-gate-first'])
+})
+
+test('effectiveLevel applies the mode to the rule level', () => {
+  expect(effectiveLevel('off', 'block')).toBe('off')
+  expect(effectiveLevel('warn', 'block')).toBe('warn')
+  expect(effectiveLevel('block', 'warn')).toBe('warn')
+  expect(effectiveLevel('block', undefined)).toBe('off')
+})
+
+test('compileBlock orders and labels rules while filtering layers', () => {
+  const shared = parseLayer([
+    '<!-- lean-gate: shareable -->',
+    '- Shared task',
+    '- Same duplicate',
+    '- Gated task [gate: tests-before-done, warn]',
+  ].join('\n'), 'global:a.md', 'global')
+  const privatePack = parseLayer('- Private task\n- Same duplicate', 'pack:demo', 'pack')
+  const repo = parseLayer('- Repo task', 'repo', 'repo')
+  const hard = parseLayer('- Hard task [gate: no-em-dashes, warn]', 'hard', 'hard')
+  const layers = [shared, privatePack, repo, hard]
+  const levels = { 'no-em-dashes': 'block', 'tests-before-done': 'block' }
+
+  const block = compileBlock(layers, levels, false)
+  expect(block.startsWith(BLOCK_START)).toBe(true)
+  expect(block.endsWith(BLOCK_END)).toBe(true)
+  expect(block.split('\n').filter(line => line.startsWith('- '))).toEqual([
+    '- Hard task [hard] [gate: no-em-dashes, block] (from: hard)',
+    '- Shared task (from: global:a.md)',
+    '- Same duplicate (from: global:a.md)',
+    '- Gated task [gate: tests-before-done, block] (from: global:a.md)',
+    '- Private task (from: pack:demo)',
+  ])
+
+  const shareable = compileBlock(layers, levels, true)
+  expect(shareable.split('\n').filter(line => line.startsWith('- '))).toEqual([
+    '- Shared task (from: global:a.md)',
+    '- Same duplicate (from: global:a.md)',
+    '- Gated task [gate: tests-before-done, block] (from: global:a.md)',
+  ])
+})
+
+test('applyBlock replaces or appends exactly one generated block', () => {
+  const block = `${BLOCK_START}\nnew rules\n${BLOCK_END}`
+  const original = `before\n${BLOCK_START}\nold rules\n${BLOCK_END}\nafter`
+
+  expect(applyBlock(original, block)).toBe(`before\n${block}\nafter`)
+  expect(applyBlock('before\n', block)).toBe(`before\n\n${block}\n`)
+  expect(applyBlock('', block)).toBe(`${block}\n`)
+
+  const once = applyBlock('before', block)
+  expect(applyBlock(once, block)).toBe(once)
+})
+
+test('addedLines tracks new line numbers across unified diffs', () => {
+  const zeroContext = [
+    'diff --git a/src/one.ts b/src/one.ts',
+    '--- a/src/one.ts',
+    '+++ b/src/one.ts',
+    '@@ -1,0 +2,2 @@',
+    '+const one = 1',
+    '+const two = 2',
+    'diff --git a/src/two.ts b/src/two.ts',
+    '--- a/src/two.ts',
+    '+++ b/src/two.ts',
+    '@@ -4 +7 @@',
+    '-const oldValue = 1',
+    '+const newValue = 1',
+  ].join('\n')
+  expect(addedLines(zeroContext)).toEqual([
+    { file: 'src/one.ts', line: 2, text: 'const one = 1' },
+    { file: 'src/one.ts', line: 3, text: 'const two = 2' },
+    { file: 'src/two.ts', line: 7, text: 'const newValue = 1' },
+  ])
+
+  const withContext = [
+    '--- a/src/context.ts',
+    '+++ b/src/context.ts',
+    '@@ -3,2 +8,4 @@',
+    ' same',
+    '+first',
+    '+second',
+    ' last',
+  ].join('\n')
+  expect(addedLines(withContext)).toEqual([
+    { file: 'src/context.ts', line: 9, text: 'first' },
+    { file: 'src/context.ts', line: 10, text: 'second' },
+  ])
+
+  const deleted = [
+    '--- a/src/gone.ts',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-const gone = true',
+  ].join('\n')
+  expect(addedLines(deleted)).toEqual([])
+})
+
+test('checkLines reports secrets and punctuation while honoring waivers and mode', () => {
+  const aws = 'AKIA' + 'Q'.repeat(16)
+  const awsText = `const key = '${aws}'`
+  const awsLine = { file: 'src/secret.ts', line: 4, text: awsText }
+  const levels = { 'no-secrets-outward': 'block', 'no-em-dashes': 'off' }
+
+  const exposed = checkLines([awsLine], levels, 'block')
+  expect(exposed.findings).toEqual([
+    { rule: 'no-secrets-outward', level: 'block', file: 'src/secret.ts', line: 4, detail: 'an AWS key' },
+  ])
+  expect(exposed.findings[0]?.detail.includes(aws)).toBe(false)
+  expect(exposed.waived).toEqual([])
+
+  const allowedLine = {
+    ...awsLine,
+    text: `${awsText} // lean-gate: allow no-secrets-outward test fixture only`,
+  }
+  const allowed = checkLines([allowedLine], levels, 'block')
+  expect(allowed.findings).toEqual([])
+  expect(allowed.waived).toEqual([
+    {
+      rule: 'no-secrets-outward',
+      level: 'block',
+      file: 'src/secret.ts',
+      line: 4,
+      detail: 'an AWS key',
+      waiver: 'test fixture only',
+    },
+  ])
+
+  const wrongRule = checkLines([
+    { ...awsLine, text: `${awsText} // lean-gate: allow no-em-dashes test fixture only` },
+  ], levels, 'block')
+  expect(wrongRule.findings.map(finding => finding.rule)).toEqual(['no-secrets-outward'])
+  expect(wrongRule.waived).toEqual([])
+
+  const shortReason = checkLines([
+    { ...awsLine, text: `${awsText} // lean-gate: allow no-secrets-outward ok` },
+  ], levels, 'block')
+  expect(shortReason.findings.map(finding => finding.rule)).toEqual(['no-secrets-outward'])
+  expect(shortReason.waived).toEqual([])
+
+  const dashLine = {
+    file: 'src/copy.ts',
+    line: 9,
+    text: `Before ${String.fromCharCode(0x2014)} after`,
+  }
+  expect(checkLines(
+    [dashLine],
+    { 'no-secrets-outward': 'off', 'no-em-dashes': 'warn' },
+    'block',
+  )).toEqual({
+    findings: [
+      { rule: 'no-em-dashes', level: 'warn', file: 'src/copy.ts', line: 9, detail: 'an em dash' },
+    ],
+    waived: [],
+  })
+
+  expect(checkLines(
+    [awsLine, dashLine],
+    { 'no-secrets-outward': 'block', 'no-em-dashes': 'block' },
+    'off',
+  )).toEqual({ findings: [], waived: [] })
+
+  expect(waivers([
+    allowedLine,
+    { file: 'src/copy.ts', line: 12, text: '// lean-gate: allow no-em-dashes legacy content only' },
+    { file: 'src/secret.ts', line: 14, text: `${awsText} // lean-gate: allow no-secrets-outward ok` },
+  ])).toEqual([
+    { file: 'src/secret.ts', line: 4, rule: 'no-secrets-outward', reason: 'test fixture only' },
+    { file: 'src/copy.ts', line: 12, rule: 'no-em-dashes', reason: 'legacy content only' },
+  ])
+})
+
+test('parents returns strict parent folders outermost first', () => {
+  expect(parents('E:/a/b/c')).toEqual(['E:', 'E:/a', 'E:/a/b'])
+  expect(parents('/home/x')).toEqual(['/', '/home'])
+})
+
+test('loadLayers loads ordered layers and resolves pack sources', async () => {
+  const claudeDir = 'C:/Users/me/.claude'
+  const pluginRoot = 'P:/plugin'
+  const rulesDir = `${claudeDir}/lean-gate/rules`
+  const files = new Map<string, string>([
+    [`${pluginRoot}/rules/hard.md`, '- Hard rule'],
+    [`${rulesDir}/a.md`, '- Global A'],
+    [`${rulesDir}/z.md`, '- Global Z'],
+    ['E:/RULES.md', '- Outer root'],
+    ['E:/docs/RULES.md', '- Outer docs'],
+    ['E:/work/RULES.md', '- Inner root'],
+    ['E:/work/docs/RULES.md', '- Inner docs'],
+    ['E:/work/app/AGENTS.md', 'lean-gate packs: alpha, beta, missing\n- Repo rule'],
+    [`${rulesDir}/packs/alpha.md`, '- Own alpha'],
+    [`${pluginRoot}/packs/alpha.md`, '- Shipped alpha'],
+    [`${pluginRoot}/packs/beta.md`, '- Shipped beta'],
+  ])
+  const io = {
+    read: async (path: string) => files.get(path),
+    list: async (dir: string) => dir === rulesDir ? ['z.md', 'notes.txt', 'a.md'] : [],
+  }
+
+  const { layers, missingPacks } = await loadLayers(io, {
+    project: 'E:/work/app',
+    claudeDir,
+    pluginRoot,
+  })
+
+  expect(layers.map(layer => layer.name)).toEqual([
+    'hard',
+    'global:a.md',
+    'global:z.md',
+    'group:E:/RULES.md',
+    'group:E:/docs/RULES.md',
+    'group:E:/work/RULES.md',
+    'group:E:/work/docs/RULES.md',
+    'pack:alpha',
+    'pack:beta',
+    'repo:AGENTS.md',
+  ])
+  expect(layers.find(layer => layer.name === 'pack:alpha')?.rules[0]?.text).toBe('Own alpha')
+  expect(layers.find(layer => layer.name === 'pack:beta')?.rules[0]?.text).toBe('Shipped beta')
+  expect(missingPacks).toEqual(['missing'])
+  expect(layers[layers.length - 1]?.name).toBe('repo:AGENTS.md')
+})
