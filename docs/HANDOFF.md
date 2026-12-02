@@ -95,10 +95,20 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Delegated: D19 tokens-cli on kimi (accepted), D20 tests on kimi (fixed: a hash without its multiply and a blank pointer file survived mutation), D21 manual on gemini-4-argon (fixed: it claimed commands are printed and that the rules may deny at block). D21 was the first run with the output line and the ledger: it answered summary first and logged 4549 in, 1483 out.
 - Checks: 229 tests, selftest ok, validate ok, ESLint 0 errors; e2e in scratch for the CLI (report, line, add, ledger, bad numbers, a secret in env never printed) and `lean-gate tokens` on this repo.
 
+## 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, committed on `hub`, not pushed or tagged)
+
+- `core/prose.ts` (`proseOnly`, `symbolsIn`, `phrasesIn`, `isProseFile`, `isUserFacing`, `openItemsIn`, `unverifiedClaimIn`); `packs/text.md` (six gated rules, the style card, English and Bulgarian phrases). `core/rules.ts`: `[phrase]` and `[phrase: xx]` tags (`RuleLine.phrase`), `layerPhrases`, the text pack loaded for every project (not reported missing when not shipped and not listed), phrase lines grouped per language in the block.
+- Gate: `proseTarget` in `hooks/gate.ts` (prose files, git commits, gh pr/issue/release, outward MCP tools by name); `hooks/register.tsx` checks symbols, phrases and `copy-needs-source` (any Grep, Glob, WebFetch, WebSearch, or a Read of a non-user-facing file is a source) before the call, and the final reply at `turn.complete` (em dashes, symbols, phrases, `no-open-items`, `no-unverified-claims`; a live check is curl, wget, http, ssh, wp or a browser or preview tool this turn).
+- Levels: the five rules default to warn; the text pack raises the four write-time ones (with `no-em-dashes`) to block, as D59 says. Projects with a generated AGENTS.md block will hear at session start that it is stale until `lean-gate rules build` runs (the pack adds lines).
+- Shortcuts noted in code: a claim's negation is read from the three words before it; outward MCP tools are recognised by name only.
+- Delegated: D22 manual on gemini-4-argon (fixed: it put the feature-claims check in the style card), D23 prose tests on kimi (fixed: the leading word boundary of `phrasesIn` was untested). The card numbers crossed because gemini answered first.
+- Lessons: the backslash lesson (seen three times) became a local rule; the lessons file is back under 60 lines.
+- Checks: 238 tests, selftest ok, validate ok, ESLint 0 errors.
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.7` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 8 of "Build order" in `docs/PLAN-3.0.md`: the text pack and end-of-turn rules (D59, D60).
+1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.8` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
+2. Build step 9 of "Build order" in `docs/PLAN-3.0.md`: release recipes, targets, approvals and staging classes; checks per pack, dependency audit, review modes, findings files, failing-test proof, release audits (D19 to D23, D41 to D48).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

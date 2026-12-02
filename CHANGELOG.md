@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0-beta.8 (2026-12-02)
+
+Build step 8 of `docs/PLAN-3.0.md`: the text pack and end-of-turn rules. A public beta; the marketplace default stays 2.x.
+
+Added:
+- The text pack (D59): `packs/text.md` loads for every project, listed or not. It holds the text rules, a short style card and English and Bulgarian banned phrases. Any layer adds a phrase with a list line tagged `[phrase]` or `[phrase: <language>]`; `lean-gate rules build` writes them as one line per language in the AGENTS.md block.
+- `no-typographic-symbols`: other dashes, curly quotes, the ellipsis character, bullets, arrows, check marks, stars, trademark signs and emoji in prose. `no-ai-phrases`: a banned phrase, matched whole. Both check prose files written with Write, Edit or MultiEdit, git commits, `gh pr`, `gh issue` and `gh release` commands and outward MCP posts; code files, code spans, blockquotes and URLs are left alone.
+- `copy-needs-source`: a readme, changelog, FAQ, guide or site copy written before any source was read this session.
+- The final reply of each turn is checked as well (em dashes, symbols, phrases), and two end-of-turn rules join it (D60): `no-open-items` (a report that lists open, optional, later or next-step items without asking) and `no-unverified-claims` (tested, verified or works with no test or live check this turn). Flags reach Claude with its next prompt.
+
+Changed:
+- The rule model's default for the five new rules is warn; the text pack raises `no-em-dashes`, `no-typographic-symbols`, `no-ai-phrases` and `copy-needs-source` to block. The master mode still caps them.
+
 ## 3.0.0-beta.7 (2026-12-02)
 
 Build step 7 of `docs/PLAN-3.0.md`: tokens. A public beta; the marketplace default stays 2.x.

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -484,4 +484,15 @@ test('repeat-to-script: a sequence key for commands of two or more steps (D37)',
   expect(a).toBeDefined()
   expect(sequenceKey('cd   x  &&   npm run build')).toBe(a)
   expect(sequenceKey('cd x && npm run lint')).not.toBe(a)
+})
+
+test('proseTarget: prose files, commits, gh posts and outward MCP posts; never code (D59)', () => {
+  expect(proseTarget('Write', { file_path: 'C:/p/docs/a.md', content: 'x' })).toEqual({ text: 'x', where: 'a.md' })
+  expect(proseTarget('Edit', { file_path: 'C:/p/readme', new_string: 'y' })?.where).toBe('readme')
+  expect(proseTarget('Write', { file_path: 'C:/p/a.php', content: 'x' })).toBeUndefined()
+  expect(proseTarget('Bash', { command: 'git add . && git commit -m "m"' })?.where).toBe('a commit message')
+  expect(proseTarget('Bash', { command: 'gh release create v1 --notes "n"' })?.where).toBe('a GitHub post')
+  expect(proseTarget('Bash', { command: 'git status' })).toBeUndefined()
+  expect(proseTarget('mcp__slack__send_message', { channel: 'c', text: 'hi' })).toEqual({ text: 'c\nhi', where: 'an outward post' })
+  expect(proseTarget('mcp__slack__list_channels', { q: 'x' })).toBeUndefined()
 })

@@ -3,85 +3,90 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 89-103: How to keep this manual current
-- 104-138: Install, update and the old names
-- 139-475: The panel
-  - 143-153: Opening, closing, folding
-  - 154-167: Explain
-  - 168-188: The top row
-  - 189-206: Project
-  - 207-218: Tracker
-  - 219-230: Rules
-  - 231-254: Rule builder
-  - 255-272: Model routing
-  - 273-284: Workflow and limits
-  - 285-306: Settings
-  - 307-318: Built-in helpers
-  - 319-332: Project memory
-  - 333-343: Board
-  - 344-356: Lessons and local rules
-  - 357-365: Review
-  - 366-376: Ponytail
-  - 377-394: WordPress checks
-  - 395-411: Packs
-  - 412-422: Rule stats (7 days)
-  - 423-431: Recent violations
-  - 432-475: Tabs (3.0)
-- 476-560: Rules
-  - 548-560: Custom rules
-- 561-634: Rule layers and git hooks
-  - 565-572: Rule files
-  - 573-581: Where layers live
-  - 582-595: Precedence
-  - 596-603: The generated block in `AGENTS.md`
-  - 604-611: Changed-line checks and waivers
-  - 612-621: Git hooks
-  - 622-634: CLI commands
-- 635-675: Migrating from 2.x
-  - 639-644: Dry run, apply and undo
-  - 645-654: Standing rules
-  - 655-665: Memory notes
-  - 666-675: Backups
-- 676-753: Modes and the lead session
-  - 680-694: Presets and custom modes
-  - 695-720: Which mode a folder uses
-  - 721-726: How a mode applies
-  - 727-730: The lead session
-  - 731-741: Outside delegation scope in practice
-  - 742-753: Commands
-- 754-834: Machine scan and delegation
-  - 758-763: The catalog
-  - 764-773: Tiers and pay-per-token
-  - 774-783: Ranking, proposal and approval
-  - 784-791: The allowlist and trials
-  - 792-797: Toolchains and versions
-  - 798-811: Sandboxed runs
-  - 812-834: Commands
-- 835-898: Delegation cards, verdicts and lessons
-  - 837-844: Board format and 3.0 verbs
-  - 845-856: Cards for delegated runs
-  - 857-866: Verdicts
-  - 867-873: Waiting for a verdict
-  - 874-883: Lessons and model demotion
-  - 884-887: Workflow card in `AGENTS.md`
-  - 888-898: Commands
-- 899-960: Memory: three homes and layers
-  - 901-914: Homes and inboxes
-  - 915-934: Merging at session end and session start
-  - 935-944: Layered memory
-  - 945-960: Commands
-- 961-1001: Tokens: session start, ledger and limits
-  - 963-970: Session-start budget and routing card
-  - 971-978: The ledger and capped delegation output
-  - 979-986: Token-saving rules
-  - 987-992: AGENTS.md and MCP servers at start
-  - 993-1001: Commands
-- 1002-1113: Configuration
-  - 1056-1094: Trackers
-  - 1095-1113: Files
-- 1114-1149: CLI reference
-- 1150-1178: Hooks and helpers
-- 1179-1208: Skills and vendored tools
+- 94-108: How to keep this manual current
+- 109-143: Install, update and the old names
+- 144-480: The panel
+  - 148-158: Opening, closing, folding
+  - 159-172: Explain
+  - 173-193: The top row
+  - 194-211: Project
+  - 212-223: Tracker
+  - 224-235: Rules
+  - 236-259: Rule builder
+  - 260-277: Model routing
+  - 278-289: Workflow and limits
+  - 290-311: Settings
+  - 312-323: Built-in helpers
+  - 324-337: Project memory
+  - 338-348: Board
+  - 349-361: Lessons and local rules
+  - 362-370: Review
+  - 371-381: Ponytail
+  - 382-399: WordPress checks
+  - 400-416: Packs
+  - 417-427: Rule stats (7 days)
+  - 428-436: Recent violations
+  - 437-480: Tabs (3.0)
+- 481-570: Rules
+  - 558-570: Custom rules
+- 571-644: Rule layers and git hooks
+  - 575-582: Rule files
+  - 583-591: Where layers live
+  - 592-605: Precedence
+  - 606-613: The generated block in `AGENTS.md`
+  - 614-621: Changed-line checks and waivers
+  - 622-631: Git hooks
+  - 632-644: CLI commands
+- 645-685: Migrating from 2.x
+  - 649-654: Dry run, apply and undo
+  - 655-664: Standing rules
+  - 665-675: Memory notes
+  - 676-685: Backups
+- 686-763: Modes and the lead session
+  - 690-704: Presets and custom modes
+  - 705-730: Which mode a folder uses
+  - 731-736: How a mode applies
+  - 737-740: The lead session
+  - 741-751: Outside delegation scope in practice
+  - 752-763: Commands
+- 764-844: Machine scan and delegation
+  - 768-773: The catalog
+  - 774-783: Tiers and pay-per-token
+  - 784-793: Ranking, proposal and approval
+  - 794-801: The allowlist and trials
+  - 802-807: Toolchains and versions
+  - 808-821: Sandboxed runs
+  - 822-844: Commands
+- 845-908: Delegation cards, verdicts and lessons
+  - 847-854: Board format and 3.0 verbs
+  - 855-866: Cards for delegated runs
+  - 867-876: Verdicts
+  - 877-883: Waiting for a verdict
+  - 884-893: Lessons and model demotion
+  - 894-897: Workflow card in `AGENTS.md`
+  - 898-908: Commands
+- 909-970: Memory: three homes and layers
+  - 911-924: Homes and inboxes
+  - 925-944: Merging at session end and session start
+  - 945-954: Layered memory
+  - 955-970: Commands
+- 971-1011: Tokens: session start, ledger and limits
+  - 973-980: Session-start budget and routing card
+  - 981-988: The ledger and capped delegation output
+  - 989-996: Token-saving rules
+  - 997-1002: AGENTS.md and MCP servers at start
+  - 1003-1011: Commands
+- 1012-1046: Text pack and end-of-turn rules
+  - 1014-1019: The text pack and banned phrases
+  - 1020-1027: Write-time prose rules
+  - 1028-1034: End-of-turn reply checks
+  - 1035-1046: Rule levels
+- 1047-1158: Configuration
+  - 1101-1139: Trackers
+  - 1140-1158: Files
+- 1159-1194: CLI reference
+- 1195-1223: Hooks and helpers
+- 1224-1253: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -500,6 +505,11 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | `output-limiter` | warn | A shell command that prints a lot (ssh with a remote command, `wp` list or query commands, `curl` to the screen, `journalctl`, container logs, `cat` of a `.log` file, a test run) with no limiter: head, tail, grep, wc, jq, awk, `--fields`, a count format, or a redirect to a file. Never denies. See [Tokens: session start, ledger and limits](#tokens-session-start-ledger-and-limits). |
 | `read-cache` | warn | The lead reads a file again (same offset, limit and pages) while its text is unchanged since this session read it. Starts empty after a compaction. Never denies. |
 | `repeat-to-script` | warn | The same command of two or more steps runs a third time in a session: make it a script in `tools/` that prints a one-line summary. Never denies. |
+| `no-typographic-symbols` | warn (the text pack sets block) | Typographic or decorative symbols in the prose a call writes or sends: other dashes, curly quotes, the ellipsis character, bullets, arrows, check marks, stars, trademark signs, emoji. Code files, code spans, blockquotes and URLs are left alone; the final reply is flagged at turn end. See [Text pack and end-of-turn rules](#text-pack-and-end-of-turn-rules). |
+| `no-ai-phrases` | warn (the text pack sets block) | A banned phrase from the text pack or any layer's `[phrase]` lines, matched whole in prose a call writes or sends, and flagged in the final reply. |
+| `copy-needs-source` | warn (the text pack sets block) | A user-facing prose file (readme, changelog, FAQ, guide, site copy) written before any source was read this session (a Grep, Glob, WebFetch or WebSearch, or a Read of a file that is not user-facing). |
+| `no-open-items` | warn | The final reply lists still-open, optional, later or next-step items under a label, and does not end by asking. Flagged for the next prompt. |
+| `no-unverified-claims` | warn | The final reply says tested, verified, works or passes with no test command and no live check (curl, wget, ssh, wp, a browser or preview tool) this turn. Flagged for the next prompt. |
 | `delegate-more` | warn | The main session's reads (Read, Grep, Glob; Bash is not counted) in a row. At the limit (`wf-delegate`) it warns "consider a subagent". At block level, the next read after the limit is refused with "delegate bulk reading to a subagent"; while Reading and writing is routed to `free` or `go`, the message points at `lean-gate delegate run <brief> <output> <tier>` instead of a subagent. Edit, Write, an Agent call, a new prompt and a Bash or PowerShell command that runs `lean-gate delegate run` reset the count. |
 | `max-agents` | warn | The overall limit on Agent calls per turn (`wf-agents`) and the per-section caps (`rt-cap`). A refused agent does not count. |
 | `review-edited-files-only` | warn | An Agent whose task says review or audit must scope it: name `review-scope`, "edited files", "changed files", `git diff`, or a code file. |
@@ -576,7 +586,7 @@ The rule core reads five layer kinds for a project:
 - Hard rules: `rules/hard.md` inside the plugin folder.
 - Global rules: `~/.claude/lean-gate/rules/*.md` (sorted by file name).
 - Group folders: `RULES.md` and `docs/RULES.md` in any strict parent folder of the project, outermost first.
-- Packs: for each pack named in `AGENTS.md`, `~/.claude/lean-gate/rules/packs/<name>.md` first, else `packs/<name>.md` in the plugin folder.
+- Packs: for each pack named in `AGENTS.md`, `~/.claude/lean-gate/rules/packs/<name>.md` first, else `packs/<name>.md` in the plugin folder. The `text` pack loads for every project, listed or not (see [Text pack and end-of-turn rules](#text-pack-and-end-of-turn-rules)).
 - Repo additions: list lines in the project's `AGENTS.md` outside the generated block.
 
 ### Precedence
@@ -998,6 +1008,41 @@ Each MCP server loads its tools at every session start. `lean-gate tokens` lists
 | `lean-gate tokens report [--days <n>] [--project <name>]` | Explicit form of `lean-gate tokens`. |
 | `lean-gate tokens --line` | Prints one status line for the panel: last recorded start size (from `start-chars` plus ponytail) and the 30-day delegation total. |
 | `lean-gate tokens ledger [--n <n>]` | Prints the last `<n>` rows of `ledger.tsv` (default 20). |
+
+## Text pack and end-of-turn rules
+
+### The text pack and banned phrases
+
+The text pack (`packs/text.md` in the plugin) loads for every project automatically. It need not be listed in `AGENTS.md`, and listing `text` in a project's packs line does not load it twice. A copy at `~/.claude/lean-gate/rules/packs/text.md` replaces the shipped file. The pack holds six rules (raising `no-em-dashes` and the three write-time rules to `block`, while keeping the two end-of-turn rules at `warn`), a short style card (short sentences, plain words, no filler openers or closers, one idea per paragraph, lists only for real lists), and a list of English and Bulgarian banned phrases.
+
+Any layer (global rules in `~/.claude/lean-gate/rules/`, a group `RULES.md`, a pack, or a repo's `AGENTS.md` lines) can add a banned phrase with a list line tagged `[phrase]` (any language) or `[phrase: <code>]` with a two or three letter language code, such as `- leverage synergies [phrase: en]`. Phrase lines are not rules. When `lean-gate rules build` runs, it folds them into the generated `AGENTS.md` block as one line per language: `Never write these phrases (<lang>): a; b; c [gate: no-ai-phrases, <level>]`.
+
+### Write-time prose rules
+
+The write-time rules check new text written to a prose file (`.md`, `.mdx`, `.markdown`, `.txt`, `.rst`, or a file named `readme`) via `Write`, `Edit` or `MultiEdit`. They also check `git commit` messages, `gh pr`, `gh issue` and `gh release` commands (title, body and notes), and any MCP tool whose name says it sends, posts, comments, replies, messages, publishes or creates an issue, pull request, page, comment or post. Code files are never checked. Inside checked text, fenced code, inline code, blockquote lines and URLs are left alone.
+
+- `no-typographic-symbols`: trips on other dashes (en dash, figure dash, horizontal bar; the em dash has its own `no-em-dashes` rule), curly quotes (single, double and low quotes), the ellipsis character, bullets, arrows, check marks and crosses, stars and sparkles, trademark, registered and copyright signs, and emoji. Letters in any language, hyphens, plain quotes and math are left alone. Satisfy it by writing plain ASCII punctuation and naming symbols in words.
+- `no-ai-phrases`: trips on any phrase from `packs/text.md` or any layer's `[phrase]` additions. Matching is whole-phrase (never inside a longer word), ignores case and extra spacing, and reads a curly apostrophe as a straight one. Satisfy it by rewriting the sentence in plain words without the banned phrase.
+- `copy-needs-source`: trips when writing a user-facing prose file before any source was read in the current session. User-facing files are prose files whose name starts with `readme`, `changelog`, `faq`, `guide`, `manual` or `help`, or any prose file under a folder named `site`, `copy`, `content`, `pages`, `blog`, `marketing`, `landing`, `guides` or `help` (internal notes like state, plan, handoff, board or lessons are left alone). Satisfy it by first running `Grep`, `Glob`, `WebFetch` or `WebSearch`, or calling `Read` on a file that is not itself user-facing, and checking every feature claim against the code.
+
+### End-of-turn reply checks
+
+At the end of each turn, the final chat reply is checked too. Em dashes, typographic symbols and banned phrases in the reply are flagged, never denied. Flags reach Claude with its next prompt as a pending note, and reach the person as a toast and a log row. Two end-of-turn rules also check the reply (ignoring fenced code, inline code, blockquotes and URLs):
+
+- `no-open-items`: trips when the reply has a heading, a bold label or a line ending in a colon that names `still open`, `open items`, `left to do`, `remaining`, `not done`, `not yet done`, `optional`, `later`, `next steps`, `follow-ups`, `todo`, `to do` or `nice to have`, followed by a list item. A reply whose last non-empty lines end with a question mark passes because it is asking the user. Satisfy it by finishing the items before replying, or ending the reply by asking about them.
+- `no-unverified-claims`: trips when the reply says `tested`, `verified`, `works`, `working`, `passes`, `passing`, `all green` or `confirmed`, without a negation (`not`, `never`, `no`, `without`, `can't`, `cannot`, `couldn't`, `didn't`, `wasn't`, `isn't`, `aren't`, `haven't`, `hasn't`, or `n't`) in the three words before it, when no test command and no live check ran in that turn. A live check is a `curl`, `wget`, `http`, `ssh` or `wp` command, or a browser or preview tool. Satisfy it by running a test or a live check in the same turn, or stating clearly that the change was not tested.
+
+### Rule levels
+
+All five rules default to `warn` in the rule model. The text pack raises the three write-time rules (along with `no-em-dashes`) to `block`. A repo may raise a rule, never lower it. The master `mode` still applies: at `warn` every rule only warns, and at `off` nothing is checked.
+
+| Rule | When checked | Default level | Level in `packs/text.md` |
+| --- | --- | --- | --- |
+| `no-typographic-symbols` | Write time and end-of-turn reply | `warn` | `block` |
+| `no-ai-phrases` | Write time and end-of-turn reply | `warn` | `block` |
+| `copy-needs-source` | Write time on user-facing prose files | `warn` | `block` |
+| `no-open-items` | End-of-turn reply | `warn` | `warn` |
+| `no-unverified-claims` | End-of-turn reply | `warn` | `warn` |
 
 ## Configuration
 

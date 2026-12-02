@@ -24,11 +24,17 @@ export const RULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ['Agents and models', ['agent-needs-model-effort', 'no-haiku-coding', 'free-opencode-only', 'opencode-routed-work', 'lead-only', 'verdict-before-next', 'delegate-more', 'max-agents', 'review-edited-files-only', 'distinctive-session-names']],
   ['Every session', ['lean-gate-first', 'ponytail-active', 'state-file-fresh', 'tests-before-done', 'no-em-dashes', 'no-secrets-outward']],
   ['Tokens', ['output-limiter', 'read-cache', 'repeat-to-script']],
+  ['Text and reports', ['no-typographic-symbols', 'no-ai-phrases', 'copy-needs-source', 'no-open-items', 'no-unverified-claims']],
   ['Releases and git', ['release-needs-review', 'changelog-before-tag', 'push-after-tag', 'no-demo-files-public']],
   ['Tracker rules', ['tracker-card-first', 'tracker-git-codes', 'tracker-sync-after-push', 'tracker-brief']],
   ['WordPress and docs', ['wp-skills-for-wp-code', 'docs-before-builder', 'phpcs-before-done', 'wporg-audit-before-release']],
 ]
 export const RULE_INFO: Record<string, string> = {
+  'no-typographic-symbols': 'No typographic or decorative symbols in prose (dashes, curly quotes, arrows, emoji and the like)',
+  'no-ai-phrases': 'No banned AI phrases from the text pack and the layers',
+  'copy-needs-source': 'User-facing text waits until a source was read this session',
+  'no-open-items': 'A report does not leave open, optional or later items behind',
+  'no-unverified-claims': 'Tested, verified or works needs a test or live check this turn',
   'output-limiter': 'ssh, wp, curl, log and test output needs a limiter (head, tail, --fields, a count, a file)',
   'read-cache': 'A file read this session and unchanged since is not read again',
   'repeat-to-script': 'A command sequence run a third time becomes a script in tools/',

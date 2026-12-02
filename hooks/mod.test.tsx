@@ -1636,3 +1636,39 @@ test('read-cache and repeat-to-script: warnings on the lead calls (D29, D37)', a
   await settle()
   expect(hits('repeat-to-script')).toBe(1)
 })
+
+test('text pack: symbols, phrases and copy-needs-source on writes; the reply is flagged at turn end (D59, D60)', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'no-typographic-symbols': 'block', 'no-ai-phrases': 'block', 'copy-needs-source': 'block' } }))
+  w.files['C:/RULES.md'] = '- delve into [phrase: en]'
+  const NL = String.fromCharCode(10)
+  const arrow = String.fromCodePoint(0x2192)
+  // Code files are never checked; prose files, commits and gh posts are.
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/src/a.ts', content: `// a ${arrow} b` })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/notes.md', content: `a ${arrow} b` })).deny).toContain('arrows')
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/notes.md', content: `see \`${arrow}\`` })).deny).toBeUndefined()
+  expect((await $.tool.call(BASH(`git commit -m "fix ${arrow} thing"`))).deny).toContain('arrows')
+  expect((await $.tool.call(BASH('gh pr create --title "x" --body "We delve into it"'))).deny).toContain('delve into')
+  expect((await $.tool.call(BASH('echo "We delve into it"'))).deny).toBeUndefined()
+
+  // A readme waits for a source; a Grep counts as one.
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/README.md', content: 'Plain text.' })).deny).toContain('user-facing text starts from a source')
+  await $.tool.call({ tool: 'Read', file_path: 'C:/proj/README.md' })
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/README.md', content: 'Plain text.' })).deny).toContain('user-facing text starts from a source')
+  await $.tool.call({ tool: 'Grep', pattern: 'feature' })
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/README.md', content: 'Plain text.' })).deny).toBeUndefined()
+
+  // The final reply: open items, an unverified claim and a symbol are flagged for the next prompt.
+  const PENDING = 'C:/home/.claude/lean-gate/pending/sess-1.txt'
+  await $.turn.complete({ ...DONE, answer: ['Done, it works.', '', '## Next steps', '- push it', '', `Size ${arrow} small.`].join(NL) })
+  await settle()
+  expect(w.files[PENDING]).toContain('no-open-items')
+  expect(w.files[PENDING]).toContain('no-unverified-claims')
+  expect(w.files[PENDING]).toContain('no-typographic-symbols: the last reply has arrows')
+  delete w.files[PENDING]
+
+  // A test this turn backs the claim; a reply that asks passes the open-items rule.
+  await $.tool.call(BASH('npm test | tail -5'))
+  await $.turn.complete({ ...DONE, turnId: 't2', answer: ['It works.', '', 'Next steps:', '- push', '', 'Push it now?'].join(NL) })
+  await settle()
+  expect(w.files[PENDING]).toBeUndefined()
+})

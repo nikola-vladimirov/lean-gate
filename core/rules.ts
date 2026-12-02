@@ -40,6 +40,11 @@ export const RULES = [
   'output-limiter',
   'read-cache',
   'repeat-to-script',
+  'no-typographic-symbols',
+  'no-ai-phrases',
+  'copy-needs-source',
+  'no-open-items',
+  'no-unverified-claims',
 ] as const
 export type Rule = (typeof RULES)[number]
 
@@ -76,6 +81,11 @@ export const DEFAULT_LEVELS: Record<string, Level> = {
   'output-limiter': 'warn',
   'read-cache': 'warn',
   'repeat-to-script': 'warn',
+  'no-typographic-symbols': 'warn',
+  'no-ai-phrases': 'warn',
+  'copy-needs-source': 'warn',
+  'no-open-items': 'warn',
+  'no-unverified-claims': 'warn',
 }
 
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
@@ -100,7 +110,8 @@ export function tightenOnly(base: Record<string, Level>, wanted: Record<string, 
 // hard: the plugin's own hard rules; global: ~/.claude/lean-gate/rules/*.md; group: a RULES.md in a parent folder;
 // pack: a pack the project lists; repo: the project's AGENTS.md lines above the generated block.
 export type LayerKind = 'hard' | 'global' | 'group' | 'pack' | 'repo'
-export type RuleLine = { text: string; gate?: string; level?: Level; hard: boolean }
+// `phrase`: the line is a banned phrase (D59) for that language (`any` when none is given), not a rule to follow.
+export type RuleLine = { text: string; gate?: string; level?: Level; hard: boolean; phrase?: string }
 export type Layer = { name: string; kind: LayerKind; shareable: boolean; rules: RuleLine[]; packs: string[] }
 
 export const BLOCK_START = '<!-- lean-gate rules: start -->'
@@ -108,6 +119,7 @@ export const BLOCK_END = '<!-- lean-gate rules: end -->'
 const SHAREABLE = /<!--\s*lean-gate:\s*shareable\s*-->/i
 const TAG = /\[(hard|gate:\s*([a-z0-9][a-z0-9-]{0,60})\s*(?:,\s*(off|warn|block))?)\]/gi
 const PACKS = /^[-*]?\s*lean-gate packs:\s*(.+)$/i
+const PHRASE = /\[phrase(?:\s*:\s*([a-z]{2,3}))?\]/i
 export const PACK_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/
 
 // The file text without the generated block, so compiled lines are never read back as sources.
@@ -137,7 +149,9 @@ export function parseLayer(text: string, name: string, kind: LayerKind): Layer {
     let gate: string | undefined
     let level: Level | undefined
     let hard = false
-    const textPart = (m[1] ?? '').replace(TAG, (_all, inner: string, id?: string, lv?: string) => {
+    const ph = PHRASE.exec(m[1] ?? '')
+    const phrase = ph === null ? undefined : (ph[1] ?? 'any').toLowerCase()
+    const textPart = (m[1] ?? '').replace(PHRASE, '').replace(TAG, (_all, inner: string, id?: string, lv?: string) => {
       if (inner.toLowerCase() === 'hard') hard = true
       else if (id !== undefined) {
         gate = id.toLowerCase()
@@ -146,7 +160,7 @@ export function parseLayer(text: string, name: string, kind: LayerKind): Layer {
       return ''
     }).replace(/\s+/g, ' ').trim()
     if (textPart === '' && gate === undefined) continue
-    rules.push({ text: textPart, gate, level, hard })
+    rules.push({ text: textPart, gate, level, hard, ...(phrase === undefined ? {} : { phrase }) })
   }
   return { name, kind, shareable: SHAREABLE.test(text), rules, packs }
 }
@@ -228,15 +242,20 @@ export async function loadLayers(io: RuleIO, w: Where): Promise<{ layers: Layer[
   const agents = await io.read(`${project}/AGENTS.md`)
   const repo = agents === undefined ? undefined : parseLayer(agents, 'repo:AGENTS.md', 'repo')
   const missingPacks: string[] = []
-  for (const n of repo?.packs ?? []) {
+  // D59: the text pack loads for every project, so every layer can add to its phrases; a listed `text` is not read twice.
+  for (const n of ['text', ...(repo?.packs ?? []).filter(p => p !== 'text')]) {
     const own = await io.read(`${rulesDir}/packs/${n}.md`)
     const shipped = own ?? (await io.read(`${slash(w.pluginRoot)}/packs/${n}.md`))
-    if (shipped === undefined) missingPacks.push(n)
-    else layers.push(parseLayer(shipped, `pack:${n}`, 'pack'))
+    if (shipped === undefined) {
+      if (n !== 'text' || repo?.packs.includes('text')) missingPacks.push(n)
+    } else layers.push(parseLayer(shipped, `pack:${n}`, 'pack'))
   }
   if (repo !== undefined) layers.push(repo)
   return { layers, missingPacks }
 }
+
+// D59: every banned phrase the layers name, any language.
+export const layerPhrases = (layers: Layer[]) => [...new Set(layers.flatMap(l => l.rules.filter(r => r.phrase !== undefined).map(r => r.text)))]
 
 // ---- The generated block in AGENTS.md (D16, D61)
 
@@ -248,9 +267,16 @@ export function compileBlock(layers: Layer[], levels: Record<string, Level>, sha
   const seen = new Set<string>()
   const hard: string[] = []
   const rest: string[] = []
+  const phrases = new Map<string, string[]>()
   for (const l of layers) {
     if (l.kind === 'repo' || (shareableOnly && !l.shareable)) continue
     for (const r of l.rules) {
+      if (r.phrase !== undefined) {
+        const list = phrases.get(r.phrase) ?? []
+        if (!list.includes(r.text)) list.push(r.text)
+        phrases.set(r.phrase, list)
+        continue
+      }
       const key = r.gate ?? norm(r.text)
       if (seen.has(key)) continue
       seen.add(key)
@@ -267,6 +293,7 @@ export function compileBlock(layers: Layer[], levels: Record<string, Level>, sha
     '',
     ...hard,
     ...rest,
+    ...[...phrases].map(([lang, list]) => `- Never write these phrases${lang === 'any' ? '' : ` (${lang})`}: ${list.join('; ')} [gate: no-ai-phrases, ${levels['no-ai-phrases'] ?? 'off'}]`),
     '',
     ...WORKFLOW_CARD,
     '',

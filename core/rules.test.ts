@@ -8,6 +8,7 @@ import {
   applyBlock,
   checkLines,
   compileBlock,
+  layerPhrases,
   effectiveLevel,
   loadLayers,
   parents,
@@ -360,4 +361,32 @@ test('loadLayers loads ordered layers and resolves pack sources', async () => {
   expect(layers.find(layer => layer.name === 'pack:beta')?.rules[0]?.text).toBe('Shipped beta')
   expect(missingPacks).toEqual(['missing'])
   expect(layers[layers.length - 1]?.name).toBe('repo:AGENTS.md')
+})
+
+test('the text pack loads for every project, once, and its phrase lines group by language (D59)', async () => {
+  const pluginRoot = 'P:/plugin'
+  const files = new Map<string, string>([
+    [`${pluginRoot}/packs/text.md`, '<!-- lean-gate: shareable -->\n- Plain words [gate: no-typographic-symbols, block]\n- delve into [phrase: en]\n- game-changer [PHRASE: EN]\n- нека се потопим [phrase: bg]'],
+    ['E:/RULES.md', '- leverage synergies [phrase]\n- delve into [phrase: en]'],
+    ['E:/app/AGENTS.md', 'lean-gate packs: text, wordpress'],
+  ])
+  const io = { read: async (p: string) => files.get(p), list: async () => [] }
+  const { layers, missingPacks } = await loadLayers(io, { project: 'E:/app', claudeDir: 'C:/c', pluginRoot })
+  expect(layers.filter(l => l.name === 'pack:text').length).toBe(1)
+  expect(missingPacks).toEqual(['wordpress'])
+  const text = layers.find(l => l.name === 'pack:text')
+  expect(text?.rules.map(r => r.phrase)).toEqual([undefined, 'en', 'en', 'bg'])
+  expect(text?.rules[1]?.text).toBe('delve into')
+  expect(layerPhrases(layers)).toEqual(['leverage synergies', 'delve into', 'game-changer', 'нека се потопим'])
+
+  // No text pack shipped and none listed: nothing is reported missing.
+  const bare = await loadLayers({ read: async () => undefined, list: async () => [] }, { project: 'E:/x', claudeDir: 'C:/c', pluginRoot })
+  expect(bare.missingPacks).toEqual([])
+
+  const block = compileBlock(layers, { 'no-ai-phrases': 'block', 'no-typographic-symbols': 'block' }, false)
+  expect(block).toContain('- Never write these phrases (en): delve into; game-changer [gate: no-ai-phrases, block]')
+  expect(block).toContain('- Never write these phrases (bg): нека се потопим [gate: no-ai-phrases, block]')
+  expect(block).toContain('- Never write these phrases: leverage synergies [gate: no-ai-phrases, block]')
+  expect(block).not.toContain('- delve into')
+  expect(block).toContain('- Plain words [gate: no-typographic-symbols, block] (from: pack:text)')
 })

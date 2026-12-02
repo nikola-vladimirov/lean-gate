@@ -37,6 +37,11 @@ export const RULES = [
     'output-limiter',
     'read-cache',
     'repeat-to-script',
+    'no-typographic-symbols',
+    'no-ai-phrases',
+    'copy-needs-source',
+    'no-open-items',
+    'no-unverified-claims',
 ];
 // The level each built-in rule has before any config file or rule layer speaks (the mode levels' defaults).
 export const DEFAULT_LEVELS = {
@@ -71,6 +76,11 @@ export const DEFAULT_LEVELS = {
     'output-limiter': 'warn',
     'read-cache': 'warn',
     'repeat-to-script': 'warn',
+    'no-typographic-symbols': 'warn',
+    'no-ai-phrases': 'warn',
+    'copy-needs-source': 'warn',
+    'no-open-items': 'warn',
+    'no-unverified-claims': 'warn',
 };
 // The master switch over a rule's own level: off wins, warn turns every block into a warning (D63: off always works).
 export function effectiveLevel(mode, own) {
@@ -95,6 +105,7 @@ export const BLOCK_END = '<!-- lean-gate rules: end -->';
 const SHAREABLE = /<!--\s*lean-gate:\s*shareable\s*-->/i;
 const TAG = /\[(hard|gate:\s*([a-z0-9][a-z0-9-]{0,60})\s*(?:,\s*(off|warn|block))?)\]/gi;
 const PACKS = /^[-*]?\s*lean-gate packs:\s*(.+)$/i;
+const PHRASE = /\[phrase(?:\s*:\s*([a-z]{2,3}))?\]/i;
 export const PACK_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 // The file text without the generated block, so compiled lines are never read back as sources.
 export function withoutBlock(text) {
@@ -127,7 +138,9 @@ export function parseLayer(text, name, kind) {
         let gate;
         let level;
         let hard = false;
-        const textPart = (m[1] ?? '').replace(TAG, (_all, inner, id, lv) => {
+        const ph = PHRASE.exec(m[1] ?? '');
+        const phrase = ph === null ? undefined : (ph[1] ?? 'any').toLowerCase();
+        const textPart = (m[1] ?? '').replace(PHRASE, '').replace(TAG, (_all, inner, id, lv) => {
             if (inner.toLowerCase() === 'hard')
                 hard = true;
             else if (id !== undefined) {
@@ -138,7 +151,7 @@ export function parseLayer(text, name, kind) {
         }).replace(/\s+/g, ' ').trim();
         if (textPart === '' && gate === undefined)
             continue;
-        rules.push({ text: textPart, gate, level, hard });
+        rules.push({ text: textPart, gate, level, hard, ...(phrase === undefined ? {} : { phrase }) });
     }
     return { name, kind, shareable: SHAREABLE.test(text), rules, packs };
 }
@@ -217,11 +230,14 @@ export async function loadLayers(io, w) {
     const agents = await io.read(`${project}/AGENTS.md`);
     const repo = agents === undefined ? undefined : parseLayer(agents, 'repo:AGENTS.md', 'repo');
     const missingPacks = [];
-    for (const n of repo?.packs ?? []) {
+    // D59: the text pack loads for every project, so every layer can add to its phrases; a listed `text` is not read twice.
+    for (const n of ['text', ...(repo?.packs ?? []).filter(p => p !== 'text')]) {
         const own = await io.read(`${rulesDir}/packs/${n}.md`);
         const shipped = own ?? (await io.read(`${slash(w.pluginRoot)}/packs/${n}.md`));
-        if (shipped === undefined)
-            missingPacks.push(n);
+        if (shipped === undefined) {
+            if (n !== 'text' || repo?.packs.includes('text'))
+                missingPacks.push(n);
+        }
         else
             layers.push(parseLayer(shipped, `pack:${n}`, 'pack'));
     }
@@ -229,6 +245,8 @@ export async function loadLayers(io, w) {
         layers.push(repo);
     return { layers, missingPacks };
 }
+// D59: every banned phrase the layers name, any language.
+export const layerPhrases = (layers) => [...new Set(layers.flatMap(l => l.rules.filter(r => r.phrase !== undefined).map(r => r.text)))];
 // ---- The generated block in AGENTS.md (D16, D61)
 const norm = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 // Hard rules first, then the rest in layer order; one line each with its source. The repo's own lines stay above the block, so
@@ -237,10 +255,18 @@ export function compileBlock(layers, levels, shareableOnly) {
     const seen = new Set();
     const hard = [];
     const rest = [];
+    const phrases = new Map();
     for (const l of layers) {
         if (l.kind === 'repo' || (shareableOnly && !l.shareable))
             continue;
         for (const r of l.rules) {
+            if (r.phrase !== undefined) {
+                const list = phrases.get(r.phrase) ?? [];
+                if (!list.includes(r.text))
+                    list.push(r.text);
+                phrases.set(r.phrase, list);
+                continue;
+            }
             const key = r.gate ?? norm(r.text);
             if (seen.has(key))
                 continue;
@@ -258,6 +284,7 @@ export function compileBlock(layers, levels, shareableOnly) {
         '',
         ...hard,
         ...rest,
+        ...[...phrases].map(([lang, list]) => `- Never write these phrases${lang === 'any' ? '' : ` (${lang})`}: ${list.join('; ')} [gate: no-ai-phrases, ${levels['no-ai-phrases'] ?? 'off'}]`),
         '',
         ...WORKFLOW_CARD,
         '',

@@ -2,6 +2,7 @@
 
 // The rule model (levels, rule ids, defaults, secrets, precedence) is host-neutral and lives in core/rules.ts.
 import { DEFAULT_LEVELS, LEVELS, RULES, effectiveLevel, isLevel } from '../core/rules'
+import { isProseFile } from '../core/prose'
 export { LEVELS, RULES, secretKind, tightenOnly } from '../core/rules'
 export type { Level, Rule } from '../core/rules'
 import type { Level, Rule } from '../core/rules'
@@ -287,6 +288,24 @@ export const hasEmDash = (tool: string, input: Record<string, unknown>) => {
   const shell = shellCommand(tool, input)
   if (shell !== undefined && !/\bgit\b[^|;&]*\bcommit\b/.test(shell)) return false
   return (shell !== undefined || tool === 'Edit' || tool === 'Write') && callText(tool, input).includes(String.fromCharCode(0x2014))
+}
+
+// D59: the prose a call writes or sends, and where: a prose file's new text, a git commit (its message is in the command), a
+// gh pr, issue or release command (title, body, notes), or an outward post through an MCP tool. Code files are left alone.
+const OUTWARD_TOOL = /^mcp__.*(send|post|comment|reply|message|publish|create_(issue|pull|page|comment|post))/i
+export function proseTarget(tool: string, input: Record<string, unknown>): { text: string; where: string } | undefined {
+  const shell = shellCommand(tool, input)
+  if (shell !== undefined) {
+    if (/\bgit\b[^|;&]*\bcommit\b/.test(shell)) return { text: shell, where: 'a commit message' }
+    if (/\bgh\s+(pr|issue|release)\b/.test(shell)) return { text: shell, where: 'a GitHub post' }
+    return undefined
+  }
+  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') {
+    const path = norm(String(input.file_path ?? ''))
+    return isProseFile(path) ? { text: outwardText(tool, input) ?? '', where: path.split('/').pop() ?? path } : undefined
+  }
+  if (OUTWARD_TOOL.test(tool)) return { text: Object.values(input).filter(v => typeof v === 'string').join('\n'), where: 'an outward post' }
+  return undefined
 }
 
 // lean-gate-first and wp-skills-for-wp-code: a skill call names the skill in `skill`. The session-start hook prints the lean-gate

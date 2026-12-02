@@ -43,6 +43,7 @@ import {
   isStateFile,
   isTestCommand,
   needsLimiter,
+  proseTarget,
   sequenceKey,
   isPhpcsCommand,
   isWporgAuditCommand,
@@ -70,12 +71,13 @@ import {
   statsView,
 } from './gate'
 import type { Config, Level, Project, Release, RoutingKey } from './gate'
-import { loadLayers, resolveLevels } from '../core/rules'
+import { layerPhrases, loadLayers, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
 import { findBoard, openRuns, parseBoard } from '../core/board'
 import { textHash } from '../core/tokens'
+import { isUserFacing, openItemsIn, phrasesIn, proseOnly, symbolsIn, unverifiedClaimIn } from '../core/prose'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
 
 const EMPTY: LeanGateBand = {
@@ -197,6 +199,9 @@ type Mem = {
   draft: { preset: number; level: Level }
   // Documentation read this session; Agent calls this turn; a tag made and a push done this turn.
   docsRead: boolean
+  // D59 a source read this session (copy-needs-source); D60 a live check this turn (no-unverified-claims).
+  sourceRead: boolean
+  live: boolean
   agents: number
   // Agents this turn per routing section, and the sections each call counted toward (so a refused call can be taken back out).
   agentsBy: Record<string, number>
@@ -695,12 +700,35 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   }
 
   if (readsDocs(tool, rec)) mem.docsRead = true
+  if (['Grep', 'Glob', 'WebFetch', 'WebSearch'].includes(tool) || (tool === 'Read' && !isUserFacing(norm(String(rec.file_path ?? ''))))) mem.sourceRead = true
+  if (/Browser|claude-in-chrome|preview_/i.test(tool) || /(^|[\s;&|(])(curl|wget|http|ssh|wp)\s/.test(shellCommand(tool, rec) ?? '')) mem.live = true
   if (isLead && tool === 'Agent') mem.agents++
 
   const cfg = await loadConfig($)
 
   if (hasEmDash(tool, rec)) {
     const deny = await trip($, mem, cfg, 'no-em-dashes', `em dash in ${shellCommand(tool, rec) !== undefined ? 'a commit message' : base(String(rec.file_path ?? tool))}`, 'lean-gate: no em dashes; use a colon, a comma or parentheses')
+    if (deny !== undefined) return deny
+  }
+
+  // The text pack (D59) on prose a call writes or sends: a block stops it, a warning is logged.
+  const prose = proseTarget(tool, rec)
+  if (prose !== undefined && prose.text !== '') {
+    const sym = symbolsIn(prose.text)
+    if (sym.length > 0) {
+      const deny = await trip($, mem, cfg, 'no-typographic-symbols', `${sym.join(', ')} in ${prose.where}`, `lean-gate: no typographic or decorative symbols in prose (${sym.join(', ')} in ${prose.where}); use plain punctuation and words`)
+      if (deny !== undefined) return deny
+    }
+    if (effective(cfg, 'no-ai-phrases') !== 'off') {
+      const hits = phrasesIn(prose.text, layerPhrases(await ruleLayers($).catch(() => [])))
+      if (hits.length > 0) {
+        const deny = await trip($, mem, cfg, 'no-ai-phrases', `"${hits.slice(0, 3).join('", "')}" in ${prose.where}`, `lean-gate: banned phrase(s) "${hits.join('", "')}" in ${prose.where}; say it plainly`)
+        if (deny !== undefined) return deny
+      }
+    }
+  }
+  if ((tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit') && !mem.sourceRead && isUserFacing(norm(String(rec.file_path ?? '')))) {
+    const deny = await trip($, mem, cfg, 'copy-needs-source', `${base(String(rec.file_path))} written before any source was read`, 'lean-gate: user-facing text starts from a source: read the code, docs or brief it describes first (Read, Grep or WebFetch), and check each feature claim against the code')
     if (deny !== undefined) return deny
   }
 
@@ -1005,7 +1033,7 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
 }
 
 export const register: Register = on => {
-  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
+  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
   const resetTurn = () => {
     mem.edited.clear()
     mem.stateTouched = false
@@ -1016,6 +1044,7 @@ export const register: Register = on => {
     mem.pushed = false
     mem.trPushed.clear()
     mem.warned.clear()
+    mem.live = false
   }
 
   on('tool.call', async ($, e, next) => {
@@ -1060,6 +1089,8 @@ export const register: Register = on => {
       const n = mem.edited.size
       const stateTouched = mem.stateTouched
       const tested = mem.tested
+      const live = mem.live
+      const answer = typeof e.answer === 'string' ? e.answer : ''
       const php = mem.php > 0
       const phpcsRan = mem.phpcs
       const unpushed = mem.tagged && !mem.pushed
@@ -1097,6 +1128,20 @@ export const register: Register = on => {
         await nag('state-file-fresh', !stateTouched, stateTouched, `${n} code file(s) edited, no state file touched`)
         await nag('tests-before-done', !tested, tested, `${n} code file(s) edited, no test command ran`)
         await nag('phpcs-before-done', php && !phpcsRan, phpcsRan, 'PHP files edited, PHPCS did not run')
+        // The final reply (D59 chat flags, D60): flagged for the next turn, never denied.
+        if (answer.trim() !== '') {
+          if (proseOnly(answer).includes(String.fromCharCode(0x2014))) await miss('no-em-dashes', 'the last reply has em dashes')
+          const sym = symbolsIn(answer)
+          if (sym.length > 0) await miss('no-typographic-symbols', `the last reply has ${sym.join(', ')}`)
+          if (effective(cfg, 'no-ai-phrases') !== 'off') {
+            const hits = phrasesIn(answer, layerPhrases(await ruleLayers($).catch(() => [])))
+            if (hits.length > 0) await miss('no-ai-phrases', `the last reply says "${hits.slice(0, 3).join('", "')}"`)
+          }
+          const open = openItemsIn(answer)
+          if (open !== undefined) await miss('no-open-items', `the last reply lists "${open}": finish those items, or ask about them instead of listing them`)
+          const claim = unverifiedClaimIn(answer)
+          if (claim !== undefined && !tested && !live) await miss('no-unverified-claims', `the last reply says "${claim}" with no test or live check this turn: run one, or say it was not checked`)
+        }
         if (notes.length > 0) await pendingNote($, mem, `lean-gate, last turn: ${notes.join('; ')}.`).catch(() => undefined)
         await refreshRelease($)
       })().catch(() => undefined)

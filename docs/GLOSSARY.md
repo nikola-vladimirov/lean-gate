@@ -21,6 +21,8 @@ _Avoid_: profile
 
 **Memory layer**: notes for every project under a group folder, or every project using a pack (D27); replaces project links.
 
+**Text pack**: the pack every project loads (D59): text rules, a style card and banned phrases that any layer can add to with `[phrase]` lines.
+
 **Routing card**: the few lines session start prints in place of the whole lean-gate skill (D28); the skill and its guides load when a task needs them.
 
 **Tab**: one of the panel's four pages (Status, Work, Project, Rules); Advanced shows the items Simple hides.
