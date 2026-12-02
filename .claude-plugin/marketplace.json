@@ -1,6 +1,6 @@
 {
   "name": "lean-gate",
-  "description": "lean-gate: a control panel and rule gate for Claude Code, with token-saving project guides.",
+  "description": "lean-gate: a hard rule gate and control panel for Claude Code, with modes, approved models, sandboxed delegation and token-saving project guides.",
   "owner": {
     "name": "nikola-vladimirov",
     "url": "https://github.com/nikola-vladimirov"
@@ -9,7 +9,7 @@
     {
       "name": "lean-gate",
       "source": "./",
-      "description": "Rule gate and docked control panel: model and effort routing, agent caps, release reviews, state file, test and PHPCS reminders, every setting a button with explanations; plus project guides, memory, lessons, a shared agent board, ponytail and WordPress checks."
+      "description": "Hard rule gate and four-tab control panel: modes per folder, a machine scan with approved models, sandboxed delegation, rule layers checked by git hooks, agent caps, owner-only choices, secret and release checks, state file, test and PHPCS reminders, every setting a button with explanations; plus project guides, layered memory, lessons, a shared agent board, ponytail and WordPress checks."
     }
   ]
 }
