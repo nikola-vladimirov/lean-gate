@@ -43,6 +43,17 @@ function claudePaths() {
     backups: join(leanDir, 'backups'),
     done: join(leanDir, 'setup-done'),
     machine: join(leanDir, 'machine.json'),
+    migrated: join(leanDir, 'migrated-3.0'),
+    // The 2.x memory store, where lean-gate migrate and bin/lib/memory.sh look for it.
+    memory: slash(process.env.LEAN_MEMORY || path.join(os.homedir(), '.claude', 'lean-gate', 'memory')),
+  }
+}
+
+const isDir = folder => {
+  try {
+    return fs.statSync(folder).isDirectory()
+  } catch {
+    return false
   }
 }
 
@@ -67,7 +78,10 @@ function writeGlobal(paths, json) {
   let backup
   if (fs.existsSync(paths.globalFile)) {
     fs.mkdirSync(paths.backups, { recursive: true })
-    backup = join(paths.backups, `lean-gate.json.${stamp(new Date())}`)
+    // A second write in the same second gets a -n suffix, so an earlier backup is never overwritten.
+    const base = join(paths.backups, `lean-gate.json.${stamp(new Date())}`)
+    backup = base
+    for (let n = 1; fs.existsSync(backup); n++) backup = `${base}-${n}`
     fs.copyFileSync(paths.globalFile, backup)
   }
   fs.mkdirSync(path.dirname(paths.globalFile), { recursive: true })
@@ -138,9 +152,16 @@ export async function runSetup(args = []) {
   if (plan.changes.length === 0) console.log('will: leave the global file as it is')
   console.log('will: run the machine scan (lean-gate scan), so you can approve models after')
   console.log(`will: write ${paths.done}`)
+  // A machine with no global file and no 2.x memory never ran 2.x: mark it migrated, or session start would ask for a migration.
+  const fresh = !fs.existsSync(paths.globalFile) && !isDir(paths.memory) && !fs.existsSync(paths.migrated)
+  if (fresh) console.log(`will: write ${paths.migrated} (no 2.x settings or memory here, nothing to migrate)`)
   for (const note of plan.notes) console.log(`note: ${note}`)
   if (!opts.yes) return
 
+  if (fresh) {
+    fs.mkdirSync(path.dirname(paths.migrated), { recursive: true })
+    fs.writeFileSync(paths.migrated, `fresh 3.0 setup ${today()}, nothing from 2.x\n`, 'utf8')
+  }
   if (plan.changes.length > 0) {
     const backup = writeGlobal(paths, plan.next)
     console.log(`wrote ${paths.globalFile}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)

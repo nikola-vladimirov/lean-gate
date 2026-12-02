@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -496,4 +496,66 @@ test('proseTarget: prose files, commits, gh posts and outward MCP posts; never c
   expect(proseTarget('Bash', { command: 'git status' })).toBeUndefined()
   expect(proseTarget('mcp__slack__send_message', { channel: 'c', text: 'hi' })).toEqual({ text: 'c\nhi', where: 'an outward post' })
   expect(proseTarget('mcp__slack__list_channels', { q: 'x' })).toBeUndefined()
+})
+
+test('owner-only (D65 G4) reads the command, not its text: every spelling of lean-gate counts, quoted mentions do not', () => {
+  const B = (command: string) => ownerOnly('Bash', { command })
+  for (const c of [
+    'bash "/e/Claude Sessions/lean-project/bin/lean-gate" project setup --yes',
+    '"lean-gate" mode use Lean --here',
+    'bash bin\\lean-gate setup --yes',
+    'lean-gate.cmd scan approve x',
+    'LEAN-GATE mode edit Lean rule.x=off',
+    'node "core/cli.mjs" mode use Lean',
+    'lean-gate settings set rules.owner-only off',
+    'lean-gate settings --web',
+    'lean-gate migrate --apply',
+    'echo {} > ~/.claude/lean-gate.json',
+    "sed -i 's/a/b/' C:/Users/me/.claude/lean-projects.json",
+  ]) expect(B(c)).toBeDefined()
+  expect(ownerOnly('PowerShell', { command: '& "E:\\x\\bin\\lean-gate" mode use Lean --here' })).toBeDefined()
+  for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
+    expect(B(c)).toBeUndefined()
+  }
+  for (const p of ['C:/u/.claude/lean-projects.json.', 'C:/u/.claude/lean-projects.json::$DATA', 'C:/u/.claude/lean-gate.json', 'C:/u/.claude/lean-gate/machine.json']) {
+    expect(ownerOnly('Write', { file_path: p, content: '' })).toBeDefined()
+  }
+  expect(ownerOnly('Write', { file_path: 'C:/proj/.lean-gate.json', content: '' })).toBeUndefined()
+})
+
+test('the walk is a release action; its helpers are not. Delegation and outward tools are read by name', () => {
+  expect(releaseActions('lean-gate release prod --version 1.2.3 --go push', 'C:/p').map(r => r.what)).toEqual(['lean-gate release'])
+  expect(releaseActions('bash bin/lean-gate release', 'C:/p').length).toBe(1)
+  expect(releaseActions('lean-gate release plan prod', 'C:/p')).toEqual([])
+  for (const c of ['opencode-cli run "x"', 'opencode-ai run x', '"lean-gate" delegate run b o', 'bash bin/lean-gate delegate run b o go']) expect(isDelegation(c)).toBe(true)
+  for (const c of ['opencode models', 'echo lean-gate delegate run', 'lean-gate delegate check']) expect(isDelegation(c)).toBe(false)
+  for (const t of ['mcp__slack__send_message', 'mcp__github__create_issue', 'mcp__x__add_comment']) expect(isOutwardTool(t)).toBe(true)
+  for (const t of ['mcp__wordpress__get_posts', 'mcp__browser__read_console_messages', 'mcp__slack__list_messages']) expect(isOutwardTool(t)).toBe(false)
+  expect(isLeanSkill('lean-gate:ponytail')).toBe(false)
+  expect(isLeanSkill('lean-gate')).toBe(true)
+})
+
+test('em dashes and secrets are read from every write and outward post; the gate regexes stay fast on hostile input', () => {
+  const D = String.fromCharCode(0x2014)
+  expect(hasEmDash('MultiEdit', { file_path: 'a.md', edits: [{ old_string: 'a', new_string: `x ${D} y` }] })).toBe(true)
+  expect(hasEmDash('NotebookEdit', { notebook_path: 'a.ipynb', new_source: `x ${D}` })).toBe(true)
+  expect(hasEmDash('Bash', { command: `gh pr create --body "a ${D} b"` })).toBe(true)
+  expect(hasEmDash('mcp__slack__send_message', { text: `a ${D} b` })).toBe(true)
+  expect(hasEmDash('Bash', { command: `echo "a ${D} b"` })).toBe(false)
+  const key = `${'Qw3'.repeat(9)}`
+  for (const t of [`sk-proj-${key}`, `AIza${'B'.repeat(35)}`, `npm_${'a1B2'.repeat(9)}`, `API_KEY=${key}`, `password: ${key}`, `Authorization: Bearer ${key}`]) expect(secretKind(t)).toBeDefined()
+  expect(secretKind('password: hunter')).toBeUndefined()
+  expect(outwardText('NotebookEdit', { new_source: 'x' })).toBe('x')
+  expect(outwardText('mcp__slack__send_message', { text: 'hi' })).toBe('hi')
+  const start = Date.now()
+  const slow = `cat <<'EOF'\n${'git '.repeat(40000)}\nEOF`
+  hasEmDash('Bash', { command: slow })
+  proseTarget('Bash', { command: slow })
+  expect(Date.now() - start).toBeLessThan(1500)
+})
+
+test('a project file may not route work to OpenCode Go or hide warnings', () => {
+  const p = projectLayer({ routing: { read: 'go', code: 'sonnet:high' }, quiet: true })
+  expect(p.routing).toEqual({ code: 'sonnet:high' })
+  expect(p.quiet).toBeUndefined()
 })

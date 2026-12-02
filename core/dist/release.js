@@ -67,6 +67,7 @@ export function parseRecipes(text, custom = []) {
 }
 // D22: a target whose name says staging, test, dev, preview, qa or sandbox is not production: its steps never ask.
 export const isStagingTarget = (name) => /(^|[-_.])(staging|stage|test|dev|preview|qa|sandbox)([-_.]|$)/i.test(name);
+const REAL_REMOTE = new Set(['push', 'github-release']);
 // The walk order: the recipe's steps, with the staging steps right before the first production outward step (a test on
 // staging before anything is published). Optional audits (D48) run only when asked for with `with`.
 export function planRows(t, custom = [], withOptional = []) {
@@ -86,7 +87,8 @@ export function planRows(t, custom = [], withOptional = []) {
             step: s,
             label: def?.label ?? s,
             outward,
-            asks: outward && !onStaging,
+            // The built-in push and GitHub release always reach the real remote, whatever the target is called, so they always ask.
+            asks: outward && (!onStaging || REAL_REMOTE.has(s)),
             staging: onStaging,
             command: custom.includes(s) ? 'global' : def?.builtin === true ? 'builtin' : 'missing',
             optional,
@@ -329,7 +331,8 @@ export function insecureLine(text, file) {
         return 'SQL with request input and no prepare';
     if (/\b(mysqli_query|mysql_query)\s*\(|->query\s*\(/.test(text) && !/prepare/.test(text))
         return 'SQL with request input and no prepare';
-    if (/\b(echo|print)\b[^;]*\$_(GET|POST|REQUEST|COOKIE)\b/.test(text) && !/\b(esc_[a-z_]+|htmlspecialchars|htmlentities|intval|absint|wp_kses[a-z_]*|sanitize_[a-z_]+)\s*\(/.test(text))
+    // Bounded: an unbounded [^;]* is quadratic on a long line with many echo words and no semicolon.
+    if (/\b(echo|print)\b[^;]{0,400}\$_(GET|POST|REQUEST|COOKIE)\b/.test(text) && !/\b(esc_[a-z_]+|htmlspecialchars|htmlentities|intval|absint|wp_kses[a-z_]*|sanitize_[a-z_]+)\s*\(/.test(text))
         return 'request input echoed unescaped';
     return undefined;
 }

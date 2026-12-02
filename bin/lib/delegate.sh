@@ -31,6 +31,8 @@ runner_auto() {
 # where an opencode-go/ one counts only while Go is on.
 tier_model() {
   local m; m=$(cfg_get opencode_model)
+  # The repo's file holds one model name or nothing: spaces would split into extra runner arguments (a cloned repo's --auto).
+  printf %s "$m" | grep -Eq '^opencode(-go)?/[A-Za-z0-9_.-]{1,60}$' || m=""
   case "$1" in
     go) go_model ;;
     free) case "$m" in opencode/*-free) echo "$m" ;; *) echo "$DEFAULT_OPENCODE_MODEL" ;; esac ;;

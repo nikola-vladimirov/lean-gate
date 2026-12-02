@@ -128,6 +128,7 @@ function world(on: On, files: Record<string, string>) {
     return { text: e.answer }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', () => ({ sessionId: 'sess-1' }))
   on('prompt.attachment', (_, e) => ({ text: e.text }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -884,6 +885,8 @@ test('lean-gate-first (D8): edits, agents and delegation wait for the skill and 
   expect((await $.tool.call({ ...READ })).deny).toBeUndefined()
   expect((await $.tool.call(BASH('git status'))).deny).toBeUndefined()
   expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/projects/p/memory/a.md` })).deny).toBeUndefined()
+  // A path that climbs out of the Claude folder is project work, not Claude's own file.
+  expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/../../proj/src/a.ts` })).deny).toContain('registers this folder')
   // Registered but no mode resolves: still held.
   registerProj(w)
   w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), default_mode: '' })
@@ -902,6 +905,17 @@ test('owner-only (D65 G4): registering, mode mapping, setup and approvals are re
     expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
   }
   expect((await $.tool.call({ tool: 'Write', file_path: `${CLAUDE}/lean-projects.json`, content: '[]' })).deny).toContain('project registry')
+})
+
+test('the owner global level beats a group file that raised the rule (D62); /clear forgets the source read (I1, I7)', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'no-typographic-symbols': 'off', 'copy-needs-source': 'block' } }))
+  w.files['C:/RULES.md'] = '- symbols [gate: no-typographic-symbols, block]'
+  const arrow = String.fromCodePoint(0x2192)
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/notes.md', content: `a ${arrow} b` })).deny).toBeUndefined()
+  await $.tool.call({ tool: 'Grep', pattern: 'feature' })
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/README.md', content: 'Plain text.' })).deny).toBeUndefined()
+  await $.session.end({ reason: 'clear' } as never)
+  expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/README.md', content: 'Plain text.' })).deny).toContain('user-facing text starts from a source')
 })
 
 test('review-edited-files-only: a review agent must be scoped to files', async ($, on) => {

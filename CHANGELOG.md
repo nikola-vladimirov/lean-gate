@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.0.0 (2026-12-02)
+
+lean-gate 3.0: one rule core for every app, modes per folder, a machine scan with approved models, sandboxed delegation, layered memory, the token budget, release recipes, the settings repo and the 4-tab panel. The betas below list each part; this release adds the full review (D45: two Opus reviewers plus a free OpenCode second opinion) and its fixes. Upgrading from 2.x: `lean-gate migrate` (dry run first), then `lean-gate setup --yes`; see README, "Upgrading from 2.x".
+
+Security fixes from the full review:
+- A `RULES.md` in a parent folder inside the project's own repo (a monorepo package) loads as a repo layer, so it can only raise rules, never turn `owner-only` or the mandatory gate off.
+- `owner-only` reads the command, not its text: quoted, path, `.cmd`, upper-case and `node cli.mjs` spellings are caught; `settings set`, `settings --web`, `mode edit`, `mode reset`, `migrate --apply` and `--undo` and edits of `lean-gate.json` and `machine.json` are covered; commit messages and heredocs that only mention a command pass.
+- The release walk (`lean-gate release <target>`) counts as a release action for `release-needs-review`; `push` and `github-release` ask even on a staging target.
+- `no-secrets-outward` reads NotebookEdit and outward MCP posts and knows OpenAI, Google API, npm and Bearer tokens and unquoted `KEY=` or `password:` values; `no-em-dashes` covers MultiEdit, NotebookEdit, `gh` posts and MCP posts.
+- The delegation sandbox refuses secret files under Windows aliases (`::$DATA`, trailing dots, 8.3 names) and also `.git/`, `.ssh/`, `.htpasswd`, `.docker/config.json` and `.mcp.json`.
+- A tag or base named like an option (`--output=...`) is never passed to `git diff`.
+- `sync init` and `sync push` refuse to commit or send a secret, including one in unpublished commits, and refuse a symlinked path out of the clone.
+- A `~/.claude/../` path no longer counts as Claude's own file for the mandatory gate.
+- A `.lean-project` model value must look like an OpenCode model name.
+
+Other fixes:
+- Your panel press ranks above packs, so a rule the text pack raised can be lowered again.
+- A project's `.lean-gate.json` may only tighten agent limits; its `quiet` and `go` routes are ignored.
+- `/clear` forgets the source read; delegation is recognised in every spelling; loading `lean-gate:ponytail` no longer counts as loading lean-gate; read-only MCP tools no longer run the text rules.
+- The release walk records outward steps that ran and moves on to the next; release versions must look like versions.
+- `rules check` accepts a private repo's full block while its recorded confirmation holds.
+- `checks` works from a subfolder; `php`, `bash` and `shellcheck` come from the PATH only; `.cmd` tools get their arguments verbatim.
+- A fresh machine is marked migrated by setup; session end archives only dated drafts; `CLAUDE_CONFIG_DIR` is honored everywhere; backups never overwrite each other in the same second; `machine.json` is written atomically.
+- Quadratic regexes on tool input are bounded.
+
 ## 3.0.0-beta.11 (2026-12-02)
 
 Build step 11 of `docs/PLAN-3.0.md`: detect-first setup, the mandatory gate and the 4-tab panel. A public beta; the marketplace default stays 2.x.

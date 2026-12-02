@@ -181,7 +181,7 @@ Each step ends with its tests green and a public beta tag (`3.0.0-beta.N`, D55).
 9. Release recipes, targets, approvals and staging classes; checks per pack, dependency audit, review modes, findings files, failing-test proof, release audits (D19 to D23, D41 to D48).
 10. Settings repo, other-user presets, terminal and web settings views (token), adapters for other apps as Phase 0 allows (D9, D13, D49, D51).
 11. Detect-first setup and the mandatory gate (D8, D14), then the 4-tab panel in Simple and Advanced (D1, D2): last, so they show what is built.
-12. Docs, full review, 3.0.0.
+12. Docs, full review, 3.0.0. Done 2026-12-02 on `hub` (two Opus xhigh reviewers and a free OpenCode second opinion, 36 findings fixed, findings in the plugin data folder); tag and push wait for the owner.
 
 ## Done when
 

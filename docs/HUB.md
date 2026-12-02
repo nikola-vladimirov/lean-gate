@@ -28,7 +28,7 @@ The panel reference, with every button explained, is [MANUAL.md](MANUAL.md). The
 
 ## One-click settings
 
-Everything is a button; nothing needs a text editor. A press writes `~/.claude/lean-gate.json`.
+Everything is a button; nothing needs a text editor. A press writes `~/.claude/lean-gate.json`. Since 3.0, `Details` opens four tabs (Status, Work, Project, Rules); the sections below sit on one tab each, and some show only with `Advanced: on` (the table in [MANUAL.md](MANUAL.md#tabs-30) says which). Outside Claude Code, `lean-gate settings` shows the same tabs in a terminal or, with `--web`, as a local page.
 
 | Want to | Press |
 | --- | --- |
@@ -50,7 +50,7 @@ Everything is a button; nothing needs a text editor. A press writes `~/.claude/l
 
 The top row shows **Set up project** while the folder is not registered. It adopts the folder if it looks like a project (it has `AGENTS.md`, `CLAUDE.md`, `.git`, `composer.json` or `package.json`) and starts a new one if it does not. The Project section has both buttons separately.
 
-- **Start project:** Claude runs the setup cards (`STARTUP.md`), asks what the project is for, and scaffolds the smallest layout that carries it (see below). Loose ideas go through the grill (`GRILL.md`) first.
+- **Start project:** Claude runs `lean-gate project detect` and asks only its open questions (`STARTUP.md`); you run the setup it shows, or press Register this folder. Then it asks what the project is for and scaffolds the smallest layout that carries it (see below). Loose ideas go through the grill (`GRILL.md`) first.
 - **Adopt this folder:** Claude audits the folder, classifies every file, and shows a migration map. Nothing is renamed, moved or deleted until you approve it, and replaced text moves verbatim to an archive file. An existing `CLAUDE.md` and state file stay; `AGENTS.md` is added beside them.
 - Both end with **Walk test**: Claude must orient, name the next step and report status from the files alone. `lean-gate icm links` checks that every link in the project resolves.
 

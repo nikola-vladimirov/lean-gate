@@ -1,6 +1,6 @@
 # lean-gate hub: handoff
 
-Updated 2026-12-02 (3.0.0-beta.1 and beta.2 committed on `hub`, not pushed; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
+Updated 2026-12-02 (3.0.0 released: full review done, tag `v3.0.0` on `main` and `hub`; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
 
 Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec), `docs/PLAN-3.0.md` (the 3.0 plan), `docs/GLOSSARY.md` (terms).
 
@@ -11,22 +11,23 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 32-42: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 43-52: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 53-56: 3.0.0: the plan (grilled 2026-12-02)
-- 57-65: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, committed on `hub`, not pushed or tagged)
-- 66-73: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, committed on `hub`, not pushed or tagged)
-- 74-82: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, committed on `hub`, not pushed or tagged)
-- 83-90: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, committed on `hub`, not pushed or tagged)
-- 91-99: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, committed on `hub`, not pushed or tagged)
-- 100-107: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, committed on `hub`, not pushed or tagged)
-- 108-118: 3.0.0-beta.7: build step 7, tokens (2026-12-02, committed on `hub`, not pushed or tagged)
-- 119-128: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, committed on `hub`, not pushed or tagged)
-- 129-139: 3.0.0-beta.9: build step 9, releases (2026-12-02, committed on `hub`, not pushed or tagged)
-- 140-149: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, committed on `hub`, not pushed or tagged)
-- 150-158: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, committed on `hub`, not pushed or tagged)
-- 159-164: Next
-- 165-167: Commands
+- 33-43: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 44-53: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 54-57: 3.0.0: the plan (grilled 2026-12-02)
+- 58-66: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
+- 67-74: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
+- 75-83: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
+- 84-91: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
+- 92-100: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
+- 101-108: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
+- 109-119: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
+- 120-129: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
+- 130-140: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
+- 141-150: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
+- 151-159: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
+- 160-166: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+- 167-172: Next
+- 173-175: Commands
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -54,7 +55,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 
 `docs/PLAN-3.0.md` holds 65 decisions, all decided, and the build order; terms in `docs/GLOSSARY.md`. Prep done: model trial (D58 picks: kimi-k3.1-pro bulk code, gemini-4-argon reading and docs, gpt-6-luna second opinion, deepseek-v4.1-flash-free fallback), local Phase 0, an Opus plan review folded in as D61 to D65, migration grilled (D52 to D56), text rules (D59, D60), lessons trimmed to 50 lines (49 entries to `LESSONS-ARCHIVE.md`, backups `*.bak-2026-12-02` in the plugin data folder).
 
-## 3.0.0-beta.1: build step 1, the rule core (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
 
 - `core/rules.ts` (pure, host-neutral), compiled by `lean-gate core build` to `core/dist/rules.js` (committed; `selftest` catches a stale copy). `core/cli.mjs` (node CLI: `rules show|build|check|waivers`, `hook pre-commit|pre-push`, `hooks install|uninstall|status`), dispatched from `bin/lean-gate` (`rules`, `hooks`, `core`). `core/package.json` + `eslint.config.js` exist because the owner's node guard hook demands ESLint for a Node folder (`core/node_modules/` ignored).
 - `hooks/gate.ts` now imports `RULES`, `LEVELS`, `DEFAULT_LEVELS`, `secretKind` and the master switch from the core; `register.tsx` `loadConfig` applies tighten-only (D62) and the rule layers (cached 30 s). Three `mod.test.tsx` tests were changed on purpose: a project file can no longer lower a rule.
@@ -63,7 +64,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Left for later steps: the panel's per-project save of a lower level now has no effect (fix with modes keyed by folder, step 4); pack security rules and more line checks (step 9); `@AGENTS.md` index line (step 7); the board's plain-file protocol and lessons format (step 5).
 - Checks: 121 tests, selftest ok, validate ok, tsc only the 41 old `mod.test.tsx` errors, ESLint on `core/cli.mjs` clean (warnings only), e2e of the git hooks in a scratch repo (block, waiver, chaining, uninstall, pre-push, node missing, dist missing).
 
-## 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
 
 - `core/migrate.ts` (pure plan: standing rules to the workspace layer, memory notes to plan and state files, name matching by word) and `core/migrate-cli.mjs` (gather, report, backup, apply, undo), dispatched as `lean-gate migrate`. `core/tabs.ts` holds the 4-tab model as data.
 - Owner's real dry run (read-only, 2026-12-02): 14 standing rules from `E:/Claude Sessions/CLAUDE.md` (9 tagged), 16 files written and 5 archives for arthdecor, groundhogg-custom, lean-project (state only), Nashenski Engine and nashenski-pro; nashenski, tokenforge and lean-project keep their decisions because they have several plan files. Report saved in the session notes folder as `migrate-dry-run-2026-12-02.txt`. **Not applied**: `lean-gate migrate --apply` waits for the owner's yes.
@@ -71,7 +72,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - On Windows the CLI's home is `os.homedir()` (USERPROFILE), memory.sh uses `$HOME`; they agree on this machine. Tests of the CLI must set both, plus `LEAN_MEMORY`.
 - Checks: 130 tests, selftest ok, validate ok, ESLint 0 errors on core, e2e migrate in a fake home (apply, refuse a second apply, undo byte for byte, second undo is a no-op).
 
-## 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
 
 - `core/scan.ts` (pure: tiers, ranking, proposal, machine file, allowlist `canRun`, `chain`, versions, deny list, trial check), `core/scan-cli.mjs` (finding, model listing, machine.json, sandbox, env, versions; dispatched as `lean-gate scan`), `catalog/catalog.json` and `catalog/skills.json`. `bin/lib/delegate.sh`: kinds, allowlist filter, sandbox, `delegate trial`, adapters (opencode, gemini, codex, ollama). Session start exports confirmed tools' PATH through `CLAUDE_ENV_FILE`.
 - Real scan of this machine (into a scratch config dir, so the real `~/.claude/lean-gate/machine.json` is **not written**); report in the session notes folder as `machine-scan-2026-12-02.txt`: 24 tools found (6 PHP 8.0 to 8.5, 2 node, 3 python, Laragon, VSCodium, git, gh; Antigravity found, not drivable; LM Studio found with no models), 40 usable models (2 local through OpenCode's ollama providers, 29 Go, 9 free), 37 pay left out. The proposal picks the local `ollama/gemma4-uncensored:latest` for all three kinds, because tier comes first (D5) and unknown models score 5/4/3; Ollama was deleted from this machine, so those two OpenCode providers would fail their trial. The owner should approve with `--for` (kimi-k3.1-pro for code, gemini-4-argon for read, gpt-6-luna for review) or drop the ollama providers from OpenCode.
@@ -80,7 +81,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Not verified: the gemini, codex and ollama adapters (no gemini or codex CLI here, Ollama deleted); symlink refusal (Git Bash makes copies, not links). Verified e2e with a fake OpenCode CLI: no scan exits 3, a failing preferred model falls over, secrets and outside paths refused, unapproved and untrialed models skipped, a trial passes and unlocks the model, sandboxes removed.
 - Checks: 140 tests, selftest ok, validate ok, ESLint 0 errors on core.
 
-## 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
 
 - `core/modes.ts` (presets, `buildMode`, remote normalising and `.git/config` reading, `resolveMode`, `modeLayer`, `modeText`), `core/mode-cli.mjs` (`lean-gate mode`). Gate: `lead` and `mode_name` in Config (global or mode only), rule `lead-only` checked first, the `outside` route as a runner value, mode lines in the session prompt, the panel's Model routing note. `delegate.sh` follows the folder's scope.
 - The owner's mode **Mine** (D53) is saved in `~/.claude/lean-gate.json` under `modes` (backup in `~/.claude/lean-gate/backups/`), scope on, lead opus:max, 2 agents per kind, the code and review picks as hints. No folder uses it yet and `default_mode` is unset: mapping folders is the owner's (D65 G4). Inert under the installed 2.0 gate.
@@ -88,7 +89,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Found: on Windows real OpenCode runs left the sandbox folder busy for a moment (`rm: Device or resource busy`); removal is quiet now with an hourly sweep. Three empty `/tmp/lean-gate-run.*` folders from this build remain until the next run sweeps them.
 - Checks: 184 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e of `lean-gate mode` and the scope in a scratch config dir.
 
-## 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
 
 - `core/board.ts` (board lines, run facts, open runs, next card id, verdict check, `findBoard` like `board_file`), `core/board-cli.mjs` (helpers the bash CLI calls). Kept the 2.x board line format (`- date time | who | verb | card | text`) and added the verbs `run` and `verdict`, instead of the plan's proposed field order, so the existing CLI, panel and tests keep working (D31 only fixes "plain markdown with an append format").
 - `delegate run` makes the card and refuses while one is open (exit 4); `board verdict` records it, writes the lesson (`--mode <kind>/<model>`) and demotes on promotion (`scan demote`, new `demoted` in machine.json, `propose` and `chain` put demoted models last). Gate rule `verdict-before-next` (block) with `isGitCommit`; the AGENTS.md block ends with the "Board and lessons" card (`WORKFLOW_CARD` in `core/rules.ts`), so every existing generated block reads as stale until `lean-gate rules build`.
@@ -97,7 +98,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - A patch slip fixed before commit: a JavaScript `replace` turned bash `$'	'` into spliced text in `bin/lean-gate`; restored from HEAD and reapplied with a function replacer (lesson recorded).
 - Checks: 194 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e in scratch: card, refusal, short reason, subagent verdict refused, lesson, second sighting promoted and demoted, chain reordered, a non-run card refused.
 
-## 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
 
 - `core/memory.ts` (`upsertSection`, `mergeNotes` on the migration's sorting with stable sections, `draftItems`, `claudeItems`, `inboxLine`, `memoryLayers`, `pickLayer`), `core/memory-cli.mjs` (merge, inbox, done, layers). `bin/lib/memory.sh`: `--layer`, layer notes in recall and index, the link notice, pass-through to node. Session end runs `memory merge --apply --quiet`; session start prints `memory inbox --line`. `migrateMemory` takes a verb (migrated or merged).
 - D26 and D56 meet on Claude's feedback notes: D26 archives inboxes after merging, D56 keeps feedback notes as each rule's why. Built: feedback notes are never moved (`memory done` refuses them); Claude project notes and newer drafts wait for the model (judgment), then `memory done` archives them. lean-gate notes merge automatically.
@@ -105,7 +106,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Delegated: D16 memory-cli on kimi (fixed: an empty notes.md and memory folder created when only drafts were archived, the index rewritten with nothing moved, a hand-rolled URL parse that ESLint rejected), D17 tests on kimi (accepted, 23 tests, two mutations caught), D18 manual on gemini-4-argon (fixed: the lessons file is not in the repo, `memory forget` takes a number). The three runs made their own run cards on the scratch boards, so the card code worked in real use.
 - Checks: 217 tests, selftest ok, validate ok, ESLint 0 errors on core; e2e in scratch: dry run, apply, stable sections on a second merge from the session-end hook, inbox line and list, done refusing feedback and archiving a project note with its index line, layers, recall, index.
 
-## 3.0.0-beta.7: build step 7, tokens (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
 
 - `core/tokens.ts` (`estimateTokens`, `START_BUDGET` 1500, `startReport`, the ledger `ledgerLine`/`parseLedger`/`ledgerSummary`/`statusLine`, `agentsPointer`, `mcpServers`, `unpinned`, `textHash`), `core/tokens-cli.mjs` (report, add, ledger). `lean-gate tokens` in `bin/lean-gate` measures start live (ponytail with a scratch home); `tokens --line` feeds the panel's tool lines.
 - Session start prints a routing card under the old marker instead of `SKILL.md`: about 1360 tokens with ponytail (was about 2860). It records `start-chars` in the plugin data folder. Selftest now caps lean-gate's start output at 4000 characters.
@@ -116,7 +117,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Delegated: D19 tokens-cli on kimi (accepted), D20 tests on kimi (fixed: a hash without its multiply and a blank pointer file survived mutation), D21 manual on gemini-4-argon (fixed: it claimed commands are printed and that the rules may deny at block). D21 was the first run with the output line and the ledger: it answered summary first and logged 4549 in, 1483 out.
 - Checks: 229 tests, selftest ok, validate ok, ESLint 0 errors; e2e in scratch for the CLI (report, line, add, ledger, bad numbers, a secret in env never printed) and `lean-gate tokens` on this repo.
 
-## 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
 
 - `core/prose.ts` (`proseOnly`, `symbolsIn`, `phrasesIn`, `isProseFile`, `isUserFacing`, `openItemsIn`, `unverifiedClaimIn`); `packs/text.md` (six gated rules, the style card, English and Bulgarian phrases). `core/rules.ts`: `[phrase]` and `[phrase: xx]` tags (`RuleLine.phrase`), `layerPhrases`, the text pack loaded for every project (not reported missing when not shipped and not listed), phrase lines grouped per language in the block.
 - Gate: `proseTarget` in `hooks/gate.ts` (prose files, git commits, gh pr/issue/release, outward MCP tools by name); `hooks/register.tsx` checks symbols, phrases and `copy-needs-source` (any Grep, Glob, WebFetch, WebSearch, or a Read of a non-user-facing file is a source) before the call, and the final reply at `turn.complete` (em dashes, symbols, phrases, `no-open-items`, `no-unverified-claims`; a live check is curl, wget, http, ssh, wp or a browser or preview tool this turn).
@@ -126,7 +127,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Lessons: the backslash lesson (seen three times) became a local rule; the lessons file is back under 60 lines.
 - Checks: 238 tests, selftest ok, validate ok, ESLint 0 errors.
 
-## 3.0.0-beta.9: build step 9, releases (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
 
 - `core/release.ts`: the step library (`STEPS`), `parseRecipes` (a `## Release` section, `target` and `requires` lines), `isStagingTarget`, `planRows` (staging steps before the first outward step, optional audits only with `with`), `compareVersions`, `satisfies`, `versionsIn`, `bumpMismatches`, `changelogSection`, the findings file (`findingsPath`, `findingsTemplate`, `parseFindings`, `findingProblems`), `npmAuditCounts`, `composerAuditCounts`, `manifestsWithoutLock`, `CHECKS` and `checksFor`, `insecureLine`, review modes and `reviewPlan`. `core/release-cli.mjs` (release plan, targets, requires, version, changelog, findings, deps, review-plan; checks). `bin/lib/release.sh`: the walk (`lean-gate release`) and `lean-gate checks`.
 - The walk stops before each production outward step and prints the `--go <step>` command for after the owner's yes (D22). The release base is the newest tag other than this release's own (`git describe --exclude`), found in e2e: without it a rerun after the tag step reviewed nothing.
@@ -137,7 +138,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Mistake: `bin/lean-gate` was edited while D25 ran; bash read the shifted file after the run and printed a syntax error at the end (the answer and card were already written). Lesson recorded.
 - Checks: 252 tests, selftest ok, validate ok, ESLint 0 errors; e2e in scratch: plan, requirements, a walk that stops at the review, creates the findings file, blocks on an open important finding, passes a fixed one, stops at an audit finding until `--ack`, tags once, stops before the push, and stops when the push fails.
 
-## 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
 
 - Built by three Sonnet xhigh agents (owner's choice for this step), one lane each with disjoint files; the lead wired dispatch, session start, the selftest drift list and the docs, and verified each lane (code read, own e2e in temp `CLAUDE_CONFIG_DIR`s).
 - `core/sync.ts` and `core/sync-cli.mjs` (D9): `sync init|pull|push|status`; clone in `~/.claude/lean-gate/settings-repo` (`settings.json` plus `rules/`). Deliberate choices: pull applies only when HEAD moved (keeps unpushed local edits), push fetches first and refuses a stale clone, push mirrors rule removals into the clone but pull never deletes, `core.autocrlf=false`. Session start runs `sync pull --quiet` when the clone exists (not on resume or compact).
@@ -147,7 +148,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Not wired yet: the gate's "warns until setup" (D65 G4) can read `setup-done`; `setup` does not register `folder_modes`. Both belong to step 11 (detect-first setup, D14). Not checked: the 30 minute idle stop and the TTY menu by hand (the agent drove it with a faked TTY).
 - Checks: 293 tests, selftest ok, validate ok, ESLint 0 errors.
 
-## 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, committed on `hub`, not pushed or tagged)
+## 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
 
 - `core/project.ts` and `core/project-cli.mjs` (D14), built by one Opus xhigh agent (routing: code opus:xhigh) and verified by the lead (code read, own e2e on a fake WordPress.org plugin with a remote): `detect`, `questions`, `setupPlan`, `withPacks`. No `laravel` pack exists yet, so none is suggested for Laravel apps; a packs line inside a code fence would be the one merged into (marked shortcut).
 - Gate (lead): `GATED_TOOLS`, `isDelegation` and `ownerOnly` in `hooks/gate.ts`; in `hooks/register.tsx` the `owner-only` check and the D8 block (`registeredHere`: registry hit and `cfg.mode_name`; `ownFile`: the Claude folder and TEMP, TMP, TMPDIR; `setupDone`: the mark, cached once seen). `lean-gate-first` default raised to block. Six mutants caught.
@@ -156,10 +157,17 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Note for this machine: `setup-done` does not exist here yet, so the gate only warns; once the owner runs `lean-gate setup --yes`, unregistered folders block edits.
 - Checks: 305 tests, selftest ok, validate ok, ESLint 0 errors.
 
+## 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+
+- Full review (D45, main plus second): reviewer 1 (Opus xhigh) on the CLIs and shell, reviewer 2 (Opus xhigh) on the rule logic and gate, second opinion `opencode/deepseek-v4.1-flash-free` on `sync-cli.mjs` (Go was over its limit). 36 findings, all fixed; table in `~/.claude/lean-gate/reviews/lean-project/3.0.0.md` (public repo, D61). Reviewer 1 fixed its own findings in the CLIs and shell; the lead fixed the gate, rules, release and sync ones.
+- Lead fixes: C1 repo-kind parent layers (and the hook's folder list keeps `.git`), C2 and I2 `ownerOnly` on the tokenizer with `OWNER_FILES`, C3 the walk as a release action and `REAL_REMOTE`, I1 owner levels after packs, I3 dot segments in `ownFile`, I4 and I5 em dash and secret coverage, I6 bounded regexes, I7 `/clear`, minors. Each has a test that failed when the fix was reverted (mutation checked).
+- Docs: README "New in 3.0" and "Upgrading from 2.x", HUB tabs, MANUAL rows for every behavior change, CHANGELOG 3.0.0, GLOSSARY "Owner's choice", `plugin.json` 3.0.0.
+- Checks: 312 tests, selftest ok, validate ok.
+
 ## Next
 
 1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.11` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Build step 12 of "Build order" in `docs/PLAN-3.0.md`: docs, the full review and 3.0.0.
+2. Done: 3.0.0 tagged, pushed and released (owner's yes 2026-12-02).
 3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands

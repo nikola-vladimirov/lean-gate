@@ -369,7 +369,10 @@ function saveMachine(file, machine) {
     found: machine.found.map(tool => ({ ...tool, path: slash(tool.path) })),
   };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
+  // A temp file and a rename: a crash mid-write must not lose the approvals and trials.
+  const temporary = `${file}.lean-gate-tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
+  fs.renameSync(temporary, file);
 }
 
 function proposalLine(machine) {
@@ -446,9 +449,11 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
     return exit(1);
   }
   fs.writeFileSync(path.join(sandbox, 'brief.md'), brief, 'utf8');
+  // The native realpath gives Windows' long names (WP-CON~1.PHP is wp-config.php), so the deny list sees the real name.
+  const realPath = fs.realpathSync.native;
   let realProject;
   try {
-    realProject = fs.realpathSync(project);
+    realProject = realPath(project);
   } catch {
     err(`no project folder at ${slash(project)}`);
     return exit(1);
@@ -474,14 +479,21 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
       continue;
     }
     // A link inside the project could point at a secret elsewhere, so the real target is checked too.
-    const real = fs.realpathSync(source);
+    let real;
+    try {
+      real = realPath(source);
+    } catch {
+      out(`missing: ${display}`);
+      continue;
+    }
     const realRelative = path.relative(realProject, real);
     if (realRelative.startsWith('..') || path.isAbsolute(realRelative) || S.denied(slash(realRelative))) {
       err(`refused (secret or outside the project): ${display}`);
       continue;
     }
 
-    const destination = path.join(sandbox, relative);
+    // The copy keeps the real name, not a short or aliased one.
+    const destination = path.join(sandbox, realRelative);
     try {
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(source, destination);

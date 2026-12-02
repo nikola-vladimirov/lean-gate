@@ -73,12 +73,19 @@ d=$(dirname "$0")
 if [ -x "$d/NAME.lean-gate-chained" ]; then printf '%s\n' "$input" | "$d/NAME.lean-gate-chained" "$@" || exit $?; fi
 ` : String.raw`if [ -x "$d/NAME.lean-gate-chained" ]; then "$d/NAME.lean-gate-chained" "$@" || exit $?; fi
 `) + String.raw`command -v node >/dev/null 2>&1 || { echo "lean-gate: node not found, hard-rule checks skipped (fail open)" >&2; exit 0; }
-cli="ROOT/core/cli.mjs"
-[ -f "$cli" ] || cli=$(ls -d "$HOME"/.claude/plugins/cache/lean-gate/lean-gate/*/core/cli.mjs 2>/dev/null | sort -V | tail -n 1)
+cli='ROOT/core/cli.mjs'
+c=$CLAUDE_CONFIG_DIR; [ -n "$c" ] || c="$HOME/.claude"
+[ -f "$cli" ] || cli=$(ls -d "$c"/plugins/cache/lean-gate/lean-gate/*/core/cli.mjs 2>/dev/null | sort -V | tail -n 1)
 { [ -n "$cli" ] && [ -f "$cli" ]; } || { echo "lean-gate: core not found, hard-rule checks skipped (fail open)" >&2; exit 0; }
 ` + (push ? `printf '%s\\n' "$input" | node "$cli" hook NAME "$@"\n` : `node "$cli" hook NAME "$@" </dev/null\n`);
-  return text.replaceAll('ROOT', slash(pluginRoot)).replaceAll('NAME', name);
+  // NAME first: the plugin root goes in last, so a folder name holding NAME is never rewritten, and single quotes keep a $ or
+  // a backtick in it literal.
+  return text.replaceAll('NAME', name).replaceAll('ROOT', slash(pluginRoot).replaceAll("'", String.raw`'\''`));
 };
+
+// rules build records why it kept the private layers (the repo was confirmed private, with these remotes), so the offline
+// rules check compares against the same block instead of calling every private repo stale.
+const SCOPE_FILE = 'lean-gate-rules-scope';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -145,6 +152,11 @@ async function main() {
 
   const top = run('git', ['rev-parse', '--show-toplevel']);
   if (top !== undefined && top.trim() !== '') project = slash(top.trim());
+  const scopePath = () => {
+    const found = run('git', ['rev-parse', '--git-path', SCOPE_FILE])?.trim();
+    return found ? resolve(project, found) : undefined;
+  };
+  const remoteList = () => (run('git', ['remote', '-v']) ?? '').replace(/\r/g, '');
 
   const globalConfig = asObject(read(join(claudeDir, 'lean-gate.json')));
   const projectConfig = asObject(read(join(project, '.lean-gate.json')));
@@ -225,6 +237,11 @@ async function main() {
       console.log(block);
       return;
     }
+    const scopeFile = scopePath();
+    if (scopeFile !== undefined) {
+      const kept = shareableOnly || remotes === undefined || remotes.trim() === '' ? 'other' : 'private';
+      writeFileSync(scopeFile, `${kept}\n${remoteList()}`, 'utf8'); // security-ok: inside the repo's own git folder
+    }
     if (next === old) {
       console.log('AGENTS.md rules block already current');
     } else {
@@ -248,7 +265,11 @@ async function main() {
 
   const quiet = args.length === 3 && args[2] === '--quiet';
   if (args[0] === 'rules' && args[1] === 'check' && (args.length === 2 || quiet)) {
-    const shareableOnly = (run('git', ['remote']) ?? '').trim() !== '';
+    // Offline: a repo with a remote is shareable-only, unless the last build confirmed it private with the same remotes.
+    const scopeFile = scopePath();
+    const recorded = scopeFile === undefined ? '' : read(scopeFile) ?? '';
+    const confirmedPrivate = recorded === `private\n${remoteList()}`;
+    const shareableOnly = (run('git', ['remote']) ?? '').trim() !== '' && !confirmedPrivate;
     const block = R.compileBlock(layers, resolved.levels, shareableOnly);
     const old = read(agentsPath);
     if (old === undefined) return;
@@ -267,13 +288,32 @@ async function main() {
   }
 
   if (args[0] === 'rules' && args[1] === 'waivers' && (args.length === 2 || args.length === 3)) {
-    const base = args.length === 3
-      ? args[2]
-      : (run('git', ['describe', '--tags', '--abbrev=0'])?.trim() || EMPTY_TREE);
+    // The base reaches git diff as a resolved object id only: a cloned repo's tag named --output=<path> must never become
+    // an option.
+    let label = EMPTY_TREE;
+    let base = EMPTY_TREE;
+    if (args.length === 3) {
+      const given = args[2];
+      const id = given.startsWith('-') ? undefined : run('git', ['rev-parse', '--verify', '-q', given])?.trim();
+      if (!id) {
+        console.error(`lean-gate: rules waivers: ${given} is not a tag, branch or commit here`);
+        process.exitCode = 2;
+        return;
+      }
+      label = given;
+      base = id;
+    } else {
+      const tag = run('git', ['describe', '--tags', '--abbrev=0'])?.trim();
+      const id = tag ? run('git', ['rev-parse', '--verify', '-q', `refs/tags/${tag}^{commit}`])?.trim() : undefined;
+      if (id) {
+        label = tag;
+        base = id;
+      }
+    }
     const diff = run('git', ['diff', '-U0', '--no-color', base, 'HEAD']) ?? '';
     const found = R.waivers(R.addedLines(diff));
     if (found.length === 0) {
-      console.log(`no waivers since ${base}`);
+      console.log(`no waivers since ${label}`);
       return;
     }
     for (const item of found) console.log(`${item.file}:${item.line} ${item.rule}: ${item.reason}`);
@@ -295,9 +335,12 @@ async function main() {
         const fields = line.trim().split(/\s+/);
         if (fields.length < 4) continue;
         const [, localSha, , remoteSha] = fields;
+        if (!/^[0-9a-f]{40,64}$/.test(localSha) || !/^[0-9a-f]{40,64}$/.test(remoteSha)) continue;
         if (/^0+$/.test(localSha)) continue;
         let from = remoteSha;
-        if (/^0+$/.test(remoteSha)) {
+        // A remote tip this clone never fetched (a force push) cannot be diffed against: check what no remote has instead.
+        const known = !/^0+$/.test(remoteSha) && run('git', ['cat-file', '-e', `${remoteSha}^{commit}`]) !== undefined;
+        if (!known) {
           const listed = run('git', ['rev-list', localSha, '--not', '--remotes']);
           const commits = (listed ?? '').trim().split(/\s+/).filter(Boolean);
           if (commits.length === 0) continue;

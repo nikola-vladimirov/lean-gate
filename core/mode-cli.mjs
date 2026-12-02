@@ -54,7 +54,11 @@ function writeGlobal(paths, json) {
       return false
     }
     fs.mkdirSync(paths.backups, { recursive: true })
-    fs.copyFileSync(paths.globalFile, join(paths.backups, `lean-gate.json.${timestamp(new Date())}`))
+    // A second write in the same second gets a -n suffix, so the backup of the first state is never overwritten.
+    const base = join(paths.backups, `lean-gate.json.${timestamp(new Date())}`)
+    let backup = base
+    for (let n = 1; fs.existsSync(backup); n++) backup = `${base}-${n}`
+    fs.copyFileSync(paths.globalFile, backup)
   }
   fs.mkdirSync(slash(path.dirname(paths.globalFile)), { recursive: true })
   const temporary = `${paths.globalFile}.lean-gate-tmp`

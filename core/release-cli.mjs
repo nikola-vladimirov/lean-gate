@@ -276,7 +276,15 @@ function releaseChangelog(context, version, options) {
   }
 }
 
+// A release version as a file name: digits first, then letters, digits, dots, plus and minus, never a path.
+const safeVersion = version => /^v?\d[0-9A-Za-z.+-]{0,63}$/.test(version) && !version.includes('..')
+
 function releaseFindings(context, version, options) {
+  if (!safeVersion(version)) {
+    console.log(`findings: ${version} is not a release version (like 1.2.3 or 1.2.3-beta.1)`)
+    process.exitCode = 2
+    return
+  }
   const isPublic = options.public === undefined || options.public === '1'
   const data = options.data === undefined ? join(context.claudeDir, 'lean-gate') : slash(options.data)
   const project = options.project ?? path.basename(context.root)
@@ -443,17 +451,23 @@ function changedFiles(root) {
   return files
 }
 
+// A name is the path as typed, from the current folder (so `checks fast bad.sh` in a subfolder finds it), else from the root
+// (the release walk's list); either way it must lie inside the root.
 function normalizedFiles(root, names) {
   const files = []
   for (const name of names) {
-    const file = path.isAbsolute(name)
-      ? slash(path.relative(root, name))
-      : slash(name).replace(/^\.\//, '')
-    if (file === '' || !isFile(join(root, file)) || files.includes(file)) continue
+    const typed = path.resolve(process.cwd(), name)
+    const source = isFile(typed) ? typed : path.resolve(root, name)
+    const file = slash(path.relative(root, source))
+    if (file === '' || file === '..' || file.startsWith('../') || path.isAbsolute(file) || !isFile(join(root, file)) || files.includes(file)) continue
     files.push(file)
   }
   return files
 }
+
+// Syntax checks never run code, so their tools come from the PATH only: a repo's committed vendor/bin/php or
+// node_modules/.bin/bash must not stand in for them.
+const PATH_ONLY = new Set(['php', 'bash', 'shellcheck'])
 
 function findTool(root, tool) {
   const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : []
@@ -461,7 +475,7 @@ function findTool(root, tool) {
     ? [...extensions.map(extension => `${tool}${extension}`), tool]
     : [tool]
   const pathFolders = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean)
-  const folders = [join(root, 'vendor/bin'), join(root, 'node_modules/.bin'), ...pathFolders]
+  const folders = PATH_ONLY.has(tool) ? pathFolders : [join(root, 'vendor/bin'), join(root, 'node_modules/.bin'), ...pathFolders]
   for (const folder of folders) {
     for (const name of names) {
       const candidate = join(folder, name)
@@ -474,10 +488,14 @@ function findTool(root, tool) {
 function executeCheck(root, found, argv) {
   let command = found
   let args = argv.slice(1)
+  let verbatim = false
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(found)) {
-    const quote = value => `"${String(value).replace(/"/g, '""')}"`
+    // cmd.exe /s strips one outer pair of quotes, so the whole line is quoted once more and passed verbatim (as scan-cli does);
+    // without verbatim node escapes the quotes and cmd cannot find the tool.
+    const quote = value => `"${String(value).replace(/"/g, '')}"`
     command = 'cmd.exe'
-    args = ['/d', '/s', '/c', [found, ...args].map(quote).join(' ')]
+    args = ['/d', '/s', '/c', `"${[found, ...args].map(quote).join(' ')}"`]
+    verbatim = true
   }
   try {
     execFileSync(command, args, {
@@ -486,6 +504,7 @@ function executeCheck(root, found, argv) {
       timeout: 120000,
       maxBuffer: 16 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsVerbatimArguments: verbatim,
     })
     return { ok: true }
   } catch (error) {

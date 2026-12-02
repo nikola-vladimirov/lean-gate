@@ -75,7 +75,7 @@ import {
   statsView,
 } from './gate'
 import type { Config, Level, Project, Release, RoutingKey } from './gate'
-import { layerPhrases, loadLayers, resolveLevels } from '../core/rules'
+import { isLevel, layerPhrases, loadLayers, maxLevel, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
@@ -119,6 +119,7 @@ const EMPTY: LeanGateBand = {
 const band = atom({ plugin: 'lean-gate', key: 'band' } as const, EMPTY)
 const PANE = 'lean-gate'
 const TAB_IDS: string[] = TABS.map(t => t.id)
+const asObj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 // The panel section each tab item (core/tabs.ts) draws; a section whose id is an item id needs no row here.
 const SECTION_ITEM: Record<string, string> = {
   project: 'registry', rules: 'rule-levels', builder: 'rule-builder', workflow: 'agents', review: 'review-scope', wpdev: 'wordpress',
@@ -137,7 +138,6 @@ const routeText = (r: LeanGateRoute) => (isRunner(r) ? runnerText(r) : r)
 // What a routing button steps through; a value typed into the config by hand is kept until the button is pressed.
 const MODEL_NAMES = ['haiku', 'sonnet', 'opus', 'fable', 'free', 'go'] as const
 // Sends work to a runner: it counts as delegation, so the read run starts over.
-const DELEGATE_RUN = /\blean-gate\s+delegate\s+run\b/
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const AGENT_LIMITS = [0, 2, 3, 4, 6, 8] as const
 const SECTION_CAPS = [0, 1, 2, 3, 4, 6] as const
@@ -298,7 +298,8 @@ async function ruleLayers($: EngineInterface): Promise<Layer[]> {
   if (ruleCache?.key === key && Date.now() - ruleCache.at < 30000) return ruleCache.layers
   const io = {
     read: (p: string) => readText($, p),
-    list: async (d: string) => (await $.fs.list(d).catch(() => [])).filter(e => e.kind === 'file').map(e => e.name),
+    // Files, plus a `.git` folder, which marks the repo top for the repo layer (D62).
+    list: async (d: string) => (await $.fs.list(d).catch(() => [])).filter(e => e.kind === 'file' || e.name === '.git').map(e => e.name),
   }
   const { layers: ls } = await loadLayers(io, { project, claudeDir: await claudeDir($), pluginRoot })
   ruleCache = { key, at: Date.now(), layers: ls }
@@ -336,8 +337,22 @@ async function loadConfig($: EngineInterface): Promise<Config> {
   const ml = modeLayerOf(choice)
   const c = mergeConfig(global, ml, projectLayer(project))
   c.mode_name = choice.mode?.name ?? ''
-  c.rules = tightenOnly(mergeConfig(global, ml).rules, c.rules).levels
-  c.rules = resolveLevels(c.rules, await ruleLayers($).catch(() => []), id => id in c.rules).levels
+  const g = mergeConfig(global, ml)
+  // A repo's limits may only tighten (0 means no limit, the loosest).
+  const tight = (a: number, b: number) => (a === 0 ? b : b === 0 ? a : Math.min(a, b))
+  c.max_agents = tight(g.max_agents, c.max_agents)
+  for (const k of Object.keys(c.agent_caps) as (keyof typeof c.agent_caps)[]) c.agent_caps[k] = tight(g.agent_caps[k], c.agent_caps[k])
+  c.delegate_after_lead_calls = Math.min(g.delegate_after_lead_calls, c.delegate_after_lead_calls)
+  c.rules = tightenOnly(g.rules, c.rules).levels
+  const r = resolveLevels(c.rules, await ruleLayers($).catch(() => []), id => id in c.rules)
+  // D62: the owner's own levels (the panel, the global file) rank above packs, so a press can lower what a pack raised; a project's
+  // raise and a hard floor still hold.
+  const raised = asObj(projectLayer(project).rules)
+  for (const [k, v] of Object.entries(asObj(global.rules))) {
+    if (!(k in r.levels) || !isLevel(v)) continue
+    r.levels[k] = maxLevel(maxLevel(v, isLevel(raised[k]) ? raised[k] : 'off'), r.hardFloor[k] ?? 'off')
+  }
+  c.rules = r.levels
   return c
 }
 
@@ -605,7 +620,8 @@ const registeredHere = async ($: EngineInterface, cfg: Config) => cfg.mode_name 
 // Claude's own files (memory, plans, settings under the Claude folder) and the temp folders are not project work.
 async function ownFile($: EngineInterface, path: string): Promise<boolean> {
   const roots = [await claudeDir($), await $.env.get('TEMP'), await $.env.get('TMP'), await $.env.get('TMPDIR')].filter((r): r is string => typeof r === 'string' && r !== '').map(r => norm(r).replace(/\/+$/, '').toLowerCase())
-  const p = norm(path).toLowerCase()
+  // Dot segments resolved first: `~/.claude/../work/a.ts` is not Claude's own file.
+  const p = norm(path).split('/').reduce<string[]>((out, s) => (s === '..' ? out.slice(0, -1) : s === '.' ? out : [...out, s]), []).join('/').toLowerCase()
   return roots.some(r => p === r || p.startsWith(`${r}/`))
 }
 // D65 G4: the machine setup mark; once it is there, the mandatory gate may block.
@@ -717,7 +733,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   // Counters first and synchronously: nothing awaited yet, so parallel calls each get their own count.
   let before = 0
   if (isLead) {
-    if (tool === 'Edit' || tool === 'Write' || DELEGATE_RUN.test(shellCommand(tool, e as unknown as Record<string, unknown>) ?? '')) mem.run = 0
+    if (tool === 'Edit' || tool === 'Write' || isDelegation(shellCommand(tool, e as unknown as Record<string, unknown>) ?? '')) mem.run = 0
     else if (DELEGATE.has(tool)) {
       before = mem.run
       mem.run++
@@ -786,7 +802,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     if (top) {
       const names = staged.split('\n').map(s => s.trim()).filter(Boolean)
       const present = new Set<string>()
-      for (const n of names) for (const l of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock', 'composer.lock']) {
+      for (const n of names.filter(x => /(^|\/)(package|composer)\.json$/.test(x))) for (const l of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock', 'composer.lock']) {
         const p = `${n.replace(/[^/]*$/, '')}${l}`
         if (await $.fs.exists(`${norm(top)}/${p}`).catch(() => false)) present.add(p)
       }
@@ -807,13 +823,15 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     if (seq !== undefined) {
       const times = (mem.seqs.get(seq) ?? 0) + 1
       if (mem.seqs.size < 500 || mem.seqs.has(seq)) mem.seqs.set(seq, times)
-      if (times === 3) await trip($, mem, cfg, 'repeat-to-script', `third run of: ${cut(cmdText.replace(/s+/g, ' '), 60)}`, '', false)
+      if (times === 3) await trip($, mem, cfg, 'repeat-to-script', `third run of: ${cut(cmdText.replace(/\s+/g, ' '), 60)}`, '', false)
     }
   }
-  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && effective(cfg, 'read-cache') !== 'off') {
+  // shortcut: the engine has no stat, so the file is read to hash it; images, PDFs and archives are skipped, and files over 2 MB
+  // are not judged. Upgrade to size and mtime when the engine offers them.
+  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && !/\.(pdf|png|jpe?g|gif|webp|bmp|ico|zip|gz|7z)$/i.test(rec.file_path) && effective(cfg, 'read-cache') !== 'off') {
     const path = norm(rec.file_path)
     const r = await readFile($, path)
-    if (r.kind === 'ok') {
+    if (r.kind === 'ok' && r.text.length <= 2_000_000) {
       const key = `${path}|${String(rec.offset ?? '')}|${String(rec.limit ?? '')}|${String(rec.pages ?? '')}`
       const hash = textHash(r.text)
       if (mem.reads.get(key) === hash) await trip($, mem, cfg, 'read-cache', `${base(path)} read again, unchanged since this session read it`, '', false)
@@ -959,7 +977,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
 
   const cmd = shellCommand(tool, rec)
   if (cmd !== undefined) {
-    if (effective(cfg, 'verdict-before-next') !== 'off' && (isGitCommit(cmd) || DELEGATE_RUN.test(cmd))) {
+    if (effective(cfg, 'verdict-before-next') !== 'off' && (isGitCommit(cmd) || isDelegation(cmd))) {
       const open = await openCards($).catch(() => [])
       if (open.length > 0) {
         const deny = await trip($, mem, cfg, 'verdict-before-next', `no verdict on ${open.join(', ')}`, `lean-gate: give the verdict on ${open.join(', ')} first: lean-gate board verdict <card> accepted|fixed|redone [why] (fixed and redone say why; it becomes a lesson)`)
@@ -1240,7 +1258,9 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
       mem.run = mem.lead = mem.sub = 0
-      mem.leanLoaded = mem.wpSkill = mem.docsRead = mem.wporg = false
+      mem.leanLoaded = mem.wpSkill = mem.docsRead = mem.wporg = mem.sourceRead = mem.live = mem.checked = false
+      mem.seqs.clear()
+      mem.reads.clear()
       mem.once.clear()
       mem.nagged.clear()
       mem.started.clear()
@@ -1766,7 +1786,7 @@ export const register: Register = on => {
             {gb('proj-all', 'Register folders here', registerAll)}
             {gb('proj-start', 'Start project', startProject)}
             {gb('proj-adopt', 'Adopt this folder', adoptProject)}
-            {gb('proj-walk', 'Walk test', walkTest)}
+            {shown.has('walk-test') && gb('proj-walk', 'Walk test', walkTest)}
           </Box>,
           b.projHit !== null && note(<Text color="warning" wrap="truncate-end">you mentioned {b.projHit.name} ({b.projHit.path})</Text>),
           b.projHit !== null && (
@@ -1833,8 +1853,8 @@ export const register: Register = on => {
           note(<Text dimColor>agent and read limits, and a note added to every session's prompt (Edit workflow text asks Claude to write it)</Text>),
           <Box flexDirection={rowDir} gap={1} flexWrap="wrap">
             {gb('wf-agents', `max agents per turn: ${cfg.max_agents === 0 ? 'no limit' : cfg.max_agents}`, () => setMaxAgents(c => cycle(AGENT_LIMITS, c.max_agents)))}
-            {gb('wf-delegate', `delegate after ${cfg.delegate_after_lead_calls} reads`, () => setNum('delegate_after_lead_calls', c => cycle(DELEGATE_AFTER, c.delegate_after_lead_calls)))}
-            {gb('wf-context', `context limit ${kilo(cfg.context_limit)}`, () => setNum('context_limit', c => cycle(CONTEXT_LIMITS, c.context_limit)))}
+            {shown.has('delegate-after') && gb('wf-delegate', `delegate after ${cfg.delegate_after_lead_calls} reads`, () => setNum('delegate_after_lead_calls', c => cycle(DELEGATE_AFTER, c.delegate_after_lead_calls)))}
+            {shown.has('context-limit') && gb('wf-context', `context limit ${kilo(cfg.context_limit)}`, () => setNum('context_limit', c => cycle(CONTEXT_LIMITS, c.context_limit)))}
             {gb('wf-go', `OpenCode Go: ${cfg.opencode_go === '' ? 'off' : cfg.opencode_go}`, () => editGlobal($, mem, (j, c) => (j.opencode_go = c.opencode_go === '' ? DEFAULT_GO_MODEL : '')))}
             {gb('wf-edit', 'Edit workflow text', editWorkflow)}
           </Box>,

@@ -50,7 +50,7 @@ inbox=$(bash "$root/bin/lean-gate" memory inbox --line 2>/dev/null)
 [ -n "$inbox" ] && echo "$inbox"
 # Migration (D52): 2.x files and no 3.0 marker get one line; the report and the conversion wait for the owner.
 lg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate"
-if [ ! -f "$lg/migrated-3.0" ] && { [ -d "$HOME/.claude/lean-gate/memory" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then
+if [ ! -f "$lg/migrated-3.0" ] && { [ -d "${LEAN_MEMORY:-$HOME/.claude/lean-gate/memory}" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then
   echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); convert with lean-gate migrate --apply only on the owner's yes."
 fi
 # D13: a machine with no global file and no setup mark gets one line pointing at the first-run setup.
@@ -84,7 +84,7 @@ fi
 # the gate's lean-gate-first rule counts the marker line as a load.
 proj=""
 for m in AGENTS.md CLAUDE.md .git README.md package.json composer.json; do [ -e "$m" ] && proj=1; done
-[ "$(gate_val "$HOME/.claude/lean-gate.json" scope)" = '"everywhere"' ] && proj=1
+[ "$(gate_val "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" scope)" = '"everywhere"' ] && proj=1
 [ -n "$proj" ] || { here=$(pwd | gate_norm); gate_projects | awk -v h="$here" '$0 != "" && (h == $0 || index(h, $0 "/") == 1) { f = 1 } END { exit !f }' && proj=1; }
 # D28: a short routing card, not the whole skill; SKILL.md and its guides load when a task needs them.
 if [ -n "$proj" ] && [ "$src" != resume ] && [ -f "$root/skills/lean-gate/SKILL.md" ]; then

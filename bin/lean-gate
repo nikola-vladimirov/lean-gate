@@ -711,8 +711,10 @@ sessions_dir() {
 # A full review is due on a new major version or 5 or more minor releases after the last full review.
 # --full-done records the current tag as the last full review.
 cmd_review_scope() {
-  local last base full_file n due top cards
+  local last lastc base full_file n due top cards
   last=$(git describe --tags --abbrev=0 2>/dev/null) || die "review-scope: no release tag yet; give audit security a folder instead"
+  # The tag as a commit id for git log and diff: a cloned repo's tag named like an option (--output=<path>) is never one.
+  lastc=$(git rev-parse --verify -q "refs/tags/$last^{commit}") || die "review-scope: the tag $last does not name a commit"
   # One line per repository (top folder, tab, tag): one shared line let another project's release overwrite this one's.
   full_file="$(data_dir)/last-full-review"
   top=$(git rev-parse --show-toplevel)
@@ -735,13 +737,13 @@ cmd_review_scope() {
   fi
   echo "Full review due: $due"
   # Tracker card codes that start a commit subject since the tag (CM12, EN8), deduped, sorted by prefix then number.
-  cards=$(git log --format=%s "$last..HEAD" | awk '
+  cards=$(git log --format=%s "$lastc..HEAD" | awk '
     match($0, /^[A-Z][A-Z][A-Z]?[A-Z]?[0-9]+/) && substr($0, RLENGTH + 1, 1) !~ /[A-Za-z0-9_]/ {
       c = substr($0, 1, RLENGTH); p = c; sub(/[0-9]+$/, "", p); print p, substr(c, length(p) + 1) }' \
     | sort -u -k1,1 -k2,2n | awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $1, $2 }')
   [ -z "$cards" ] || echo "Cards in this release: $cards"
   echo "Changed since $last:"
-  { git diff --name-only "$last" --; git ls-files --others --exclude-standard; } | sort -u | sed 's/^/  /'
+  { git diff --name-only "$lastc" --; git ls-files --others --exclude-standard; } | sort -u | sed 's/^/  /'
 }
 
 # Sessions: the newest drafts, one per line: date, project, path (tab-separated). --here keeps this project's only.

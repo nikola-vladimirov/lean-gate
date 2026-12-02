@@ -4,24 +4,34 @@
 
 The full manual, with every button, rule, setting and command: [docs/MANUAL.md](docs/MANUAL.md).
 
-**Renamed.** lean-project is now lean-gate. Version 2.0.0 no longer carries the old names: there is no `lean-project` command, and the old settings, memory and lesson files are not copied or read. If you come straight from lean-project, copy them by hand (table in the [manual](docs/MANUAL.md#install-update-and-the-old-names)). The per-project files `.lean-project` and `.lean-project-setup` keep their names.
+**New in 3.0.** lean-gate is now a hard gate before any work, with modes that fit any machine, app and workspace:
+
+- **Modes** (Lean, Balanced, Quality, Local and your own) pick the models per kind of work; folders map to a mode by git remote, then path, then a default (`lean-gate mode`).
+- **A machine scan** finds the providers, models and toolchains you have; you approve which models may run, and delegated runs are sandboxed (`lean-gate scan`).
+- **Rule layers** (workspace, group folders, packs, the repo) build one rules block into `AGENTS.md`, checked again by git hooks on the changed lines (`lean-gate rules`, `lean-gate hooks`).
+- **Detect-first setup and the mandatory gate.** `lean-gate project detect` asks only what it cannot find; no edit, agent or delegated run happens until the folder is registered with a mode, and registering stays the owner's.
+- **Releases** walk a recipe from `AGENTS.md` and stop before every outward step (`lean-gate release`); text rules, token budgets, memory in three homes, a settings repo that syncs your settings across machines, and a panel in four tabs (Status, Work, Project, Rules) with an Advanced switch.
+
+**Upgrading from 2.x:** run `lean-gate migrate` for a report (it writes nothing), then `lean-gate migrate --apply` (after a verified backup; `--undo` reverts it), then `lean-gate setup` once per machine. Details: [MANUAL, Migrating from 2.x](docs/MANUAL.md#migrating-from-2x).
+
+**Renamed in 2.0.** lean-project is now lean-gate: there is no `lean-project` command, and the old settings, memory and lesson files are not copied or read. If you come straight from lean-project, copy them by hand (table in the [manual](docs/MANUAL.md#install-update-and-the-old-names)). The per-project files `.lean-project` and `.lean-project-setup` keep their names.
 
 A Claude Code plugin that makes every session cheaper. Claude re-sends the whole conversation on every turn and loads some files into every session, so tokens go to orientation and old context before any work happens. lean-gate keeps that overhead small, and keeps the work organised while it does.
 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 27-70: Features
-- 71-81: Install
-- 82-109: Delegating work
-- 110-122: Use
-- 123-168: Commands
-- 169-172: Minimal install (low context)
-- 173-184: Settings
-- 185-201: What a project gets
-- 202-205: Where your data lives
-- 206-209: Credits
-- 210-212: License
+- 37-80: Features
+- 81-91: Install
+- 92-119: Delegating work
+- 120-132: Use
+- 133-189: Commands
+- 190-193: Minimal install (low context)
+- 194-205: Settings
+- 206-222: What a project gets
+- 223-226: Where your data lives
+- 227-230: Credits
+- 231-233: License
 <!-- /toc -->
 
 ## Features
@@ -157,18 +167,29 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled (you can
 | `lean-gate delegate set <key> <value>` | Save a key in `.lean-project`: `runner` (`none`, `opencode`), `fallback` (`opencode` or `none`) and `opencode_model` (a `-free` model, or `opencode-go/*` while Go is on). The program (`opencode_cli`) and `opencode_auto` (`true` lets OpenCode act without asking; off by default) are set only in `~/.claude/lean-gate.json`, so a cloned repo cannot choose them |
 | `lean-gate delegate check` | Check whether the chosen runner is up, and which runners would be tried |
 | `lean-gate delegate pick` | Print the runner in use right now (the first one up in the fallback order, or `none`) |
-| `lean-gate delegate run <brief> <output> [free\|go]` | Send a brief to the runner and write the answer to a file; the optional tier forces OpenCode free or Go |
+| `lean-gate delegate run <brief> <output> [read\|code\|review\|free\|go]` | Send a brief to the runner in a sandbox and write the answer to a file; a kind of work runs the approved chain for it, a tier forces OpenCode free or Go |
 | `lean-gate memory add|list|recall|forget|link|unlink|index|projects` | Per-project memory, linked across projects; session start prints only the one-line index |
 | `lean-gate pack status` | Show the on-demand skill packs (Bricks, wp) and the ui-ux plugin: active or parked |
 | `lean-gate pack on <bricks|wp|ui-ux>` | Bring a pack back, or turn the plugin on. Takes effect in the next session |
 | `lean-gate pack off <bricks|wp|ui-ux>` | Park a pack, or turn the plugin off. Takes effect in the next session |
 | `lean-gate selftest` | Check the tool on this machine |
+| `lean-gate setup [--yes]` | First-run setup on a machine: default mode, a tracker preset, the machine scan (a dry run without `--yes`; the owner runs it) |
+| `lean-gate project detect\|setup\|status` | Detect-first project setup: what the folder is, the few questions left, and the registration the owner runs with `--yes` |
+| `lean-gate mode show\|list\|use\|edit` | The folder's mode and why, the presets and your own modes, folder and remote mappings |
+| `lean-gate scan [status\|approve\|...]` | The machine scan: providers, models, toolchains; approving models and confirming tools |
+| `lean-gate rules show\|build\|check` and `lean-gate hooks install` | Rule layers, the generated block in `AGENTS.md`, and the git hooks that check changed lines |
+| `lean-gate migrate [--apply\|--undo]` | The 2.x to 3.0 migration: report, convert after a backup, undo |
+| `lean-gate release [<target>]` and `lean-gate checks fast\|deep` | Walk the release recipe (stops before outward steps); lint, syntax and static checks |
+| `lean-gate tokens` | Session-start size against its budget, and what delegated runs kept out of Claude |
+| `lean-gate sync init\|pull\|push\|status` | Your settings in a private git repo, pulled at session start, pushed only with `--yes` |
+| `lean-gate settings [--web]` | The four tabs in a terminal, or as a local page behind a token |
+| `lean-gate adapters` | What other agent apps (Codex, OpenCode, Gemini CLI, Antigravity) get in this repo |
 
 Board environment variables: `LEAN_BOARD` is the board file (default: `docs/BOARD.md` of the main checkout, so every worktree shares one; outside git, pass an absolute path) and `LEAN_AS` is the writer's name (default `lead`).
 
 ## Minimal install (low context)
 
-The skill and the `lean-gate` command work without any hooks. The hooks are the entries in `hooks/hooks.json` (SessionStart, PostToolUse, UserPromptSubmit, SessionEnd). Without them you lose the standing rules at session start, the newest-draft line, the em-dash and guard hints, the context nudge and the session-end draft. Use `lean-gate cost` to see what the session-start hook costs (its budget is 400 tokens). To run without hooks, keep a local copy of the plugin and empty the `hooks` object there.
+The skill and the `lean-gate` command work without any hooks. The hooks are the entries in `hooks/hooks.json` (SessionStart, PostToolUse, UserPromptSubmit, SessionEnd). Without them you lose the standing rules at session start, the newest-draft line, the em-dash and guard hints, the context nudge and the session-end draft. Use `lean-gate tokens` to see what the session start costs against its 1500-token budget. To run without hooks, keep a local copy of the plugin and empty the `hooks` object there.
 
 ## Settings
 

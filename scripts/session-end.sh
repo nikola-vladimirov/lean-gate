@@ -25,5 +25,5 @@ fi
 
 # D26: decision and state notes go to the project's plan and state files, drafts the state file already covers are archived.
 # Quiet and fail-open: the next session reads the result in those files.
-[ "$(gate_val "$HOME/.claude/lean-gate.json" mode)" = '"off"' ] || (cd "$cwd" && bash "$root/bin/lean-gate" memory merge --apply --quiet >/dev/null 2>&1)
+[ "$(gate_val "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" mode)" = '"off"' ] || (cd "$cwd" && bash "$root/bin/lean-gate" memory merge --apply --quiet >/dev/null 2>&1)
 exit 0

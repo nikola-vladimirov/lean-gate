@@ -104,7 +104,10 @@ function writeFile(file, text, backups) {
   let backup
   if (backups !== undefined && fs.existsSync(file)) {
     fs.mkdirSync(backups, { recursive: true })
-    backup = join(backups, `${path.basename(file)}.${stamp(new Date())}`)
+    // A second write in the same second gets a -n suffix, so an earlier backup is never overwritten.
+    const base = join(backups, `${path.basename(file)}.${stamp(new Date())}`)
+    backup = base
+    for (let n = 1; fs.existsSync(backup); n++) backup = `${base}-${n}`
     fs.copyFileSync(file, backup)
   }
   fs.mkdirSync(path.dirname(file), { recursive: true })

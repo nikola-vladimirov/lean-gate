@@ -6,6 +6,7 @@ import {
   claudeItems,
   draftItems,
   inboxLine,
+  isDraftName,
   memoryKey,
   memoryLayers,
   memoryType,
@@ -185,20 +186,30 @@ test('mergeNotes keeps everything when the project has no path', () => {
 test('draftItems sorts matching project drafts into open and merged', () => {
   const result = draftItems([
     {
-      name: 'open.md',
+      name: '2026-11-03-open0001.md',
       mtime: 30,
       text: '# Draft\n\nProject: MyApp\n\nFirst useful line\nSecond line\n',
     },
-    { name: 'old.md', mtime: 10, text: '# Draft\nProject: myapp\n\nOld draft\n' },
-    { name: 'equal.md', mtime: 20, text: '# Draft\nProject: MYAPP\n\nMerged draft\n' },
-    { name: 'other.md', mtime: 40, text: '# Draft\nProject: elsewhere\n\nOther project\n' },
-    { name: 'unmarked.md', mtime: 40, text: '# Draft\n\nNo project line\n' },
+    { name: '2026-11-01-old00001.md', mtime: 10, text: '# Draft\nProject: myapp\n\nOld draft\n' },
+    { name: '2026-11-02-equal001.md', mtime: 20, text: '# Draft\nProject: MYAPP\n\nMerged draft\n' },
+    { name: '2026-11-04-other001.md', mtime: 40, text: '# Draft\nProject: elsewhere\n\nOther project\n' },
+    { name: '2026-11-04-unmarked.md', mtime: 40, text: '# Draft\n\nNo project line\n' },
+    // the owner's own notes in an Obsidian drafts folder are never listed or archived, Project line or not
+    { name: 'Client call.md', mtime: 5, text: '# Client call notes\n\nProject: myapp\nBudget agreed\n' },
+    { name: 'Sessions index.md', mtime: 50, text: 'Project: myapp\n' },
   ], 'myapp', 20)
 
-  expect(result.merged).toEqual(['old.md', 'equal.md'])
+  expect(result.merged).toEqual(['2026-11-01-old00001.md', '2026-11-02-equal001.md'])
   expect(result.open).toEqual([
-    { source: 'draft', ref: 'open.md', mtime: 30, type: 'draft', text: 'First useful line' },
+    { source: 'draft', ref: '2026-11-03-open0001.md', mtime: 30, type: 'draft', text: 'First useful line' },
   ])
+})
+
+test('isDraftName takes only the dated names session-end writes', () => {
+  expect(isDraftName('2026-12-02-ab12cd34.md')).toBe(true)
+  expect(isDraftName('Client call.md')).toBe(false)
+  expect(isDraftName('2026-12-02.md')).toBe(false)
+  expect(isDraftName('notes-2026-12-02-x.md')).toBe(false)
 })
 
 test('memoryType reads top level and metadata types', () => {

@@ -232,9 +232,17 @@ export async function loadLayers(io, w) {
     await add(`${slash(w.pluginRoot)}/rules/hard.md`, 'hard', 'hard');
     for (const f of (await io.list(rulesDir)).filter(n => /\.md$/i.test(n)).sort())
         await add(`${rulesDir}/${f}`, `global:${f}`, 'global');
+    // A parent inside the project's own git repo (a session opened in a package of a monorepo) is that repo's file, so it may only
+    // raise (D62); only folders outside the repo are the owner's group folders.
+    const all = [...parents(project), project];
+    let top;
+    for (let i = all.length - 1; i >= 0 && top === undefined; i--)
+        if ((await io.list(all[i])).includes('.git'))
+            top = all[i];
     for (const p of parents(project)) {
-        await add(`${p}/RULES.md`, `group:${p}/RULES.md`, 'group');
-        await add(`${p}/docs/RULES.md`, `group:${p}/docs/RULES.md`, 'group');
+        const inRepo = top !== undefined && (p === top || p.startsWith(`${top}/`));
+        await add(`${p}/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/RULES.md`, inRepo ? 'repo' : 'group');
+        await add(`${p}/docs/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/docs/RULES.md`, inRepo ? 'repo' : 'group');
     }
     const agents = await io.read(`${project}/AGENTS.md`);
     const repo = agents === undefined ? undefined : parseLayer(agents, 'repo:AGENTS.md', 'repo');
@@ -359,8 +367,13 @@ export function addedLines(diff) {
 }
 // An inline waiver passes one line for one rule: `lean-gate: allow <rule> <reason>`, the reason at least 8 characters.
 const WAIVER = /lean-gate:\s*allow\s+([a-z0-9-]+)\s+(\S.{7,}?)\s*(?:\*\/|-->|$)/i;
+// The regex runs from the marker on, at most 500 characters: on a whole long line its lazy tail is quadratic.
+const waiverMatch = (text) => {
+    const at = text.toLowerCase().indexOf('lean-gate:');
+    return at < 0 ? null : WAIVER.exec(text.slice(at, at + 500));
+};
 export function waiverFor(text, rule) {
-    const m = WAIVER.exec(text);
+    const m = waiverMatch(text);
     return m && m[1]?.toLowerCase() === rule ? (m[2] ?? '').trim() : undefined;
 }
 // no-secrets-outward: key-shaped strings, each with a name the message can use instead of the secret itself.
@@ -377,6 +390,12 @@ const SECRETS = [
     ['a Slack token', /xox[baprs]-[A-Za-z0-9-]{10,}/g],
     ['an Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/g],
     ['a GitLab token', /glpat-[A-Za-z0-9_-]{20,}/g],
+    ['an OpenAI key', /\bsk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/g],
+    ['a Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/g],
+    ['an npm token', /\bnpm_[A-Za-z0-9]{36}\b/g],
+    ['a bearer token', /\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)(?=[A-Za-z0-9._~+/-]*[A-Za-z])[A-Za-z0-9._~+/-]{24,}=*/g],
+    // Unquoted: API_KEY=..., password: ... (YAML, .env). The same mixed-case-and-digit test keeps option names and words out.
+    ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password|passwd)')}["']?\\s*[:=]\\s*(?=[^\\s"']*[a-z])(?=[^\\s"']*[A-Z])(?=[^\\s"']*\\d)[A-Za-z0-9_\\-+/=]{20,}`, 'g')],
     ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}["']?\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
 ];
 const PLACEHOLDER = /example|xxxx|dummy|fake|0000/i;
@@ -416,7 +435,7 @@ export function checkLines(lines, levels, mode) {
 // Every waiver in the added lines, whatever rule it names: the release review lists them all (D63).
 export function waivers(lines) {
     return lines.flatMap(l => {
-        const m = WAIVER.exec(l.text);
+        const m = waiverMatch(l.text);
         return m ? [{ file: l.file, line: l.line, rule: (m[1] ?? '').toLowerCase(), reason: (m[2] ?? '').trim() }] : [];
     });
 }

@@ -130,9 +130,12 @@ test('planRows orders staging approvals optional audits and commands', () => {
   ))
   expect(noOutward.map(row => row.step)).toEqual(['bump', 'tag', 'playground-test'])
 
-  const staging = planRows(target('staging', ['bump', 'push']))
-  expect(staging.map(row => row.asks)).toEqual([false, false])
-  expect(staging.map(row => row.staging)).toEqual([true, true])
+  // The built-in push and GitHub release reach the real remote, so they ask even on a staging target; the owner's own deploy
+  // command for a staging target does not.
+  const staging = planRows(target('staging', ['bump', 'push', 'github-release']))
+  expect(staging.map(row => row.asks)).toEqual([false, true, true])
+  expect(planRows(target('staging', ['deploy']), ['deploy']).map(row => row.asks)).toEqual([false])
+  expect(staging.map(row => row.staging)).toEqual([true, true, true])
 
   const optional = target('production', ['audit-wporg', 'audit-a11y', 'push'])
   expect(planRows(optional).map(row => row.step)).toEqual(['push'])

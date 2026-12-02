@@ -301,12 +301,28 @@ test('denied and briefFiles enforce sandbox file selection', () => {
     '../x.md',
     'a/../../b',
     'C:\\p\\.env',
+    // Windows aliases of a secret: a stream, trailing dots or spaces, a drive-relative path, a parent with a trailing space
+    'wp-config.php::$DATA',
+    'id_rsa::$DATA',
+    'wp-config.php.',
+    'id_rsa. .',
+    'sub/.env ',
+    'C:wp-config.php',
+    'a/.. /b',
+    'a/.../b',
+    // secrets outside the old list
+    '.git/config',
+    'sub/.GIT/credentials-store',
+    '.ssh/known_hosts',
+    '.htpasswd',
+    '.docker/config.json',
+    '.mcp.json',
   ]
   for (const path of deniedPaths) {
     expect(denied(path)).toBe(true)
   }
 
-  for (const path of ['docs/PLAN.md', 'src/env.ts', 'README.md']) {
+  for (const path of ['docs/PLAN.md', 'src/env.ts', 'README.md', './docs/a.md', 'C:/p/docs/a.md', '.github/workflows/ci.yml', 'docs/v1.2.md']) {
     expect(denied(path)).toBe(false)
   }
 

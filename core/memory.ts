@@ -45,10 +45,15 @@ export type InboxItem = { source: 'draft' | 'claude'; ref: string; mtime: number
 
 // A session draft of this project (its `Project: <folder name>` line) not yet folded in: newer than the state file. Older ones
 // were merged by the session that updated the state file, so they are archived.
+// The names session-end.sh gives drafts (date, then the session id). The drafts folder can be an Obsidian folder with the
+// owner's own notes, so only these are ever listed or archived.
+export const isDraftName = (name: string) => /^\d{4}-\d{2}-\d{2}-[A-Za-z0-9-]+\.md$/.test(name)
+
 export function draftItems(files: InboxFile[], project: string, stateTime: number): { open: InboxItem[]; merged: string[] } {
   const open: InboxItem[] = []
   const merged: string[] = []
   for (const f of files) {
+    if (!isDraftName(f.name)) continue
     const p = /^Project:\s*(.+)$/m.exec(f.text.replace(/\r/g, ''))?.[1]?.trim()
     if (p === undefined || p.toLowerCase() !== project.toLowerCase()) continue
     if (f.mtime <= stateTime) merged.push(f.name)

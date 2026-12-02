@@ -52,12 +52,13 @@ function matchingFiles(folder, test) {
   return [...scan(folder, ''), ...scan(join(folder, 'docs'), 'docs/')]
 }
 
-function inboxFiles(folder) {
+// `test` keeps the read to the names that can matter (dated drafts): a vault folder's other notes are never read whole.
+function inboxFiles(folder, test = () => true) {
   if (folder === undefined) return []
   let names
   try {
     names = fs.readdirSync(folder, { withFileTypes: true })
-      .filter(entry => entry.isFile())
+      .filter(entry => entry.isFile() && test(entry.name))
       .map(entry => entry.name)
       .sort()
   } catch {
@@ -160,7 +161,7 @@ function parseArgs(args) {
 async function merge(options, root, key, dir, drafts, project) {
   const gathered = gatherProject(root, key, dir)
   const result = Mem.mergeNotes(gathered.input, localDate(Date.now()))
-  const mergedDrafts = Mem.draftItems(inboxFiles(drafts), project, gathered.stateTime).merged
+  const mergedDrafts = Mem.draftItems(inboxFiles(drafts, Mem.isDraftName), project, gathered.stateTime).merged
   if (result.plan === undefined && result.state === undefined && result.archive.length === 0 && mergedDrafts.length === 0) {
     if (!options.quiet) console.log(`memory: nothing to merge for ${key}`)
     return
@@ -202,7 +203,7 @@ function inbox(options, root, key, dir, drafts, claude, project) {
   const result = Mem.mergeNotes(gathered.input, localDate(Date.now()))
   const notesWaiting = result.kept.filter(note => note.tag === 'decision' || note.tag === 'state').length
   const items = [
-    ...Mem.draftItems(inboxFiles(drafts), project, gathered.stateTime).open,
+    ...Mem.draftItems(inboxFiles(drafts, Mem.isDraftName), project, gathered.stateTime).open,
     ...Mem.claudeItems(inboxFiles(claude), gathered.stateTime),
   ]
   if (options.line) {
@@ -246,7 +247,7 @@ function done(ref, drafts, claude) {
     process.exitCode = 1
     return
   }
-  if (drafts !== undefined && isFile(join(drafts, ref))) {
+  if (drafts !== undefined && Mem.isDraftName(ref) && isFile(join(drafts, ref))) {
     moveToArchive(join(drafts, ref), join(drafts, 'archive'))
     console.log(`archived ${ref}`)
     return

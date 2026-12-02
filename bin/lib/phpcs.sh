@@ -31,7 +31,8 @@ phpcs_standard() {
 }
 
 phpcs_files() {
-  local tag; tag=$(git describe --tags --abbrev=0 2>/dev/null)
+  # The tag as a commit id: a cloned repo's tag named like an option (--output=<path>) must never reach git diff as one.
+  local tag; tag=$(git describe --tags --abbrev=0 2>/dev/null) && tag=$(git rev-parse --verify -q "refs/tags/$tag^{commit}") || tag=""
   { [ -n "$tag" ] && git diff --name-only "$tag" -- '*.php' 2>/dev/null || git diff --name-only HEAD -- '*.php' 2>/dev/null; git ls-files -o --exclude-standard -- '*.php' 2>/dev/null; } | sort -u | grep -Ev '(^|/)(vendor|node_modules)/' | while IFS= read -r f; do [ -f "$f" ] && echo "$f"; done
 }
 

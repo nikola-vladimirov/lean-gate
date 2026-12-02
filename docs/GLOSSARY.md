@@ -54,6 +54,8 @@ _Avoid_: runner (kept only in the `.lean-project` file's key)
 
 **Registered**: a folder in the project registry with a mode that resolves for it; the mandatory gate holds edits, agents and delegation until then.
 
+**Owner's choice**: what only the person decides and Claude may not run or write (D65 G4): registering folders, mapping modes, machine setup, model approvals and settings changes; the `owner-only` rule refuses them.
+
 **Detect-first setup**: the one run that reads a folder, asks only what it could not find, and (on the owner's yes) registers it with its mode and packs.
 
 **Tracker preset**: a ready tracker entry (GitHub Issues, Linear, Planka) that first-run setup adds to the global file.

@@ -222,7 +222,10 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
 // gate off, add rules, set the demo pattern or put text into the session prompt: those come from the global file only.
 // Rules it turns down are allowed but never silent: loweredRules names them for the session start and the panel.
 export function projectLayer(l: Record<string, unknown>): Record<string, unknown> {
-  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, lead: _l, modes: _ms, default_mode: _dm, folder_modes: _fm, ...rest } = l
+  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, lead: _l, modes: _ms, default_mode: _dm, folder_modes: _fm, quiet: _q, ...rest } = l
+  // A repo may not send work to OpenCode Go: that spends the owner's subscription, which only the global file turns on.
+  const routing = obj(rest.routing)
+  if (Object.keys(routing).length > 0) rest.routing = Object.fromEntries(Object.entries(routing).filter(([, v]) => v !== 'go'))
   return rest
 }
 
@@ -283,50 +286,113 @@ export function customHit(r: CustomRule, tool: string, input: Record<string, unk
   }
 }
 
-// no-em-dashes: file text or a commit message. A shell command counts only when it commits.
+// gh pr, issue or release commands carry a title, body or notes.
+const GH_POST = /\bgh\s+(pr|issue|release)\b/
+// An MCP tool that sends or posts, judged by its action (the name after the last `__`), so get_posts or list_messages do not count.
+const OUTWARD_ACTION = /^(send|post|reply|publish|comment|add_comment|create_(issue|pull|page|comment|post|message))/i
+export const isOutwardTool = (tool: string) => tool.startsWith('mcp__') && OUTWARD_ACTION.test(tool.slice(tool.lastIndexOf('__') + 2))
+
+// no-em-dashes: what a call writes or sends: file text (Edit, Write, MultiEdit, NotebookEdit), a commit message, a gh post or an
+// outward MCP post. Any other shell command is left alone.
 export const hasEmDash = (tool: string, input: Record<string, unknown>) => {
+  const dash = String.fromCharCode(0x2014)
   const shell = shellCommand(tool, input)
-  if (shell !== undefined && !/\bgit\b[^|;&]*\bcommit\b/.test(shell)) return false
-  return (shell !== undefined || tool === 'Edit' || tool === 'Write') && callText(tool, input).includes(String.fromCharCode(0x2014))
+  if (shell !== undefined) return shell.includes(dash) && (GH_POST.test(shell) || isGitCommit(shell))
+  return (outwardText(tool, input) ?? '').includes(dash)
 }
 
 // D59: the prose a call writes or sends, and where: a prose file's new text, a git commit (its message is in the command), a
 // gh pr, issue or release command (title, body, notes), or an outward post through an MCP tool. Code files are left alone.
-const OUTWARD_TOOL = /^mcp__.*(send|post|comment|reply|message|publish|create_(issue|pull|page|comment|post))/i
 export function proseTarget(tool: string, input: Record<string, unknown>): { text: string; where: string } | undefined {
   const shell = shellCommand(tool, input)
   if (shell !== undefined) {
-    if (/\bgit\b[^|;&]*\bcommit\b/.test(shell)) return { text: shell, where: 'a commit message' }
-    if (/\bgh\s+(pr|issue|release)\b/.test(shell)) return { text: shell, where: 'a GitHub post' }
+    if (GH_POST.test(shell)) return { text: shell, where: 'a GitHub post' }
+    if (isGitCommit(shell)) return { text: shell, where: 'a commit message' }
     return undefined
   }
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') {
     const path = norm(String(input.file_path ?? ''))
     return isProseFile(path) ? { text: outwardText(tool, input) ?? '', where: path.split('/').pop() ?? path } : undefined
   }
-  if (OUTWARD_TOOL.test(tool)) return { text: Object.values(input).filter(v => typeof v === 'string').join('\n'), where: 'an outward post' }
+  if (isOutwardTool(tool)) return { text: Object.values(input).filter(v => typeof v === 'string').join('\n'), where: 'an outward post' }
   return undefined
 }
 
 // lean-gate-first and wp-skills-for-wp-code: a skill call names the skill in `skill`. The session-start hook prints the lean-gate
 // routing card under LEAN_MARKER (D28), which counts as a load too.
-export const isLeanSkill = (name: string) => /lean-gate/i.test(name)
+// The lean-gate skill itself (lean-gate:ponytail and the other bundled skills do not count).
+export const isLeanSkill = (name: string) => /^lean-gate(:lean-gate)?$/i.test(name.trim())
 export const LEAN_MARKER = '[lean-gate skill loaded at session start]'
 export const isWpSkill = (name: string) => /^wp-|wordpress|woocommerce/i.test(name.split(':').pop() ?? name)
 
 // D8: the calls the mandatory gate holds until the skill is loaded and the folder is registered with a mode. Reads stay free.
 export const GATED_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task'])
-export const isDelegation = (cmd: string) => /(?:^|[\s;&|(/])(?:lean-gate\s+delegate\s+run|opencode\s+run)\b/.test(cmd)
+// A delegated run, however the program is spelled: `lean-gate delegate run` or `opencode run` (opencode-ai, opencode-cli, quoted).
+export const isDelegation = (cmd: string) =>
+  walk(cmd, '', '').some(({ n, a }) => {
+    const l = leanArgs(n, a)
+    if (l !== undefined) return l[0] === 'delegate' && l[1] === 'run'
+    return ['opencode', 'opencode-ai', 'opencode-cli'].includes(n) && a.find(x => !x.v.startsWith('-'))?.v === 'run'
+  })
 
-// D65 G4: what only the owner decides. Registering a folder, mapping folders to modes, the machine setup, approving models and
-// confirming tools; the agent may run the dry runs and read-only forms. Answers what it is, never the command.
-const OWNER_CMD = /(?:^|[\s;&|(/])(?:lean-gate|cli\.mjs)\s+(project\s+setup\b[^;&|\n]*--yes|setup\b[^;&|\n]*--yes|mode\s+(?:use|forget)\b|scan\s+(?:approve|revoke|demote|tools\s+confirm)\b)/
+// The lean-gate arguments of a segment that runs lean-gate, however it is spelled: `lean-gate`, a path to it (quoted, backslashes,
+// .cmd, any case), `bash <path>/lean-gate` or `node <path>/cli.mjs`; undefined for any other program.
+export function leanArgs(n: string, a: Tok[]): string[] | undefined {
+  const rest = (from: Tok[]) => from.map(x => x.v)
+  if (n === 'lean-gate') return rest(a)
+  if (!['bash', 'sh', 'node'].includes(n)) return undefined
+  const k = a.findIndex(x => !x.v.startsWith('-'))
+  const script = a[k]?.v ?? ''
+  return progName(script) === 'lean-gate' || (n === 'node' && baseName(script) === 'cli.mjs') ? rest(a.slice(k + 1)) : undefined
+}
+
+// The walk's read-only helpers (lean-gate release plan, targets, ...): everything else under `release` is the walk itself.
+const RELEASE_HELPERS = new Set(['plan', 'targets', 'requires', 'version', 'changelog', 'findings', 'deps', 'review-plan'])
+
+// D65 G4: what only the owner decides, refused to Claude: registering a folder, mapping folders to modes, the machine setup,
+// approving models, confirming tools, the migration, changing a setting or a mode by command, and editing the files that hold
+// them. The dry runs, --help and the read-only forms pass. Answers what it is, never the command.
+function ownerVerb(a: string[]): string | undefined {
+  if (a.some(v => v === '--help' || v === '-h')) return undefined
+  const [s0 = '', s1 = '', s2 = ''] = a
+  const yes = a.includes('--yes')
+  if (s0 === 'project' && s1 === 'setup' && yes) return 'registering a folder'
+  if (s0 === 'setup' && yes) return 'the machine setup'
+  if (s0 === 'mode' && ['use', 'forget', 'edit', 'reset'].includes(s1)) return 'changing a mode or its folders'
+  if (s0 === 'scan' && (['approve', 'revoke', 'demote'].includes(s1) || (s1 === 'tools' && s2 === 'confirm'))) return s1 === 'tools' ? 'confirming tools' : 'approving models'
+  if (s0 === 'settings' && (s1 === 'set' || a.includes('--web'))) return 'changing settings'
+  if (s0 === 'migrate' && (a.includes('--apply') || a.includes('--undo'))) return 'the migration'
+  return undefined
+}
+// Windows reaches the same file through `name.json.`, `name.json ` and `name.json::$DATA`.
+const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
+const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan' }
+// shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
+const ownerFile = (p: string) => OWNER_FILES[plainName(p)]
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '['])
 export function ownerOnly(tool: string, input: Record<string, unknown>): string | undefined {
-  if (['Write', 'Edit', 'MultiEdit'].includes(tool) && /(^|[\\/])lean-projects\.json$/i.test(String(input.file_path ?? ''))) return 'an edit of the project registry'
-  const m = OWNER_CMD.exec(shellCommand(tool, input) ?? '')
-  if (m === null) return undefined
-  const what = m[1] ?? ''
-  return /^project/.test(what) ? 'registering a folder' : /^setup/.test(what) ? 'the machine setup' : /^mode/.test(what) ? 'mapping a folder to a mode' : /tools/.test(what) ? 'confirming tools' : 'approving models'
+  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
+    const f = ownerFile(String(input.file_path ?? input.notebook_path ?? ''))
+    return f === undefined ? undefined : `an edit of ${f}`
+  }
+  const cmd = shellCommand(tool, input)
+  if (cmd === undefined) return undefined
+  for (const { n, a } of walk(cmd, '', '')) {
+    const args = leanArgs(n, a)
+    const verb = args === undefined ? undefined : ownerVerb(args)
+    if (verb !== undefined) return verb
+    if (!READERS.has(n)) {
+      const f = a.map(x => ownerFile(x.v)).find(x => x !== undefined)
+      if (f !== undefined) return `a change to ${f}`
+    }
+  }
+  // A redirect into one of those files, whatever program writes it.
+  const r = /(?:^|[^>&0-9])>{1,2}\s*["']?([^\s"';&|<>]{1,400})/g
+  for (const m of cmd.slice(0, MATCH_CHARS).matchAll(r)) {
+    const f = ownerFile(m[1] ?? '')
+    if (f !== undefined) return `a change to ${f}`
+  }
+  return undefined
 }
 
 // wp-skills-for-wp-code: a PHP file that is WordPress code, by its path or by what is being written.
@@ -427,10 +493,13 @@ export function briefProblems(t: Tracker, input: Record<string, unknown>): strin
 // A hardcoded value counts only when it mixes lower case, upper case and digits (an option name or nonce action does not), and a
 // PEM header only with key data after it (code that builds a PEM does not).
 
-// The text a call sends out: a shell command, or the new text of an Edit, Write or MultiEdit.
+// The text a call sends out: a shell command, the new text of an Edit, Write, MultiEdit or NotebookEdit, or what an outward MCP
+// tool posts (every string it is given).
 export function outwardText(tool: string, input: Record<string, unknown>): string | undefined {
   const s = (v: unknown) => (typeof v === 'string' ? v : '')
   if (tool === 'MultiEdit') return (Array.isArray(input.edits) ? input.edits : []).map(e => s(obj(e).new_string)).join('\n')
+  if (tool === 'NotebookEdit') return s(input.new_source)
+  if (isOutwardTool(tool)) return Object.values(input).filter(v => typeof v === 'string').join('\n')
   return shellCommand(tool, input) ?? (tool === 'Edit' ? s(input.new_string) : tool === 'Write' ? s(input.content) : undefined)
 }
 
@@ -765,6 +834,9 @@ export function releaseActions(command: string, cwd: string, home = ''): Release
         else if (!v.startsWith('-')) pos.push(v)
       }
       if (pos[0] === 'release' && ['create', 'upload', 'edit', 'delete'].includes(pos[1] ?? '')) found.push({ dir, what: `gh release ${pos[1]}` })
+    } else if (leanArgs(n, a)?.[0] === 'release' && !RELEASE_HELPERS.has(leanArgs(n, a)?.[1] ?? '')) {
+      // The walk tags, pushes and publishes by itself, so it is a release action; its read-only helpers are not.
+      found.push({ dir, what: 'lean-gate release' })
     } else if (n === 'php') {
       if (!a.some(x => x.v === '-l') && a.some(x => baseName(x.v) === 'zip.php')) found.push({ dir, what: 'zip.php' })
     } else if (['node', 'bash', 'sh'].includes(n)) {

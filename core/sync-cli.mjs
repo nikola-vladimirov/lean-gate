@@ -1,3 +1,5 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- the only paths are the owner's CLAUDE_CONFIG_DIR files and the clone under it, checked by safeRulePath and staysInClone */
+/* eslint-disable security/detect-object-injection -- keys are rule paths that safeRulePath accepted */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
@@ -97,13 +99,52 @@ function fail(message) {
   process.exitCode = 1
 }
 
+// A path in the clone may be written or removed only when no link on the way leads out of the clone: a settings repo could
+// carry `rules` or a folder under it as a symlink to anywhere.
+function staysInClone(paths, file) {
+  const root = fs.realpathSync(paths.clone)
+  let dir = path.dirname(file)
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir)
+  const real = slash(fs.realpathSync(dir))
+  const rootSlash = slash(root)
+  if (real !== rootSlash && !real.startsWith(`${rootSlash}/`)) return false
+  try {
+    return !fs.lstatSync(file).isSymbolicLink()
+  } catch {
+    return true
+  }
+}
+
+// The first file (settings.json or a rule) that holds a key-shaped secret, and its kind; nothing is published while one does.
+function secretIn(text, files) {
+  for (const [name, content] of [['settings.json', text], ...Object.entries(files).map(([rel, body]) => [`rules/${rel}`, body])]) {
+    const kind = secretKind(content)
+    if (kind !== undefined) return { name, kind }
+  }
+  return undefined
+}
+
 // Writes the local synced keys and rule files into the clone (a mirror: files the owner removed are removed there too).
 function exportToClone(paths, text, files) {
-  writeAtomic(join(paths.clone, 'settings.json'), text)
   const rulesDir = join(paths.clone, 'rules')
+  if (fs.existsSync(rulesDir) && fs.lstatSync(rulesDir).isSymbolicLink()) throw new Error('rules in the clone is a symlink; refusing to write through it')
+  const settingsFile = join(paths.clone, 'settings.json')
+  if (!staysInClone(paths, settingsFile)) throw new Error('settings.json in the clone leads outside it; refusing')
+  writeAtomic(settingsFile, text)
   const { write, remove } = S.fileChanges(readRules(rulesDir), files)
+  for (const rel of [...write, ...remove]) if (!staysInClone(paths, join(rulesDir, rel))) throw new Error(`rules/${rel} in the clone leads outside it; refusing`)
   for (const rel of write) writeAtomic(join(rulesDir, rel), files[rel])
   for (const rel of remove) fs.rmSync(join(rulesDir, rel), { force: true })
+}
+
+// Every secret in the commits a push would send (the added lines since the upstream, or the whole history without one).
+function secretInOutgoing(paths) {
+  const upstream = gitIn(paths, ['rev-parse', '--verify', '--quiet', '@{u}'])
+  const range = upstream.ok ? ['@{u}..HEAD'] : ['HEAD']
+  const log = gitIn(paths, ['log', '-p', '--format=', '--no-color', ...range])
+  if (!log.ok) return undefined
+  const added = log.out.split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).join('\n')
+  return secretKind(added)
 }
 
 function commitClone(paths, message) {
@@ -166,7 +207,16 @@ function init(paths, url) {
   if (!fs.existsSync(join(paths.clone, 'settings.json'))) {
     const global = loadGlobal(paths.globalFile)
     if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
-    exportToClone(paths, S.settingsText(S.pickSynced(global.settings)), readRules(paths.rules))
+    const text = S.settingsText(S.pickSynced(global.settings))
+    const files = readRules(paths.rules)
+    // A secret committed now would stay in history and leave with a later push, even after it is removed.
+    const leak = secretIn(text, files)
+    if (leak !== undefined) return fail(`sync: set up, nothing committed: ${leak.name} holds ${leak.kind}; remove it, then run lean-gate sync push`)
+    try {
+      exportToClone(paths, text, files)
+    } catch (error) {
+      return fail(`sync: ${error.message}`)
+    }
     const committed = commitClone(paths, 'lean-gate settings')
     if (!committed.ok) return fail(`sync: commit failed (${committed.err})`)
     console.log('sync: set up; your settings and rules are committed in the clone, not published')
@@ -210,10 +260,10 @@ function push(paths, yes) {
   const text = S.settingsText(S.pickSynced(global.settings))
   const files = readRules(paths.rules)
 
-  for (const [name, content] of [['settings.json', text], ...Object.entries(files).map(([rel, body]) => [`rules/${rel}`, body])]) {
-    const kind = secretKind(content)
-    if (kind !== undefined) return fail(`sync: refused, ${name} holds ${kind}; remove it, then run sync push again`)
-  }
+  const leak = secretIn(text, files)
+  if (leak !== undefined) return fail(`sync: refused, ${leak.name} holds ${leak.kind}; remove it, then run sync push again`)
+  const pending = secretInOutgoing(paths)
+  if (pending !== undefined) return fail(`sync: refused, a commit not published yet holds ${pending}; rewrite the clone's history (or remove ${paths.clone} and run sync init again) before pushing`)
 
   // A push on top of a stale clone would be refused by git and leave the clone diverged, so check first.
   const fetched = gitIn(paths, ['fetch', '--quiet'], 15000)
@@ -242,7 +292,11 @@ function push(paths, yes) {
   }
 
   if (list.length > 0) {
-    exportToClone(paths, text, files)
+    try {
+      exportToClone(paths, text, files)
+    } catch (error) {
+      return fail(`sync: ${error.message}`)
+    }
     const committed = commitClone(paths, `lean-gate settings ${localDate(new Date())}`)
     if (!committed.ok) return fail(`sync: commit failed (${committed.err})`)
   }

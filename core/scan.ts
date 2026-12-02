@@ -210,11 +210,22 @@ const DENY: RegExp[] = [
   /(^|\/)\.(git-credentials|npmrc|pypirc|netrc)$/i,
   /(^|\/)auth\.json$/i,
   /(^|\/)lean-gate\.json$/i,
+  /(^|\/)\.git(\/|$)/i,
+  /(^|\/)\.ssh\//i,
+  /(^|\/)\.htpasswd$/i,
+  /(^|\/)\.docker\/config\.json$/i,
+  /(^|\/)\.mcp\.json$/i,
 ]
-// Paths are checked with forward slashes; `..` segments are refused too, so a brief cannot reach above its project.
+// Paths are checked with forward slashes; dot-only segments (`..`, `.. `, `...`) are refused, so a brief cannot reach above
+// its project. Windows reads a colon past the drive as a stream (`wp-config.php::$DATA`) and drops trailing dots and spaces
+// from each segment (`wp-config.php.`), so both name the same file: the colon is refused and the trailing ones stripped.
 export const denied = (path: string) => {
   const p = path.replace(/\\/g, '/')
-  return p.split('/').includes('..') || DENY.some(re => re.test(p))
+  if (p.replace(/^[A-Za-z]:\//, '').includes(':')) return true
+  const segments = p.split('/')
+  if (segments.some(s => /^[. ]+$/.test(s) && s !== '.')) return true
+  const plain = segments.map(s => s.replace(/[. ]+$/, '')).join('/')
+  return DENY.some(re => re.test(plain))
 }
 
 // Files a brief asks to have copied into its sandbox: one `@file <path>` line each, relative to the project.

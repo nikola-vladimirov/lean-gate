@@ -361,6 +361,19 @@ test('loadLayers loads ordered layers and resolves pack sources', async () => {
   expect(layers.find(layer => layer.name === 'pack:beta')?.rules[0]?.text).toBe('Shipped beta')
   expect(missingPacks).toEqual(['missing'])
   expect(layers[layers.length - 1]?.name).toBe('repo:AGENTS.md')
+
+  // A session opened in a package of a cloned repo: the repo's own RULES.md is a repo layer (raise only), not a group (D62).
+  const inner = await loadLayers({ read: io.read, list: async (dir: string) => (dir === 'E:/work' ? ['.git', 'RULES.md'] : io.list(dir)) }, { project: 'E:/work/app', claudeDir, pluginRoot })
+  expect(inner.layers.find(l => l.name.endsWith('E:/work/RULES.md'))?.kind).toBe('repo')
+  expect(inner.layers.find(l => l.name.endsWith('E:/RULES.md'))?.kind).toBe('group')
+  const lowered = resolveLevels({ 'owner-only': 'block' }, [parseLayer('- x [gate: owner-only, off]', 'repo:E:/work/RULES.md', 'repo')], () => true)
+  expect(lowered.levels['owner-only']).toBe('block')
+})
+
+test('waivers stay fast on a long line with no marker or a long tail', () => {
+  const start = Date.now()
+  waivers([{ file: 'a.php', line: 1, text: `${' '.repeat(40000)}x` }, { file: 'a.php', line: 2, text: `// lean-gate: allow insecure-code ${'a '.repeat(40000)}` }])
+  expect(Date.now() - start).toBeLessThan(500)
 })
 
 test('the text pack loads for every project, once, and its phrase lines group by language (D59)', async () => {

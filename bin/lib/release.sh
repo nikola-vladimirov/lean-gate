@@ -24,13 +24,21 @@ rel_public() {
 
 # The release's base: the newest tag that is not this release's own (a rerun after the tag step must not review nothing).
 rel_last() { git describe --tags --abbrev=0 --exclude "v$1" HEAD 2>/dev/null; }
+# That tag as a commit id: a cloned repo's tag named like an option (--output=<path>) must never reach git diff as one.
+rel_base() { local t; t=$(rel_last "$1") || return 1; git rev-parse --verify -q "refs/tags/$t^{commit}"; }
 
 # The files changed since the base (the review-scope list), one per line, without the findings files; nothing before a tag.
 rel_changed() {
-  local last
-  last=$(rel_last "$1") || return 0
-  { git diff --name-only "$last" --; git ls-files --others --exclude-standard; } | sort -u | grep -v '^docs/reviews/' | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done
+  local base
+  base=$(rel_base "$1") || return 0
+  { git diff --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u | grep -v '^docs/reviews/' | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done
 }
+
+# Outward steps that ran, one "folder, target, version, step" line each (D22): a rerun with --go for a later step walks past
+# them instead of stopping before them again.
+rel_done_file() { printf '%s/release-steps.tsv\n' "$(data_dir)"; }
+rel_done() { [ -f "$(rel_done_file)" ] && grep -qxF "$(printf '%s\t%s\t%s\t%s' "$@")" "$(rel_done_file)"; }
+rel_mark_done() { mkdir -p "$(dirname "$(rel_done_file)")" && printf '%s\t%s\t%s\t%s\n' "$@" >> "$(rel_done_file)"; }
 
 rel_packs() { sed -n 's/^[-*]\{0,1\}[[:space:]]*lean-gate packs:[[:space:]]*//p' AGENTS.md 2>/dev/null | tr ',' ' ' | tr -s ' ' '\n' | tr 'A-Z' 'a-z'; }
 
@@ -112,7 +120,7 @@ rel_step() {
 cmd_release() {
   case "${1:-}" in plan|targets|requires|version|changelog|findings|deps|review-plan) rel_node release "$@"; return ;; esac
   command -v node > /dev/null 2>&1 || die "release: node is needed"
-  local target="" v="" go="" with="" ack="" rows i=0 total step outward asks staging cmd
+  local target="" v="" go="" with="" ack="" rows i=0 total step outward asks staging cmd here
   while [ $# -gt 0 ]; do
     case "$1" in
       --version) v="${2#v}"; shift ;;
@@ -132,10 +140,18 @@ cmd_release() {
   # The release version: --version, else the one every version file names (the bump step checks they agree).
   [ -n "$v" ] || v=$(rel_node release version | awk 'NR == 1 { print $2 }')
   [ -n "$v" ] || die "release: no version (give --version <v>)"
+  # The version can come from the repo's files and names the tag and the findings file: a version, never a path.
+  case "$v" in [0-9]*) ;; *) die "release: $v is not a release version (like 1.2.3 or 1.2.3-beta.1)" ;; esac
+  case "$v" in *[!0-9A-Za-z.+-]*|*..*) die "release: $v is not a release version (like 1.2.3 or 1.2.3-beta.1)" ;; esac
+  here=$(pwd)
   total=$(printf '%s\n' "$rows" | grep -c .)
   while IFS='	' read -r step outward asks staging cmd; do
     [ -n "$step" ] || continue
     i=$((i + 1))
+    if [ "$asks" = 1 ] && [ "$go" != "$step" ] && rel_done "$here" "$target" "$v" "$step"; then
+      echo "== step $i/$total: $step (done in an earlier walk after the owner's yes, skipped)"
+      continue
+    fi
     if [ "$asks" = 1 ] && [ "$go" != "$step" ]; then
       echo "release: stopped before step $i/$total, $step (production, outward): it will $(rel_describe "$step" "$v")."
       echo "Ask the owner. On a yes: lean-gate release $target --version $v --go $step"
@@ -143,6 +159,7 @@ cmd_release() {
     fi
     echo "== step $i/$total: $step$([ "$staging" = 1 ] && echo ' (staging)')"
     rel_step "$step" "$v" "$target" "$ack" || { echo "release: stopped at $step"; return 1; }
+    [ "$asks" = 1 ] && rel_mark_done "$here" "$target" "$v" "$step"
     [ "$go" = "$step" ] && go=""
   done <<EOF
 $rows
