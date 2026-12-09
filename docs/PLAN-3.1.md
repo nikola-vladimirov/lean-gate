@@ -54,6 +54,21 @@ The owner works across many projects and folders. lean-gate should apply the rig
 - B6. lean-gate adds about 6 prompt sections every session; merge them into one short block.
 - B7. `lean-gate memory add --tag decision` points to the oldest plan file (`docs/PLAN-2.0.md` here) instead of the newest; pick the newest `PLAN*.md` (or the project entry's plan, D20).
 
+## Noise and trust (from `lean-gate stats 30`, 2026-12-09)
+
+2009 rule hits in 30 days; about 1800 were warnings. A warning that fires on most edits teaches Claude to skip warnings, real ones included.
+
+- **D22. Fix the noisiest rule.** `tracker-card-first` fired 1046 times (52% of all hits), all warnings: it misses a card that was already claimed, or fires on every edit after the first. Find the cause; until then it warns once per session.
+- **D23. Noisy rules surface.** A rule with more than 100 warnings in 30 days shows on the Now tab as "noisy: fix or turn off", with both buttons. Every warning fires at most once per session per file.
+- **D24. Precision of the prose rules.** `no-unverified-claims` fired 151 times; at least one hit this session was a tool description, not a claim. It judges only the final reply's own done statements ("done", "fixed", "works", "passes"), and D21 adds relayed agent claims.
+- **D25. Keep the full log.** The hit log keeps only 2000 rows and was full, so 30-day stats are already cut. Rotate by month into archive files instead.
+- **D26. Hook cost.** The gate runs on every tool call (config, layers, git). Not measured yet: add a timing line to `lean-gate stats` (median and slowest hook) and act if the median passes 100 ms.
+
+## Release hygiene
+
+- **D27. Live check in the real app.** The HANDOFF still says the 3.0.1 pill was never seen in the desktop app. Each release that changes the panel gets one live check (open a session, see pill and panel, switch sessions) before it is called done.
+- **D28. No release backlog.** 3.0.1 was never tagged and 3.0.2 is unpushed. One `lean-gate release` run does version, changelog check, fast-forward, tag, push (after the owner's OK) and plugin update, so releases do not pile up.
+
 ## Open, with defaults
 
 - PHPStan level for WordPress projects: default level 6 with a baseline (D10).
@@ -66,5 +81,5 @@ The owner works across many projects and folders. lean-gate should apply the rig
 2. Project entry and memory key (D17, D18, D20), with the migration's dry run and undo.
 3. Panel tabs and Codex frame (D1 to D3), cards reading the project entry.
 4. WordPress card, tools and Laragon (D4 to D10), then Update standards (D14 to D16).
-5. Server, linters and review cards (D11 to D13); D19 nudges; D21 gate change.
-6. Full review, docs (MANUAL with every step), release 3.1.0.
+5. Server, linters and review cards (D11 to D13); D19 nudges; D21 gate change; noise fixes D22 to D26 (D22 and D25 can go into step 1).
+6. Full review, docs (MANUAL with every step), live check in the app (D27), release 3.1.0 with one release run (D28).
