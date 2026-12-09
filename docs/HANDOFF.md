@@ -27,11 +27,11 @@ Contents table below: open only the section you need.
 - 155-163: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
 - 164-170: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
 - 171-178: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
-- 179-187: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, committed on `hub`, not pushed)
-- 188-197: Next
-- 198-201: Commands
-- 202-205: Last lean-gate memory state (migrated 2026-12-02)
-- 206-208: Latest lean-gate memory state
+- 179-190: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, committed on `hub`, not pushed)
+- 191-200: Next
+- 201-204: Commands
+- 205-208: Last lean-gate memory state (migrated 2026-12-02)
+- 209-211: Latest lean-gate memory state
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -184,7 +184,9 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Owner step: move the Nashenski/TokenForge text from `workflow` into `folder_workflows` entries in `~/.claude/lean-gate.json` (the gate keeps that file the owner's).
 - Same day, also in 3.0.2: the 3.1 plan (`docs/PLAN-3.1.md`, D1 to D39, B1 to B8, grilled with the owner); D36 (`lean-gate tokens` reports the real fresh-chat size: about 83k here, not the 1.4k of lean-gate's own text) and D37 (`lean-gate start`, a terminal session with a 146-token prompt, six tools, no MCP, no skill listing). D37's flags parse in the CLI; its real start size is not measured yet. The installed 3.0.1 has no `start`: until 3.0.2 is installed, run the repo copy (`bin/lean-gate start`). The desktop app's own `claude.exe` is the one it finds; it may ask for `/login` the first time.
 - Measured later the same day (first reply, lean-project): desktop app 81474, `lean-gate start` 10584 after cutting to four tools, no `EndConversation`, default style and ponytail as one prompt line, then 7327 after the owner approved slimming the workspace CLAUDE.md (map moved to Dashboard.md, backups in `archive/`). Not yet measured: a new desktop chat after the slim.
-- Checks: 319 tests, selftest ok.
+- Fixes B1, B3, B4, B6, B7, B8 and D22 from the 3.1 plan went into 3.0.2 (B2 dropped in review). Release review: one Opus reviewer on 40682b5..HEAD (7 findings: 1 medium, fixed by dropping B2; 4 low fixed; 2 low moved to the plan as B9, B10). `lean-gate audit perf` clean; `audit security` covers WordPress PHP only (0 files here). `main` fast-forward, tag and push wait for the owner's Reviewed press (the release gate blocked `git tag`, as designed).
+- Owner machine changes 2026-12-09 (owner's yes): `~/.claude/settings.json` denies PowerShell, Workflow, ScheduleWakeup, `mcp__claude-artifacts` and `mcp__visualize`, and turns ui-ux-pro-max off (backup `settings.json.bak-2026-12-09-diet`); terminal start 50142 to 42305. The WordPress pack stays on: skills in a parent folder do not reach a nested git repo (tested), so per-project WordPress skills wait for D39.
+- Checks: 321 tests, selftest ok, validate ok.
 
 ## Next
 
