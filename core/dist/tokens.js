@@ -49,9 +49,41 @@ export function ledgerSummary(rows, since = '', project = '') {
     return { total, by: [...by.values()].sort((a, b) => b.inTok + b.outTok - (a.inTok + a.outTok) || a.key.localeCompare(b.key)) };
 }
 export const ledgerText = (s) => `${s.key}: ${s.runs} run(s), about ${s.inTok} tokens in and ${s.outTok} out kept out of Claude`;
-// The status line the panel shows: start size and what delegation kept out of Claude.
-export function statusLine(startTokens, total, days) {
-    const start = startTokens === undefined ? 'session start not measured yet' : `session start about ${startTokens} tokens (budget ${START_BUDGET})`;
+// D36: what a fresh chat really costs is the context of its first reply (system prompt, tools, skills, instructions, hooks),
+// read from the transcript; the hook text above is only lean-gate's own share of it.
+export const FRESH_TARGET = 10000;
+export function firstContext(jsonl) {
+    for (const line of jsonl.split('\n')) {
+        if (!line.includes('"usage"'))
+            continue;
+        try {
+            const row = JSON.parse(line);
+            const u = row.type === 'assistant' ? row.message?.usage : undefined;
+            if (u === undefined)
+                continue;
+            const n = (k) => (typeof u[k] === 'number' ? u[k] : 0);
+            const sum = n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens');
+            if (sum > 0)
+                return sum;
+        }
+        catch {
+            // A line cut by the read limit is not JSON; the next one may be.
+        }
+    }
+    return undefined;
+}
+// The folder Claude Code keeps a project's transcripts in: every character but a letter or digit becomes '-'.
+export const transcriptSlug = (cwd) => cwd.replace(/[\\/]+$/, '').replace(/[^A-Za-z0-9]/g, '-');
+export function median(ns) {
+    if (ns.length === 0)
+        return undefined;
+    const s = [...ns].sort((a, b) => a - b);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 === 1 ? s[m] : Math.round(((s[m - 1] ?? 0) + (s[m] ?? 0)) / 2);
+}
+// The status line the panel shows: the fresh-chat size against its target, and what delegation kept out of Claude.
+export function statusLine(fresh, total, days) {
+    const start = fresh === undefined ? 'fresh chat not measured yet' : `fresh chat about ${fresh} tokens (target ${FRESH_TARGET})`;
     return `tokens: ${start}; delegated ${total.runs} run(s) in ${days} days, about ${total.inTok + total.outTok} tokens kept out of Claude`;
 }
 // D30, D65 C3: CLAUDE.md (and GEMINI.md) import AGENTS.md through one line between lean-gate's markers. A file that already

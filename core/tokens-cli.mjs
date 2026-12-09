@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
@@ -43,7 +44,7 @@ function appendLines(file, lines) {
 }
 
 const valueOptions = {
-  report: ['ledger', 'hook', 'card', 'ponytail', 'days', 'project', 'claude-json', 'mcp-json', 'cwd'],
+  report: ['ledger', 'hook', 'card', 'ponytail', 'days', 'project', 'claude-json', 'mcp-json', 'cwd', 'transcripts'],
   add: ['ledger', 'project', 'kind', 'model', 'in', 'out'],
   ledger: ['ledger', 'n'],
 }
@@ -77,6 +78,32 @@ function parseArgs(args) {
 
 const canonicalCwd = value => slash(value).replace(/\/$/, '').toLowerCase()
 
+// D36: the first reply's context of this folder's newest transcripts. The first reply sits near the top, so only the head of
+// each file is read.
+function freshChats(dir, n = 5) {
+  let files
+  try {
+    files = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => join(dir, f))
+  } catch {
+    return []
+  }
+  files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+  const out = []
+  for (const file of files) {
+    if (out.length >= n) break
+    const fd = fs.openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(1 << 20)
+      const got = fs.readSync(fd, buf, 0, buf.length, 0)
+      const v = T.firstContext(buf.toString('utf8', 0, got))
+      if (v !== undefined) out.push(v)
+    } finally {
+      fs.closeSync(fd)
+    }
+  }
+  return out
+}
+
 function report(options) {
   const days = options.days ?? 30
   const cutoff = new Date()
@@ -87,12 +114,19 @@ function report(options) {
     ? undefined
     : T.startReport({ hook: options.hook, card: options.card ?? 0, ponytail: options.ponytail ?? 0 })
 
+  const here = options.cwd === undefined ? slash(process.cwd()) : slash(options.cwd)
+  const configDir = slash(process.env.CLAUDE_CONFIG_DIR ?? join(slash(os.homedir()), '.claude'))
+  const chats = freshChats(options.transcripts === undefined ? join(configDir, 'projects', T.transcriptSlug(here)) : slash(options.transcripts))
+  const fresh = T.median(chats)
   if (options.line) {
-    console.log(T.statusLine(start?.tokens, total, days))
+    console.log(T.statusLine(fresh, total, days))
     return
   }
+  console.log(fresh === undefined
+    ? 'fresh chat: not measured yet (no transcripts for this folder)'
+    : `fresh chat: about ${fresh} tokens, median of the last ${chats.length} session(s) here (${Math.min(...chats)} to ${Math.max(...chats)}; target ${T.FRESH_TARGET})`)
   if (start !== undefined) {
-    for (const line of start.lines) console.log(line)
+    for (const line of start.lines) console.log(`  lean-gate's own part: ${line}`)
   }
   if (by.length === 0) {
     console.log(`delegated in the last ${days} days: no runs`)

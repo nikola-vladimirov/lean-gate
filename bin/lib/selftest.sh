@@ -410,6 +410,12 @@ cmd_selftest() {
   echo "$out" | grep -q "last 7 days: 3 " && echo "$out" | grep -q '^ *2  lean-gate-first  (1 block, 1 warn)$' && echo "$out" | grep -q '^ *2  p1$' && ! echo "$out" | grep -q 'old-rule\|p3' || { echo "FAIL stats counts"; fail=1; }
   doc_coverage || fail=1
 
+  # D37: start keeps the short prompt, no MCP, no skill listing and six tools; --with adds Agent or the skills back.
+  out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --dry-run 2>&1)
+  echo "$out" | grep -q -- '--system-prompt-file' && echo "$out" | grep -q -- '--strict-mcp-config' && echo "$out" | grep -q -- '--disable-slash-commands' && echo "$out" | grep -q 'Bash\\,Read\\,Edit\\,Write\\,Grep\\,Glob $' || { echo "FAIL start dry run: $out"; fail=1; }
+  out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --with agents --with wp --dry-run 2>&1)
+  echo "$out" | grep -q 'Glob\\,Agent' && ! echo "$out" | grep -q -- '--disable-slash-commands' || { echo "FAIL start --with: $out"; fail=1; }
+
   rm -rf "$tmp"
   [ $fail = 0 ] && echo "selftest ok" || { echo "selftest FAILED"; return 1; }
 }

@@ -2,7 +2,7 @@
 // The only keys of the global file that leave the machine; anything else (opencode_go, approved models) stays local.
 export const SYNCED_KEYS = [
     'modes', 'default_mode', 'folder_modes', 'routing', 'agent_caps', 'rules', 'custom_rules', 'trackers', 'person',
-    'review_mode', 'release_commands', 'workflow', 'max_agents', 'mode', 'quiet', 'reminders', 'scope', 'state_file',
+    'review_mode', 'release_commands', 'workflow', 'folder_workflows', 'max_agents', 'mode', 'quiet', 'reminders', 'scope', 'state_file',
     'phpcs_standard', 'helpers', 'auto_memory', 'auto_lessons', 'panel_start', 'context_limit',
     'delegate_after_lead_calls', 'demo_pattern',
 ];

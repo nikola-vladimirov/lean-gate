@@ -52,6 +52,7 @@ The owner works across many projects and folders. lean-gate should apply the rig
 - B4. In a child folder of a registered workspace, Unregister removes the whole parent entry (HANDOFF Next item 0).
 - B5. 125 tsc errors in `mod.test.tsx` (the `config()` helper type, Agent `effort`) hide real ones.
 - B6. lean-gate adds about 6 prompt sections every session; merge them into one short block.
+- B8. The selftest flags `core/dist` as stale only when an exported function name is missing, so a changed constant (the `SYNCED_KEYS` list in 3.0.2) slipped through. Compare a fresh build with the committed one.
 - B7. `lean-gate memory add --tag decision` points to the oldest plan file (`docs/PLAN-2.0.md` here) instead of the newest; pick the newest `PLAN*.md` (or the project entry's plan, D20).
 
 ## Noise and trust (from `lean-gate stats 30`, 2026-12-09)
@@ -82,8 +83,8 @@ Every turn resends the whole conversation, so the size of the conversation times
 
 ### A fresh chat under 10k
 
-- **D36. Measure the real number.** `lean-gate tokens` and the Now tab report the fresh-chat size (first reply's context, median of this folder's last five sessions) against a 10k target, and keep lean-gate's own start text as a separate line. Every change below is judged by this number.
-- **D37. `lean-gate start` (the under-10k path).** Starts Claude Code in a terminal with: `--system-prompt-file` (a generated prompt of at most about 1.5k tokens: the standing rules, this project's state file and next step, the done check), `--tools Bash,Read,Edit,Write,Grep,Glob`, `--strict-mcp-config` (no MCP servers), `--disable-slash-commands` (no skill listing). Add-ons only on request: `--with browser`, `--with wp` (WordPress skills), `--with agents`. Target under 10k; checked by D36 on the first real run. `--bare` is not used: it needs an API key, not the owner's subscription login.
+- **D36. Measure the real number.** (Built 2026-12-09.) `lean-gate tokens` and the Now tab report the fresh-chat size (first reply's context, median of this folder's last five sessions) against a 10k target, and keep lean-gate's own start text as a separate line. Every change below is judged by this number.
+- **D37. `lean-gate start` (the under-10k path).** (Built 2026-12-09; flags checked against the CLI, token count not yet measured: needs a logged-in run.) Starts Claude Code in a terminal with: `--system-prompt-file` (a generated prompt of at most about 1.5k tokens: the standing rules, this project's state file and next step, the done check), `--tools Bash,Read,Edit,Write,Grep,Glob`, `--strict-mcp-config` (no MCP servers), `--disable-slash-commands` (no skill listing). Add-ons only on request: `--with browser`, `--with wp` (WordPress skills), `--with agents`. Target under 10k; checked by D36 on the first real run. `--bare` is not used: it needs an API key, not the owner's subscription login.
 - **D38. Desktop app diet (owner's switches, measured by D36).** Browser tools off unless a task needs them; Claude Docs connector off; "Summary and next steps" off; claude.ai skills off unless needed; ui-ux-pro-max on only in design projects; the `wp-*` skills moved from the user scope to the WordPress projects' own `.claude/skills`; one ponytail, not two; the workspace CLAUDE.md cut to about 400 tokens (the project table moves to Dashboard.md). The app cannot reach 10k, but every switch here shrinks every one of its sessions.
 - **D39. Per-project profiles.** The project entry (D20) names what the project needs (browser, WordPress skills, design skills, agents), so `lean-gate start` and the diet list follow the folder instead of loading everything everywhere.
 

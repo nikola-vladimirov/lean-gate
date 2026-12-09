@@ -3,109 +3,110 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 113-127: How to keep this manual current
-- 128-162: Install, update and the old names
-- 163-518: The panel
-  - 167-175: The pill above the prompt
-  - 176-188: Opening, closing, folding
-  - 189-202: Explain
-  - 203-223: The top row
-  - 224-241: Project
-  - 242-253: Tracker
-  - 254-265: Rules
-  - 266-289: Rule builder
-  - 290-307: Model routing
-  - 308-321: Workflow and limits
-  - 322-343: Settings
-  - 344-355: Built-in helpers
-  - 356-369: Project memory
-  - 370-380: Board
-  - 381-393: Lessons and local rules
-  - 394-402: Review
-  - 403-413: Ponytail
-  - 414-431: WordPress checks
-  - 432-448: Packs
-  - 449-459: Rule stats (7 days)
-  - 460-468: Recent violations
-  - 469-518: Tabs (3.0)
-- 519-612: Rules
-  - 600-612: Custom rules
-- 613-686: Rule layers and git hooks
-  - 617-624: Rule files
-  - 625-633: Where layers live
-  - 634-647: Precedence
-  - 648-655: The generated block in `AGENTS.md`
-  - 656-663: Changed-line checks and waivers
-  - 664-673: Git hooks
-  - 674-686: CLI commands
-- 687-727: Migrating from 2.x
-  - 691-696: Dry run, apply and undo
-  - 697-706: Standing rules
-  - 707-717: Memory notes
-  - 718-727: Backups
-- 728-805: Modes and the lead session
-  - 732-746: Presets and custom modes
-  - 747-772: Which mode a folder uses
-  - 773-778: How a mode applies
-  - 779-782: The lead session
-  - 783-793: Outside delegation scope in practice
-  - 794-805: Commands
-- 806-886: Machine scan and delegation
-  - 810-815: The catalog
-  - 816-825: Tiers and pay-per-token
-  - 826-835: Ranking, proposal and approval
-  - 836-843: The allowlist and trials
-  - 844-849: Toolchains and versions
-  - 850-863: Sandboxed runs
-  - 864-886: Commands
-- 887-950: Delegation cards, verdicts and lessons
-  - 889-896: Board format and 3.0 verbs
-  - 897-908: Cards for delegated runs
-  - 909-918: Verdicts
-  - 919-925: Waiting for a verdict
-  - 926-935: Lessons and model demotion
-  - 936-939: Workflow card in `AGENTS.md`
-  - 940-950: Commands
-- 951-1012: Memory: three homes and layers
-  - 953-966: Homes and inboxes
-  - 967-986: Merging at session end and session start
-  - 987-996: Layered memory
-  - 997-1012: Commands
-- 1013-1053: Tokens: session start, ledger and limits
-  - 1015-1022: Session-start budget and routing card
-  - 1023-1030: The ledger and capped delegation output
-  - 1031-1038: Token-saving rules
-  - 1039-1044: AGENTS.md and MCP servers at start
-  - 1045-1053: Commands
-- 1054-1088: Text pack and end-of-turn rules
-  - 1056-1061: The text pack and banned phrases
-  - 1062-1069: Write-time prose rules
-  - 1070-1076: End-of-turn reply checks
-  - 1077-1088: Rule levels
-- 1089-1199: Releases
-  - 1091-1109: Recipes in `AGENTS.md`
-  - 1110-1133: The step library
-  - 1134-1149: The walk
-  - 1150-1166: Reviews and findings
-  - 1167-1174: Audits and checks
-  - 1175-1184: Release rules
-  - 1185-1199: Commands
-- 1200-1262: Settings repo, setup and other apps
-  - 1204-1213: The settings repo (D9)
-  - 1214-1233: First-run setup and tracker presets (D13)
-  - 1234-1237: Other agent apps (D49)
-  - 1238-1247: Settings views (D51)
-  - 1248-1262: Commands
-- 1263-1291: Project setup and the mandatory gate
-  - 1267-1279: Detect first (D14)
-  - 1280-1283: The mandatory gate (D8, D65 G4)
-  - 1284-1291: Commands
-- 1292-1405: Configuration
-  - 1348-1386: Trackers
-  - 1387-1405: Files
-- 1406-1448: CLI reference
-- 1449-1477: Hooks and helpers
-- 1478-1507: Skills and vendored tools
+- 114-128: How to keep this manual current
+- 129-163: Install, update and the old names
+- 164-519: The panel
+  - 168-176: The pill above the prompt
+  - 177-189: Opening, closing, folding
+  - 190-203: Explain
+  - 204-224: The top row
+  - 225-242: Project
+  - 243-254: Tracker
+  - 255-266: Rules
+  - 267-290: Rule builder
+  - 291-308: Model routing
+  - 309-322: Workflow and limits
+  - 323-344: Settings
+  - 345-356: Built-in helpers
+  - 357-370: Project memory
+  - 371-381: Board
+  - 382-394: Lessons and local rules
+  - 395-403: Review
+  - 404-414: Ponytail
+  - 415-432: WordPress checks
+  - 433-449: Packs
+  - 450-460: Rule stats (7 days)
+  - 461-469: Recent violations
+  - 470-519: Tabs (3.0)
+- 520-613: Rules
+  - 601-613: Custom rules
+- 614-687: Rule layers and git hooks
+  - 618-625: Rule files
+  - 626-634: Where layers live
+  - 635-648: Precedence
+  - 649-656: The generated block in `AGENTS.md`
+  - 657-664: Changed-line checks and waivers
+  - 665-674: Git hooks
+  - 675-687: CLI commands
+- 688-728: Migrating from 2.x
+  - 692-697: Dry run, apply and undo
+  - 698-707: Standing rules
+  - 708-718: Memory notes
+  - 719-728: Backups
+- 729-806: Modes and the lead session
+  - 733-747: Presets and custom modes
+  - 748-773: Which mode a folder uses
+  - 774-779: How a mode applies
+  - 780-783: The lead session
+  - 784-794: Outside delegation scope in practice
+  - 795-806: Commands
+- 807-887: Machine scan and delegation
+  - 811-816: The catalog
+  - 817-826: Tiers and pay-per-token
+  - 827-836: Ranking, proposal and approval
+  - 837-844: The allowlist and trials
+  - 845-850: Toolchains and versions
+  - 851-864: Sandboxed runs
+  - 865-887: Commands
+- 888-951: Delegation cards, verdicts and lessons
+  - 890-897: Board format and 3.0 verbs
+  - 898-909: Cards for delegated runs
+  - 910-919: Verdicts
+  - 920-926: Waiting for a verdict
+  - 927-936: Lessons and model demotion
+  - 937-940: Workflow card in `AGENTS.md`
+  - 941-951: Commands
+- 952-1013: Memory: three homes and layers
+  - 954-967: Homes and inboxes
+  - 968-987: Merging at session end and session start
+  - 988-997: Layered memory
+  - 998-1013: Commands
+- 1014-1061: Tokens: session start, ledger and limits
+  - 1016-1021: What a fresh chat really costs
+  - 1022-1029: Session-start budget and routing card
+  - 1030-1037: The ledger and capped delegation output
+  - 1038-1045: Token-saving rules
+  - 1046-1051: AGENTS.md and MCP servers at start
+  - 1052-1061: Commands
+- 1062-1096: Text pack and end-of-turn rules
+  - 1064-1069: The text pack and banned phrases
+  - 1070-1077: Write-time prose rules
+  - 1078-1084: End-of-turn reply checks
+  - 1085-1096: Rule levels
+- 1097-1207: Releases
+  - 1099-1117: Recipes in `AGENTS.md`
+  - 1118-1141: The step library
+  - 1142-1157: The walk
+  - 1158-1174: Reviews and findings
+  - 1175-1182: Audits and checks
+  - 1183-1192: Release rules
+  - 1193-1207: Commands
+- 1208-1270: Settings repo, setup and other apps
+  - 1212-1221: The settings repo (D9)
+  - 1222-1241: First-run setup and tracker presets (D13)
+  - 1242-1245: Other agent apps (D49)
+  - 1246-1255: Settings views (D51)
+  - 1256-1270: Commands
+- 1271-1299: Project setup and the mandatory gate
+  - 1275-1287: Detect first (D14)
+  - 1288-1291: The mandatory gate (D8, D65 G4)
+  - 1292-1299: Commands
+- 1300-1413: Configuration
+  - 1356-1394: Trackers
+  - 1395-1413: Files
+- 1414-1457: CLI reference
+- 1458-1486: Hooks and helpers
+- 1487-1516: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -1012,6 +1013,12 @@ Layered memory replaces `lean-gate memory link` and `lean-gate memory unlink`. B
 
 ## Tokens: session start, ledger and limits
 
+### What a fresh chat really costs
+
+A fresh chat's cost is the context of its first reply: Claude Code's own instructions, every tool definition, the skill listing, instruction files and hook output. `lean-gate tokens` reads it from this folder's newest transcripts (`~/.claude/projects/<folder>/`, the first 1 MB of each of the last five) and prints the median against a target of 10000 tokens; `--line` (the panel's line) shows the same number. In the desktop app this is about 80k tokens; lean-gate's own session-start text (below) is about 1.4k of it.
+
+`lean-gate start [--with agents|wp]... [--dry-run]` starts Claude Code in the terminal for a chat well under that. It writes a short system prompt for the folder to `~/.claude/lean-gate/start/<folder>.md` (about 150 tokens: the folder, the state file to read first, how to read, the done check, what to ask before) and runs `claude --system-prompt-file <it> --strict-mcp-config --disable-slash-commands --tools Bash,Read,Edit,Write,Grep,Glob`: Claude Code's default instructions are replaced, no MCP servers load and no skills are listed. CLAUDE.md files and plugin hooks (lean-gate's gate, ponytail) still load. `--with agents` adds the Agent tool, `--with wp` lists the skills again (WordPress skills), `--dry-run` prints the prompt size and the command without running it. It finds `claude` on the PATH, else the desktop app's copy, else `LEAN_CLAUDE`. After the first reply, `lean-gate tokens` shows what the chat started at. `--bare` is not used: it accepts only an API key, not a subscription login.
+
 ### Session-start budget and routing card
 
 Everything printed at session start has a budget of 1500 tokens (`characters / 4`, rounded up): lean-gate's hook text, the routing card, and the ponytail hook together. If the total exceeds 1500 tokens, `lean-gate tokens` prints an over-budget line asking to shorten the hook text or the card, or move detail into a file they name.
@@ -1048,7 +1055,8 @@ Each MCP server loads its tools at every session start. `lean-gate tokens` lists
 | --- | --- |
 | `lean-gate tokens [--days <n>] [--project <name>]` | Measures session start live against the 1500-token budget, totals tokens kept out of Claude over the last 30 days (or `<n>` days) in total and by model and kind, and checks startup MCP servers. Same as `lean-gate tokens report`. |
 | `lean-gate tokens report [--days <n>] [--project <name>]` | Explicit form of `lean-gate tokens`. |
-| `lean-gate tokens --line` | Prints one status line for the panel: last recorded start size (from `start-chars` plus ponytail) and the 30-day delegation total. |
+| `lean-gate tokens --line` | Prints one status line for the panel: the fresh-chat size (median first-reply context of this folder's last five transcripts, target 10000) and the 30-day delegation total. |
+| `lean-gate start [--with agents] [--with wp] [--dry-run]` | Starts Claude Code in this terminal with a short generated system prompt, six tools, no MCP servers and no skill listing (see What a fresh chat really costs). |
 | `lean-gate tokens ledger [--n <n>]` | Prints the last `<n>` rows of `ledger.tsv` (default 20). |
 
 ## Text pack and end-of-turn rules
@@ -1436,6 +1444,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `mode` | `mode [show [folder]]`, `mode scope [folder]`, `mode list`, `mode use <name> --default\|--here\|--path <folder>\|--remote [<url>]`, `mode forget ...`, `mode edit <name> <key>=<value>...`, `mode reset <name>` | The folder's mode (see [Modes and the lead session](#modes-and-the-lead-session)): which mode applies and why, the presets and your own modes, mapping folders and remotes, editing. Writes only `~/.claude/lean-gate.json`, after a backup. |
 | `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan demote <kind> <id> [--undo]`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |
 | `tokens` | `tokens [report] [--days <n>] [--project <name>]`, `tokens --line`, `tokens ledger [--n <n>]` | Token savings (see [Tokens: session start, ledger and limits](#tokens-session-start-ledger-and-limits)): the session-start size against its 1500-token budget, what delegated runs kept out of Claude (the ledger in the plugin data folder), and the MCP servers that load at start with unpinned ones flagged. `--line` is the panel's status line. Needs node. |
+| `start` | `start [--with agents] [--with wp] [--dry-run]` | A terminal Claude Code session with a short generated system prompt, six tools, no MCP servers and no skill listing (see [Tokens: session start, ledger and limits](#tokens-session-start-ledger-and-limits)). Needs `claude` on the PATH, the desktop app, or `LEAN_CLAUDE`. |
 | `release` | `release [<target>] [--version <v>] [--go <step>] [--with a11y,wporg] [--ack <step>]`, `release plan [<target>]`, `release targets`, `release requires <target>`, `release version [--want <v>]`, `release changelog <version> [--notes]`, `release findings <version> [--init] [--public 1\|0]`, `release deps`, `release review-plan` | Walks the target's recipe from `AGENTS.md` (see [Releases](#releases)): local and staging steps run, it stops before each production outward step until `--go <step>` after the owner's yes. Needs node. |
 | `checks` | `checks fast\|deep [--packs a,b] [files...]` | Lint, syntax and static checks per file type and pack (D41, D42), with the tools found in `vendor/bin`, `node_modules/.bin` or the PATH; a missing tool is named. Exit 1 when a check fails. |
 | `sync` | `sync init <url>`, `sync pull [--quiet]`, `sync push [--yes]`, `sync status [--fetch]` | The settings repo (see [Settings repo, setup and other apps](#settings-repo-setup-and-other-apps)): your synced keys and rule files in a private git repo. `pull` never fails the session; `push` asks first and refuses secrets. Needs node and git. |

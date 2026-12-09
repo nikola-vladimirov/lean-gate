@@ -12,6 +12,9 @@ import {
   parseLedger,
   startReport,
   statusLine,
+  firstContext,
+  transcriptSlug,
+  median,
   textHash,
   unpinned,
 } from './tokens'
@@ -111,12 +114,28 @@ test('ledgerText and statusLine format exact text with and without a start figur
   expect(ledgerText({ key: 'm code', runs: 2, inTok: 11, outTok: 2 })).toBe(
     'm code: 2 run(s), about 11 tokens in and 2 out kept out of Claude',
   )
-  expect(statusLine(42, total, 7)).toBe(
-    'tokens: session start about 42 tokens (budget 1500); delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
+  expect(statusLine(81474, total, 7)).toBe(
+    'tokens: fresh chat about 81474 tokens (target 10000); delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
   )
   expect(statusLine(undefined, total, 7)).toBe(
-    'tokens: session start not measured yet; delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
+    'tokens: fresh chat not measured yet; delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
   )
+})
+
+test('firstContext sums the first assistant reply usage; transcriptSlug and median', () => {
+  const rows = [
+    '{"type":"user","message":{"content":"hi"}}',
+    '{"type":"assistant","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":80000,"cache_read_input_tokens":1469}}}',
+    '{"type":"assistant","message":{"usage":{"input_tokens":9,"cache_read_input_tokens":99999}}}',
+  ]
+  expect(firstContext(rows.join('\n'))).toBe(81474)
+  // A cut line and a usage-less row are skipped; no assistant usage at all is undefined.
+  expect(firstContext(`{"type":"assistant","message":{"usage":{"input_t\n${rows[1]}`)).toBe(81474)
+  expect(firstContext(rows[0] ?? '')).toBeUndefined()
+  expect(transcriptSlug('E:\\Claude Sessions\\lean-project\\')).toBe('E--Claude-Sessions-lean-project')
+  expect(median([87553, 80609, 85470])).toBe(85470)
+  expect(median([1, 4])).toBe(3)
+  expect(median([])).toBeUndefined()
 })
 
 test('agentsPointer adds preserves and detects the import block', () => {

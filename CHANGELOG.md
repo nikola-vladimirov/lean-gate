@@ -2,7 +2,12 @@
 
 ## 3.0.2 (2026-12-09)
 
+Added:
+- `lean-gate start [--with agents|wp] [--dry-run]`: a terminal Claude Code session with a short generated system prompt (about 150 tokens), six tools, no MCP servers and no skill listing, aimed at a fresh chat under 10k tokens.
+
 Fixed:
+- `lean-gate tokens` and the panel's line reported only lean-gate's own session-start text (about 1.4k tokens) as "session start". They now show what a fresh chat really starts at: the first reply's context, median of this folder's last five transcripts (about 83k here), against a 10k target.
+- `core/dist/sync.js` had not been rebuilt after `folder_workflows` was added; rebuilt.
 - The panel and pill now show in the desktop app. They were opened at session start, before the app attached, and never again; lean-gate now answers `session.attach` (also raised when you switch back to a session), opening the panel and redrawing.
 - The pill and panel follow the session's folder: a directory change (`/cd`, a worktree move, the app's change) or an attach reads the folder's facts again and clears test and review results from the old folder.
 - Workflow text per folder: `folder_workflows` in the global file (longest path wins, else the plain `workflow`). Before this, one global `workflow` reached every folder, so one project's workflow showed up in all the others.
