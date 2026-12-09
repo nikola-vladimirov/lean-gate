@@ -183,6 +183,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Checks: 318 tests, selftest ok, validate ok; tsc errors are only in `mod.test.tsx` and of the old kinds (125 now under the 2.1.337 types).
 - Owner step: move the Nashenski/TokenForge text from `workflow` into `folder_workflows` entries in `~/.claude/lean-gate.json` (the gate keeps that file the owner's).
 - Same day, also in 3.0.2: the 3.1 plan (`docs/PLAN-3.1.md`, D1 to D39, B1 to B8, grilled with the owner); D36 (`lean-gate tokens` reports the real fresh-chat size: about 83k here, not the 1.4k of lean-gate's own text) and D37 (`lean-gate start`, a terminal session with a 146-token prompt, six tools, no MCP, no skill listing). D37's flags parse in the CLI; its real start size is not measured yet. The installed 3.0.1 has no `start`: until 3.0.2 is installed, run the repo copy (`bin/lean-gate start`). The desktop app's own `claude.exe` is the one it finds; it may ask for `/login` the first time.
+- Measured later the same day (first reply, lean-project): desktop app 81474, `lean-gate start` 10584 after cutting to four tools, no `EndConversation`, default style and ponytail as one prompt line, then 7327 after the owner approved slimming the workspace CLAUDE.md (map moved to Dashboard.md, backups in `archive/`). Not yet measured: a new desktop chat after the slim.
 - Checks: 319 tests, selftest ok.
 
 ## Next
