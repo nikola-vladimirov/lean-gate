@@ -87,7 +87,12 @@ function freshChats(dir, n = 5) {
   } catch {
     return []
   }
-  files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+  // Newest started first: a long session keeps writing its file, so the last write would rank it first.
+  const born = f => {
+    const s = fs.statSync(f)
+    return s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs
+  }
+  files.sort((a, b) => born(b) - born(a))
   const out = []
   for (const file of files) {
     if (out.length >= n) break
@@ -119,7 +124,7 @@ function report(options) {
   const chats = freshChats(options.transcripts === undefined ? join(configDir, 'projects', T.transcriptSlug(here)) : slash(options.transcripts))
   const fresh = T.median(chats)
   if (options.line) {
-    console.log(T.statusLine(fresh, total, days))
+    console.log(T.statusLine(fresh, total, days, chats[0]))
     return
   }
   console.log(fresh === undefined

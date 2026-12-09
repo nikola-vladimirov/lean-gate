@@ -93,8 +93,9 @@ export function median(ns: number[]): number | undefined {
 }
 
 // The status line the panel shows: the fresh-chat size against its target, and what delegation kept out of Claude.
-export function statusLine(fresh: number | undefined, total: LedgerSum, days: number): string {
-  const start = fresh === undefined ? 'fresh chat not measured yet' : `fresh chat about ${fresh} tokens (target ${FRESH_TARGET})`
+export function statusLine(fresh: number | undefined, total: LedgerSum, days: number, newest?: number): string {
+  const last = newest === undefined || newest === fresh ? '' : `, newest ${newest}`
+  const start = fresh === undefined ? 'fresh chat not measured yet' : `fresh chat about ${fresh} tokens${last} (target ${FRESH_TARGET})`
   return `tokens: ${start}; delegated ${total.runs} run(s) in ${days} days, about ${total.inTok + total.outTok} tokens kept out of Claude`
 }
 

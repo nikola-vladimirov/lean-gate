@@ -993,14 +993,17 @@ ponytail_chars() {
   rm -rf "$t"
 }
 # D37: a fresh chat under 10k tokens. Claude Code in this terminal with a short generated system prompt in place of the default
-# one, six built-in tools, no MCP servers and no skill listing. --with adds a part back: agents (the Agent tool), wp (skills).
+# one, four built-in tools, no MCP servers, no skill listing, the default output style and no standalone ponytail plugin (its
+# rules go into the prompt in one line). Measured 2026-12-09 (first reply, lean-project): 13788 with six tools, 11771 with four,
+# 10554 also without the style and ponytail text, 4984 outside the workspace CLAUDE.md. --with adds a part back: agents (the
+# Agent tool), wp (skills), search (Grep and Glob).
 cmd_start() {
   local with="" dry=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --with) [ $# -ge 2 ] || die "start: --with needs agents or wp"; with="$with $2"; shift 2 ;;
+      --with) [ $# -ge 2 ] || die "start: --with needs agents, wp or search"; with="$with $2"; shift 2 ;;
       --dry-run) dry=1; shift ;;
-      *) die "start: lean-gate start [--with agents|wp]... [--dry-run]" ;;
+      *) die "start: lean-gate start [--with agents|wp|search]... [--dry-run]" ;;
     esac
   done
   local bin=${LEAN_CLAUDE:-}
@@ -1008,11 +1011,12 @@ cmd_start() {
   # The desktop app's own copy, when no claude is on the PATH.
   [ -n "$bin" ] || bin=$(ls -t "${LOCALAPPDATA:-/nonexistent}"/Claude-Data/*/claude-code/*/*/claude.exe 2>/dev/null | head -n 1)
   [ -n "$bin" ] || die "start: claude not found; put it on the PATH or set LEAN_CLAUDE to its path"
-  local top state="" f tools="Bash,Read,Edit,Write,Grep,Glob" slash_flag="--disable-slash-commands"
+  local top state="" f tools="Bash,Read,Edit,Write" slash_flag="--disable-slash-commands"
   top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
   for f in docs/HANDOFF.md docs/STATE.md HANDOFF.md STATE.md "$(cd "$top" && ls ./*-HANDOFF.md 2>/dev/null | head -n 1)"; do
     [ -n "$f" ] && [ -f "$top/$f" ] && { state="$top/${f#./}"; break; }
   done
+  case " $with " in *" search "*) tools="$tools,Grep,Glob" ;; esac
   case " $with " in *" agents "*) tools="$tools,Agent" ;; esac
   case " $with " in *" wp "*) slash_flag="" ;; esac
   local dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate/start" pf
@@ -1022,10 +1026,12 @@ cmd_start() {
     echo "You are Claude Code, a coding agent for the owner, working in $top. Tools: ${tools//,/, }."
     if [ -n "$state" ]; then echo "Start by reading the Next section of $state, then only what the task needs."; else echo "This folder has no state file: ask what the task is."; fi
     echo "Read with grep and line ranges, not whole files. Keep replies short and plain; no em dashes."
+    echo "Make the smallest complete change: reuse what exists, add nothing unasked, never cut validation, security or error handling."
     echo "Before saying done, question it: re-check this turn's evidence (tests run, output read, diff seen) and say what was not checked."
     echo "Ask before commit, push, delete, publish or any change outside this folder. No attribution lines in commits."
   } > "$pf"
-  set -- --system-prompt-file "$pf" --strict-mcp-config ${slash_flag:+"$slash_flag"} --tools "$tools"
+  set -- --system-prompt-file "$pf" --strict-mcp-config ${slash_flag:+"$slash_flag"} --disallowedTools EndConversation \
+    --settings '{"outputStyle":"default","enabledPlugins":{"ponytail@ponytail":false}}' --tools "$tools"
   if [ "$dry" = 1 ]; then
     echo "prompt: $pf (about $(( $(wc -c < "$pf") / 4 )) tokens)"
     printf '%q ' "$bin" "$@"; echo

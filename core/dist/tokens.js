@@ -82,8 +82,9 @@ export function median(ns) {
     return s.length % 2 === 1 ? s[m] : Math.round(((s[m - 1] ?? 0) + (s[m] ?? 0)) / 2);
 }
 // The status line the panel shows: the fresh-chat size against its target, and what delegation kept out of Claude.
-export function statusLine(fresh, total, days) {
-    const start = fresh === undefined ? 'fresh chat not measured yet' : `fresh chat about ${fresh} tokens (target ${FRESH_TARGET})`;
+export function statusLine(fresh, total, days, newest) {
+    const last = newest === undefined || newest === fresh ? '' : `, newest ${newest}`;
+    const start = fresh === undefined ? 'fresh chat not measured yet' : `fresh chat about ${fresh} tokens${last} (target ${FRESH_TARGET})`;
     return `tokens: ${start}; delegated ${total.runs} run(s) in ${days} days, about ${total.inTok + total.outTok} tokens kept out of Claude`;
 }
 // D30, D65 C3: CLAUDE.md (and GEMINI.md) import AGENTS.md through one line between lean-gate's markers. A file that already

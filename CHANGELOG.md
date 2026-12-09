@@ -3,7 +3,7 @@
 ## 3.0.2 (2026-12-09)
 
 Added:
-- `lean-gate start [--with agents|wp] [--dry-run]`: a terminal Claude Code session with a short generated system prompt (about 150 tokens), six tools, no MCP servers and no skill listing, aimed at a fresh chat under 10k tokens.
+- `lean-gate start [--with agents|wp|search] [--dry-run]`: a terminal Claude Code session with a short generated system prompt, four tools, no MCP servers, no skill listing, the default output style and ponytail as one prompt line. Measured: 10584 tokens at the first reply in lean-project, against 81474 in the desktop app; the workspace CLAUDE.md chain is most of what is left.
 
 Fixed:
 - `lean-gate tokens` and the panel's line reported only lean-gate's own session-start text (about 1.4k tokens) as "session start". They now show what a fresh chat really starts at: the first reply's context, median of this folder's last five transcripts (about 83k here), against a 10k target.

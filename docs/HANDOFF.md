@@ -205,4 +205,4 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 
 ## Latest lean-gate memory state
 
-- 2026-12-09: 3.0.2 committed on hub (not pushed): session.attach reopens panel, refreshFolder on attach/CwdChanged, folder_workflows key
+- 2026-12-09: D36 and D37 built 2026-12-09: real fresh-chat size ~83k in the desktop app; lean-gate start not yet measured logged in

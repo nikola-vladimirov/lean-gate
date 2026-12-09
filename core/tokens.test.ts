@@ -117,6 +117,9 @@ test('ledgerText and statusLine format exact text with and without a start figur
   expect(statusLine(81474, total, 7)).toBe(
     'tokens: fresh chat about 81474 tokens (target 10000); delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
   )
+  expect(statusLine(81474, total, 7, 10554)).toBe(
+    'tokens: fresh chat about 81474 tokens, newest 10554 (target 10000); delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
+  )
   expect(statusLine(undefined, total, 7)).toBe(
     'tokens: fresh chat not measured yet; delegated 3 run(s) in 7 days, about 18 tokens kept out of Claude',
   )

@@ -412,9 +412,9 @@ cmd_selftest() {
 
   # D37: start keeps the short prompt, no MCP, no skill listing and six tools; --with adds Agent or the skills back.
   out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --dry-run 2>&1)
-  echo "$out" | grep -q -- '--system-prompt-file' && echo "$out" | grep -q -- '--strict-mcp-config' && echo "$out" | grep -q -- '--disable-slash-commands' && echo "$out" | grep -q 'Bash\\,Read\\,Edit\\,Write\\,Grep\\,Glob $' || { echo "FAIL start dry run: $out"; fail=1; }
-  out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --with agents --with wp --dry-run 2>&1)
-  echo "$out" | grep -q 'Glob\\,Agent' && ! echo "$out" | grep -q -- '--disable-slash-commands' || { echo "FAIL start --with: $out"; fail=1; }
+  echo "$out" | grep -q -- '--system-prompt-file' && echo "$out" | grep -q -- '--strict-mcp-config' && echo "$out" | grep -q -- '--disable-slash-commands' && echo "$out" | grep -q -- '--disallowedTools EndConversation' && echo "$out" | grep -q 'ponytail@ponytail' && echo "$out" | grep -q 'Bash\\,Read\\,Edit\\,Write $' || { echo "FAIL start dry run: $out"; fail=1; }
+  out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --with agents --with wp --with search --dry-run 2>&1)
+  echo "$out" | grep -q 'Write\\,Grep\\,Glob\\,Agent $' && ! echo "$out" | grep -q -- '--disable-slash-commands' || { echo "FAIL start --with: $out"; fail=1; }
 
   rm -rf "$tmp"
   [ $fail = 0 ] && echo "selftest ok" || { echo "selftest FAILED"; return 1; }
