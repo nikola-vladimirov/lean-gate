@@ -57,6 +57,8 @@ export type LeanGateBand = {
   target: 'global' | 'project'
   /** Ids of the details sections the person folded shut; everything else shows. */
   shut: string[]
+  /** The folder the facts above were read for; a session that moves to another folder reads them again. */
+  dir: string
 }
 
 declare module 'claude-code' {

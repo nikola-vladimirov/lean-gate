@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.2 (2026-12-09)
+
+Fixed:
+- The panel and pill now show in the desktop app. They were opened at session start, before the app attached, and never again; lean-gate now answers `session.attach` (also raised when you switch back to a session), opening the panel and redrawing.
+- The pill and panel follow the session's folder: a directory change (`/cd`, a worktree move, the app's change) or an attach reads the folder's facts again and clears test and review results from the old folder.
+- Workflow text per folder: `folder_workflows` in the global file (longest path wins, else the plain `workflow`). Before this, one global `workflow` reached every folder, so one project's workflow showed up in all the others.
+- Tests: three tests broke on app 2.1.337's stricter test stand-ins (a duplicate `stdout` key in the test world, `ui.open` answers, a `session.start` with no folder).
+
 ## 3.0.1 (2026-12-02)
 
 Added:

@@ -60,6 +60,8 @@ export type Config = {
   // Most Agent calls in one turn (0 = no limit) and a short workflow text shown to Claude each session.
   max_agents: number
   workflow: string
+  // Per-folder workflow text (global file only): the longest path holding the session's folder beats the plain workflow.
+  folder_workflows: { path: string; workflow: string }[]
   // Who works the tracker cards ({person} in a tracker's branch pattern) and the trackers; both from the global file only.
   person: string
   trackers: Tracker[]
@@ -90,6 +92,7 @@ export const DEFAULTS: Config = {
   rules: { ...DEFAULT_LEVELS },
   max_agents: 0,
   workflow: '',
+  folder_workflows: [],
   person: '',
   trackers: [],
   opencode_go: '',
@@ -199,6 +202,11 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
     if (typeof l.state_file === 'string') c.state_file = l.state_file
     if (typeof l.max_agents === 'number' && Number.isInteger(l.max_agents) && l.max_agents >= 0) c.max_agents = l.max_agents
     if (typeof l.workflow === 'string') c.workflow = l.workflow.slice(0, 600)
+    if (Array.isArray(l.folder_workflows))
+      c.folder_workflows = l.folder_workflows.flatMap(v => {
+        const r = obj(v)
+        return typeof r.path === 'string' && r.path.trim() !== '' && typeof r.workflow === 'string' ? [{ path: norm(r.path.trim()).replace(/\/+$/, ''), workflow: r.workflow.slice(0, 600) }] : []
+      }).slice(0, 40)
     for (const k of HELPERS) if (typeof obj(l.helpers)[k] === 'boolean') c.helpers[k] = obj(l.helpers)[k] as boolean
     if (typeof l.phpcs_standard === 'string' && /^[A-Za-z-]{3,30}$/.test(l.phpcs_standard)) c.phpcs_standard = l.phpcs_standard
     if (typeof l.auto_memory === 'boolean') c.auto_memory = l.auto_memory
@@ -222,7 +230,7 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
 // gate off, add rules, set the demo pattern or put text into the session prompt: those come from the global file only.
 // Rules it turns down are allowed but never silent: loweredRules names them for the session start and the panel.
 export function projectLayer(l: Record<string, unknown>): Record<string, unknown> {
-  const { mode: _m, workflow: _w, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, lead: _l, modes: _ms, default_mode: _dm, folder_modes: _fm, quiet: _q, ...rest } = l
+  const { mode: _m, workflow: _w, folder_workflows: _fw, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, lead: _l, modes: _ms, default_mode: _dm, folder_modes: _fm, quiet: _q, ...rest } = l
   // A repo may not send work to OpenCode Go: that spends the owner's subscription, which only the global file turns on.
   const routing = obj(rest.routing)
   if (Object.keys(routing).length > 0) rest.routing = Object.fromEntries(Object.entries(routing).filter(([, v]) => v !== 'go'))
@@ -243,6 +251,13 @@ export function unknownNames(c: Config, ...layers: Record<string, unknown>[]): s
 export function trackerAt(c: Config, dir: string): Tracker | undefined {
   const d = norm(dir).replace(/\/+$/, '').toLowerCase()
   return c.trackers.find(t => t.paths.some(p => d === p.toLowerCase() || d.startsWith(`${p.toLowerCase()}/`)))
+}
+
+// The workflow text for `dir`: the longest folder_workflows path that is it or holds it, else the plain workflow ('' = none).
+export function workflowAt(c: Config, dir: string): string {
+  const d = norm(dir).replace(/\/+$/, '').toLowerCase()
+  const hit = c.folder_workflows.filter(w => d === w.path.toLowerCase() || d.startsWith(`${w.path.toLowerCase()}/`)).sort((a, b) => b.path.length - a.path.length)[0]
+  return hit?.workflow ?? c.workflow
 }
 
 // A tracker pattern as the rules run it ('' = not set, so the caller skips that check).

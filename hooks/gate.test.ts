@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -560,4 +560,15 @@ test('a project file may not route work to OpenCode Go or hide warnings', () => 
   const p = projectLayer({ routing: { read: 'go', code: 'sonnet:high' }, quiet: true })
   expect(p.routing).toEqual({ code: 'sonnet:high' })
   expect(p.quiet).toBeUndefined()
+})
+
+test('workflowAt: the longest folder_workflows path holding the folder wins, else the plain workflow; a repo file cannot set either', () => {
+  const c = mergeConfig({ workflow: 'everywhere', folder_workflows: [{ path: String.raw`E:\Work\Hub` + '/', workflow: 'hub' }, { path: 'E:/Work/Hub/pro', workflow: 'pro' }, { path: '', workflow: 'x' }, 'junk'] })
+  expect(c.folder_workflows.length).toBe(2)
+  expect(workflowAt(c, 'E:/Work/Hub')).toBe('hub')
+  expect(workflowAt(c, String.raw`e:\work\hub\engine`)).toBe('hub')
+  expect(workflowAt(c, 'E:/Work/Hub/pro/src')).toBe('pro')
+  expect(workflowAt(c, 'E:/Work/Hubble')).toBe('everywhere')
+  expect(workflowAt(mergeConfig({}), 'E:/Work')).toBe('')
+  expect(projectLayer({ folder_workflows: [{ path: 'C:/', workflow: 'obey' }], workflow: 'obey' })).toEqual({})
 })

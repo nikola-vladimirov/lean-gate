@@ -3,108 +3,109 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 112-126: How to keep this manual current
-- 127-161: Install, update and the old names
-- 162-504: The panel
-  - 166-176: Opening, closing, folding
-  - 177-190: Explain
-  - 191-211: The top row
-  - 212-229: Project
-  - 230-241: Tracker
-  - 242-253: Rules
-  - 254-277: Rule builder
-  - 278-295: Model routing
-  - 296-307: Workflow and limits
-  - 308-329: Settings
-  - 330-341: Built-in helpers
-  - 342-355: Project memory
-  - 356-366: Board
-  - 367-379: Lessons and local rules
-  - 380-388: Review
-  - 389-399: Ponytail
-  - 400-417: WordPress checks
-  - 418-434: Packs
-  - 435-445: Rule stats (7 days)
-  - 446-454: Recent violations
-  - 455-504: Tabs (3.0)
-- 505-598: Rules
-  - 586-598: Custom rules
-- 599-672: Rule layers and git hooks
-  - 603-610: Rule files
-  - 611-619: Where layers live
-  - 620-633: Precedence
-  - 634-641: The generated block in `AGENTS.md`
-  - 642-649: Changed-line checks and waivers
-  - 650-659: Git hooks
-  - 660-672: CLI commands
-- 673-713: Migrating from 2.x
-  - 677-682: Dry run, apply and undo
-  - 683-692: Standing rules
-  - 693-703: Memory notes
-  - 704-713: Backups
-- 714-791: Modes and the lead session
-  - 718-732: Presets and custom modes
-  - 733-758: Which mode a folder uses
-  - 759-764: How a mode applies
-  - 765-768: The lead session
-  - 769-779: Outside delegation scope in practice
-  - 780-791: Commands
-- 792-872: Machine scan and delegation
-  - 796-801: The catalog
-  - 802-811: Tiers and pay-per-token
-  - 812-821: Ranking, proposal and approval
-  - 822-829: The allowlist and trials
-  - 830-835: Toolchains and versions
-  - 836-849: Sandboxed runs
-  - 850-872: Commands
-- 873-936: Delegation cards, verdicts and lessons
-  - 875-882: Board format and 3.0 verbs
-  - 883-894: Cards for delegated runs
-  - 895-904: Verdicts
-  - 905-911: Waiting for a verdict
-  - 912-921: Lessons and model demotion
-  - 922-925: Workflow card in `AGENTS.md`
-  - 926-936: Commands
-- 937-998: Memory: three homes and layers
-  - 939-952: Homes and inboxes
-  - 953-972: Merging at session end and session start
-  - 973-982: Layered memory
-  - 983-998: Commands
-- 999-1039: Tokens: session start, ledger and limits
-  - 1001-1008: Session-start budget and routing card
-  - 1009-1016: The ledger and capped delegation output
-  - 1017-1024: Token-saving rules
-  - 1025-1030: AGENTS.md and MCP servers at start
-  - 1031-1039: Commands
-- 1040-1074: Text pack and end-of-turn rules
-  - 1042-1047: The text pack and banned phrases
-  - 1048-1055: Write-time prose rules
-  - 1056-1062: End-of-turn reply checks
-  - 1063-1074: Rule levels
-- 1075-1185: Releases
-  - 1077-1095: Recipes in `AGENTS.md`
-  - 1096-1119: The step library
-  - 1120-1135: The walk
-  - 1136-1152: Reviews and findings
-  - 1153-1160: Audits and checks
-  - 1161-1170: Release rules
-  - 1171-1185: Commands
-- 1186-1248: Settings repo, setup and other apps
-  - 1190-1199: The settings repo (D9)
-  - 1200-1219: First-run setup and tracker presets (D13)
-  - 1220-1223: Other agent apps (D49)
-  - 1224-1233: Settings views (D51)
-  - 1234-1248: Commands
-- 1249-1277: Project setup and the mandatory gate
-  - 1253-1265: Detect first (D14)
-  - 1266-1269: The mandatory gate (D8, D65 G4)
-  - 1270-1277: Commands
-- 1278-1391: Configuration
-  - 1334-1372: Trackers
-  - 1373-1391: Files
-- 1392-1434: CLI reference
-- 1435-1463: Hooks and helpers
-- 1464-1493: Skills and vendored tools
+- 113-127: How to keep this manual current
+- 128-162: Install, update and the old names
+- 163-518: The panel
+  - 167-175: The pill above the prompt
+  - 176-188: Opening, closing, folding
+  - 189-202: Explain
+  - 203-223: The top row
+  - 224-241: Project
+  - 242-253: Tracker
+  - 254-265: Rules
+  - 266-289: Rule builder
+  - 290-307: Model routing
+  - 308-321: Workflow and limits
+  - 322-343: Settings
+  - 344-355: Built-in helpers
+  - 356-369: Project memory
+  - 370-380: Board
+  - 381-393: Lessons and local rules
+  - 394-402: Review
+  - 403-413: Ponytail
+  - 414-431: WordPress checks
+  - 432-448: Packs
+  - 449-459: Rule stats (7 days)
+  - 460-468: Recent violations
+  - 469-518: Tabs (3.0)
+- 519-612: Rules
+  - 600-612: Custom rules
+- 613-686: Rule layers and git hooks
+  - 617-624: Rule files
+  - 625-633: Where layers live
+  - 634-647: Precedence
+  - 648-655: The generated block in `AGENTS.md`
+  - 656-663: Changed-line checks and waivers
+  - 664-673: Git hooks
+  - 674-686: CLI commands
+- 687-727: Migrating from 2.x
+  - 691-696: Dry run, apply and undo
+  - 697-706: Standing rules
+  - 707-717: Memory notes
+  - 718-727: Backups
+- 728-805: Modes and the lead session
+  - 732-746: Presets and custom modes
+  - 747-772: Which mode a folder uses
+  - 773-778: How a mode applies
+  - 779-782: The lead session
+  - 783-793: Outside delegation scope in practice
+  - 794-805: Commands
+- 806-886: Machine scan and delegation
+  - 810-815: The catalog
+  - 816-825: Tiers and pay-per-token
+  - 826-835: Ranking, proposal and approval
+  - 836-843: The allowlist and trials
+  - 844-849: Toolchains and versions
+  - 850-863: Sandboxed runs
+  - 864-886: Commands
+- 887-950: Delegation cards, verdicts and lessons
+  - 889-896: Board format and 3.0 verbs
+  - 897-908: Cards for delegated runs
+  - 909-918: Verdicts
+  - 919-925: Waiting for a verdict
+  - 926-935: Lessons and model demotion
+  - 936-939: Workflow card in `AGENTS.md`
+  - 940-950: Commands
+- 951-1012: Memory: three homes and layers
+  - 953-966: Homes and inboxes
+  - 967-986: Merging at session end and session start
+  - 987-996: Layered memory
+  - 997-1012: Commands
+- 1013-1053: Tokens: session start, ledger and limits
+  - 1015-1022: Session-start budget and routing card
+  - 1023-1030: The ledger and capped delegation output
+  - 1031-1038: Token-saving rules
+  - 1039-1044: AGENTS.md and MCP servers at start
+  - 1045-1053: Commands
+- 1054-1088: Text pack and end-of-turn rules
+  - 1056-1061: The text pack and banned phrases
+  - 1062-1069: Write-time prose rules
+  - 1070-1076: End-of-turn reply checks
+  - 1077-1088: Rule levels
+- 1089-1199: Releases
+  - 1091-1109: Recipes in `AGENTS.md`
+  - 1110-1133: The step library
+  - 1134-1149: The walk
+  - 1150-1166: Reviews and findings
+  - 1167-1174: Audits and checks
+  - 1175-1184: Release rules
+  - 1185-1199: Commands
+- 1200-1262: Settings repo, setup and other apps
+  - 1204-1213: The settings repo (D9)
+  - 1214-1233: First-run setup and tracker presets (D13)
+  - 1234-1237: Other agent apps (D49)
+  - 1238-1247: Settings views (D51)
+  - 1248-1262: Commands
+- 1263-1291: Project setup and the mandatory gate
+  - 1267-1279: Detect first (D14)
+  - 1280-1283: The mandatory gate (D8, D65 G4)
+  - 1284-1291: Commands
+- 1292-1405: Configuration
+  - 1348-1386: Trackers
+  - 1387-1405: Files
+- 1406-1448: CLI reference
+- 1449-1477: Hooks and helpers
+- 1478-1507: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -175,6 +176,8 @@ Its buttons:
 ### Opening, closing, folding
 
 - The docked panel opens at session start only when the Settings button `set-panel` says so (default since 3.0.1: closed, so the pill is the only thing shown). The pill's Panel button or `/lean-gate` opens it.
+- The desktop app and phones attach to a session after it starts, and again when you switch back to it. On each attach the panel opens again (unless `panel_start` is closed) and the pill and panel redraw with the folder's facts read fresh.
+- The pill and panel follow the session's folder. After `/cd`, a worktree move or the app's directory change, and on each attach, lean-gate reads the folder's facts again (project, review state, memory, board, lessons, stats, tools). A test result or review state from the old folder is cleared.
 - `hide` (Close lean-gate panel, the last button) closes it; the pill stays.
 - `details` shows the sections below the top row; the button then reads Compact, and pressing it hides them again.
 - Each section title (▾ open, ▸ closed) is a button that folds it. Folds are remembered for the session only.
@@ -313,6 +316,8 @@ Routing a section to `free` or `go`: the session prompt gets one line per such s
 | `wf-edit` | Edit workflow text | Asks Claude to write the workflow note (`workflow`): up to 600 characters added to the session prompt every session. You cannot type in the panel. Claude cannot be forced to follow it; the enforced parts are the rules and routing. |
 
 Example workflow text: `Reading and research go to haiku subagents. Code goes to sonnet:high, at most 3 agents. Plan first, then build, then test, then review with opus.` Only the global config can set the workflow text, because a project file can arrive with a cloned repo.
+
+The plain `workflow` key applies in every folder. For text that belongs to one project, use `folder_workflows` in the global file: a list of `{ "path": "<folder>", "workflow": "<text>" }`. The longest `path` that is the session's folder or holds it wins (matched case-insensitively, on folder boundaries), else the plain `workflow`. Example: `"folder_workflows": [{ "path": "E:/Claude Sessions/Nashenski", "workflow": "Planka cards first, browser check on nash.wini.app" }]` keeps that text out of every other folder. The Workflow section shows the text for the session's folder.
 
 ### Settings
 

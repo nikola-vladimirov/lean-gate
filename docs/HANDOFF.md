@@ -1,6 +1,6 @@
 # lean-gate hub: handoff
 
-Updated 2026-12-02 (3.0.0 released: full review done, tag `v3.0.0` on `main` and `hub`; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
+Updated 2026-12-02 (3.0.0 released with tag `v3.0.0`; 3.0.1 pushed to `main` and `hub` and installed here, not tagged yet; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
 
 Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec), `docs/PLAN-3.0.md` (the 3.0 plan), `docs/GLOSSARY.md` (terms).
 
@@ -11,24 +11,26 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 34-44: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 45-54: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 55-58: 3.0.0: the plan (grilled 2026-12-02)
-- 59-67: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
-- 68-75: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
-- 76-84: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
-- 85-92: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
-- 93-101: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
-- 102-109: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
-- 110-120: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
-- 121-130: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
-- 131-141: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
-- 142-151: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
-- 152-160: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
-- 161-167: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
-- 168-175: 3.0.1: the pill and owner buttons (2026-12-02, committed on `hub`)
-- 176-181: Next
-- 182-184: Commands
+- 36-46: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 47-56: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 57-60: 3.0.0: the plan (grilled 2026-12-02)
+- 61-69: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
+- 70-77: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
+- 78-86: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
+- 87-94: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
+- 95-103: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
+- 104-111: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
+- 112-122: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
+- 123-132: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
+- 133-143: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
+- 144-153: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
+- 154-162: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
+- 163-169: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+- 170-177: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
+- 178-184: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, committed on `hub`, not pushed)
+- 185-194: Next
+- 195-198: Commands
+- 199-201: Last lean-gate memory state (migrated 2026-12-02)
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -165,7 +167,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Docs: README "New in 3.0" and "Upgrading from 2.x", HUB tabs, MANUAL rows for every behavior change, CHANGELOG 3.0.0, GLOSSARY "Owner's choice", `plugin.json` 3.0.0.
 - Checks: 312 tests, selftest ok, validate ok.
 
-## 3.0.1: the pill and owner buttons (2026-12-02, committed on `hub`)
+## 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
 
 - The 3.0.0 migration could not be run by the owner from the desktop app: `!` lines in the chat box do not run, `owner-only` refuses Claude, and the panel had no button. 3.0.1 adds Migrate 2.x settings, Run machine setup and Migration report (Status tab and pill), module-level `ownerRun` and `statusFacts` in `hooks/register.tsx`.
 - The pill (owner asked for "a floating pill above the chatbox"): the `AbovePrompt` hook draws one rounded row; `panel_start` defaults to `closed`. Engine note: `$` may not be passed into an object's method (`OBJ.fn($)` fails the module load); plain functions are fine.
@@ -173,12 +175,27 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Review: one Opus xhigh reviewer on the diff; 3 important and 5 minor findings, all fixed (findings in the plugin data folder, `reviews/lean-project/3.0.1.md`).
 - Checks: 315 tests, selftest ok, validate ok.
 
+## 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, committed on `hub`, not pushed)
+
+- Owner: "no session surfaces; it does not check what folder you're in when switching between chats and sessions". Causes found: (1) the panel opened at `session.start`, before the desktop app attached, and was never opened again; the engine raises `session.attach` on attach (and on switching back), now handled. (2) The band's folder facts were read only at session start; `refreshFolder` (band field `dir`) reads them again on attach and on `classic.CwdChanged`, and clears tests and review state from the old folder. A refresh started from a `ui.render` never runs (its `$` ends with the draw), so renders do not trigger it. (3) The global `workflow` text (the Nashenski and TokenForge workflow) reached every folder; new global key `folder_workflows` (longest path wins, else `workflow`), resolved in `loadConfig`.
+- Tests: app 2.1.337's stand-ins are stricter; three old tests had passed only by accident (a duplicate `stdout` key in the world object, now `shellOut`; `ui.open` stand-ins must answer `{ value }`; a `session.start` with no `cwd`). Two new mod tests and one gate test; the folder reset was mutation-checked.
+- Checks: 318 tests, selftest ok, validate ok; tsc errors are only in `mod.test.tsx` and of the old kinds (125 now under the 2.1.337 types).
+- Owner step: move the Nashenski/TokenForge text from `workflow` into `folder_workflows` entries in `~/.claude/lean-gate.json` (the gate keeps that file the owner's).
+
 ## Next
 
-1. Owner's yes needed: push `hub`, create the `beta` branch, tag `v3.0.0-beta.1` to `v3.0.0-beta.11` and publish the GitHub pre-releases (D55); separately, run `lean-gate migrate --apply` on this machine after reading the report; run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); and pick where Mine applies (`lean-gate mode use Mine --default`, or per folder).
-2. Done: 3.0.0 tagged, pushed and released (owner's yes 2026-12-02).
-3. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
+0. **IMPORTANT (owner, 2026-12-07): the panel's project line goes stale.** Partly fixed in 3.0.2: switching back to the session (attach) or a directory change now re-runs `detectProject`. Still open: the Refresh button and the "inside <parent>" Unregister case below. `detectProject` in `hooks/register.tsx` runs only at session start and after the panel's own register buttons. After `lean-gate project setup --yes` is run in a terminal, the panel keeps the old answer for the rest of the session. Seen in `E:\Claude Sessions\KristianZhelyazkov`: the CLI said `registered: yes, as kristianzhelyazkov`, but the panel kept showing `registered: Claude Sessions` until a new session. The same gap hid the Register button: a child folder inside a registered workspace matches the parent, so `proj-add` never shows there, and the only button shown is Unregister, which would remove the whole parent workspace. Fix: re-run `detectProject` on Refresh, or when `lean-projects.json` changes; and in a folder that matches only a parent entry, show "inside <parent>: register this folder on its own" in place of Unregister.
+1. Done 2026-12-02 21:49 by the owner: `lean-gate migrate --apply` (backup `~/.claude/lean-gate/migrate-backup/20261202-214905`, `--undo` restores) and `lean-gate setup --yes` (`setup-done`, `machine.json`). The standing rules now live in `~/.claude/lean-gate/rules/workspace.md`, imported by `E:\Claude Sessions\CLAUDE.md`; this project's memory keeps 6 notes, 32 old state notes are in `notes-archive.md`; the migration added "Last lean-gate memory state" below. Not yet confirmed: that the 3.0.1 pill draws in the real app.
+2. Done 2026-12-02: the Standing rules intro line is back in `E:\Claude Sessions\CLAUDE.md`, verbatim from the migration backup, above the lean-gate markers. Checked the other projects the migration wrote against the backup: arthdecor, groundhogg-custom (its PLAN and HANDOFF are git-ignored) and Nashenski Engine only gained a "from lean-gate memory" section; nothing removed.
+3. Release 3.0.1: the owner presses Reviewed in the panel (open it with the pill's Panel button); then tag `v3.0.1` on `40682b5`, push the tag, publish the GitHub release from the CHANGELOG 3.0.1 section, and run `lean-gate review-scope` (no full review due).
+4. Owner's choice, still open from 3.0.0: run `lean-gate scan`, then approve models and confirm tools (see beta.3 above); pick where Mine applies (`lean-gate mode use Mine --default`, or per folder). The beta tags and the `beta` branch were never made and are not needed now.
+5. Known limits in 3.0.1: the double-press guard (`ownerRunning`) and the pill's `isPlaced` check have no test (the harness cannot overlap runs or place panes); the tracker panel test pins `panel_start: compact`, because it fails with the panel closed at session start (cause not found).
+6. Still unchecked from 2.0: a Nashenski session gets the tracker note at session start.
 
 ## Commands
 
 `claude plugin test .` (in Git Bash: `/c/Users/bebog/.local/bin/claude.exe`) · `npx --yes -p typescript@5 tsc --noEmit -p .` (41 old errors in `mod.test.tsx` about the Agent effort type) · `bash bin/lean-gate selftest </dev/null` · `claude plugin validate .`
+
+## Last lean-gate memory state (migrated 2026-12-02)
+
+- 2026-12-02: 3.0.0 released 2026-12-02: full review D45 (2 Opus + OpenCode second opinion), 36 findings fixed, findings at ~/.claude/lean-gate/reviews/lean-project/3.0.0.md; beta tags not created; migrate --apply still waits for the owner

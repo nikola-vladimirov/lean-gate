@@ -38,7 +38,7 @@ function world(on: On, files: Record<string, string>) {
     noTimeout: [] as string[],
     shells: [] as string[],
     // What a `lean-gate ...` shell command prints, by command text; '' when unset.
-    stdout: (_cmd: string) => '',
+    shellOut: (_cmd: string) => '',
     gitSilent: false,
     failing: undefined as RegExp | undefined,
     // Bash stdout the mock returns (undefined: a result with no stdout).
@@ -87,7 +87,7 @@ function world(on: On, files: Record<string, string>) {
     if (e.argv[0] === 'gh') return done(0, ctx.ghPublic ? 'false\n' : 'true\n')
     if (e.argv[0] !== 'git') {
       ctx.shells.push(e.argv.join(' '))
-      return done(0, ctx.stdout(e.argv.join(' ')))
+      return done(0, ctx.shellOut(e.argv.join(' ')))
     }
     ctx.order.push('git')
     // A timeout rejects the call, as the engine does.
@@ -754,7 +754,7 @@ test('tabs (D1, D2): Status opens first, each tab shows its sections, Advanced a
   w.files[`${CLAUDE}/lean-gate/setup-done`] = '2026-12-02\n'
   w.files[CONFIG] = JSON.stringify({ mode: 'warn', default_mode: 'Quality' })
   w.files[`${CLAUDE}/lean-projects.json`] = JSON.stringify([{ name: 'proj', path: 'C:/proj', aliases: [] }])
-  await $.session.start({ source: 'startup' } as never).catch(() => undefined)
+  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await ui.press({ key: 'tab-status' })
   await settle()
   expect(await ui.find({ type: 'Text', text: /next: run lean-gate setup/ })).toBeUndefined()
@@ -763,7 +763,7 @@ test('tabs (D1, D2): Status opens first, each tab shows its sections, Advanced a
 
 test('Status: Migrate shows only after the owner has seen the report; setup runs from its button; both hide once done (D65 G4)', async ($, on) => {
   const w = world(on, config({ mode: 'warn' }))
-  w.stdout = cmd => (cmd.endsWith('lean-gate migrate') ? 'lean-gate 3.0 migration: what becomes what\nFiles written: 2; archives appended: 0.' : '')
+  w.shellOut = cmd => (cmd.endsWith('lean-gate migrate') ? 'lean-gate 3.0 migration: what becomes what\nFiles written: 2; archives appended: 0.' : '')
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await ui.press({ key: 'details' })
   await settle()
@@ -791,7 +791,7 @@ test('a closed panel leaves an Open button above the prompt that reopens it', as
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
-    return { isPlaced: true }
+    return { value: { isPlaced: true as const } }
   })
   const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
   await ui.press({ key: 'open-panel' })
@@ -805,7 +805,7 @@ test('the pill above the prompt: mode, the one next action as a button, and Pane
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
-    return { isPlaced: true }
+    return { value: { isPlaced: true as const } }
   })
   const mount = () => $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
   let ui = await mount()
@@ -1367,6 +1367,10 @@ test('helper buttons switch the shell helpers in the global config', async ($, o
 
 test('the project buttons register and unregister the folder, and a prompt naming a project shows it', async ($, on) => {
   const w = world(on, config({ mode: 'warn' }))
+  // No lean-gate CLI on the PATH: the button writes the registry itself.
+  w.shellOut = () => {
+    throw new Error('lean-gate not found')
+  }
   const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
   await ui.press({ key: 'details' })
   await ui.press({ key: 'proj-add' })
@@ -1486,7 +1490,7 @@ test('Details renders every panel section open, with its title', async ($, on) =
 test('Rule stats: shows the top rows and turns the noisiest rule that is still on off in one press', async ($, on) => {
   const w = world(on, config({ mode: 'block', rules: { 'state-file-fresh': 'warn' } }))
   const out = ['rule hits in the last 7 days: 9 (log keeps the last 2000)', 'by rule:', '  5  routing-line  (5 warn)', '  3  state-file-fresh  (3 warn)', '  1  no-em-dashes  (1 block)', 'by project:', '  9  proj']
-  w.stdout = cmd => (cmd.includes('lean-gate stats') ? out.join('\n') : '')
+  w.shellOut = cmd => (cmd.includes('lean-gate stats') ? out.join('\n') : '')
   const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
   await ui.press({ key: 'details' })
   await settle()
@@ -1603,7 +1607,7 @@ test('Explain shows a one-line explanation beside the buttons and a legend for t
 
 test('Panel look: routing rows show their choice folded, stats draw bars, info icons only where the surface draws SVG', async ($, on) => {
   const w = world(on, config({ mode: 'block', routing: { code: 'opus:high' }, agent_caps: { code: 3 } }))
-  w.stdout = cmd => (cmd.includes('lean-gate stats') ? ['rule hits in the last 7 days: 4 (log)', 'by rule:', '4  no-em-dashes  (2 block, 2 warn)', 'by project:', '4  proj'].join('\n') : '')
+  w.shellOut = cmd => (cmd.includes('lean-gate stats') ? ['rule hits in the last 7 days: 4 (log)', 'by rule:', '4  no-em-dashes  (2 block, 2 warn)', 'by project:', '4  proj'].join('\n') : '')
   const term = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
   await term.press({ key: 'details' })
   await settle()
@@ -1925,4 +1929,50 @@ test('insecure-code, lockfile-with-manifest and fast-checks-before-done (D42, D4
   await $.turn.complete({ ...DONE, turnId: 't2' })
   await settle()
   expect(w.files[PENDING] ?? '').not.toContain('fast-checks-before-done')
+})
+
+test('the workflow text follows the folder: a folder_workflows entry for one folder never reaches another', async ($, on) => {
+  const w = world(on, config({ mode: 'warn', workflow: 'plain', folder_workflows: [{ path: 'C:/hub', workflow: 'hub cards' }] }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const text = async () => {
+    const r = await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+    return r.sections.find(s => s.id === 'lean-gate:workflow')?.text
+  }
+  w.cwd = 'C:/hub/engine'
+  expect(await text()).toBe('Workflow for this project: hub cards')
+  w.cwd = 'C:/proj'
+  expect(await text()).toBe('Workflow for this project: plain')
+})
+
+test('a surface that attaches after session start gets the panel, and the band follows the session to another folder', async ($, on) => {
+  const w = world(on, config({ mode: 'warn', panel_start: 'compact' }))
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true as const } }
+  })
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
+  await settle()
+  opened.length = 0
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  await settle()
+  expect(opened).toEqual(['lean-gate'])
+
+  // The person switches to this session after it moved to another folder: the facts are read there, and tests that passed in the
+  // old folder no longer count.
+  const PILL = { plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } } as const
+  await $.tool.call(BASH('bun test'))
+  await settle()
+  const before = await $.ui.mount(PILL)
+  expect(await before.find({ type: 'Text', text: 'tests pass' })).toBeDefined()
+  await before.unmount()
+  w.cwd = 'C:/other'
+  w.shells.length = 0
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  await settle()
+  expect(w.shells.join('|')).toContain('lean-gate memory index')
+  const after = await $.ui.mount(PILL)
+  expect(await after.find({ type: 'Text', text: 'tests none' })).toBeDefined()
+  await after.unmount()
 })

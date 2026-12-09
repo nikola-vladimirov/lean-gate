@@ -33,6 +33,7 @@ import {
   isLeanSkill,
   LEAN_MARKER,
   trackerAt,
+  workflowAt,
   trackerRe,
   briefProblems,
   secretKind,
@@ -116,6 +117,7 @@ const EMPTY: LeanGateBand = {
   advanced: false,
   migrateReport: [],
   target: 'global',
+  dir: '',
 }
 const band = atom({ plugin: 'lean-gate', key: 'band' } as const, EMPTY)
 const PANE = 'lean-gate'
@@ -197,6 +199,7 @@ function sane(raw: unknown): LeanGateBand {
     target: r.target === 'project' ? 'project' : 'global',
     lessons: Array.isArray(r.lessons) ? r.lessons.filter((n): n is string => typeof n === 'string').slice(0, 12) : [],
     stats: Array.isArray(r.stats) ? r.stats.filter((n): n is string => typeof n === 'string').slice(0, 60) : [],
+    dir: typeof r.dir === 'string' ? r.dir : '',
   }
 }
 const load = async ($: EngineInterface): Promise<LeanGateBand> => sane(await read($, band))
@@ -389,6 +392,7 @@ async function loadConfig($: EngineInterface): Promise<Config> {
   const ml = modeLayerOf(choice)
   const c = mergeConfig(global, ml, projectLayer(project))
   c.mode_name = choice.mode?.name ?? ''
+  c.workflow = workflowAt(c, await $.session.cwd())
   const g = mergeConfig(global, ml)
   // A repo's limits may only tighten (0 means no limit, the loosest).
   const tight = (a: number, b: number) => (a === 0 ? b : b === 0 ? a : Math.min(a, b))
@@ -660,6 +664,28 @@ async function detectProject($: EngineInterface) {
   const marked = hit === undefined ? (await $.fs.list(cwd).catch(() => [])).some(f => PROJECT_MARKERS.includes(f.name)) : false
   await patch($, { proj: hit?.name ?? '', projNew: marked })
 }
+// Every fact the band shows about the session's folder, read again for the folder the session is in now. Session start runs it,
+// and so does a session that moved (/cd, a worktree, the app's directory change) or a surface that attached. One run at a time.
+let refreshing: Promise<void> | undefined
+function refreshFolder($: EngineInterface): Promise<void> {
+  refreshing ??= (async () => {
+    const dir = norm(await $.session.cwd())
+    const b = await load($)
+    // Tests and the review state belong to the folder they ran in.
+    if (b.dir !== '' && b.dir !== dir) await patch($, { tests: 'none', release: 'unknown', dueRepos: [], projHit: null })
+    await patch($, { dir })
+    await refreshRelease($)
+    await readMemory($)
+    await readBoard($)
+    await readLessons($)
+    await readStats($)
+    await readTools($)
+    await detectProject($)
+    $.ui.invalidate('ui.render')
+  })().catch(() => undefined).finally(() => { refreshing = undefined })
+  return refreshing
+}
+
 // A registered project, or a folder with a project marker. Not one: a scratch chat folder, where session rules do not apply
 // (unless the Settings scope says everywhere).
 async function inProject($: EngineInterface): Promise<boolean> {
@@ -1342,19 +1368,32 @@ export const register: Register = on => {
       const tr = cfg.mode === 'off' ? undefined : trackerAt(cfg, await $.session.cwd())
       if (tr !== undefined && tr.start !== '') await pendingNote($, mem, `lean-gate, session start: this folder is in the ${tr.name} tracker: run ${tr.start} first and work from its cards, instead of reading the index and state file.`).catch(() => undefined)
       await trimLog($, mem)
-      await refreshRelease($)
       // The panel can open with its details already showing, so these are read now, not only when Details is pressed.
-      await readMemory($)
-      await readBoard($)
-      await readLessons($)
-      await readStats($)
-      await readTools($)
-      await detectProject($)
+      await refreshFolder($)
       const lowered = await projectLowers($)
       if (lowered.length > 0) $.ui.toast(`lean-gate: this project's .lean-gate.json asks to turn down (ignored, a repo may only raise a rule): ${cut(lowered.join(', '), 100)}`)
       const unknown = await unknownConfig($)
       if (unknown.length > 0) $.ui.toast(`lean-gate: unknown or retired config names, ignored: ${cut(unknown.join(', '), 120)}`)
     })().catch(() => undefined)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // The desktop app and phones attach after session start (and again when the person switches back to a session): an open made
+  // before that waits undrawn, so the panel is opened again and both surfaces redraw with the folder's facts read fresh.
+  on('session.attach', async ($, e, next) => {
+    const result = await next(e)
+    void (async () => {
+      const { panel_start } = await loadConfig($)
+      if (panel_start !== 'closed') await $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
+      await refreshFolder($)
+    })().catch(() => undefined)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // /cd, a worktree move or the app's directory change: the band's facts are read again for the new folder.
+  on('classic.CwdChanged', async ($, e, next) => {
+    const result = await next(e)
+    void refreshFolder($)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -1752,7 +1791,7 @@ export const register: Register = on => {
     const setMaxAgents = (next: (c: Config) => number) => editConfig($, mem, 'max_agents', (j, c) => (j.max_agents = next(c)))
     const setCap = (key: RoutingKey, next: (c: Config) => number) => editConfig($, mem, 'agent_caps', (j, c) => (j.agent_caps = { ...(j.agent_caps as object), [key]: next(c) }))
     const setNum = (key: string, next: (c: Config) => number) => editConfig($, mem, key, (j, c) => (j[key] = next(c)))
-    const editWorkflow = ask('Set the "workflow" text in ~/.claude/lean-gate.json (or this project\'s .lean-gate.json): a few short lines saying where each kind of work happens, how many agents and at what effort, and the order of steps. Ask me what it should say first.', 'Ask Claude: write the workflow text')
+    const editWorkflow = ask('Set the workflow text for this folder in ~/.claude/lean-gate.json: a folder_workflows entry { "path": "<this folder or its parent>", "workflow": "..." } (the plain "workflow" key applies to every folder): a few short lines saying where each kind of work happens, how many agents and at what effort, and the order of steps. Ask me what it should say first.', 'Ask Claude: write the workflow text')
     const lastHit = recent[0]
     const onceRule = lastHit === undefined ? undefined : lastHit.rule
     const setOnce = (kind: 'allow' | 'block') => {
