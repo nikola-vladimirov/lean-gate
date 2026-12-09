@@ -69,6 +69,18 @@ The owner works across many projects and folders. lean-gate should apply the rig
 - **D27. Live check in the real app.** The HANDOFF still says the 3.0.1 pill was never seen in the desktop app. Each release that changes the panel gets one live check (open a session, see pill and panel, switch sessions) before it is called done.
 - **D28. No release backlog.** 3.0.1 was never tagged and 3.0.2 is unpushed. One `lean-gate release` run does version, changelog check, fast-forward, tag, push (after the owner's OK) and plugin update, so releases do not pile up.
 
+## Tokens
+
+Every turn resends the whole conversation, so the size of the conversation times the number of turns is the bill. Session start costs about 1058 tokens (`lean-gate tokens`), which is small; delegation kept about 522k tokens out of Claude in 30 days (15 runs).
+
+- **D29. Earlier fresh sessions.** `context_limit` is 500000 in the owner's global file, so the "start a fresh session" nudge comes late. Default 200000, with the handoff written at 150000, and the nudge names the state file and next step so the new session starts from those alone.
+- **D30. Fewer round trips from blocks.** About 230 blocks in 30 days; each costs a refused call plus a retry. A block message says the exact fix in one line, and rules that can check before the call is written (session titles, em dashes in Write text) say so in the session prompt, so the first try passes.
+- **D31. Warnings cost context.** About 1800 warnings in 30 days, each added to the conversation. With D23 (once per session per file) and D22 (the noisy tracker rule), most of that text goes away.
+- **D32. One short prompt block.** The 6 lean-gate prompt sections (mode, precedence, runner, memory, lessons, workflow) merge into one block of at most about 120 words, sent once per session (B6).
+- **D33. Delegate the reading.** Big reads (a whole plugin, a long log, a handbook page) go to the outside reader through `delegate run` by default, with a 30-line answer limit; `read-cache` and `output-limiter` stay. The Now tab shows tokens kept out per week, so the owner sees it working.
+- **D34. Effort by default.** The lead runs at the mode's effort; max effort only for planning and security review. Mine mode's `opus:max` lead and the global `plan: opus:max` are checked against real need before 3.1 ships.
+- **D35. Prompt caching friendly.** The session prompt block changes only when the folder or mode changes, never per turn, so cached tokens stay cached.
+
 ## Open, with defaults
 
 - PHPStan level for WordPress projects: default level 6 with a baseline (D10).
