@@ -52,6 +52,7 @@ The owner works across many projects and folders. lean-gate should apply the rig
 - B4. In a child folder of a registered workspace, Unregister removes the whole parent entry (HANDOFF Next item 0).
 - B5. 125 tsc errors in `mod.test.tsx` (the `config()` helper type, Agent `effort`) hide real ones.
 - B6. lean-gate adds about 6 prompt sections every session; merge them into one short block.
+- B7. `lean-gate memory add --tag decision` points to the oldest plan file (`docs/PLAN-2.0.md` here) instead of the newest; pick the newest `PLAN*.md` (or the project entry's plan, D20).
 
 ## Open, with defaults
 
