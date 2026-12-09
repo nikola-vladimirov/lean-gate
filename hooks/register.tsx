@@ -111,6 +111,7 @@ const EMPTY: LeanGateBand = {
   tools: [],
   proj: '',
   projNew: false,
+  projParent: false,
   projHit: null,
   explain: false,
   tab: 'status',
@@ -146,6 +147,8 @@ const AGENT_LIMITS = [0, 2, 3, 4, 6, 8] as const
 const SECTION_CAPS = [0, 1, 2, 3, 4, 6] as const
 const DELEGATE_AFTER = [4, 6, 8, 12, 16] as const
 const CONTEXT_LIMITS = [200000, 300000, 500000, 1000000] as const
+// D22: per-edit rules whose warning is logged once a session per file.
+const LOG_ONCE = new Set(['tracker-card-first'])
 // Rules that only ever warn (they run after the work), so a block override has nothing to act on.
 const WARN_ONLY = new Set(['state-file-fresh', 'tests-before-done', 'phpcs-before-done', 'push-after-tag', 'tracker-sync-after-push'])
 // Rule 8 counts reading tools only: Bash is neither counted nor ever denied.
@@ -191,6 +194,7 @@ function sane(raw: unknown): LeanGateBand {
     tools: Array.isArray(r.tools) ? r.tools.filter((n): n is string => typeof n === 'string').slice(0, 8) : [],
     proj: typeof r.proj === 'string' ? r.proj : '',
     projNew: r.projNew === true,
+    projParent: r.projParent === true,
     projHit: typeof (r.projHit as { name?: unknown } | null)?.name === 'string' && typeof (r.projHit as { path?: unknown }).path === 'string' ? (r.projHit as { name: string; path: string }) : null,
     explain: r.explain === true,
     tab: TAB_IDS.includes(r.tab as TabId) ? (r.tab as TabId) : DEFAULT_TAB,
@@ -263,6 +267,8 @@ type Mem = {
   phpcs: boolean
   php: number
   warned: Set<string>
+  // D22: warnings already logged this session (rule and detail): a rule that fires on every edit logs each case once.
+  logged: Set<string>
   // End-of-turn rules already warned this session, quiet until a turn fixes them.
   nagged: Set<string>
   // Skills loaded this session (kept across turns) and the rule-builder draft the band is editing.
@@ -661,8 +667,10 @@ async function registerChildren($: EngineInterface, mem: Mem): Promise<number> {
 async function detectProject($: EngineInterface) {
   const cwd = norm(await $.session.cwd())
   const hit = projectAt(await loadRegistry($), cwd)
-  const marked = hit === undefined ? (await $.fs.list(cwd).catch(() => [])).some(f => PROJECT_MARKERS.includes(f.name)) : false
-  await patch($, { proj: hit?.name ?? '', projNew: marked })
+  const parent = hit !== undefined && hit.path.toLowerCase() !== cwd.replace(/\/+$/, '').toLowerCase()
+  // A subfolder of a registered project that has markers of its own can be registered on its own (B4).
+  const marked = hit === undefined || parent ? (await $.fs.list(cwd).catch(() => [])).some(f => PROJECT_MARKERS.includes(f.name)) : false
+  await patch($, { proj: hit?.name ?? '', projNew: marked, projParent: parent })
 }
 // Every fact the band shows about the session's folder, read again for the folder the session is in now. Session start runs it,
 // and so does a session that moved (/cd, a worktree, the app's directory change) or a surface that attached. One run at a time.
@@ -781,6 +789,13 @@ async function trip($: EngineInterface, mem: Mem, cfg: Config, rule: string, det
   const forceBlock = once === 'block' && canBlock
   if (allow || forceBlock) mem.once.delete(rule)
   const action = allow ? 'allow-once' : (level === 'block' || forceBlock) && canBlock ? 'block' : 'warn'
+  // D22: a per-edit rule's warning for the same file is logged once a session (1046 of 2009 hits in 30 days were repeats).
+  // Turn-end reminders keep their own once or every setting, and blocks are always logged.
+  const seen = `${rule}\t${detail}`
+  if (action === 'warn' && LOG_ONCE.has(rule)) {
+    if (mem.logged.has(seen)) return undefined
+    mem.logged.add(seen)
+  }
   const v: LeanGateViolation = { at: await $.clock.now(), rule, action, detail: detail.slice(0, 200) }
   await update($, band, b => ({ ...sane(b), violations: [...sane(b).violations, v].slice(-50) }))
   const row = [new Date(v.at).toISOString(), base(await $.session.cwd()), rule, action, detail].map(s => s.replace(/[\t\r\n]+/g, ' ')).join('\t')
@@ -1214,7 +1229,7 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
 }
 
 export const register: Register = on => {
-  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, checked: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
+  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), logged: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, checked: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
   const resetTurn = () => {
     mem.edited.clear()
     mem.stateTouched = false
@@ -1341,6 +1356,7 @@ export const register: Register = on => {
       mem.reads.clear()
       mem.once.clear()
       mem.nagged.clear()
+      mem.logged.clear()
       mem.started.clear()
       mem.claimed.clear()
       mem.codes.clear()
@@ -1418,18 +1434,20 @@ export const register: Register = on => {
     const { route } = await load($)
     const { workflow, auto_memory, auto_lessons, mode, routing, agent_caps, opencode_go } = await loadConfig($)
     const sections = [...result.sections]
+    // B6, D32: one short block, the same every turn while the folder and mode stay (so it stays cached); the per-task route apart.
+    const out: string[] = []
     if (mode !== 'off') {
       const choice = await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))
-      const lines = [...modeText(choice), ...choice.problems.map(p => `Mode problem (tell the person): ${p}.`)]
-      if (lines.length > 0) sections.push({ id: 'lean-gate:mode', text: lines.join(' '), scope: 'session' as const })
-      const table = ROUTING_KEYS.map(k => `${k} ${routing[k]}${agent_caps[k] ? ` (max ${agent_caps[k]} agents)` : ''}`).join('; ')
-      sections.push({ id: 'lean-gate:precedence', text: `lean-gate is on (${mode}) and its panel settings outrank the lean-gate skill guides: where ROUTING.md, BUILD.md or any guide names a model, effort or agent count, use this routing instead: ${table}. The guides only fill gaps the panel does not set. Every Agent call needs model and effort; a rule that blocks is a stop, not a suggestion.`, scope: 'session' as const })
-      for (const k of runnerSections(routing)) sections.push({ id: `lean-gate:runner-${k}`, text: `${k} work is routed to ${runnerText(routing[k], k)}. Keep security, architecture and the final check on Claude.`, scope: 'session' as const })
-      if (opencode_go !== '' && runnerSections(routing).length === 0) sections.push({ id: 'lean-gate:go', text: `OpenCode Go is on (${opencode_go}): bulk reading, sweeps, fixtures and lint loops may go to lean-gate delegate run <brief> <output> go before a Claude agent.`, scope: 'session' as const })
+      out.push(...modeText(choice), ...choice.problems.map(p => `Mode problem (tell the person): ${p}.`))
+      const table = ROUTING_KEYS.map(k => `${k} ${routing[k]}${agent_caps[k] ? ` (max ${agent_caps[k]})` : ''}`).join('; ')
+      out.push(`lean-gate is on (${mode}); its routing outranks any model, effort or agent count in the skill guides: ${table}. Every Agent call names model and effort; a block is a stop.`)
+      for (const k of runnerSections(routing)) out.push(`${k} work goes to ${runnerText(routing[k], k)}; security, architecture and the final check stay on Claude.`)
+      if (opencode_go !== '' && runnerSections(routing).length === 0) out.push(`OpenCode Go is on (${opencode_go}): bulk reading, sweeps, fixtures and lint loops may go to lean-gate delegate run <brief> <output> go first.`)
     }
-    if (auto_memory) sections.push({ id: 'lean-gate:auto-memory', text: 'Project memory is automatic: when you decide something, finish a milestone or learn a fact the next session needs, record it yourself with lean-gate memory add "<one line>" --tag decision|state|link|note. One line each, no progress chatter.', scope: 'session' as const })
-    if (auto_lessons) sections.push({ id: 'lean-gate:auto-lessons', text: 'Lessons are automatic: when the person corrects you, or you repeat a mistake, record it yourself with lean-gate lesson "<what to do differently>". The second sighting of the same text becomes a local rule.', scope: 'session' as const })
-    if (workflow !== '') sections.push({ id: 'lean-gate:workflow', text: `Workflow for this project: ${workflow}`, scope: 'session' as const })
+    if (auto_memory) out.push('Record decisions, milestones and facts the next session needs yourself: lean-gate memory add "<one line>" --tag decision|state|link|note.')
+    if (auto_lessons) out.push('When corrected or repeating a mistake, record it: lean-gate lesson "<what to do differently>".')
+    if (workflow !== '') out.push(`Workflow for this project: ${workflow}`)
+    if (out.length > 0) sections.push({ id: 'lean-gate', text: out.join('\n'), scope: 'session' as const })
     if (route !== 'main') sections.push({ id: 'lean-gate:route', text: `Routing for this task: ${routeText(route)}`, scope: 'session' as const })
     return sections.length === result.sections.length ? result : { sections }
   }).catch(($, e, next) => next(e))
@@ -1443,6 +1461,8 @@ export const register: Register = on => {
     const cfg = await loadConfig($)
     const b = await load($)
     const s = await statusFacts($, b, cfg)
+    // B3: a folder mapped to a mode that does not exist (or a broken mode) is told to the owner, not only to Claude.
+    const modeProblem = cfg.mode === 'off' ? undefined : (await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))).problems[0]
     const open = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE && p.isPlaced)
     const project = await inProject($)
     const tokens = (await $.session.usage().catch(() => undefined))?.context.tokens
@@ -1483,6 +1503,7 @@ export const register: Register = on => {
         {chip('pill-tests-chip', `tests ${b.tests}`, b.tests === 'pass' ? 'success' : b.tests === 'fail' ? 'error' : undefined)}
         {b.release === 'ok' && chip('pill-reviewed', 'reviewed', 'success')}
         {warn > 0 && chip('pill-warn', `⚠ ${warn}`, 'warning')}
+        {modeProblem !== undefined && chip('pill-mode-problem', `mode problem: ${cut(modeProblem, 60)}`, 'error')}
         {pct !== undefined && chip('pill-ctx', `ctx ${pct}%`, pct >= 90 ? 'error' : pct >= 70 ? 'warning' : undefined)}
         {action !== undefined && <Button key={action.key} variant="primary" label={action.label} onPress={() => void action.run()} />}
         <Button key="open-panel" variant="secondary" label={open ? 'Hide panel' : 'Panel'} onPress={() => void togglePanel()} />
@@ -1719,7 +1740,7 @@ export const register: Register = on => {
     const registerHere = async () => {
       const dir = await here()
       const r = await shell($, dir, 'lean-gate project setup --yes')
-      if (r === undefined || r.exitCode !== 0) await editRegistry($, mem, list => (projectAt(list, dir) ? list : [...list, { name: base(dir), path: dir, aliases: [] }]))
+      if (r === undefined || r.exitCode !== 0) await editRegistry($, mem, list => (list.some(p => p.path.toLowerCase() === dir.toLowerCase()) ? list : [...list, { name: base(dir), path: dir, aliases: [] }]))
       else $.ui.toast(`lean-gate: ${cut(r.stdout.trim().split('\n').pop() ?? 'setup done', 80)}`)
       await detectProject($)
     }
@@ -1728,7 +1749,7 @@ export const register: Register = on => {
     const setupRun = () => runSetup($)
     const unregisterHere = async () => {
       const dir = await here()
-      await editRegistry($, mem, list => list.filter(p => p.path.toLowerCase() !== projectAt(list, dir)?.path.toLowerCase()))
+      await editRegistry($, mem, list => list.filter(p => p.path.toLowerCase() !== dir.toLowerCase()))
       await detectProject($)
     }
     const registerAll = async () => {
@@ -1915,10 +1936,10 @@ export const register: Register = on => {
         )}
         {section(
           'project', 'Project',
-          note(<Text dimColor wrap="truncate-end">{b.proj ? `registered: ${b.proj}` : b.projNew ? 'a project folder that is not registered' : 'no project detected in this folder'}</Text>),
+          note(<Text dimColor wrap="truncate-end">{b.proj && b.projParent ? `inside ${b.proj}: this folder is not registered on its own` : b.proj ? `registered: ${b.proj}` : b.projNew ? 'a project folder that is not registered' : 'no project detected in this folder'}</Text>),
           lowered.length > 0 && note(<Text color="warning" wrap="wrap">this folder's .lean-gate.json asks to turn down (ignored, a repo may only raise a rule): {lowered.join(', ')}</Text>),
           <Box flexDirection={rowDir} gap={1} flexWrap="wrap">
-            {b.proj === '' ? gb('proj-add', 'Register this folder', registerHere, true) : gb('proj-remove', 'Unregister', unregisterHere)}
+            {b.proj === '' || b.projParent ? gb('proj-add', b.projParent ? 'Register this folder on its own' : 'Register this folder', registerHere, true) : gb('proj-remove', 'Unregister', unregisterHere)}
             {gb('proj-all', 'Register folders here', registerAll)}
             {gb('proj-start', 'Start project', startProject)}
             {gb('proj-adopt', 'Adopt this folder', adoptProject)}

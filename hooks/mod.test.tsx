@@ -1936,7 +1936,10 @@ test('the workflow text follows the folder: a folder_workflows entry for one fol
   on('prompt.compose', () => ({ sections: [] }))
   const text = async () => {
     const r = await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
-    return r.sections.find(s => s.id === 'lean-gate:workflow')?.text
+    const block = r.sections.filter(s => s.id.startsWith('lean-gate'))
+    // One lean-gate block (B6), with the workflow line in it.
+    expect(block.map(s => s.id)).toEqual(['lean-gate'])
+    return block[0]?.text.split('\n').find(l => l.startsWith('Workflow'))
   }
   w.cwd = 'C:/hub/engine'
   expect(await text()).toBe('Workflow for this project: hub cards')
@@ -1975,4 +1978,41 @@ test('a surface that attaches after session start gets the panel, and the band f
   const after = await $.ui.mount(PILL)
   expect(await after.find({ type: 'Text', text: 'tests none' })).toBeDefined()
   await after.unmount()
+})
+
+test('D22: a warning for the same case is logged once per session; a new case logs again', async ($, on) => {
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER] }))
+  const edit = (file: string) => $.tool.call({ tool: 'Edit', file_path: `C:/proj/${file}`, old_string: 'a', new_string: 'b' } as never)
+  await edit('a.php')
+  await edit('a.php')
+  await edit('a.php')
+  expect(lines(w.files).filter(l => l.includes('\ttracker-card-first\t')).length).toBe(1)
+  await edit('b.php')
+  expect(lines(w.files).filter(l => l.includes('\ttracker-card-first\t')).length).toBe(2)
+})
+
+test('B3 and B4: a missing mode shows on the pill; a subfolder of a registered project registers on its own, the parent stays', async ($, on) => {
+  const w = world(on, config({ mode: 'warn', modes: {}, folder_modes: [{ path: 'C:/proj', mode: 'Nope' }] }))
+  const pill = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
+  expect(await pill.find({ type: 'Text', text: /^mode problem: mode Nope/ })).toBeDefined()
+  await pill.unmount()
+
+  const REG = `${CLAUDE}/lean-projects.json`
+  w.files[REG] = JSON.stringify([{ name: 'proj', path: 'C:/proj', aliases: [] }])
+  w.cwd = 'C:/proj/sub'
+  w.dirs['C:/proj/sub'] = ['AGENTS.md']
+  // No lean-gate CLI on the PATH: the button writes the registry itself.
+  w.shellOut = () => {
+    throw new Error('lean-gate not found')
+  }
+  await $.session.start({ cwd: 'C:/proj/sub', surface: 'terminal', isInteractive: true })
+  await settle()
+  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
+  await ui.press({ key: 'details' })
+  expect(await ui.find({ type: 'Text', text: 'inside proj: this folder is not registered on its own' })).toBeDefined()
+  expect(await ui.find({ key: 'proj-remove' })).toBeUndefined()
+  await ui.press({ key: 'proj-add' })
+  const paths = (JSON.parse(w.files[REG] ?? '[]') as { path: string }[]).map(p => p.path)
+  expect(paths).toEqual(['C:/proj', 'C:/proj/sub'])
+  await ui.unmount()
 })

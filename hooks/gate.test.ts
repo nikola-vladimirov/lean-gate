@@ -313,9 +313,9 @@ test('rule 4 resolves the directory from cd, pushd, -C, ~, Git Bash paths and es
 })
 
 test('rule 7 test commands: runners and interpreted test scripts count; lint, typecheck and mentions do not', () => {
-  const yes = ['node --test', 'claude plugin test x', 'php tests/foo.php', 'bash tests/run.sh', 'vendor/bin/phpunit', 'python -m pytest', 'php artisan test', 'composer test', 'npm test', 'npm run test', 'npm run test:unit', 'yarn test', 'pnpm test', 'php tools/run-tests.php', 'php dev/check-all.php', 'php dev/harness.php']
+  const yes = ['node --test', 'claude plugin test x', 'php tests/foo.php', 'bash tests/run.sh', 'vendor/bin/phpunit', 'python -m pytest', 'php artisan test', 'composer test', 'npm test', 'npm run test', 'npm run test:unit', 'yarn test', 'pnpm test', 'php tools/run-tests.php', 'php dev/check-all.php', 'php dev/harness.php', 'C="/c/x/claude-code/claude.exe"; "$C" plugin test .', "C=/c/x/claude.exe && ${C} plugin test .", 'claude.exe plugin test .']
   for (const c of yes) expect(isTestCommand(c)).toBe(true)
-  const no = ['npx tsc --noEmit', 'node node_modules/typescript/lib/tsc.js -p x', 'php -l a.php', 'cat tests/foo.php', 'grep -r tsconfig .', 'cat tsconfig.json', 'ls tests/a.js', 'echo tsc', 'git commit -m "npm test"', 'php artisan migrate', 'npm run build', 'composer install']
+  const no = ['npx tsc --noEmit', 'node node_modules/typescript/lib/tsc.js -p x', 'php -l a.php', 'cat tests/foo.php', 'grep -r tsconfig .', 'cat tsconfig.json', 'ls tests/a.js', 'echo tsc', 'git commit -m "npm test"', 'php artisan migrate', 'npm run build', 'composer install', 'C=/c/x/claude.exe; "$C" plugin validate .', '"$C" plugin test .']
   for (const c of no) expect(isTestCommand(c)).toBe(false)
 })
 
@@ -514,7 +514,13 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
     "sed -i 's/a/b/' C:/Users/me/.claude/lean-projects.json",
     'rm ~/.claude/lean-gate/setup-done',
     'touch C:/u/.claude/lean-gate/migrated-3.0',
+    `node -e 'require("fs").writeFileSync(process.argv[1], "{}")' ~/.claude/lean-gate.json`,
+    `node -e 'require("child_process").execSync("rm x")' ~/.claude/lean-gate.json`,
+    'node fix.js ~/.claude/lean-gate.json',
   ]) expect(B(c)).toBeDefined()
+  // A node one-liner that only reads the owner's files is not a change.
+  expect(B(`node -e 'const g=require(process.argv[1]);console.log(Object.keys(g))' "$HOME/.claude/lean-gate.json"`)).toBeUndefined()
+  expect(B(`node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mode' ~/.claude/lean-gate.json`)).toBeUndefined()
   expect(ownerOnly('PowerShell', { command: '& "E:\\x\\bin\\lean-gate" mode use Lean --here' })).toBeDefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
     expect(B(c)).toBeUndefined()

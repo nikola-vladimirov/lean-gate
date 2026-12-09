@@ -94,7 +94,8 @@ cmd_memory() {
       echo "memory: noted for $key ($(mem_count "$d") notes)"
       # A decision belongs in the repo's PLAN decision log too: memory is a pointer, the repo is the record.
       if [ "$tag" = decision ]; then
-        f=$(cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && for p in docs/PLAN.md *PLAN*.md docs/*PLAN*.md; do [ -f "$p" ] && { echo "$p"; break; }; done)
+        # docs/PLAN.md, else the newest versioned plan (PLAN-3.1.md over PLAN-2.0.md), never an archive.
+        f=$(cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && { [ -f docs/PLAN.md ] && echo docs/PLAN.md; } || ls docs/*PLAN*.md ./*PLAN*.md 2>/dev/null | sed 's#^\./##' | grep -vi archive | sort -V | tail -n 1)
         [ -z "$f" ] || echo "Also record it in $f's decision log: the repo is the source of truth."
       fi ;;
     list)

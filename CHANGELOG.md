@@ -7,7 +7,14 @@ Added:
 
 Fixed:
 - `lean-gate tokens` and the panel's line reported only lean-gate's own session-start text (about 1.4k tokens) as "session start". They now show what a fresh chat really starts at: the first reply's context, median of this folder's last five transcripts (about 83k here), against a 10k target.
-- `core/dist/sync.js` had not been rebuilt after `folder_workflows` was added; rebuilt.
+- `core/dist/sync.js` had not been rebuilt after `folder_workflows` was added; rebuilt. The selftest now compares a fresh build file by file, so a changed constant is caught (it compared exported function names only).
+- `tests-before-done` missed a test command whose program was a variable set earlier in the command (`C=/x/claude.exe; "$C" plugin test .`).
+- `owner-only` refused a read-only `node -e` or `node -p` of `lean-gate.json`; a one-liner with no write, delete or child-process call passes.
+- A folder mapped to a mode that does not exist was told to Claude only; the pill now shows `mode problem` in red.
+- In a subfolder of a registered project, the panel offered only Unregister, which removed the whole parent entry. It now offers Register this folder on its own and keeps the parent; Unregister removes only the folder's own entry.
+- `tracker-card-first` logged a row on every edit (1046 of 2009 hits in 30 days); each file is logged once a session.
+- lean-gate's lines in the session prompt come as one short block instead of up to eight sections.
+- `lean-gate memory add --tag decision` pointed at the oldest plan file; it names `docs/PLAN.md` or the newest versioned plan.
 - The panel and pill now show in the desktop app. They were opened at session start, before the app attached, and never again; lean-gate now answers `session.attach` (also raised when you switch back to a session), opening the panel and redrawing.
 - The pill and panel follow the session's folder: a directory change (`/cd`, a worktree move, the app's change) or an attach reads the folder's facts again and clears test and review results from the old folder.
 - Workflow text per folder: `folder_workflows` in the global file (longest path wins, else the plain `workflow`). Before this, one global `workflow` reached every folder, so one project's workflow showed up in all the others.

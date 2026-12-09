@@ -444,6 +444,15 @@ doc_coverage() {
     done
     [ -z "$miss" ] || { echo "FAIL core/dist/$m.js is stale (run lean-gate core build):$miss"; fail=1; }
   done
+  # B8: names alone miss a changed constant (SYNCED_KEYS in 3.0.2), so a fresh build is compared file by file when tsc runs here.
+  local fresh="$tmp/dist-fresh"
+  if (cd "$root/core" && npx --no-install -p typescript@5 tsc -p tsconfig.json --outDir "$fresh") >/dev/null 2>&1; then
+    for js in "$fresh"/*.js; do
+      cmp -s "$js" "$root/core/dist/$(basename "$js")" || { echo "FAIL core/dist/$(basename "$js") differs from a fresh build (run lean-gate core build)"; fail=1; }
+    done
+  else
+    echo "note: tsc not available offline; core/dist checked by exported names only"
+  fi
   # Every gb('key') button in the panel has an Explain line (dynamic keys map to a shared entry, as explainFor does).
   miss=""
   for x in $(grep -o "gb('[^']*'" "$reg" | sed "s/gb('//; s/'//" | sort -u); do

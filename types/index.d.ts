@@ -44,6 +44,8 @@ export type LeanGateBand = {
   proj: string
   /** True when the folder has project markers but is not in the registry. */
   projNew: boolean
+  /** True when `proj` is a registered parent of the folder, not the folder itself. */
+  projParent: boolean
   /** A registered project named in the last prompt that is not the open one. */
   projHit: { name: string; path: string } | null
   /** The open tab (D2) and whether Advanced shows every item (D1). */

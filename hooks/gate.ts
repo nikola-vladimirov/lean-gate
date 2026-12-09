@@ -385,6 +385,9 @@ const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
 const ownerFile = (p: string) => OWNER_FILES[plainName(p)]
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '['])
+// `node -e` or `node -p` whose script only reads: no file write, move, delete, permission change or child process.
+const NODE_WRITES = /\b(write|append|rename|unlink|rm|rmdir|copy|cp|truncate|createWriteStream|mkdir|mkdtemp|chmod|chown|symlink|link|utimes|spawn|exec|fork|execFile)\w*\s*\(/i
+const nodeReads = (n: string, a: string[]) => n === 'node' && ['-e', '-p', '--eval', '--print'].includes(a[0] ?? '') && a[1] !== undefined && !NODE_WRITES.test(a[1])
 export function ownerOnly(tool: string, input: Record<string, unknown>): string | undefined {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const f = ownerFile(String(input.file_path ?? input.notebook_path ?? ''))
@@ -396,7 +399,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>): string 
     const args = leanArgs(n, a)
     const verb = args === undefined ? undefined : ownerVerb(args)
     if (verb !== undefined) return verb
-    if (!READERS.has(n)) {
+    if (!READERS.has(n) && !nodeReads(n, a.map(x => x.v))) {
       const f = a.map(x => ownerFile(x.v)).find(x => x !== undefined)
       if (f !== undefined) return `a change to ${f}`
     }
@@ -991,10 +994,18 @@ export function svnCommit(command: string): { message?: string } | undefined {
 export const vagueCommitMessage = (msg: string) =>
   msg.trim().split(/\s+/).filter(Boolean).length < 2 || /^(update[sd]?|clean ?up|fix(es)?|wip|test|changes|minor( changes| fix(es)?)?|small fix(es)?|commit|tweaks?)\.?$/i.test(msg.trim())
 
+// A program named through a variable set earlier in the same command (`C=/x/claude.exe; "$C" plugin test .`): its value.
+function varProgram(command: string, w: string): string {
+  const m = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(w)
+  if (m === null) return w
+  const set = new RegExp(`(?:^|[\\s;&|(])${m[1]}=("[^"]*"|'[^']*'|[^\\s;&|]+)`).exec(command.slice(0, MATCH_CHARS))
+  return set === null ? w : (set[1] ?? '').replace(/^["']|["']$/g, '')
+}
+
 export function isTestCommand(command: string): boolean {
   return allSegments(command).some(seg => {
     const t = exe(seg)
-    const n = progName(t[0]?.v ?? '')
+    const n = progName(varProgram(command, t[0]?.v ?? ''))
     const a = t.slice(1).map(x => x.v)
     if (TEST_NAMES.has(n)) return true
     if (TEST_SUBCOMMAND.has(n)) return a[0] === 'test'
