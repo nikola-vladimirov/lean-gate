@@ -11,26 +11,27 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 36-46: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 47-56: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 57-60: 3.0.0: the plan (grilled 2026-12-02)
-- 61-69: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
-- 70-77: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
-- 78-86: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
-- 87-94: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
-- 95-103: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
-- 104-111: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
-- 112-122: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
-- 123-132: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
-- 133-143: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
-- 144-153: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
-- 154-162: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
-- 163-169: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
-- 170-177: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
-- 178-184: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, committed on `hub`, not pushed)
-- 185-194: Next
-- 195-198: Commands
-- 199-201: Last lean-gate memory state (migrated 2026-12-02)
+- 37-47: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 48-57: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 58-61: 3.0.0: the plan (grilled 2026-12-02)
+- 62-70: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
+- 71-78: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
+- 79-87: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
+- 88-95: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
+- 96-104: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
+- 105-112: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
+- 113-123: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
+- 124-133: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
+- 134-144: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
+- 145-154: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
+- 155-163: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
+- 164-170: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+- 171-178: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
+- 179-187: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, committed on `hub`, not pushed)
+- 188-197: Next
+- 198-201: Commands
+- 202-205: Last lean-gate memory state (migrated 2026-12-02)
+- 206-208: Latest lean-gate memory state
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -181,6 +182,8 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Tests: app 2.1.337's stand-ins are stricter; three old tests had passed only by accident (a duplicate `stdout` key in the world object, now `shellOut`; `ui.open` stand-ins must answer `{ value }`; a `session.start` with no `cwd`). Two new mod tests and one gate test; the folder reset was mutation-checked.
 - Checks: 318 tests, selftest ok, validate ok; tsc errors are only in `mod.test.tsx` and of the old kinds (125 now under the 2.1.337 types).
 - Owner step: move the Nashenski/TokenForge text from `workflow` into `folder_workflows` entries in `~/.claude/lean-gate.json` (the gate keeps that file the owner's).
+- Same day, also in 3.0.2: the 3.1 plan (`docs/PLAN-3.1.md`, D1 to D39, B1 to B8, grilled with the owner); D36 (`lean-gate tokens` reports the real fresh-chat size: about 83k here, not the 1.4k of lean-gate's own text) and D37 (`lean-gate start`, a terminal session with a 146-token prompt, six tools, no MCP, no skill listing). D37's flags parse in the CLI; its real start size is not measured yet. The installed 3.0.1 has no `start`: until 3.0.2 is installed, run the repo copy (`bin/lean-gate start`). The desktop app's own `claude.exe` is the one it finds; it may ask for `/login` the first time.
+- Checks: 319 tests, selftest ok.
 
 ## Next
 
