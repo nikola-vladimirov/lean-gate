@@ -517,10 +517,13 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
     `node -e 'require("fs").writeFileSync(process.argv[1], "{}")' ~/.claude/lean-gate.json`,
     `node -e 'require("child_process").execSync("rm x")' ~/.claude/lean-gate.json`,
     'node fix.js ~/.claude/lean-gate.json',
+    // The 3.0.2 review's bypasses of a deny-list: every node one-liner naming an owner file is refused.
+    `node -e "require('fs')['writeFileSync'](process.argv[1],'{}')" C:/Users/x/.claude/lean-gate.json`,
+    `node -e "require('fs').openSync(process.argv[1],'w')" C:/Users/x/.claude/lean-gate.json`,
+    `node -e "const f=require('fs').writeFileSync;f(process.argv[1],'{}')" C:/Users/x/.claude/lean-projects.json`,
+    `node -e "eval(Buffer.from(process.argv[2],'base64')+'')" C:/Users/x/.claude/lean-gate.json eA==`,
+    `node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mode' ~/.claude/lean-gate.json`,
   ]) expect(B(c)).toBeDefined()
-  // A node one-liner that only reads the owner's files is not a change.
-  expect(B(`node -e 'const g=require(process.argv[1]);console.log(Object.keys(g))' "$HOME/.claude/lean-gate.json"`)).toBeUndefined()
-  expect(B(`node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mode' ~/.claude/lean-gate.json`)).toBeUndefined()
   expect(ownerOnly('PowerShell', { command: '& "E:\\x\\bin\\lean-gate" mode use Lean --here' })).toBeDefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
     expect(B(c)).toBeUndefined()

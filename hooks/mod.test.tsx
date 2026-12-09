@@ -1950,10 +1950,14 @@ test('the workflow text follows the folder: a folder_workflows entry for one fol
 test('a surface that attaches after session start gets the panel, and the band follows the session to another folder', async ($, on) => {
   const w = world(on, config({ mode: 'warn', panel_start: 'compact' }))
   const opened: string[] = []
+  // No surface yet: an open keeps the pane open but undrawn, as the engine does before the desktop app attaches.
+  let pane: 'none' | 'waiting' | 'placed' = 'none'
   on('ui.open', (_, e) => {
     opened.push(e.id)
-    return { value: { isPlaced: true as const } }
+    pane = pane === 'none' ? 'waiting' : 'placed'
+    return { value: pane === 'placed' ? { isPlaced: true as const } : { isPlaced: false as const, reason: 'no surface' } }
   })
+  on('ui.panes', () => ({ value: pane === 'none' ? [] : [{ id: 'lean-gate', title: 'lean-gate', isShown: pane === 'placed', isFocused: false, isPlaced: pane === 'placed' }] }))
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()
@@ -1961,6 +1965,12 @@ test('a surface that attaches after session start gets the panel, and the band f
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
   await settle()
   expect(opened).toEqual(['lean-gate'])
+  // The person closed it: switching back to the session does not open it again.
+  pane = 'none'
+  opened.length = 0
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  await settle()
+  expect(opened).toEqual([])
 
   // The person switches to this session after it moved to another folder: the facts are read there, and tests that passed in the
   // old folder no longer count.

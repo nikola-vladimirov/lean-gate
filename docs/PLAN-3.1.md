@@ -52,6 +52,9 @@ The owner works across many projects and folders. lean-gate should apply the rig
 - B4. In a child folder of a registered workspace, Unregister removes the whole parent entry (HANDOFF Next item 0).
 - B5. 125 tsc errors in `mod.test.tsx` (the `config()` helper type, Agent `effort`) hide real ones.
 - B6. lean-gate adds about 6 prompt sections every session; merge them into one short block.
+- B9. (3.0.2 review, low) `isTestCommand` resolves a variable to its first assignment, even one inside quoted text: use the last assignment before the segment, outside quotes.
+- B10. (3.0.2 review, low) the newest-plan pick sorts whole paths: sort on the file name and accept only `PLAN-<n.n>.md`.
+- B2 was dropped in review: a `node` one-liner naming an owner file stays refused (a deny-list of write calls was bypassed four ways).
 - B8. The selftest flags `core/dist` as stale only when an exported function name is missing, so a changed constant (the `SYNCED_KEYS` list in 3.0.2) slipped through. Compare a fresh build with the committed one.
 - B7. `lean-gate memory add --tag decision` points to the oldest plan file (`docs/PLAN-2.0.md` here) instead of the newest; pick the newest `PLAN*.md` (or the project entry's plan, D20).
 

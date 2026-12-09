@@ -677,18 +677,23 @@ async function detectProject($: EngineInterface) {
 let refreshing: Promise<void> | undefined
 function refreshFolder($: EngineInterface): Promise<void> {
   refreshing ??= (async () => {
-    const dir = norm(await $.session.cwd())
-    const b = await load($)
-    // Tests and the review state belong to the folder they ran in.
-    if (b.dir !== '' && b.dir !== dir) await patch($, { tests: 'none', release: 'unknown', dueRepos: [], projHit: null })
-    await patch($, { dir })
-    await refreshRelease($)
-    await readMemory($)
-    await readBoard($)
-    await readLessons($)
-    await readStats($)
-    await readTools($)
-    await detectProject($)
+    // A move while a run reads is read again for the new folder, so the band never mixes two folders (at most three runs).
+    for (let i = 0, dir = ''; i < 3; i++) {
+      const now = norm(await $.session.cwd())
+      if (now === dir) break
+      dir = now
+      const b = await load($)
+      // Tests and the review state belong to the folder they ran in.
+      if (b.dir !== '' && b.dir !== dir) await patch($, { tests: 'none', release: 'unknown', dueRepos: [], projHit: null })
+      await patch($, { dir })
+      await refreshRelease($)
+      await readMemory($)
+      await readBoard($)
+      await readLessons($)
+      await readStats($)
+      await readTools($)
+      await detectProject($)
+    }
     $.ui.invalidate('ui.render')
   })().catch(() => undefined).finally(() => { refreshing = undefined })
   return refreshing
@@ -1010,7 +1015,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     const tr = trackerAt(cfg, path)
     const missing = tr === undefined || !CODE_EDITED.test(path) || trackerRe(tr.docs)?.test(path) === true ? [] : [tr.start_match !== '' && !mem.started.has(tr.name) ? 'start' : '', tr.claim_match !== '' && !mem.claimed.has(tr.name) ? 'card claim' : ''].filter(Boolean)
     if (tr !== undefined && missing.length > 0) {
-      const deny = await trip($, mem, cfg, 'tracker-card-first', `${base(path)} edited before the ${tr.name} ${missing.join(' and ')}`, `lean-gate: start the card first: run ${tr.start || 'the tracker start'}, create the card or move it to In Progress, then edit`)
+      const deny = await trip($, mem, cfg, 'tracker-card-first', `${path} edited before the ${tr.name} ${missing.join(' and ')}`, `lean-gate: start the card first: run ${tr.start || 'the tracker start'}, create the card or move it to In Progress, then edit`)
       if (deny !== undefined) return deny
     }
   }
@@ -1399,8 +1404,9 @@ export const register: Register = on => {
   on('session.attach', async ($, e, next) => {
     const result = await next(e)
     void (async () => {
-      const { panel_start } = await loadConfig($)
-      if (panel_start !== 'closed') await $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
+      // Only a pane still open (opened before the surface came, so undrawn) is opened again: one the person closed stays closed.
+      const waiting = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE && !p.isPlaced)
+      if (waiting) await $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
       await refreshFolder($)
     })().catch(() => undefined)
     return result

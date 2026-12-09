@@ -87,23 +87,31 @@ function freshChats(dir, n = 5) {
   } catch {
     return []
   }
-  // Newest started first: a long session keeps writing its file, so the last write would rank it first.
-  const born = f => {
-    const s = fs.statSync(f)
-    return s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs
-  }
-  files.sort((a, b) => born(b) - born(a))
-  const out = []
-  for (const file of files) {
-    if (out.length >= n) break
-    const fd = fs.openSync(file, 'r')
+  // Newest started first: a long session keeps writing its file, so the last write would rank it first. Each file is looked at
+  // once, and one removed meanwhile is skipped, not a crash.
+  const dated = files.flatMap(f => {
     try {
+      const s = fs.statSync(f)
+      return [{ f, t: s.birthtimeMs > 0 ? s.birthtimeMs : s.mtimeMs }]
+    } catch {
+      return []
+    }
+  })
+  dated.sort((a, b) => b.t - a.t)
+  const out = []
+  for (const { f: file } of dated) {
+    if (out.length >= n) break
+    let fd
+    try {
+      fd = fs.openSync(file, 'r')
       const buf = Buffer.alloc(1 << 20)
       const got = fs.readSync(fd, buf, 0, buf.length, 0)
       const v = T.firstContext(buf.toString('utf8', 0, got))
       if (v !== undefined) out.push(v)
+    } catch {
+      // Gone or unreadable: the next one counts instead.
     } finally {
-      fs.closeSync(fd)
+      if (fd !== undefined) fs.closeSync(fd)
     }
   }
   return out
