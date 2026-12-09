@@ -199,3 +199,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 ## Last lean-gate memory state (migrated 2026-12-02)
 
 - 2026-12-02: 3.0.0 released 2026-12-02: full review D45 (2 Opus + OpenCode second opinion), 36 findings fixed, findings at ~/.claude/lean-gate/reviews/lean-project/3.0.0.md; beta tags not created; migrate --apply still waits for the owner
+
+## Latest lean-gate memory state
+
+- 2026-12-09: 3.0.2 committed on hub (not pushed): session.attach reopens panel, refreshFolder on attach/CwdChanged, folder_workflows key

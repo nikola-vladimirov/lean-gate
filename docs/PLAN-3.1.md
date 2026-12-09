@@ -71,7 +71,21 @@ The owner works across many projects and folders. lean-gate should apply the rig
 
 ## Tokens
 
-Every turn resends the whole conversation, so the size of the conversation times the number of turns is the bill. Session start costs about 1058 tokens (`lean-gate tokens`), which is small; delegation kept about 522k tokens out of Claude in 30 days (15 runs).
+Every turn resends the whole conversation, so the size of the conversation times the number of turns is the bill. A fresh chat starts at 80.6k to 87.6k tokens (first reply of the last five sessions in lean-project and Nashenski, read from the transcripts on 2026-12-09). The 1058 that `lean-gate tokens --line` printed is only lean-gate's own session-start text, a small part of it. Delegation kept about 522k tokens out of Claude in 30 days (15 runs).
+
+### Where the 80k comes from (2026-12-09)
+
+- Instruction files: about 3.2k (workspace CLAUDE.md 2.0k, its imported rules 0.7k, workspace MEMORY.md 0.4k, global CLAUDE.md 0.1k).
+- Skill listing: about 4.5k for user and plugin skills (15 `wp-*` skills about 2.4k, ui-ux-pro-max 8 skills about 1k, ponytail listed twice: its own plugin and lean-gate's copy), plus the claude.ai skills (docx, pptx, xlsx, pdf and others).
+- Hook output: about 2k (ponytail rules, lean-gate card and map, memory lines).
+- The rest, about 70k: Claude Code's own instructions and the built-in tool definitions, plus what the desktop app adds: the built-in Browser (about 20 tools), the artifacts server (42 tools), Claude Docs (8 tools and its instructions), the "Summary and next steps" tools and guide, session and Remote Control guidance. Not under lean-gate's control and not measurable per part from here; the per-switch savings below are measured by D36 before and after.
+
+### A fresh chat under 10k
+
+- **D36. Measure the real number.** `lean-gate tokens` and the Now tab report the fresh-chat size (first reply's context, median of this folder's last five sessions) against a 10k target, and keep lean-gate's own start text as a separate line. Every change below is judged by this number.
+- **D37. `lean-gate start` (the under-10k path).** Starts Claude Code in a terminal with: `--system-prompt-file` (a generated prompt of at most about 1.5k tokens: the standing rules, this project's state file and next step, the done check), `--tools Bash,Read,Edit,Write,Grep,Glob`, `--strict-mcp-config` (no MCP servers), `--disable-slash-commands` (no skill listing). Add-ons only on request: `--with browser`, `--with wp` (WordPress skills), `--with agents`. Target under 10k; checked by D36 on the first real run. `--bare` is not used: it needs an API key, not the owner's subscription login.
+- **D38. Desktop app diet (owner's switches, measured by D36).** Browser tools off unless a task needs them; Claude Docs connector off; "Summary and next steps" off; claude.ai skills off unless needed; ui-ux-pro-max on only in design projects; the `wp-*` skills moved from the user scope to the WordPress projects' own `.claude/skills`; one ponytail, not two; the workspace CLAUDE.md cut to about 400 tokens (the project table moves to Dashboard.md). The app cannot reach 10k, but every switch here shrinks every one of its sessions.
+- **D39. Per-project profiles.** The project entry (D20) names what the project needs (browser, WordPress skills, design skills, agents), so `lean-gate start` and the diet list follow the folder instead of loading everything everywhere.
 
 - **D29. Earlier fresh sessions.** `context_limit` is 500000 in the owner's global file, so the "start a fresh session" nudge comes late. Default 200000, with the handoff written at 150000, and the nudge names the state file and next step so the new session starts from those alone.
 - **D30. Fewer round trips from blocks.** 176 blocks in 30 days; each costs a refused call plus a retry. A block message says the exact fix in one line, and rules that can check before the call is written (session titles, em dashes in Write text) say so in the session prompt, so the first try passes.
@@ -89,7 +103,8 @@ Every turn resends the whole conversation, so the size of the conversation times
 
 ## Build order
 
-1. Bugs B1 to B6, release 3.0.2 with them or as 3.0.3.
+0. Tokens first (owner, 2026-12-09): D36 measure, D37 `lean-gate start`, then the D38 list.
+1. Bugs B1 to B7, release 3.0.2 with them or as 3.0.3.
 2. Project entry and memory key (D17, D18, D20), with the migration's dry run and undo.
 3. Panel tabs and Codex frame (D1 to D3), cards reading the project entry.
 4. WordPress card, tools and Laragon (D4 to D10), then Update standards (D14 to D16).
