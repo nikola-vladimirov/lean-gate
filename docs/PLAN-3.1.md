@@ -1,0 +1,69 @@
+# lean-gate 3.1: simpler panel, Codex, WordPress standards, project memory
+
+Grilled with the owner on 2026-12-09. Builds on 3.0.2 (committed on `hub` as `1368d35`: panel on attach, folder-aware facts, `folder_workflows`).
+
+## Goal
+
+The owner works across many projects and folders. lean-gate should apply the right standards for the folder in hand (WordPress, server work, linters, review), keep those standards current, keep each project's memory and settings in one place, and show all of it in a panel that is small enough to use daily.
+
+## Decisions
+
+### Panel
+
+- **D1.** Three tabs instead of four. **Now**: next action, tests, review, context, mode and Refresh (at most 6 items). **Codex**: one card per kind of work. **Settings**: mode, routing, limits and rule levels, folded. Memory, lessons, board and stats go to one Project fold under Settings. Anything not used weekly leaves Now and Codex.
+- **D2.** Refresh re-reads every folder fact, the project line included (closes HANDOFF Next item 0).
+- **D3.** Rule presets ("Solo fast", "Client WordPress", "Public plugin release") replace the 40+ toggles on the main view. Single rule levels go under Advanced.
+
+### Codex cards (each: applies here?, what it checks and when, tools installed, Run now)
+
+- **D4. WordPress card.** Guide WORDPRESS.md plus the `wp-*` skill to load per file kind. On edit: `php -l`. Before done: WPCS on changed files and a browser check on the project's test site, restored after. Before release: Plugin Check, `audit wporg` for wp.org builds, HPOS and i18n checks for WooCommerce.
+- **D5. Scope (owner).** All WordPress code gets security, WPCS, i18n and the handbook. The WordPress.org directory rules (no locked features, no outside updates, readme) apply only to wp.org builds.
+- **D6. Security (owner).** Block before done: WPCS security sniffs (escaping, sanitizing, nonces, prepared SQL) must pass on changed files. `wp-security-review` must have run when a changed file is risky code (owner): it touches `$_GET`, `$_POST`, `$_REQUEST`, `$wpdb`, REST routes, AJAX handlers, file or upload code, options saved from forms, shortcodes or block render output. Detected by the gate.
+- **D7. Checkers (owner).** Official tools first: WPCS (WordPress-Extra plus security), PHPCompatibility, PHPStan with WordPress stubs, Plugin Check (`wp plugin check`). The own `wporg.sh` audit stays only for what those miss (G5 trials, G8 updates, readme).
+- **D8. Tool setup (owner).** `lean-gate setup` installs WPCS, PHPCompatibility and PHPStan machine-wide through Composer.
+- **D9. Laragon (owner).** `tokenforge.test` is the primary test target. When a check needs a different setup (another WordPress or PHP version, WooCommerce, multisite), lean-gate may create a new Laragon site for it and keeps it for later tests on that setup (no deleting). Each site's setup is recorded so it is reused.
+- **D10. Rollout (owner).** Each project gets a baseline of today's findings (PHPCS and PHPStan); only findings in new or changed lines block. Old findings show in the card as debt.
+- **D11. Server card.** Hosts per project marked staging or live; dry run first; backup before any database change or search-replace; live only after the owner's OK; output limiter on; a short runbook per project (logs, restart, restore).
+- **D12. Linters and quality card.** Tools detected from the repo's own files (PHPCS, PHPStan, ESLint, tsc, Stylelint, ShellCheck, `composer validate`, Prettier), run as a ladder: fast on edit (syntax and lint on changed files), full before done (tests plus PHPStan or tsc), deep before release (review). Shows missing, failing or passing, with Install for missing tools.
+- **D13. Review card.** One table instead of scattered rules. Defaults: typo or docs, none; normal change, one reviewer before merge (`ponytail-review`); security, payments or authentication, Opus plus `wp-security-review` for WordPress; release, full `review-scope`. Each row also sets the reviewer model and where the verdict is recorded.
+
+### Keeping the WordPress standards current
+
+- **D14. Manual update with a nudge (owner).** No scheduled job. Session start in a WordPress folder nudges once the suite is older than 30 days ("WP standards last updated N days ago: press Update standards"), and the pill shows it as the next action. Never outside WordPress work.
+- **D15. Sources (owner, all four).** Plugin Developer Handbook, Plugin Directory detailed guidelines and Common APIs security pages; WPCS, Plugin Check and phpstan-wordpress release notes; make.wordpress.org/core dev notes and the WooCommerce developer blog; Patchstack, Wordfence and WPScan write-ups.
+- **D16. Update flow (owner).** Update standards: Claude reads the sources since the last update date, writes the changes (guide lines, checks, tool versions) on a branch in lean-gate with a what-changed list, runs the selftest, and asks the owner before merging and releasing. The suite records its update date and source versions.
+
+### Project memory and settings
+
+- **D17. Memory key (owner).** Notes belong to the registered project that holds the folder, so worktrees, subfolders and branches share one memory. A folder outside every project falls back to its git repo's main checkout.
+- **D18. Old split notes (owner).** A merge with a dry run first: worktree names (`hungry-bassi-145068`, `goofy-payne-3e8f1a`, `gracious-vaughan-47fdf1`) and subfolder names (`docs`, `release-0250`, `nashenski-tools`) go into their project; the owner approves; old files are archived; undo kept.
+- **D19. Bloat (owner).** Past 40 live notes per project, session start nudges a consolidate step (still-true facts fold into the state file or decisions, the rest go to the archive). Lessons the same at 60 lines (now 102).
+- **D20. One project entry (owner).** Each project in `lean-projects.json` holds its mode, workflow, test site, Codex settings and tracker. It replaces `folder_modes`, `folder_workflows` (3.0.2) and tracker `paths`; a migration converts them with a dry run. Owner-only, so a cloned repo cannot set it; the panel edits it. CLAUDE.md keeps code-level rules only.
+
+### Verification
+
+- **D21. Done means checked (owner).** Before Claude says done, it questions it: re-check this turn's evidence (tests run, output read, diff seen, live check) for its own work and for every agent's report, and say what was not checked. The gate: `no-unverified-claims` also fires when a reply relays an agent's "done" with no check of its result this turn.
+
+## Bugs to fix first (found 2026-12-09)
+
+- B1. `claude plugin test` (and likely `npm test`, `composer test`, `pnpm test`) is not seen as a test command, so `tests-before-done` nags after tests ran.
+- B2. `owner-only` refuses a read-only `node -e` of `lean-gate.json`.
+- B3. `folder_modes` maps `kristian-zhelyazkov-site` to a mode named Lean that does not exist; check that the panel names this.
+- B4. In a child folder of a registered workspace, Unregister removes the whole parent entry (HANDOFF Next item 0).
+- B5. 125 tsc errors in `mod.test.tsx` (the `config()` helper type, Agent `effort`) hide real ones.
+- B6. lean-gate adds about 6 prompt sections every session; merge them into one short block.
+
+## Open, with defaults
+
+- PHPStan level for WordPress projects: default level 6 with a baseline (D10).
+- Which Laragon sites exist and their setups: read from Laragon at setup time, not asked.
+- Whether the Server card's host list starts empty or is filled from each project's HANDOFF: default, filled by a dry run the owner approves.
+
+## Build order
+
+1. Bugs B1 to B6, release 3.0.2 with them or as 3.0.3.
+2. Project entry and memory key (D17, D18, D20), with the migration's dry run and undo.
+3. Panel tabs and Codex frame (D1 to D3), cards reading the project entry.
+4. WordPress card, tools and Laragon (D4 to D10), then Update standards (D14 to D16).
+5. Server, linters and review cards (D11 to D13); D19 nudges; D21 gate change.
+6. Full review, docs (MANUAL with every step), release 3.1.0.
