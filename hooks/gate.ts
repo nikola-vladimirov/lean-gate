@@ -384,7 +384,54 @@ const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/
 const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
 const ownerFile = (p: string) => OWNER_FILES[plainName(p)]
-const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '['])
+// Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
+export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
+  const match = (value: unknown): boolean => {
+    if (typeof value !== 'string' || value === '') return false
+    const path = norm(value)
+    return /(^|\/)(CLAUDE|AGENTS)(\.local)?\.md$/i.test(path)
+      || /(^|\/)\.claude\/lean-gate\/(rules|memory)(\/|$)/i.test(path)
+      || /(^|\/)\.claude\/projects\/[^/]+\/memory(\/|$)/i.test(path)
+  }
+  if (tool === 'Read') return match(input.file_path)
+  if (tool === 'Grep') return match(input.path)
+  if (tool !== 'Glob') return false
+  const pattern = input.pattern
+  return match(input.path) || (typeof pattern === 'string' && /^(?:\/|~|[a-zA-Z]:)/.test(pattern) && match(pattern))
+}
+
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '[', 'select-string', 'findstr'])
+
+// The file operands of a sed call that cannot write (no in-place flag, no script naming an owner file); undefined when it may write.
+const sedFiles = (a: { v: string }[]): string[] | undefined => {
+  const scripts: string[] = []
+  const files: string[] = []
+  let scripted = false
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i]?.v ?? ''
+    if (/^--in-place/.test(v) || /^-[a-zA-Z]*i/.test(v)) return undefined
+    if (v === '-e' || v === '--expression') {
+      const script = a[++i]?.v
+      if (script === undefined) return undefined
+      scripts.push(script)
+      scripted = true
+      continue
+    }
+    if (v.startsWith('--expression=')) {
+      scripts.push(v.slice('--expression='.length))
+      scripted = true
+      continue
+    }
+    if (v === '-f' || v === '--file' || v.startsWith('--file=')) return undefined
+    if (v.startsWith('-')) continue
+    if (!scripted) {
+      scripts.push(v)
+      scripted = true
+    } else files.push(v)
+  }
+  const namesOwnerFile = scripts.some(script => Object.keys(OWNER_FILES).some(f => script.toLowerCase().includes(f.toLowerCase())))
+  return namesOwnerFile ? undefined : files
+}
 export function ownerOnly(tool: string, input: Record<string, unknown>): string | undefined {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const f = ownerFile(String(input.file_path ?? input.notebook_path ?? ''))
@@ -396,6 +443,10 @@ export function ownerOnly(tool: string, input: Record<string, unknown>): string 
     const args = leanArgs(n, a)
     const verb = args === undefined ? undefined : ownerVerb(args)
     if (verb !== undefined) return verb
+    if (n === 'sed') {
+      const files = sedFiles(a)
+      if (files !== undefined) continue
+    }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (!READERS.has(n)) {
       const f = a.map(x => ownerFile(x.v)).find(x => x !== undefined)

@@ -467,6 +467,22 @@ test('rule 8 delegate-more: warn toasts once at the threshold and allows', async
   expect(lines(w.files).filter(l => l.includes('\tdelegate-more\twarn\t')).length).toBe(1)
 })
 
+test('rule 8 delegate-more: reads of CLAUDE.md, AGENTS.md, lean-gate rules and memory notes are not counted', async ($, on) => {
+  world(on, config({ mode: 'block', delegate_after_lead_calls: 2, rules: { 'delegate-more': 'block' } }))
+  for (const call of [
+    { tool: 'Read', file_path: 'C:/proj/CLAUDE.md' },
+    { tool: 'Read', file_path: 'C:/proj/AGENTS.md' },
+    { tool: 'Read', file_path: 'C:/Users/me/.claude/lean-gate/rules/workspace.md' },
+    { tool: 'Grep', pattern: 'x', path: 'C:/Users/me/.claude/projects/C--proj/memory' },
+    { tool: 'Read', file_path: 'C:/Users/me/.claude/projects/C--proj/memory/MEMORY.md' },
+    { tool: 'Read', file_path: 'C:/proj/CLAUDE.md', offset: 3 },
+  ]) expect((await $.tool.call(call as Parameters<typeof $.tool.call>[0])).deny).toBeUndefined()
+
+  expect((await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })).deny).toBeDefined()
+})
+
 test('wporg-audit-before-release: a wp.org plugin zip or svn commit needs a finished audit first; vague svn messages are refused once', async ($, on) => {
   const off = { 'lean-gate-first': 'off', 'ponytail-active': 'off', 'release-needs-review': 'off', 'changelog-before-tag': 'off', 'wporg-audit-before-release': 'block' }
   const w = world(on, config({ mode: 'block', rules: off }))
@@ -1840,6 +1856,21 @@ test('verdict-before-next: a delegated run with no verdict holds a commit and th
   // A verdict line with another word does not close the card.
   w.files[board] += '- 2026-12-02 16:31 | lead | run | D5 | model m; kind read\n- 2026-12-02 16:32 | lead | verdict | D5 | maybe\n'
   expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toContain('D5')
+})
+
+test('verdict-before-next: a run card older than 24 h no longer holds a commit; it is noted', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  const board = 'C:/proj/docs/BOARD.md'
+  w.files[board] = '# Board\n\n- 2023-11-10 09:00 | lead | run | D1 | model m; kind code; brief b.md; output o.md; files none; tokens 9\n'
+
+  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toBeUndefined()
+  expect((await $.tool.call(BASH('lean-gate delegate run b.md o.md code'))).deny).toBeUndefined()
+  expect(lines(w.files).some(l => l.includes('\tverdict-before-next\twarn\t') && l.includes('D1'))).toBe(true)
+
+  w.files[board] += '- 2023-11-14 20:00 | lead | run | D2 | model m; kind code; brief b.md; output o.md; files none; tokens 9\n'
+  const deny = (await $.tool.call(BASH('git commit -m "x"'))).deny
+  expect(deny).toContain('D2')
+  expect(deny).not.toContain('D1')
 })
 
 test('read-cache and repeat-to-script: warnings on the lead calls (D29, D37)', async ($, on) => {

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -532,6 +532,45 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
     expect(ownerOnly('Write', { file_path: p, content: '' })).toBeDefined()
   }
   expect(ownerOnly('Write', { file_path: 'C:/proj/.lean-gate.json', content: '' })).toBeUndefined()
+})
+
+test('owner-only: read-only sed, findstr and Select-String pass; sed that writes is refused', () => {
+  for (const command of [
+    "sed -n '1,40p' ~/.claude/lean-gate.json",
+    "sed -n -e '/mode/p' C:/Users/x/.claude/lean-gate.json",
+    "sed 's/a/b/' ~/.claude/lean-gate.json",
+    'sed -n 1,5p ~/.claude/lean-gate.json | head',
+    'findstr mode C:\\Users\\x\\.claude\\lean-gate.json',
+  ]) expect(ownerOnly('Bash', { command })).toBeUndefined()
+  expect(ownerOnly('PowerShell', { command: 'Select-String -Path C:/Users/x/.claude/lean-gate.json -Pattern mode' })).toBeUndefined()
+
+  for (const command of [
+    "sed -i 's/a/b/' ~/.claude/lean-gate.json",
+    "sed -ni 's/a/b/p' ~/.claude/lean-gate.json",
+    "sed --in-place=.bak 's/a/b/' ~/.claude/lean-gate.json",
+    "sed -n '1w C:/Users/x/.claude/lean-gate.json' other.txt",
+    "sed -n 's/a/b/w ~/.claude/lean-gate.json' other.txt",
+    "sed -n '1,5p' ~/.claude/lean-gate.json > ~/.claude/lean-gate.json",
+  ]) expect(ownerOnly('Bash', { command })).toBeDefined()
+})
+
+test('readsPrivateInstructions: CLAUDE.md, AGENTS.md, lean-gate rules and memory notes are private; code and docs are not', () => {
+  const cases: [string, Record<string, unknown>, boolean][] = [
+    ['Read', { file_path: 'C:\\Users\\x\\.claude\\CLAUDE.md' }, true],
+    ['Read', { file_path: 'E:/proj/CLAUDE.md' }, true],
+    ['Read', { file_path: 'E:/proj/sub/AGENTS.md' }, true],
+    ['Read', { file_path: 'E:/proj/CLAUDE.local.md' }, true],
+    ['Read', { file_path: 'C:/Users/x/.claude/lean-gate/rules/workspace.md' }, true],
+    ['Grep', { path: 'C:/Users/x/.claude/projects/E--proj/memory' }, true],
+    ['Glob', { pattern: 'C:/Users/x/.claude/projects/E--proj/memory/*.md' }, true],
+    ['Read', { file_path: 'C:/Users/x/.claude/lean-gate/memory/notes.md' }, true],
+    ['Read', { file_path: 'E:/proj/src/a.ts' }, false],
+    ['Read', { file_path: 'E:/proj/docs/MANUAL.md' }, false],
+    ['Read', { file_path: 'E:/proj/CLAUDE.md.bak' }, false],
+    ['Grep', { pattern: 'x' }, false],
+    ['Glob', { pattern: '**/*.md' }, false],
+  ]
+  for (const [tool, input, expected] of cases) expect(readsPrivateInstructions(tool, input)).toBe(expected)
 })
 
 test('the walk is a release action; its helpers are not. Delegation and outward tools are read by name', () => {

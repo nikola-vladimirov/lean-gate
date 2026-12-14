@@ -11,27 +11,28 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 37-47: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 48-57: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 58-61: 3.0.0: the plan (grilled 2026-12-02)
-- 62-70: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
-- 71-78: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
-- 79-87: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
-- 88-95: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
-- 96-104: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
-- 105-112: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
-- 113-123: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
-- 124-133: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
-- 134-144: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
-- 145-154: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
-- 155-163: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
-- 164-170: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
-- 171-178: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
-- 179-190: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, released: tag `v3.0.2` on `55aa7cb`, `main` and `hub` pushed, GitHub release, installed here)
-- 191-200: Next
-- 201-204: Commands
-- 205-208: Last lean-gate memory state (migrated 2026-12-02)
-- 209-211: Latest lean-gate memory state
+- 38-48: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 49-58: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 59-62: 3.0.0: the plan (grilled 2026-12-02)
+- 63-71: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
+- 72-79: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
+- 80-88: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
+- 89-96: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
+- 97-105: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
+- 106-113: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
+- 114-124: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
+- 125-134: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
+- 135-145: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
+- 146-155: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
+- 156-164: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
+- 165-171: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+- 172-179: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
+- 180-191: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, released: tag `v3.0.2` on `55aa7cb`, `main` and `hub` pushed, GitHub release, installed here)
+- 192-200: 3.0.3: gate friction fixes (2026-12-14, committed on `hub`, not pushed or tagged)
+- 201-210: Next
+- 211-214: Commands
+- 215-218: Last lean-gate memory state (migrated 2026-12-02)
+- 219-221: Latest lean-gate memory state
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -187,6 +188,15 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Fixes B1, B3, B4, B6, B7, B8 and D22 from the 3.1 plan went into 3.0.2 (B2 dropped in review). Release review: one Opus reviewer on 40682b5..HEAD (7 findings: 1 medium, fixed by dropping B2; 4 low fixed; 2 low moved to the plan as B9, B10). `lean-gate audit perf` clean; `audit security` covers WordPress PHP only (0 files here). Released after the owner pressed Reviewed (the release gate had blocked `git tag`, as designed).
 - Owner machine changes 2026-12-09 (owner's yes): `~/.claude/settings.json` denies PowerShell, Workflow, ScheduleWakeup, `mcp__claude-artifacts` and `mcp__visualize`, and turns ui-ux-pro-max off (backup `settings.json.bak-2026-12-09-diet`); terminal start 50142 to 42305. The WordPress pack stays on: skills in a parent folder do not reach a nested git repo (tested), so per-project WordPress skills wait for D39.
 - Checks: 321 tests, selftest ok, validate ok.
+
+## 3.0.3: gate friction fixes (2026-12-14, committed on `hub`, not pushed or tagged)
+
+- Asked for after the owner's instructions audit (`General/docs/instructions-audit-2026-12-14.md`): three rules blocked the lead for stale or harmless reasons.
+- `verdict-before-next`: a run card older than 24 h (`STALE_RUN_HOURS`, `splitOpenRuns` in `core/board.ts`) no longer holds a commit, a delegated run or a done report; the gate logs a warning naming it. `board open` (used by `delegate run`) skips it too.
+- `owner-only`: `sed` without `-i`, `--in-place` or `-f`, and with no script naming an owner file, passes (`sedFiles` in `hooks/gate.ts`); `findstr` and `Select-String` are readers.
+- `delegate-more`: reads of `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `~/.claude/lean-gate/rules|memory/` and `~/.claude/projects/*/memory/` are not counted (`readsPrivateInstructions`).
+- Built by kimi-k3.1-pro through `delegate run` (card D28: two new mod tests had the wrong test signature, fixed here). Checks: 326 tests, a mutation of each fix fails its new test, selftest ok, validate ok, tsc 129 errors, all in `mod.test.tsx` and of the old kinds.
+- Release (push `hub`, fast-forward `main`, tag `v3.0.3`) waits for the owner's yes and the Reviewed press.
 
 ## Next
 

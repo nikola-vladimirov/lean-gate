@@ -76,11 +76,12 @@ import {
   statsView,
 } from './gate'
 import type { Config, Level, Project, Release, RoutingKey } from './gate'
+import { readsPrivateInstructions } from './gate'
 import { isLevel, layerPhrases, loadLayers, maxLevel, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
-import { findBoard, openRuns, parseBoard } from '../core/board'
+import { findBoard, parseBoard, splitOpenRuns, STALE_RUN_HOURS } from '../core/board'
 import { textHash } from '../core/tokens'
 import { insecureLine, manifestsWithoutLock } from '../core/release'
 import { isUserFacing, openItemsIn, phrasesIn, proseOnly, symbolsIn, unverifiedClaimIn } from '../core/prose'
@@ -380,14 +381,15 @@ async function folderMode($: EngineInterface, global: Record<string, unknown>): 
 }
 const modeLayerOf = (c: ModeChoice) => (c.mode === undefined ? {} : modeLayer(c.mode))
 
-// D24: delegated runs on this folder's board with no verdict yet (the board the bash CLI writes: $LEAN_BOARD, else the main
-// checkout's docs/BOARD.md). Read only for a commit, a delegation or the end of a turn.
-async function openCards($: EngineInterface): Promise<string[]> {
+// D24: read this folder's board only for a commit, delegation or done report; runs older than STALE_RUN_HOURS are stale and never held.
+async function openCards($: EngineInterface): Promise<{ open: string[]; stale: string[] }> {
   const read = (p: string) => readText($, p)
   const isDir = async (p: string) => (await $.fs.exists(p).catch(() => false)) && (await readFile($, p)).kind !== 'ok'
   const file = await findBoard(read, isDir, norm(await $.session.cwd()), (await $.env.get('LEAN_BOARD')) ?? undefined)
   const text = await read(file)
-  return text === undefined ? [] : openRuns(parseBoard(text)).map(r => r.id)
+  if (text === undefined) return { open: [], stale: [] }
+  const runs = splitOpenRuns(parseBoard(text), await $.clock.now())
+  return { open: runs.open.map(r => r.id), stale: runs.stale.map(r => r.id) }
 }
 
 // D62: the project file may only raise rule levels; then the rule layers apply in their precedence order. The folder's mode
@@ -829,10 +831,11 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   const isLead = e.agentId === undefined
 
   // Counters first and synchronously: nothing awaited yet, so parallel calls each get their own count.
+  const counted = DELEGATE.has(tool) && !readsPrivateInstructions(tool, e as unknown as Record<string, unknown>)
   let before = 0
   if (isLead) {
     if (tool === 'Edit' || tool === 'Write' || isDelegation(shellCommand(tool, e as unknown as Record<string, unknown>) ?? '')) mem.run = 0
-    else if (DELEGATE.has(tool)) {
+    else if (counted) {
       before = mem.run
       mem.run++
       mem.lead++
@@ -1076,7 +1079,8 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   const cmd = shellCommand(tool, rec)
   if (cmd !== undefined) {
     if (effective(cfg, 'verdict-before-next') !== 'off' && (isGitCommit(cmd) || isDelegation(cmd))) {
-      const open = await openCards($).catch(() => [])
+      const { open, stale } = await openCards($).catch(() => ({ open: [] as string[], stale: [] as string[] }))
+      if (stale.length > 0) await trip($, mem, cfg, 'verdict-before-next', `older than ${STALE_RUN_HOURS} h, not held: ${stale.join(', ')}`, '', false)
       if (open.length > 0) {
         const deny = await trip($, mem, cfg, 'verdict-before-next', `no verdict on ${open.join(', ')}`, `lean-gate: give the verdict on ${open.join(', ')} first: lean-gate board verdict <card> accepted|fixed|redone [why] (fixed and redone say why; it becomes a lesson)`)
         if (deny !== undefined) return deny
@@ -1147,7 +1151,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     }
   }
 
-  if (isLead && DELEGATE.has(tool)) {
+  if (isLead && counted) {
     const limit = cfg.delegate_after_lead_calls
     if (before >= limit && effective(cfg, 'delegate-more') === 'block') {
       const deny = await trip($, mem, cfg, 'delegate-more', `${before} reads since the last prompt, edit or agent call`, isRunner(cfg.routing.read) ? `lean-gate: delegate bulk reading to ${runnerText(cfg.routing.read)}` : `lean-gate: delegate bulk reading to a subagent (${cfg.routing.read}), then continue`)
@@ -1313,7 +1317,7 @@ export const register: Register = on => {
         }
         if (unpushed) await miss('push-after-tag', 'a tag was made this turn and nothing was pushed')
         if (effective(cfg, 'verdict-before-next') !== 'off') {
-          const open = await openCards($).catch(() => [])
+          const { open } = await openCards($).catch(() => ({ open: [] as string[], stale: [] as string[] }))
           if (open.length > 0) await miss('verdict-before-next', `delegated run card(s) ${open.join(', ')} have no verdict: give it with lean-gate board verdict <card> accepted|fixed|redone [why] before you report the work done`)
         }
         for (const name of unsynced) await miss('tracker-sync-after-push', `pushed to a ${name} repo after editing mirrored docs, and ${cfg.trackers.find(t => t.name === name)?.sync || 'the tracker sync'} did not run after the push`)

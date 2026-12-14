@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   MIN_WHY,
+  STALE_RUN_HOURS,
   boardLine,
   checkVerdict,
   findBoard,
@@ -9,8 +10,10 @@ import {
   openRuns,
   parseBoard,
   parseRun,
+  runAgeHours,
   runOf,
   runText,
+  splitOpenRuns,
 } from './board'
 import { chain, emptyMachine, lastDemoted, parseMachine, propose } from './scan'
 
@@ -96,6 +99,25 @@ test('openRuns follows runs and closing verdicts', () => {
   expect(reopened[0]?.run.model).toBe('new')
 
   expect(openRuns(['add', 'move', 'note'].map(verb => entry(verb, 'D2', 'model ignored')))).toEqual([])
+})
+
+test('splitOpenRuns: a run older than STALE_RUN_HOURS is stale, newer or unreadable is open', () => {
+  const now = new Date(2026, 11, 14, 12, 0).getTime()
+  const run = (id: string, at: string) => ({ at, who: 'lead', verb: 'run', id, text: 'model m' })
+  const lines = [
+    run('D1', '2026-12-10 09:00'),
+    run('D2', '2026-12-14 11:00'),
+    run('D3', 'soon'),
+    run('D4', '2026-12-15 09:00'),
+    run('D5', '2026-12-14 09:00'),
+    { at: '2026-12-14 09:01', who: 'lead', verb: 'verdict', id: 'D5', text: 'accepted' },
+  ]
+
+  const { open, stale } = splitOpenRuns(lines, now)
+  expect(stale.map(r => r.id)).toEqual(['D1'])
+  expect(open.map(r => r.id)).toEqual(['D2', 'D3', 'D4'])
+  expect(runAgeHours('2026-12-14 10:00', now)).toBe(2)
+  expect(runAgeHours('soon', now)).toBe(0)
 })
 
 test('runOf returns the newest run for a card', () => {

@@ -14,7 +14,9 @@ const lines = file => {
 export async function runBoard(args) {
   const [cmd, file, ...rest] = args;
   if (cmd === 'open' && file !== undefined) {
-    for (const r of B.openRuns(lines(file))) process.stdout.write(`${r.id}\t${r.run.model}\t${r.run.kind}\n`);
+    const { open, stale } = B.splitOpenRuns(lines(file), Date.now());
+    for (const r of open) process.stdout.write(`${r.id}\t${r.run.model}\t${r.run.kind}\n`);
+    if (stale.length > 0) process.stderr.write(`lean-gate: run card(s) ${stale.map(r => r.id).join(' ')} are older than 24 h with no verdict; not held (give it with lean-gate board verdict <card> accepted|fixed|redone [why])\n`);
     return;
   }
   if (cmd === 'next-id' && file !== undefined) {

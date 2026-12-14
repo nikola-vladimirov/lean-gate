@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.3 (2026-12-14)
+
+Fixed:
+- `verdict-before-next` blocked a new session on a run card another session made four days earlier. A run card older than 24 hours now expires: it no longer holds a commit, a delegated run or a done report, and the gate logs a warning naming it instead. `lean-gate delegate run` skips it too.
+- `owner-only` refused a read-only `sed -n ... ~/.claude/lean-gate.json` as a change to the global settings. A `sed` with no `-i` or `--in-place` and no script naming the file now passes, as do `findstr` and `Select-String`; a writing `sed` is still refused.
+- `delegate-more` counted reads of private instruction files and pushed the lead to hand them to an outside model. Reads of `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `~/.claude/lean-gate/rules/`, `~/.claude/lean-gate/memory/` and the memory notes in `~/.claude/projects/<folder>/memory/` are no longer counted: they hold hosts, IPs and private rules that stay on the PC.
+
 ## 3.0.2 (2026-12-09)
 
 Added:

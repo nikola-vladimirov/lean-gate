@@ -43,13 +43,34 @@ export function parseRun(text: string): RunInfo {
 }
 
 // D24: delegated runs whose card has no verdict yet; the gate holds the next delegation, a commit and a done report on them.
-export function openRuns(lines: BoardLine[]): { id: string; run: RunInfo }[] {
-  const open = new Map<string, RunInfo>()
+export function openRuns(lines: BoardLine[]): { id: string; run: RunInfo; at: string }[] {
+  const open = new Map<string, { run: RunInfo; at: string }>()
   for (const l of lines) {
-    if (l.verb === 'run') open.set(l.id, parseRun(l.text))
+    if (l.verb === 'run') open.set(l.id, { run: parseRun(l.text), at: l.at })
     else if (l.verb === 'verdict' && isVerdict(l.text.split(/[:\s]/)[0])) open.delete(l.id)
   }
-  return [...open].map(([id, run]) => ({ id, run }))
+  return [...open].map(([id, r]) => ({ id, run: r.run, at: r.at }))
+}
+
+// A run line older than this was left by an earlier session: the gate notes it instead of holding the next commit or run.
+export const STALE_RUN_HOURS = 24
+
+// Board times are local `YYYY-MM-DD HH:MM`; an unreadable one counts as fresh, so its card still holds.
+export function runAgeHours(at: string, now: number): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(at)
+  if (m === null) return 0
+  const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime()
+  return (now - t) / 3600000
+}
+
+export function splitOpenRuns(lines: BoardLine[], now: number): { open: { id: string; run: RunInfo; at: string }[]; stale: { id: string; run: RunInfo; at: string }[] } {
+  const open: { id: string; run: RunInfo; at: string }[] = []
+  const stale: { id: string; run: RunInfo; at: string }[] = []
+  for (const r of openRuns(lines)) {
+    if (runAgeHours(r.at, now) > STALE_RUN_HOURS) stale.push(r)
+    else open.push(r)
+  }
+  return { open, stale }
 }
 
 // The run facts of one card (the newest run line), for the verdict's lesson.

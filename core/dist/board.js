@@ -39,11 +39,32 @@ export function openRuns(lines) {
     const open = new Map();
     for (const l of lines) {
         if (l.verb === 'run')
-            open.set(l.id, parseRun(l.text));
+            open.set(l.id, { run: parseRun(l.text), at: l.at });
         else if (l.verb === 'verdict' && isVerdict(l.text.split(/[:\s]/)[0]))
             open.delete(l.id);
     }
-    return [...open].map(([id, run]) => ({ id, run }));
+    return [...open].map(([id, r]) => ({ id, run: r.run, at: r.at }));
+}
+// A run line older than this was left by an earlier session: the gate notes it instead of holding the next commit or run.
+export const STALE_RUN_HOURS = 24;
+// Board times are local `YYYY-MM-DD HH:MM`; an unreadable one counts as fresh, so its card still holds.
+export function runAgeHours(at, now) {
+    const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(at);
+    if (m === null)
+        return 0;
+    const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime();
+    return (now - t) / 3600000;
+}
+export function splitOpenRuns(lines, now) {
+    const open = [];
+    const stale = [];
+    for (const r of openRuns(lines)) {
+        if (runAgeHours(r.at, now) > STALE_RUN_HOURS)
+            stale.push(r);
+        else
+            open.push(r);
+    }
+    return { open, stale };
 }
 // The run facts of one card (the newest run line), for the verdict's lesson.
 export const runOf = (lines, id) => {
