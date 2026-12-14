@@ -598,6 +598,34 @@ test('owner-only: read-only git subcommands pass; git writes and --output are re
   ]) expect(ownerOnly('Bash', { command })).toBeDefined()
 })
 
+test('owner-only review: git readers that run commands, pathspec magic, --attr-source and glued options are refused; commit, add and stash show pass', () => {
+  for (const command of [
+    'git -C ~/.claude grep -O"sed -i s/a/b/" mode -- lean-gate.json',
+    'git -C ~/.claude grep --open-files-in-pager=vi mode lean-gate.json',
+    'git -C ~/.claude -c diff.external="cp /tmp/x lean-gate.json #" diff',
+    'git -C ~/.claude -c diff.external="cp /tmp/x lean-gate.json #" log -p --ext-diff',
+    'GIT_EXTERNAL_DIFF="cp /tmp/x lean-gate.json #" git -C ~/.claude diff',
+    'X="cp /tmp/x lean-gate.json #" git --config-env=diff.external=X -C ~/.claude diff',
+    'git -C ~/.claude checkout -- ":(literal)lean-gate.json"',
+    'git restore --source=HEAD -- ":(top)lean-gate.json"',
+    'git checkout -- ":/lean-gate.json"',
+    'git --attr-source log -C ~/.claude checkout -- lean-gate.json',
+  ]) expect(ownerOnly('Bash', { command })).toBeDefined()
+  expect(ownerOnly('PowerShell', { command: 'Set-Content -Path:lean-gate.json -Value x' })).toBeDefined()
+  expect(ownerOnly('Bash', { command: 'sort -olean-gate.json in.txt' })).toBeDefined()
+
+  for (const command of [
+    'git commit -m "owner-only: guard ~/.claude/lean-gate.json"',
+    'git -C ~/.claude add lean-gate.json',
+    'git stash show -p -- lean-gate.json',
+    'git stash list',
+    'git hash-object ~/.claude/lean-gate.json',
+    'git check-ignore ~/.claude/lean-gate.json',
+    'git -C ~/.claude diff --output-indicator-new=+ lean-gate.json',
+    'git -c core.pager=cat log -- lean-gate.json',
+  ]) expect(ownerOnly('Bash', { command })).toBeUndefined()
+})
+
 test('readsPrivateInstructions: CLAUDE.md, AGENTS.md, lean-gate rules and memory notes are private; code and docs are not', () => {
   const cases: [string, Record<string, unknown>, boolean][] = [
     ['Read', { file_path: 'C:\\Users\\x\\.claude\\CLAUDE.md' }, true],

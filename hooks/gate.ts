@@ -383,7 +383,7 @@ function ownerVerb(a: string[]): string | undefined {
 const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
 const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
-const ownerFile = (p: string) => OWNER_FILES[plainName(p)]
+const ownerFile = (p: string) => OWNER_FILES[plainName(p.replace(/^:(?:\([^)]*\)|[/!^])*/, ''))]
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
   const match = (value: unknown): boolean => {
@@ -402,7 +402,8 @@ export function readsPrivateInstructions(tool: string, input: Record<string, unk
 }
 
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'test', '[', 'select-string', 'findstr'])
-const GIT_READERS = new Set(['status', 'log', 'show', 'diff', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'blame', 'cat-file', 'shortlog', 'describe', 'rev-list', 'whatchanged'])
+// Git subcommands that do not change files in the work tree: reads, index-only operations and object checks.
+const GIT_READERS = new Set(['status', 'log', 'show', 'diff', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'blame', 'cat-file', 'shortlog', 'describe', 'rev-list', 'whatchanged', 'add', 'commit', 'check-ignore', 'check-attr', 'hash-object'])
 
 // Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write.
 const sedFiles = (a: { v: string }[]): string[] | undefined => {
@@ -477,12 +478,27 @@ export function ownerOnly(tool: string, input: Record<string, unknown>): string 
     }
     if (n === 'git') {
       const g = gitSub(a, '', '')
-      // --output writes a file.
-      if (GIT_READERS.has(g.sub) && !g.rest.some(v => v === '--output' || v.startsWith('--output='))) continue
+      const reader = GIT_READERS.has(g.sub) || (g.sub === 'stash' && ['show', 'list'].includes(g.rest[0] ?? ''))
+      if (reader) {
+        const risky = a.some((x, i) =>
+          x.v === '-c'
+            ? Object.keys(OWNER_FILES).some(f => (a[i + 1]?.v ?? '').toLowerCase().includes(f))
+            : x.v.startsWith('-O') || x.v.startsWith('--open-files-in-pager') || x.v === '--ext-diff' || /^--output(?:=|$)/.test(x.v) || x.v.startsWith('--config-env')
+        ) || /\bGIT_\w+\s*=/.test(cmd.slice(0, MATCH_CHARS))
+        if (!risky) continue
+        const hit = Object.entries(OWNER_FILES).find(([f]) => cmd.slice(0, MATCH_CHARS).toLowerCase().includes(f))
+        if (hit) return `a change to ${hit[1]}`
+        continue
+      }
     }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (!READERS.has(n)) {
-      const f = a.map(x => ownerFile(x.v) ?? ownerFile(x.v.replace(/^--?[\w-]+=/, ''))).find(x => x !== undefined)
+      const optionValue = (v: string) => {
+        const eq = /^--?[\w-]+[=:](.*)$/.exec(v)
+        if (eq) return eq[1] ?? ''
+        return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
+      }
+      const f = a.map(x => ownerFile(x.v) ?? ownerFile(optionValue(x.v))).find(x => x !== undefined)
       if (f !== undefined) return `a change to ${f}`
     }
   }
@@ -858,7 +874,7 @@ function gitSub(a: Tok[], dir: string, home: string): GitCall {
   for (; i < a.length; i++) {
     const v = a[i]?.v ?? ''
     if (v === '-C') d = resolveDir(d, a[++i]?.v ?? '.', home)
-    else if (v === '-c' || v === '--git-dir' || v === '--work-tree' || v === '--namespace') i++
+    else if (v === '-c' || v === '--git-dir' || v === '--work-tree' || v === '--namespace' || v === '--attr-source') i++
     else if (!v.startsWith('-')) break
   }
   return { dir: d, sub: a[i]?.v ?? '', rest: a.slice(i + 1).map(t => t.v) }
