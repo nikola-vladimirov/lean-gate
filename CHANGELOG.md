@@ -1,9 +1,13 @@
 # Changelog
 
-## 3.0.3 (2026-12-14)
+## 3.0.4 (2026-12-14)
 
 Fixed:
 - `owner-only` read every `git` call as a read, so `git -C ~/.claude checkout lean-gate.json`, `git restore` and other git writes to the owner files passed. Now only subcommands that do not change work-tree files pass (`status`, `log`, `show`, `diff`, `grep`, `add`, `commit`, `stash show` and the like), and not with an option that writes or runs a command (`--output`, `git grep -O`, `--ext-diff`, `--config-env`, a `-c` value or `GIT_...=` variable naming the file). Any other git subcommand that names an owner file is refused, pathspec magic such as `":(literal)lean-gate.json"` included. An owner file glued to an option (`--output=lean-gate.json`, `-Path:lean-gate.json`, `-olean-gate.json`) now counts for every program.
+
+## 3.0.3 (2026-12-14)
+
+Fixed:
 - `verdict-before-next` blocked a new session on a run card another session made four days earlier. A run card older than 24 hours now expires: it no longer holds a commit, a delegated run or a done report, and the gate logs a warning naming it instead, once a session. `lean-gate delegate run` skips it too.
 - `owner-only` refused a read-only `sed -n ... ~/.claude/lean-gate.json` as a change to the global settings. A `sed` with only read-only options (`-n`, `-E`, `-r`, `-s`, `-u`, `-z`, `-e` and their long names) now passes, as do `findstr` and `Select-String`. Any other `sed` option, a script that names the file, and a script that can run a shell command (`e`) are still refused.
 - `delegate-more` counted reads of private instruction files and pushed the lead to hand them to an outside model. Reads of `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `~/.claude/lean-gate/rules/`, `~/.claude/lean-gate/memory/` and the memory notes in `~/.claude/projects/<folder>/memory/` are no longer counted: they hold hosts, IPs and private rules that stay on the PC. A path with a `..` segment is always counted.
