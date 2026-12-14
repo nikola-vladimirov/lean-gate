@@ -28,7 +28,7 @@ Contents table below: open only the section you need.
 - 165-171: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
 - 172-179: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
 - 180-191: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, released: tag `v3.0.2` on `55aa7cb`, `main` and `hub` pushed, GitHub release, installed here)
-- 192-201: 3.0.3: gate friction fixes (2026-12-14, committed on `hub`, not pushed or tagged)
+- 192-201: 3.0.3: gate friction fixes (2026-12-14, released: tag `v3.0.3` on `4a6bbcd`, `main` and `hub` pushed, GitHub release, installed here)
 - 202-211: Next
 - 212-215: Commands
 - 216-219: Last lean-gate memory state (migrated 2026-12-02)
@@ -189,7 +189,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Owner machine changes 2026-12-09 (owner's yes): `~/.claude/settings.json` denies PowerShell, Workflow, ScheduleWakeup, `mcp__claude-artifacts` and `mcp__visualize`, and turns ui-ux-pro-max off (backup `settings.json.bak-2026-12-09-diet`); terminal start 50142 to 42305. The WordPress pack stays on: skills in a parent folder do not reach a nested git repo (tested), so per-project WordPress skills wait for D39.
 - Checks: 321 tests, selftest ok, validate ok.
 
-## 3.0.3: gate friction fixes (2026-12-14, committed on `hub`, not pushed or tagged)
+## 3.0.3: gate friction fixes (2026-12-14, released: tag `v3.0.3` on `4a6bbcd`, `main` and `hub` pushed, GitHub release, installed here)
 
 - Asked for after the owner's instructions audit (`General/docs/instructions-audit-2026-12-14.md`): three rules blocked the lead for stale or harmless reasons.
 - `verdict-before-next`: a run card older than 24 h (`STALE_RUN_HOURS`, `splitOpenRuns` in `core/board.ts`) no longer holds a commit, a delegated run or a done report; the gate logs a warning naming it. `board open` (used by `delegate run`) skips it too.
@@ -197,7 +197,7 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - `delegate-more`: reads of `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `~/.claude/lean-gate/rules|memory/` and `~/.claude/projects/*/memory/` are not counted (`readsPrivateInstructions`).
 - Built by kimi-k3.1-pro through `delegate run` (card D28: two new mod tests had the wrong test signature, fixed here). Checks: 326 tests, a mutation of each fix fails its new test, selftest ok, validate ok, tsc 129 errors, all in `mod.test.tsx` and of the old kinds.
 - Release review (one reviewer on 55aa7cb..7477837, plus a finding from the lead session): the first sed exemption let `--i`, `-l 5`, `-e'w ...'`, `--exp=`, `-nf`, `-I` and the `e` command write the guarded file; now an allowlist of read-only options, and scripts with `e` count as writes (card D29, deepseek-v4-pro). Also fixed: a `..` path no longer counts as private, and the stale-card warning is logged once a session. Mutation-checked: each guard removed fails its test. Left as a follow-up: `git` is in `READERS` (pre-3.0.3), so `git -C ~/.claude checkout lean-gate.json` is not refused.
-- Owner said yes to the release on 14-12-2026; the tag waits for the Reviewed press.
+- Released 14-12-2026 after the owner's yes and the Reviewed press. The `git` follow-up runs in its own session (`11:10 14-12-2026 lean-gate git owner-file writes`).
 
 ## Next
 
