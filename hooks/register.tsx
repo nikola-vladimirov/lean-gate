@@ -1080,7 +1080,12 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   if (cmd !== undefined) {
     if (effective(cfg, 'verdict-before-next') !== 'off' && (isGitCommit(cmd) || isDelegation(cmd))) {
       const { open, stale } = await openCards($).catch(() => ({ open: [] as string[], stale: [] as string[] }))
-      if (stale.length > 0) await trip($, mem, cfg, 'verdict-before-next', `older than ${STALE_RUN_HOURS} h, not held: ${stale.join(', ')}`, '', false)
+      // every commit would otherwise log a violation for the same old card
+      const staleNote = `older than ${STALE_RUN_HOURS} h, not held: ${stale.join(', ')}`
+      if (stale.length > 0 && !mem.logged.has(`verdict-before-next\t${staleNote}`)) {
+        mem.logged.add(`verdict-before-next\t${staleNote}`)
+        await trip($, mem, cfg, 'verdict-before-next', staleNote, '', false)
+      }
       if (open.length > 0) {
         const deny = await trip($, mem, cfg, 'verdict-before-next', `no verdict on ${open.join(', ')}`, `lean-gate: give the verdict on ${open.join(', ')} first: lean-gate board verdict <card> accepted|fixed|redone [why] (fixed and redone say why; it becomes a lesson)`)
         if (deny !== undefined) return deny

@@ -1865,7 +1865,8 @@ test('verdict-before-next: a run card older than 24 h no longer holds a commit; 
 
   expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toBeUndefined()
   expect((await $.tool.call(BASH('lean-gate delegate run b.md o.md code'))).deny).toBeUndefined()
-  expect(lines(w.files).some(l => l.includes('\tverdict-before-next\twarn\t') && l.includes('D1'))).toBe(true)
+  // The commit and the run both met D1, and it is logged once a session.
+  expect(lines(w.files).filter(l => l.includes('\tverdict-before-next\twarn\t') && l.includes('D1')).length).toBe(1)
 
   w.files[board] += '- 2023-11-14 20:00 | lead | run | D2 | model m; kind code; brief b.md; output o.md; files none; tokens 9\n'
   const deny = (await $.tool.call(BASH('git commit -m "x"'))).deny

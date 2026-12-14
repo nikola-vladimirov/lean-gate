@@ -389,6 +389,7 @@ export function readsPrivateInstructions(tool: string, input: Record<string, unk
   const match = (value: unknown): boolean => {
     if (typeof value !== 'string' || value === '') return false
     const path = norm(value)
+    if (/(^|\/)\.\.(\/|$)/.test(path)) return false
     return /(^|\/)(CLAUDE|AGENTS)(\.local)?\.md$/i.test(path)
       || /(^|\/)\.claude\/lean-gate\/(rules|memory)(\/|$)/i.test(path)
       || /(^|\/)\.claude\/projects\/[^/]+\/memory(\/|$)/i.test(path)
@@ -402,35 +403,61 @@ export function readsPrivateInstructions(tool: string, input: Record<string, unk
 
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '[', 'select-string', 'findstr'])
 
-// The file operands of a sed call that cannot write (no in-place flag, no script naming an owner file); undefined when it may write.
+// Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write.
 const sedFiles = (a: { v: string }[]): string[] | undefined => {
   const scripts: string[] = []
   const files: string[] = []
   let scripted = false
   for (let i = 0; i < a.length; i++) {
     const v = a[i]?.v ?? ''
-    if (/^--in-place/.test(v) || /^-[a-zA-Z]*i/.test(v)) return undefined
-    if (v === '-e' || v === '--expression') {
-      const script = a[++i]?.v
-      if (script === undefined) return undefined
-      scripts.push(script)
-      scripted = true
+    if (v === '-') {
+      files.push(v)
       continue
     }
-    if (v.startsWith('--expression=')) {
-      scripts.push(v.slice('--expression='.length))
-      scripted = true
-      continue
+    if (v.startsWith('-')) {
+      if (/^-[nErsuz]+$/.test(v)) continue
+      let match = /^-[nErsuz]*e$/.exec(v)
+      if (match) {
+        const script = a[++i]?.v
+        if (script === undefined) return undefined
+        scripts.push(script)
+        scripted = true
+        continue
+      }
+      match = /^-[nErsuz]*e(.+)$/s.exec(v)
+      if (match) {
+        scripts.push(match[1] ?? '')
+        scripted = true
+        continue
+      }
+      if (['--quiet', '--silent', '--regexp-extended', '--separate', '--null-data', '--posix', '--debug'].includes(v)) continue
+      if (v === '--expression') {
+        const script = a[++i]?.v
+        if (script === undefined) return undefined
+        scripts.push(script)
+        scripted = true
+        continue
+      }
+      if (v.startsWith('--expression=')) {
+        scripts.push(v.slice('--expression='.length))
+        scripted = true
+        continue
+      }
+      return undefined
     }
-    if (v === '-f' || v === '--file' || v.startsWith('--file=')) return undefined
-    if (v.startsWith('-')) continue
     if (!scripted) {
       scripts.push(v)
       scripted = true
     } else files.push(v)
   }
   const namesOwnerFile = scripts.some(script => Object.keys(OWNER_FILES).some(f => script.toLowerCase().includes(f.toLowerCase())))
-  return namesOwnerFile ? undefined : files
+  if (namesOwnerFile) return undefined
+  const runsShellCommand = scripts.some(script => {
+    if (/(^|[;{}\n\d$/!,~])\s*e(\s|;|}|$)/.test(script)) return true
+    if (/[^\w\s\\][a-zA-Z0-9]*e[a-zA-Z0-9]*\s*(;|}|\n|$)/.test(script)) return true
+    return false
+  })
+  return runsShellCommand ? undefined : files
 }
 export function ownerOnly(tool: string, input: Record<string, unknown>): string | undefined {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {

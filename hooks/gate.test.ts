@@ -537,6 +537,9 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
 test('owner-only: read-only sed, findstr and Select-String pass; sed that writes is refused', () => {
   for (const command of [
     "sed -n '1,40p' ~/.claude/lean-gate.json",
+    "sed -ne '/model/p' ~/.claude/lean-gate.json",
+    "sed -n --expression='s/mode/x/p' ~/.claude/lean-gate.json",
+    "sed -E -n '/rules/,/}/p' ~/.claude/lean-gate.json",
     "sed -n -e '/mode/p' C:/Users/x/.claude/lean-gate.json",
     "sed 's/a/b/' ~/.claude/lean-gate.json",
     'sed -n 1,5p ~/.claude/lean-gate.json | head',
@@ -550,6 +553,18 @@ test('owner-only: read-only sed, findstr and Select-String pass; sed that writes
     "sed --in-place=.bak 's/a/b/' ~/.claude/lean-gate.json",
     "sed -n '1w C:/Users/x/.claude/lean-gate.json' other.txt",
     "sed -n 's/a/b/w ~/.claude/lean-gate.json' other.txt",
+    `sed --i 's/"block"/"off"/' ~/.claude/lean-gate.json`,
+    `sed --in-pl 's/a/b/' ~/.claude/lean-gate.json`,
+    "sed -l 5 -n 'w /c/Users/x/.claude/lean-gate.json' in.json",
+    "sed -n -e'w /c/Users/x/.claude/lean-gate.json' in.json",
+    "sed -n --exp='w /c/Users/x/.claude/lean-gate.json' in.json",
+    'sed -nf s.sed ~/.claude/lean-gate.json',
+    "sed -I '' 's/a/b/' ~/.claude/lean-gate.json",
+    "sed -n '1e touch ~/.claude/x' ~/.claude/lean-gate.json",
+    "sed -n '$e cp x y' ~/.claude/lean-gate.json",
+    "sed 's/a/b/e' ~/.claude/lean-gate.json",
+    "sed -n -e 's|a|b|ge' ~/.claude/lean-gate.json",
+    "sed -n 'e' ~/.claude/lean-gate.json",
     "sed -n '1,5p' ~/.claude/lean-gate.json > ~/.claude/lean-gate.json",
   ]) expect(ownerOnly('Bash', { command })).toBeDefined()
 })
@@ -569,6 +584,8 @@ test('readsPrivateInstructions: CLAUDE.md, AGENTS.md, lean-gate rules and memory
     ['Read', { file_path: 'E:/proj/CLAUDE.md.bak' }, false],
     ['Grep', { pattern: 'x' }, false],
     ['Glob', { pattern: '**/*.md' }, false],
+    ['Read', { file_path: 'C:/Users/x/.claude/lean-gate/rules/../../../../E/repo/src/huge.ts' }, false],
+    ['Grep', { pattern: 'x', path: 'C:/Users/x/.claude/projects/p/memory/../../..' }, false],
   ]
   for (const [tool, input, expected] of cases) expect(readsPrivateInstructions(tool, input)).toBe(expected)
 })
