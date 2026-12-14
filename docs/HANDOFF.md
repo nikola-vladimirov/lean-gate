@@ -29,7 +29,7 @@ Contents table below: open only the section you need.
 - 173-180: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
 - 181-192: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, released: tag `v3.0.2` on `55aa7cb`, `main` and `hub` pushed, GitHub release, installed here)
 - 193-202: 3.0.3: gate friction fixes (2026-12-14, released: tag `v3.0.3` on `4a6bbcd`, `main` and `hub` pushed, GitHub release, installed here)
-- 203-207: 3.0.4: owner-only git (2026-12-14, committed on `hub`, not pushed or tagged)
+- 203-207: 3.0.4: owner-only git (2026-12-14, released: tag `v3.0.4` on `d32272b`, `main` and `hub` pushed, GitHub release, installed here)
 - 208-217: Next
 - 218-221: Commands
 - 222-225: Last lean-gate memory state (migrated 2026-12-02)
@@ -200,10 +200,10 @@ Commits `4276397` (Go, the 3.0 plan and glossary) and `d50e690` (S1). Not releas
 - Release review (one reviewer on 55aa7cb..7477837, plus a finding from the lead session): the first sed exemption let `--i`, `-l 5`, `-e'w ...'`, `--exp=`, `-nf`, `-I` and the `e` command write the guarded file; now an allowlist of read-only options, and scripts with `e` count as writes (card D29, deepseek-v4-pro). Also fixed: a `..` path no longer counts as private, and the stale-card warning is logged once a session. Mutation-checked: each guard removed fails its test.
 - Released 14-12-2026 after the owner's yes and the Reviewed press. The `git` follow-up runs in its own session (`11:10 14-12-2026 lean-gate git owner-file writes`).
 
-## 3.0.4: owner-only git (2026-12-14, committed on `hub`, not pushed or tagged)
+## 3.0.4: owner-only git (2026-12-14, released: tag `v3.0.4` on `d32272b`, `main` and `hub` pushed, GitHub release, installed here)
 
 - Built after 3.0.3 was already tagged, so it ships as 3.0.4 (cards D30, D31, D32, deepseek-v4-pro): `git` left `READERS`; only `GIT_READERS` subcommands (work tree untouched, via `gitSub`) pass, and not with a writing or command-running option (`--output`, `grep -O`, `--ext-diff`, `--config-env`, a `-c` value or `GIT_*=` naming the file); other git calls naming an owner file are refused; pathspec magic is stripped in `ownerFile`; `--opt=`, `-Opt:` and glued short option values count for every program. Reviewed by one Opus reviewer (high: grep -O, diff.external, GIT_EXTERNAL_DIFF; medium: pathspec magic, --attr-source; a regression on `git commit -m` mentioning the file), all fixed with failing-first tests. Not caught: a git call that names no file (`git checkout .` inside `~/.claude`), glob pathspecs, attribute filters. One `stats counts` selftest failure on a first run did not repeat.
-- Release waits for the owner: the Reviewed press on the current commit, then tag `v3.0.4`, push `main`, `hub` and the tag, GitHub release, plugin update.
+- Released 2026-12-14 after the owner pressed Reviewed: tag `v3.0.4`, `main` and `hub` pushed, GitHub release, `claude plugin update lean-gate` 3.0.3 to 3.0.4 (a restart applies it).
 
 ## Next
 
