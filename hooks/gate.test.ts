@@ -569,6 +569,35 @@ test('owner-only: read-only sed, findstr and Select-String pass; sed that writes
   ]) expect(ownerOnly('Bash', { command })).toBeDefined()
 })
 
+test('owner-only: read-only git subcommands pass; git writes and --output are refused', () => {
+  for (const command of [
+    'git -C ~/.claude status',
+    'git -C ~/.claude log -p lean-gate.json',
+    'git -C ~/.claude diff lean-gate.json',
+    'git show HEAD:lean-gate.json',
+    'git -C ~/.claude blame lean-gate.json',
+    'git ls-files lean-projects.json',
+    'git -c core.pager=cat -C ~/.claude grep mode lean-gate.json',
+    'git -C ~/.claude rev-parse HEAD',
+    'git -C ~/.claude cat-file -p HEAD:lean-gate.json',
+    'git checkout -b x/y',
+    'git add hooks/gate.ts',
+  ]) expect(ownerOnly('Bash', { command })).toBeUndefined()
+  for (const command of [
+    'git -C ~/.claude checkout lean-gate.json',
+    'git -C ~/.claude checkout HEAD -- lean-gate.json',
+    'git restore --source=HEAD~1 ~/.claude/lean-gate.json',
+    'git checkout -- C:/Users/x/.claude/lean-projects.json',
+    'git -C ~/.claude/lean-gate mv machine.json old.json',
+    'git rm ~/.claude/lean-gate/setup-done',
+    'git -C ~/.claude stash push lean-gate.json',
+    'git diff --output=C:/Users/x/.claude/lean-gate.json',
+    'git -C ~/.claude diff --output=lean-gate.json',
+    'git -C ~/.claude reset HEAD lean-gate.json',
+    'git log --output C:/Users/x/.claude/lean-gate.json',
+  ]) expect(ownerOnly('Bash', { command })).toBeDefined()
+})
+
 test('readsPrivateInstructions: CLAUDE.md, AGENTS.md, lean-gate rules and memory notes are private; code and docs are not', () => {
   const cases: [string, Record<string, unknown>, boolean][] = [
     ['Read', { file_path: 'C:\\Users\\x\\.claude\\CLAUDE.md' }, true],

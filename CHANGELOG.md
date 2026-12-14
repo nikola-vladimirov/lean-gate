@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+- `owner-only` read every `git` call as a read, so `git -C ~/.claude checkout lean-gate.json`, `git restore` and other git writes to the owner files passed. Only read-only subcommands (`status`, `log`, `show`, `diff`, `grep`, `ls-files`, `ls-tree`, `rev-parse`, `blame`, `cat-file`, `shortlog`, `describe`, `rev-list`, `whatchanged`) without `--output` pass now; any other git subcommand that names an owner file is refused. An owner file glued to an option (`--output=lean-gate.json`) now counts for every program.
+
 ## 3.0.3 (2026-12-14)
 
 Fixed:

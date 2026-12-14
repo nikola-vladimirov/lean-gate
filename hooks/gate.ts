@@ -401,7 +401,8 @@ export function readsPrivateInstructions(tool: string, input: Record<string, unk
   return match(input.path) || (typeof pattern === 'string' && /^(?:\/|~|[a-zA-Z]:)/.test(pattern) && match(pattern))
 }
 
-const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'git', 'test', '[', 'select-string', 'findstr'])
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'test', '[', 'select-string', 'findstr'])
+const GIT_READERS = new Set(['status', 'log', 'show', 'diff', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'blame', 'cat-file', 'shortlog', 'describe', 'rev-list', 'whatchanged'])
 
 // Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write.
 const sedFiles = (a: { v: string }[]): string[] | undefined => {
@@ -474,9 +475,14 @@ export function ownerOnly(tool: string, input: Record<string, unknown>): string 
       const files = sedFiles(a)
       if (files !== undefined) continue
     }
+    if (n === 'git') {
+      const g = gitSub(a, '', '')
+      // --output writes a file.
+      if (GIT_READERS.has(g.sub) && !g.rest.some(v => v === '--output' || v.startsWith('--output='))) continue
+    }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (!READERS.has(n)) {
-      const f = a.map(x => ownerFile(x.v)).find(x => x !== undefined)
+      const f = a.map(x => ownerFile(x.v) ?? ownerFile(x.v.replace(/^--?[\w-]+=/, ''))).find(x => x !== undefined)
       if (f !== undefined) return `a change to ${f}`
     }
   }
