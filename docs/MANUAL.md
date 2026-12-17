@@ -163,6 +163,18 @@ Two per-project files keep their old names for good: the delegation file `.lean-
 
 ## The panel
 
+**Retired in 4.0 (D43).** The pill and the docked panel no longer show: lean-gate 4.0 is run from Obsidian and the files in `_lean/`. The code stays in the plugin and is still type-checked and tested, and everything that is not drawn keeps running: the gate's rules, project detection, and the session-start, prompt and end-of-turn hooks. The rest of this section describes the panel for anyone who brings it back.
+
+### Back to the Claude app only
+
+1. Open `~/.claude/lean-gate.json` (create it with `{}` if it is missing).
+2. Add `"panel": true` and save.
+3. Start a new session. The pill shows above the prompt again, `/lean-gate` opens the panel, and `panel_start` decides how it opens at session start.
+
+To retire it again, set `"panel": false` or remove the key. The three places in `hooks/register.tsx` that read the switch carry a comment naming 4.0 D43: the session start (the `/lean-gate` command and opening the pane), the attach (reopening a waiting pane) and the pill (`AbovePrompt`).
+
+### What the panel was
+
 The panel is the control surface. A floating pill above the prompt shows the essentials and the one next action; the full panel sits in a docked pane beside the chat, shows how the session is going, and lets you change every setting with a button press. Everything it does is also stored in plain JSON (see [Configuration](#configuration)).
 
 ### The pill above the prompt
@@ -1252,7 +1264,7 @@ The same four tabs as the panel (Status, Work, Project, Rules, from `core/tabs.t
 - **Scripts.** `lean-gate settings get <key>` prints the value in effect; `lean-gate settings set <key> <value>` checks it and prints `settings: <key> = <value> (backup <path>)` (or `(unchanged)`, with no write). A bad value or an unknown key is refused with the allowed values, exit 1.
 - **Web.** `lean-gate settings --web [--port <n>]` serves a page on 127.0.0.1 only (a random port by default) and prints its link once: `http://127.0.0.1:<port>/?token=<token>`. The token is 32 random bytes and the only way in: the page needs it in the link, every API call in the `X-Lean-Token` header (compared in constant time). A Host other than `127.0.0.1:<port>` or `localhost:<port>` is refused (DNS rebinding), a change must be JSON from the page's own origin (at most 16 KB), and the page loads nothing from outside (a strict Content-Security-Policy, no caching). It stops on Ctrl+C or after 30 minutes idle.
 
-The fields: `mode` (off, warn, block), `default_mode` (a preset or your own mode, empty for none), `opencode_go` (an `opencode-go/<model>`, empty for off), `max_agents` (0 to 100), `delegate_after_lead_calls` (1 to 1000), `context_limit` (1000 to 10,000,000), `helpers.startup_notes`, `helpers.context_nudge`, `helpers.guard_hints`, `helpers.session_drafts`, `helpers.ponytail`, `panel_start`, `scope`, `quiet`, `auto_memory`, `auto_lessons`, `review_mode`, and `rules.<id>` (off, warn, block) and `reminders.<id>` (once, every) for a known or custom rule id. Every other item shows a line naming the command that manages it (`lean-gate board`, `lean-gate memory list`, `lean-gate scan status` and so on).
+The fields: `mode` (off, warn, block), `default_mode` (a preset or your own mode, empty for none), `opencode_go` (an `opencode-go/<model>`, empty for off), `max_agents` (0 to 100), `delegate_after_lead_calls` (1 to 1000), `context_limit` (1000 to 10,000,000), `helpers.startup_notes`, `helpers.context_nudge`, `helpers.guard_hints`, `helpers.session_drafts`, `helpers.ponytail`, `panel` (retired pill and panel, see [Back to the Claude app only](#back-to-the-claude-app-only)), `panel_start`, `scope`, `quiet`, `auto_memory`, `auto_lessons`, `review_mode`, and `rules.<id>` (off, warn, block) and `reminders.<id>` (once, every) for a known or custom rule id. Every other item shows a line naming the command that manages it (`lean-gate board`, `lean-gate memory list`, `lean-gate scan status` and so on).
 
 ### Commands
 
@@ -1333,6 +1345,7 @@ Order: defaults, then the global file, then the project file. `rules`, `routing`
 | `scope` | Which folders session rules judge | `projects` | projects or everywhere | Both | `"scope": "everywhere"` |
 | `quiet` | Warnings without a pop-up | false | true or false | Both | `"quiet": true` |
 | `panel_start` | How the panel opens at session start | `closed` | details, compact or closed | Both | `"panel_start": "closed"` |
+| `panel` | Claude app pill and panel (retired in 4.0, D43) | false | true or false | Both | `"panel": true` |
 
 Everything the panel does maps to one of these keys, so a hand-edited file and the buttons never disagree. The panel writes the file with the rest of your keys kept. A file that is unreadable or not a JSON object is never overwritten (a toast says so).
 
@@ -1469,7 +1482,7 @@ lean-gate has two kinds of hooks: the panel module (`hooks/register.tsx`, which 
 | New prompt | Resets the per-turn counts (reads in a row, agents). Looks for another registered project named in the prompt. |
 | Prompt composed | Adds to the session prompt: a precedence line with the routing table (panel outranks the guides), the automatic memory and lessons notes, the `workflow` text, and the `route` line. |
 | End of a turn | Judges `push-after-tag`, `state-file-fresh`, `tests-before-done`, `phpcs-before-done`, then refreshes the review state. |
-| Session start | Registers `/lean-gate`, opens the panel as `panel_start` says, trims the log, reads release state, memory, board, lessons, tools and the project, and toasts the unknown or retired config names. In a tracker folder (mode not off) it hands Claude the tracker note through the pending note on the first prompt, because session start cannot add context itself. |
+| Session start | With `panel` on (off since 4.0), registers `/lean-gate` and opens the panel as `panel_start` says. Always: trims the log, reads release state, memory, board, lessons, tools and the project, and toasts the unknown or retired config names. In a tracker folder (mode not off) it hands Claude the tracker note through the pending note on the first prompt, because session start cannot add context itself. |
 | Session end with `/clear` | Resets the counters, the loaded-skill flags, once-overrides and the once-per-session reminders. |
 
 **Shell hooks:**

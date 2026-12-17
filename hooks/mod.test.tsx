@@ -803,8 +803,24 @@ test('Status: Migrate shows only after the owner has seen the report; setup runs
   expect(await ui.find({ key: 'setup-run' })).toBeUndefined()
 })
 
+test('4.0 D43: the pill and panel are retired by default; the gate still answers', async ($, on) => {
+  world(on, config({ mode: 'block', panel_start: 'details' }))
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true as const } }
+  })
+  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
+  expect(await ui.find({ key: 'pill-panel' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+  expect(opened).toEqual([])
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
+})
+
 test('a closed panel leaves an Open button above the prompt that reopens it', async ($, on) => {
-  world(on, {})
+  world(on, { [CONFIG]: '{"panel":true}' })
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
@@ -818,7 +834,7 @@ test('a closed panel leaves an Open button above the prompt that reopens it', as
 })
 
 test('the pill above the prompt: mode, the one next action as a button, and Panel; nothing to migrate on a fresh machine', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
+  const w = world(on, config({ mode: 'warn', panel: true }))
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
@@ -861,7 +877,7 @@ test('the pill above the prompt: mode, the one next action as a button, and Pane
 })
 
 test('the pill on a machine that never ran 2.x offers setup, not a migration', async ($, on) => {
-  world(on, {})
+  world(on, { [CONFIG]: '{"panel":true}', [CONFIG.replace('lean-gate.json', 'lean-gate/migrated-3.0')]: '' })
   const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
   expect(await ui.find({ key: 'pill-migrate' })).toBeUndefined()
   expect(await ui.find({ key: 'pill-setup' })).toBeDefined()
@@ -1694,7 +1710,7 @@ test('session start names unknown and retired config names once, and the Setting
 })
 
 test('a tracker folder: session start tells Claude to run the tracker start, and the panel shows a Tracker section', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], panel_start: 'compact' }))
+  const w = world(on, config({ mode: 'warn', panel: true, person: 'nick', trackers: [TRACKER], panel_start: 'compact' }))
   const PENDING = `${CLAUDE}/lean-gate/pending/sess-1.txt`
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()
@@ -1981,7 +1997,7 @@ test('the workflow text follows the folder: a folder_workflows entry for one fol
 })
 
 test('a surface that attaches after session start gets the panel, and the band follows the session to another folder', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', panel_start: 'compact' }))
+  const w = world(on, config({ mode: 'warn', panel: true, panel_start: 'compact' }))
   const opened: string[] = []
   // No surface yet: an open keeps the pane open but undrawn, as the engine does before the desktop app attaches.
   let pane: 'none' | 'waiting' | 'placed' = 'none'
@@ -2035,7 +2051,7 @@ test('D22: a warning for the same case is logged once per session; a new case lo
 })
 
 test('B3 and B4: a missing mode shows on the pill; a subfolder of a registered project registers on its own, the parent stays', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', modes: {}, folder_modes: [{ path: 'C:/proj', mode: 'Nope' }] }))
+  const w = world(on, config({ mode: 'warn', panel: true, modes: {}, folder_modes: [{ path: 'C:/proj', mode: 'Nope' }] }))
   const pill = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
   expect(await pill.find({ type: 'Text', text: /^mode problem: mode Nope/ })).toBeDefined()
   await pill.unmount()

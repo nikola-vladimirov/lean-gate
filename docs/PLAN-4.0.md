@@ -254,6 +254,7 @@ Each answer is a decision for the build; the phase it lands in is in brackets.
   - Everything that is not UI keeps running: the gate hooks, project detection (moved to the core in P0), and the prompt and session-start hooks.
   - The MANUAL gets a short "Back to the Claude app only" section listing the exact lines to uncomment. The selftest still type-checks the retired code so it does not rot.
   - The panel's tests are kept but skipped, with the same note.
+  - Built (P0.5) with a switch instead of commented-out lines, because commented code cannot be type-checked and the test harness has no skip: `"panel": true` in `~/.claude/lean-gate.json` brings the pill and panel back (default false). The three reading sites carry a D43 comment, and the panel tests run with the switch on.
   - 3.1's panel redesign (3.1 D1 to D3) is not built. Its ideas live on in Obsidian: Now, at most 6 items, becomes the Now pane; the rule presets become How careful.
 - **D44. Every 3.1 decision gets a 4.0 home** (from `docs/PLAN-3.1.md`):
 

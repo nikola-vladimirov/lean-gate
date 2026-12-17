@@ -83,6 +83,8 @@ export type Config = {
   quiet: boolean
   // How the panel opens at session start.
   panel_start: 'details' | 'compact' | 'closed'
+  // 4.0 D43: the Claude app pill and panel are retired but kept; `"panel": true` in lean-gate.json brings them back.
+  panel: boolean
 }
 
 export const DEFAULTS: Config = {
@@ -111,6 +113,7 @@ export const DEFAULTS: Config = {
   scope: 'projects',
   quiet: false,
   panel_start: 'closed',
+  panel: false,
 }
 
 export const norm = (p: string) => p.replace(/\\/g, '/')
@@ -214,6 +217,7 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
     for (const [k, v] of Object.entries(obj(l.reminders))) if (v === 'once' || v === 'every') c.reminders[k] = v
     if (l.scope === 'projects' || l.scope === 'everywhere') c.scope = l.scope
     if (typeof l.quiet === 'boolean') c.quiet = l.quiet
+    if (typeof l.panel === 'boolean') c.panel = l.panel
     if (l.panel_start === 'details' || l.panel_start === 'compact' || l.panel_start === 'closed') c.panel_start = l.panel_start
     if (typeof l.person === 'string' && /^[\w.-]{1,40}$/.test(l.person)) c.person = l.person
     if (Array.isArray(l.trackers)) trackers = l.trackers

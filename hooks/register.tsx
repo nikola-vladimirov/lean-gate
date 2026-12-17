@@ -1383,10 +1383,11 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await $.command.register({ name: 'lean-gate', description: 'Open the lean-gate panel' }).catch(() => undefined)
+    const { panel_start, panel } = await loadConfig($)
+    // 4.0 D43: the pill and panel are retired; this line keeps them off unless lean-gate.json has "panel": true (MANUAL: Back to the Claude app only).
+    if (panel) await $.command.register({ name: 'lean-gate', description: 'Open the lean-gate panel' }).catch(() => undefined)
     // Settings: open with details, open compact, or stay closed (the Open button above the prompt still shows).
-    const { panel_start } = await loadConfig($)
-    if (panel_start !== 'closed') {
+    if (panel && panel_start !== 'closed') {
       await patch($, { details: panel_start === 'details' }).catch(() => undefined)
       void $.ui.open({ id: PANE, title: 'lean-gate' }).then(() => $.ui.invalidate('ui.render')).catch(() => undefined)
     }
@@ -1414,7 +1415,7 @@ export const register: Register = on => {
     const result = await next(e)
     void (async () => {
       // Only a pane still open (opened before the surface came, so undrawn) is opened again: one the person closed stays closed.
-      const waiting = (await $.ui.panes().catch(() => [])).some(p => p.id === PANE && !p.isPlaced)
+      const waiting = (await loadConfig($)).panel && (await $.ui.panes().catch(() => [])).some(p => p.id === PANE && !p.isPlaced)
       if (waiting) await $.ui.open({ id: PANE, title: 'lean-gate' }).catch(() => undefined)
       await refreshFolder($)
     })().catch(() => undefined)
@@ -1470,7 +1471,8 @@ export const register: Register = on => {
   // The pill (3.0.1): one rounded row floating above the prompt with the mode, the one next action, tests, review, warnings and
   // context, and a button that opens or closes the full panel. It yields to a survey; other mods' rows draw below it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey) return next(e)
+    // 4.0 D43: the pill and panel are retired; this line keeps them off unless lean-gate.json has "panel": true (MANUAL: Back to the Claude app only).
+    if (e.props.hasSurvey || !(await loadConfig($)).panel) return next(e)
     // next(e) rejects only when nothing answers beneath (the test harness).
     const below = await next(e).catch(() => undefined)
     const cfg = await loadConfig($)
