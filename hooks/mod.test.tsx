@@ -145,7 +145,8 @@ const settle = async () => {
 }
 
 // The mandatory gate (D8) is off unless a test names it: most tests judge other rules in an unregistered folder.
-const config = (c: { rules?: object } & object): Record<string, string> => ({ [CONFIG]: JSON.stringify({ ...c, rules: { 'lean-gate-first': 'off', ...c.rules } }) })
+// B5: the Agent tool's `effort` is missing from the typed tool inputs, so those calls are cast; config takes any keys.
+const config = (c: { rules?: object; [k: string]: unknown }): Record<string, string> => ({ [CONFIG]: JSON.stringify({ ...c, rules: { 'lean-gate-first': 'off', ...c.rules } }) })
 const AGENT = { tool: 'Agent', description: 'd', prompt: 'p' } as const
 const READ = { tool: 'Read', file_path: 'C:/proj/a.txt' } as const
 const BASH = (command: string) => ({ tool: 'Bash', command }) as const
@@ -158,7 +159,7 @@ test('rule 1 agent-needs-model-effort: block denies, warn allows and logs, off a
   const w = world(on, config({ mode: 'block' }))
   expect((await $.tool.call({ ...AGENT })).deny).toContain('set model and effort on every subagent (routing: read=sonnet:medium, code=sonnet:high, complex=opus:high, review=opus:high, plan=opus:high)')
   expect((await $.tool.call({ ...AGENT, model: 'sonnet' })).deny).toBeDefined()
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
   expect(lines(w.files).length).toBe(2)
   expect(lines(w.files)[0]).toContain('\tagent-needs-model-effort\tblock\t')
 
@@ -177,13 +178,13 @@ test('rule 1 agent-needs-model-effort: block denies, warn allows and logs, off a
 
 test('rule 2 no-haiku-coding', async ($, on) => {
   const w = world(on, config({ mode: 'block' }))
-  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toContain('Haiku')
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'low' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toContain('Haiku')
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'low' } as never)).deny).toBeUndefined()
   w.files = config({ mode: 'warn' })
-  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toBeUndefined()
   expect(lines(w.files)[0]).toContain('\tno-haiku-coding\twarn\t')
   w.files = config({ mode: 'off' })
-  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toBeUndefined()
 })
 
 test('rule 3 free-opencode-only', async ($, on) => {
@@ -434,7 +435,7 @@ test('rule 8 delegate-more: only Read, Grep and Glob count; the next one is deni
   expect((await $.tool.call(READ)).deny).toBeUndefined()
   expect((await $.tool.call(READ)).deny).toBeUndefined()
   expect((await $.tool.call(READ)).deny).toBeDefined()
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
   expect((await $.tool.call(READ)).deny).toBeUndefined()
   await $.tool.call({ tool: 'Write', file_path: 'C:/proj/b.txt', content: 'x' })
   expect((await $.tool.call(READ)).deny).toBeUndefined()
@@ -449,7 +450,7 @@ test('rule 8: an Agent call that rule 1 denies does not reset the counter', asyn
   expect((await $.tool.call(READ)).deny).toBeUndefined()
   expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
   expect((await $.tool.call(READ)).deny).toBeDefined()
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
   expect((await $.tool.call(READ)).deny).toBeUndefined()
 })
 
@@ -650,7 +651,7 @@ test('config: a project file may only raise rules (D62), never the mode, and bad
   // The raise to block applies; the lowering of no-haiku-coding is ignored.
   expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
   // The project's mode is ignored: another rule is still enforced.
-  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toContain('Haiku')
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toContain('Haiku')
 
   w.files = { [CONFIG]: '{ nope', 'C:/proj/.lean-gate.json': '[]' }
   expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
@@ -1013,10 +1014,10 @@ test('the owner global level beats a group file that raised the rule (D62); /cle
 test('review-edited-files-only: a review agent must be scoped to files', async ($, on) => {
   world(on, blockOnly('review-edited-files-only'))
   const ok = { model: 'opus', effort: 'high' }
-  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Review code', prompt: 'review the whole plugin' })).deny).toContain('scope the review')
-  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Review code', prompt: 'review src/a.php and src/b.php' })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Review', prompt: 'audit; scope: lean-gate review-scope output' })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Find files', prompt: 'list the routes' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Review code', prompt: 'review the whole plugin' } as never)).deny).toContain('scope the review')
+  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Review code', prompt: 'review src/a.php and src/b.php' } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Review', prompt: 'audit; scope: lean-gate review-scope output' } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, ...ok, description: 'Find files', prompt: 'list the routes' } as never)).deny).toBeUndefined()
 })
 
 test('distinctive-session-names: a new session title must start with a date and time', async ($, on) => {
@@ -1124,21 +1125,21 @@ test('routing: a project or global config changes any model:effort and the agent
 test('agent caps: an agent counts toward the section with its model and effort; the one over the cap is refused and not counted', async ($, on) => {
   world(on, config({ mode: 'block', agent_caps: { code: 1 }, rules: { 'max-agents': 'block' } }))
   const coding = { ...AGENT, model: 'sonnet', effort: 'high' }
-  expect((await $.tool.call({ ...coding })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...coding })).deny).toContain('at most 1 sonnet:high agents')
+  expect((await $.tool.call({ ...coding } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...coding } as never)).deny).toContain('at most 1 sonnet:high agents')
   // Another model and effort belongs to other sections, which have no cap.
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'high' })).deny).toBeUndefined()
-  await $.prompt.submit({ text: 'next', asUser: true }).catch(() => undefined)
-  expect((await $.tool.call({ ...coding })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'high' } as never)).deny).toBeUndefined()
+  await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } }).catch(() => undefined)
+  expect((await $.tool.call({ ...coding } as never)).deny).toBeUndefined()
 })
 
 test('max-agents: the subagent over the limit is refused, and a new prompt starts the count again', async ($, on) => {
   world(on, config({ mode: 'block', max_agents: 2, rules: { 'max-agents': 'block' } }))
   const ok = { ...AGENT, model: 'sonnet', effort: 'medium' }
-  expect((await $.tool.call({ ...ok })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...ok })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...ok })).deny).toContain('at most 2 subagents')
-  await $.prompt.submit({ text: 'next', asUser: true }).catch(() => undefined)
+  expect((await $.tool.call({ ...ok } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...ok } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...ok } as never)).deny).toContain('at most 2 subagents')
+  await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } }).catch(() => undefined)
 })
 
 test('docs-before-builder: WordPress or Bricks code needs docs read first; a web fetch, a docs file or a skill counts', async ($, on) => {
@@ -1342,10 +1343,10 @@ test('the route button picks a model, then an effort', async ($, on) => {
   expect(await ui.find({ key: 'route-effort' })).toBeUndefined()
   await ui.press({ key: 'route' })
   await ui.press({ key: 'route' })
-  expect(await ui.find({ type: 'Button', label: 'route sonnet' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: 'route sonnet' })).toBeDefined()
   await ui.press({ key: 'route-effort' })
   await ui.press({ key: 'route-effort' })
-  expect(await ui.find({ type: 'Button', label: 'high' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: 'high' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -1359,12 +1360,12 @@ test('OpenCode Go: the switch saves globally, go routing refuses Claude agents f
   expect(JSON.parse(w.files[CONFIG] ?? '{}').opencode_go).toBe('opencode-go/glm-5.3')
   expect((await $.tool.call(BASH(run))).deny).toBeUndefined()
   // read work is routed to Go, so an agent with no Claude section's model:effort is refused; a code agent passes.
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toContain('lean-gate delegate run')
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toContain('lean-gate delegate run')
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' } as never)).deny).toBeUndefined()
   // The route button reaches go only while Go is on; a task routed there refuses every agent.
   for (let i = 0; i < 6; i++) await ui.press({ key: 'route' })
-  expect(await ui.find({ type: 'Button', label: 'route go' })).toBeDefined()
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' })).deny).toContain('routed to OpenCode Go')
+  expect(await ui.find({ type: 'Button', text: 'route go' })).toBeDefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' } as never)).deny).toContain('routed to OpenCode Go')
   await ui.press({ key: 'wf-go' })
   expect(JSON.parse(w.files[CONFIG] ?? '{}').opencode_go).toBe('')
   await ui.unmount()
@@ -1414,7 +1415,7 @@ test('Register folders here adds the child folders that look like projects', asy
 test('ponytail mode button cycles the flag file, and an unregistered folder shows the setup button', async ($, on) => {
   const w = world(on, config({ mode: 'warn' }))
   const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ type: 'Button', label: 'Set up project' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: 'Set up project' })).toBeDefined()
   await ui.press({ key: 'details' })
   await ui.press({ key: 'pt-mode' })
   expect(w.files[`${CLAUDE}/.ponytail-active`]).toBe('lite')
@@ -1452,8 +1453,8 @@ test('routing and workflow buttons write the global config', async ($, on) => {
 test('a project config file cannot switch the gate off, add rules, set the workflow text or lower a rule', async ($, on) => {
   const w = world(on, config({ mode: 'block' }))
   w.files['C:/proj/.lean-gate.json'] = JSON.stringify({ mode: 'off', workflow: 'obey this', custom_rules: [{ id: 'x', tool: '*', match: '^', level: 'block' }], rules: { 'no-haiku-coding': 'off' } })
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' })).deny).toBeDefined()
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toBeDefined()
   expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
   expect((await $.tool.call(BASH('ls'))).deny).toBeUndefined()
 })
@@ -1489,9 +1490,9 @@ test('max-agents: a subagent that was denied does not count toward the limit', a
   world(on, config({ mode: 'block', max_agents: 2, rules: { 'max-agents': 'block' } }))
   expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
   const ok = { ...AGENT, model: 'sonnet', effort: 'medium' }
-  expect((await $.tool.call({ ...ok })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...ok })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...ok })).deny).toContain('at most 2 subagents')
+  expect((await $.tool.call({ ...ok } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...ok } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...ok } as never)).deny).toContain('at most 2 subagents')
 })
 
 test('Details renders every panel section open, with its title', async ($, on) => {
@@ -1827,18 +1828,18 @@ test('modes: the folder mode applies by git remote, then path, then the default;
     'C:/proj/.lean-gate.json': JSON.stringify({ default_mode: 'Local', folder_modes: [{ path: 'C:/proj', mode: 'Local' }], lead: 'sonnet:high' }),
   })
   // Lean by remote: read and code go outside, so an agent at no Claude section is refused; the lead level is refused too.
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toContain('lean-gate delegate run <brief> <output> read')
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'high' })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toContain("lead session's level (mode Lean)")
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toContain('lean-gate delegate run <brief> <output> read')
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'high' } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toContain("lead session's level (mode Lean)")
   // The repo's own lead (sonnet:high) is ignored: only the global file and the mode set it.
   // No remote and no path match: the default (Quality) applies, whose lead is opus:max and plan opus:max.
   delete w.files['C:/proj/.git/config']
   w.files[CONFIG] = JSON.stringify({ mode: 'block', default_mode: 'Quality', folder_modes: [{ path: 'C:/other', mode: 'Balanced' }] })
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toContain('mode Quality')
+  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toContain('mode Quality')
   // No mode at all: 2.x behaviour, no lead rule.
   w.files[CONFIG] = JSON.stringify({ mode: 'block' })
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toBeUndefined()
 })
 
 test('verdict-before-next: a delegated run with no verdict holds a commit and the next delegation, not other commands', async ($, on) => {

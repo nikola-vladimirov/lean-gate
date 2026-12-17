@@ -104,7 +104,9 @@ export function detect(f) {
     const trackers = Array.isArray(f.global.trackers) ? f.global.trackers.map(obj) : [];
     const tracker = trackers.find(t => typeof t.name === 'string' && Array.isArray(t.paths) && t.paths.some(p => typeof p === 'string' && p.trim() !== '' && within(dir, p)))?.name;
     const entries = (registryList(f.registry) ?? []).map(obj).flatMap(o => (typeof o.name === 'string' && typeof o.path === 'string' && o.name !== '' && o.path !== '' ? [{ name: o.name, path: slash(o.path) }] : []));
-    const registered = entries.filter(p => within(dir, p.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    const holder = entries.filter(p => within(dir, p.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    const registered = holder !== undefined && key(holder.path) === key(dir) ? holder : undefined;
+    const inside = registered === undefined ? holder : undefined;
     const choice = resolveMode(f.global, { remote, dir });
     if (choice.mode !== undefined)
         ev.mode = { remote: 'by git remote', path: 'by folder', default: 'the default mode', none: '' }[choice.source];
@@ -119,6 +121,7 @@ export function detect(f) {
         public: remote === undefined ? 'no' : 'unknown',
         ...(tracker === undefined ? {} : { tracker }),
         ...(registered === undefined ? {} : { registered }),
+        ...(inside === undefined ? {} : { inside }),
         ...(choice.mode === undefined ? {} : { mode: choice.mode.name }),
         modeSource: choice.source,
         packs,
@@ -277,7 +280,8 @@ export function setupPlan(f, a, today) {
 // ---- Text output for the CLI.
 const listed = (xs) => (xs.length > 0 ? xs.join(', ') : 'none');
 const why = (d, k) => (d.evidence[k] ? ` (${d.evidence[k]})` : '');
-const registeredText = (d) => (d.registered === undefined ? 'no' : `yes, as ${d.registered.name} (${d.registered.path})`);
+const registeredText = (d) => (d.registered !== undefined ? `yes, as ${d.registered.name} (${d.registered.path})`
+    : d.inside !== undefined ? `no; inside ${d.inside.name} (${d.inside.path}): register this folder on its own with lean-gate project setup` : 'no');
 const modeNow = (d) => (d.mode === undefined ? 'none (nothing maps this folder, and there is no default mode)' : `${d.mode}${why(d, 'mode')}`);
 export function detectionLines(d, qs) {
     const out = [

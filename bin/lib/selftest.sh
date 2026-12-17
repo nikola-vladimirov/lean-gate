@@ -72,6 +72,9 @@ cmd_selftest() {
   # memory: a decision in a repo with a PLAN file also points at that file's decision log (found from a subfolder too)
   mp="$tmp/mp"; mkdir -p "$mp/docs" "$mp/sub"; (cd "$mp" && git init -q); : > "$mp/docs/PLAN.md"
   (cd "$mp/sub" && cmd_memory add "use sqlite" --tag decision --project alpha) | grep -qx "Also record it in docs/PLAN.md's decision log: the repo is the source of truth." || { echo "FAIL memory decision did not point at the plan"; fail=1; }
+  # B10: the newest versioned plan is picked by file name, PLAN-<n.n>.md only (not PLAN-runners.md, not by folder)
+  mv "$mp/docs/PLAN.md" "$mp/docs/PLAN-3.1.md"; : > "$mp/docs/PLAN-runners.md"; : > "$mp/PLAN-4.0.md"; : > "$mp/docs/PLAN-10.0-archive.md"
+  (cd "$mp/sub" && cmd_memory add "use pg" --tag decision --project alpha) | grep -qx "Also record it in PLAN-4.0.md's decision log: the repo is the source of truth." || { echo "FAIL memory decision did not pick the newest PLAN-n.n.md"; fail=1; }
   unset LEAN_MEMORY
   # frontier: open decisions whose prerequisites are settled come first; the others wait
   printf '%s\n' '## 3. Decisions' '' '| # | Decision | Default | Status |' '|---|---|---|---|' \

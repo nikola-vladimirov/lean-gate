@@ -319,6 +319,13 @@ test('rule 7 test commands: runners and interpreted test scripts count; lint, ty
   for (const c of no) expect(isTestCommand(c)).toBe(false)
 })
 
+test('B9 a program variable resolves to its last assignment before the call, outside quotes', () => {
+  expect(isTestCommand('C=/x/npm; C=/x/claude.exe; "$C" plugin test .')).toBe(true)
+  expect(isTestCommand('echo " C=/x/claude.exe"; "$C" plugin test .')).toBe(false)
+  expect(isTestCommand('"$C" plugin test .; C=/x/claude.exe')).toBe(false)
+  expect(isTestCommand('C=/x/claude.exe; C=/x/npm; "$C" plugin test .')).toBe(false)
+})
+
 test('regexOk: ordinary patterns pass, hang-prone shapes are refused', () => {
   for (const ok of [String.raw`\bsudo\b`, String.raw`git\s+push\b[^|;&]*(--force\b|\s-f\b)`, '(demos?|examples?)/', String.raw`\.(zip|sql)$`, 'TODO|FIXME']) expect(regexOk(ok)).toBe(true)
   for (const bad of ['(a+)+$', '(a*)*', '(a|aa)+', '(x{1,}){2,}', String.raw`(a)\1`, '(', 'a'.repeat(301)]) expect(regexOk(bad)).toBe(false)

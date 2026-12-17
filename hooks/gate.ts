@@ -1092,18 +1092,26 @@ export function svnCommit(command: string): { message?: string } | undefined {
 export const vagueCommitMessage = (msg: string) =>
   msg.trim().split(/\s+/).filter(Boolean).length < 2 || /^(update[sd]?|clean ?up|fix(es)?|wip|test|changes|minor( changes| fix(es)?)?|small fix(es)?|commit|tweaks?)\.?$/i.test(msg.trim())
 
-// A program named through a variable set earlier in the same command (`C=/x/claude.exe; "$C" plugin test .`): its value.
-function varProgram(command: string, w: string): string {
-  const m = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(w)
-  if (m === null) return w
-  const set = new RegExp(`(?:^|[\\s;&|(])${m[1]}=("[^"]*"|'[^']*'|[^\\s;&|]+)`).exec(command.slice(0, MATCH_CHARS))
-  return set === null ? w : (set[1] ?? '').replace(/^["']|["']$/g, '')
+// A program named through a variable set earlier in the same command (`C=/x/claude.exe; "$C" plugin test .`): its value. B9: the
+// last assignment in a segment before this one wins, and only a leading NAME=value word is an assignment (never quoted text).
+function varProgram(before: Tok[][], w: string): string {
+  const name = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(w)?.[1]
+  if (name === undefined) return w
+  let value = w
+  for (const seg of before) {
+    for (const t of seg) {
+      if (!ENV_ASSIGN.test(t.v)) break
+      if (t.v.startsWith(`${name}=`)) value = t.v.slice(name.length + 1)
+    }
+  }
+  return value
 }
 
 export function isTestCommand(command: string): boolean {
-  return allSegments(command).some(seg => {
+  const segs = allSegments(command)
+  return segs.some((seg, i) => {
     const t = exe(seg)
-    const n = progName(varProgram(command, t[0]?.v ?? ''))
+    const n = progName(varProgram(segs.slice(0, i), t[0]?.v ?? ''))
     const a = t.slice(1).map(x => x.v)
     if (TEST_NAMES.has(n)) return true
     if (TEST_SUBCOMMAND.has(n)) return a[0] === 'test'

@@ -34,6 +34,8 @@ export type Detection = {
   distribution: Distribution
   tracker?: string
   registered?: { name: string; path: string }
+  // A registered folder that holds this one, when this folder has no entry of its own (HANDOFF Next 0).
+  inside?: { name: string; path: string }
   mode?: string
   modeSource: 'remote' | 'path' | 'default' | 'none'
   packs: string[]
@@ -150,7 +152,9 @@ export function detect(f: Facts): Detection {
   const tracker = trackers.find(t => typeof t.name === 'string' && Array.isArray(t.paths) && t.paths.some(p => typeof p === 'string' && p.trim() !== '' && within(dir, p)))?.name as string | undefined
 
   const entries = (registryList(f.registry) ?? []).map(obj).flatMap(o => (typeof o.name === 'string' && typeof o.path === 'string' && o.name !== '' && o.path !== '' ? [{ name: o.name, path: slash(o.path) }] : []))
-  const registered = entries.filter(p => within(dir, p.path)).sort((a, b) => b.path.length - a.path.length)[0]
+  const holder = entries.filter(p => within(dir, p.path)).sort((a, b) => b.path.length - a.path.length)[0]
+  const registered = holder !== undefined && key(holder.path) === key(dir) ? holder : undefined
+  const inside = registered === undefined ? holder : undefined
 
   const choice = resolveMode(f.global, { remote, dir })
   if (choice.mode !== undefined) ev.mode = { remote: 'by git remote', path: 'by folder', default: 'the default mode', none: '' }[choice.source]
@@ -166,6 +170,7 @@ export function detect(f: Facts): Detection {
     public: remote === undefined ? 'no' : 'unknown',
     ...(tracker === undefined ? {} : { tracker }),
     ...(registered === undefined ? {} : { registered }),
+    ...(inside === undefined ? {} : { inside }),
     ...(choice.mode === undefined ? {} : { mode: choice.mode.name }),
     modeSource: choice.source,
     packs,
@@ -331,7 +336,8 @@ export function setupPlan(f: Facts, a: Answers, today: string): Plan {
 
 const listed = (xs: string[]) => (xs.length > 0 ? xs.join(', ') : 'none')
 const why = (d: Detection, k: string) => (d.evidence[k] ? ` (${d.evidence[k]})` : '')
-const registeredText = (d: Detection) => (d.registered === undefined ? 'no' : `yes, as ${d.registered.name} (${d.registered.path})`)
+const registeredText = (d: Detection) => (d.registered !== undefined ? `yes, as ${d.registered.name} (${d.registered.path})`
+  : d.inside !== undefined ? `no; inside ${d.inside.name} (${d.inside.path}): register this folder on its own with lean-gate project setup` : 'no')
 const modeNow = (d: Detection) => (d.mode === undefined ? 'none (nothing maps this folder, and there is no default mode)' : `${d.mode}${why(d, 'mode')}`)
 
 export function detectionLines(d: Detection, qs: Question[]): string[] {

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { detect, questions, setupPlan, withPacks, type Facts } from './project'
+import { detect, questions, setupPlan, statusLines, withPacks, type Facts } from './project'
 import { BLOCK_END, BLOCK_START, parseLayer } from './rules'
 
 const PACKS = ['public-repo', 'text', 'wordpress']
@@ -50,7 +50,13 @@ test('an empty folder is new, of type other, and named after the folder', () => 
 test('registry, tracker and mode come from the global files', () => {
   const global = { trackers: [{ name: 'Planka', paths: ['E:\\Work'] }], folder_modes: [{ remote: 'https://github.com/acme/my-plugin', mode: 'Quality' }] }
   const d = detect(wporg({ global, registry: JSON.stringify([{ name: 'Hub', path: 'E:/work' }, { name: 'Other', path: 'E:/elsewhere' }]) }))
-  expect(d).toMatchObject({ tracker: 'Planka', registered: { name: 'Hub', path: 'E:/work' }, mode: 'Quality', modeSource: 'remote' })
+  // Next 0: a child folder of a registered workspace is inside it, not registered itself.
+  expect(d).toMatchObject({ tracker: 'Planka', inside: { name: 'Hub', path: 'E:/work' }, mode: 'Quality', modeSource: 'remote' })
+  expect(d.registered).toBeUndefined()
+  expect(statusLines(d)[1]).toBe('registered: no; inside Hub (E:/work): register this folder on its own with lean-gate project setup')
+  const own = detect(wporg({ global, registry: JSON.stringify([{ name: 'Hub', path: 'E:/work' }, { name: 'Mine', path: 'E:\\Work\\My-Plugin\\' }]) }))
+  expect(own).toMatchObject({ registered: { name: 'Mine', path: 'E:/Work/My-Plugin' } })
+  expect(own.inside).toBeUndefined()
   expect(questions(d, { global, packs: PACKS })[0]?.options[0]?.description).toContain('Found: Quality applies now (by git remote)')
 })
 
