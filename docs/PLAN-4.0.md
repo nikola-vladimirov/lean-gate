@@ -160,9 +160,9 @@ _lean/
 | P1 | `_lean/` files and `move-to-vault` with `--undo`; lean-gate reads `_lean/` first, old files as fallback | On the TEST copy of the workspace, every folder resolves to the same settings before and after. `--undo` restores byte for byte |
 | P2 | Plain words everywhere the owner reads: messages, hook output, MANUAL, the skill guides' owner-facing lines. Guardrail levels Off, Remind me, Stop me. Evidence-based checks (D12), one summary line (D13) | A text scan of messages and hook output finds none of the old terms. A replay of the 2026-12-17 replies raises no false "unverified" flag. A turn with no test still flags |
 | P3 | Helpers: steps HP0 to HP5 in "P3 in detail" | Those steps' gates |
-| P4 | Jobs as folders (D8, D9), with Accept, Fix and Redo; board cards readable as jobs | A job runs from a contract with two inputs. Only those reach the sandbox (checked by listing it). Fail stops it. Redo with another helper writes a second output beside the first |
+| P4 | Jobs as folders (D8, D9), with Accept, Fix and Redo; board cards readable as jobs. Stages hand on through folders (D48); shared data reaches a job only when listed (D50) | A job runs from a contract with two inputs. Only those reach the sandbox (checked by listing it). Fail stops it. Redo with another helper writes a second output beside the first. A two-stage project runs stage 1 then stage 2 from stage 1's output. An unlisted shared folder is not in the sandbox |
 | P5 | Obsidian plugin: Projects, Now, Running, Inspector; Agent Client wiring (D6); typed commands | In the TEST copy, the owner can do these without the command line: see what waits on them, open a job, change its helper, rerun it and accept it. The Running tree for a real session shows its subagents with prompts and results |
-| P6 | Add a project (D14), skill sets and guards by type (D15, D16) | A new WordPress folder and a new Node folder each get the right card, links and guards. Non-WordPress folders list no `wp-*` skill (checked with a fresh headless session, as on 2026-12-17) |
+| P6 | Add a project (D14), skill sets and guards by type (D15, D16). Placeholders (D45), setup questions file (D46), two-read check (D47), templates with versions (D49), shared data on the card (D50) | A new WordPress folder and a new Node folder each get the right card, links and guards. Non-WordPress folders list no `wp-*` skill (checked with a fresh headless session, as on 2026-12-17). Status lists every placeholder. Setup stopped halfway resumes from its questions file. A folder whose entry file names no start fails the two-read check. Upgrading a project to a new template version, then undoing, restores it byte for byte |
 | P7 | Health and housekeeping (D17, D18), PATH fixes (D19 setup part) | Health on a copy of 2026-12-16's `~/.claude` finds every issue fixed by hand on 2026-12-17. Each Fix leaves a backup. The archive count check refuses removal on a mismatch |
 | P8 | Port the remaining bash to Node (D19); MANUAL; full release review | Selftest and the test suite pass on Windows without Git Bash on the PATH. MANUAL documents every pane, file and button. `review-scope` full review |
 
@@ -274,6 +274,17 @@ Each answer is a decision for the build; the phase it lands in is in brackets.
   | D27 | Live check each release | P8: a live check of the Obsidian plugin before release |
   | D28 | One-command release | P8 |
   | D29 to D39 | Tokens: fresh chat under 10k, `lean-gate start`, diet, per-project profiles, fewer blocks and warnings, one prompt block, delegated reading, effort, caching | P2. Per-project profiles (D39) land in P6 with the skill sets |
+
+## Round 4 (owner, 2026-12-17): ideas from a hosted ICM workspace
+
+The owner tried a hosted ICM workspace product and asked for six of its ideas, built locally for one owner and many helpers (no people, roles or hosting). Ideas only: no text or templates are copied.
+
+- **D45. Placeholder files.** A file whose first line is `<!-- needs-input -->` is a placeholder the owner still has to fill. `lean-gate status` and the Now pane list them as "Waiting on you". A rule (Remind me by default) flags a reply or delegated job that relies on a placeholder without saying so. When the owner fills one, the first line is removed. [P6, Now pane in P5]
+- **D46. Setup questions live in a file.** `lean-gate project setup` and the ICM architect keep the open questions in `setup/questions.md` in the project, answered ones ticked, so setup can stop and resume and the owner sees what is left. [P6]
+- **D47. Two-read check.** A project passes when a fresh helper finds where to start in two reads: the entry file (`CLAUDE.md` or `AGENTS.md`) names `CONTEXT.md` or the stage to start, and that file names what to read next. Run by `lean-gate project setup` and Health, and before a helper from another provider is sent into a folder. [P6, Health in P7]
+- **D48. Stages hand on through folders.** A project's stages are numbered folders (`stages/01_<name>/`), each with a `CONTEXT.md` that says what it reads and what it hands on. Each run writes `outputs/<run>/`, and one stage's output is the next stage's input. Jobs (D8, D9) can run one stage. [P4]
+- **D49. Project templates with versions.** `_templates/<type>/` holds an ICM folder with a version in its frontmatter. A new project starts from one (D14). `lean-gate project upgrade` shows what a newer version changes and applies it with a backup and undo; the owner decides per project. A template can be exported and imported as a zip. [P6]
+- **D50. Shared data across projects.** `_lean/shared/<name>/` holds files more than one project reads (price lists, brand, client facts). A project lists the shared folders it uses in its `AGENTS.md` frontmatter, and only those reach a job's sandbox. Extends the shared memory notes (layers) from short notes to whole files. [P4 for the sandbox, P6 for the card]
 
 ## P3 in detail: Helpers (any tool, any model)
 
