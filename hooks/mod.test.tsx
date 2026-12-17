@@ -157,7 +157,7 @@ const DONE = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason
 
 test('rule 1 agent-needs-model-effort: block denies, warn allows and logs, off allows, compliant passes', async ($, on) => {
   const w = world(on, config({ mode: 'block' }))
-  expect((await $.tool.call({ ...AGENT })).deny).toContain('set model and effort on every subagent (routing: read=sonnet:medium, code=sonnet:high, complex=opus:high, review=opus:high, plan=opus:high)')
+  expect((await $.tool.call({ ...AGENT })).deny).toContain('set model and effort on every subagent (who does what: read=sonnet:medium, code=sonnet:high, complex=opus:high, review=opus:high, plan=opus:high)')
   expect((await $.tool.call({ ...AGENT, model: 'sonnet' })).deny).toBeDefined()
   expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
   expect(lines(w.files).length).toBe(2)
@@ -551,7 +551,7 @@ test('rules 6 and 7 at turn.complete: code edited with no state file and no test
   const PENDING = 'C:/home/.claude/lean-gate/pending/sess-1.txt'
   expect(w.files[PENDING]).toContain('state-file-fresh: 1 code file(s) edited, no state file touched')
   expect(w.files[PENDING]).toContain('tests-before-done')
-  expect(w.files[PENDING]).not.toContain('set to block')
+  expect(w.files[PENDING]).not.toContain('set to Stop me')
   delete w.files[PENDING]
 
   // Warned once per session: the next turn with the same gap stays quiet until a turn fixes it.
@@ -605,7 +605,7 @@ test('a turn-end rule at block cannot deny, so Claude is told it is a must-fix',
   const note = w.files['C:/home/.claude/lean-gate/pending/sess-1.txt'] ?? ''
   expect(note).toStartWith('lean-gate, last turn: push-after-tag: earlier. lean-gate, last turn: state-file-fresh')
   expect(note).toContain('state-file-fresh')
-  expect(note).toContain('set to block')
+  expect(note).toContain('set to Stop me')
   expect(note).not.toContain('tests-before-done')
 })
 
@@ -930,9 +930,9 @@ test('lean-gate-first, ponytail-active and wp-skills-for-wp-code judge code edit
   w.dirs['C:/proj'] = ['AGENTS.md']
   expect((await $.tool.call({ ...PHP })).deny).toContain('lean-gate skill')
   // D8: every edit waits, not only code; the registration is named too.
-  expect((await $.tool.call({ ...EDIT, file_path: 'C:/proj/notes.md' })).deny).toContain('registers this folder')
+  expect((await $.tool.call({ ...EDIT, file_path: 'C:/proj/notes.md' })).deny).toContain('adds this folder as a project')
   await $.tool.call({ tool: 'Skill', skill: 'lean-gate:lean-gate' } as never)
-  expect((await $.tool.call({ ...PHP })).deny).toContain('registers this folder')
+  expect((await $.tool.call({ ...PHP })).deny).toContain('adds this folder as a project')
   registerProj(w)
   expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
 
@@ -1000,19 +1000,19 @@ test('lean-gate-first (D8): edits, agents and delegation wait for the skill and 
   expect((await $.tool.call({ ...EDIT })).deny).toBeUndefined()
   expect(lines(w.files).at(-1)).toContain('\tlean-gate-first\twarn\t')
   setUp(w)
-  expect((await $.tool.call({ ...EDIT })).deny).toContain('registers this folder')
-  expect((await $.tool.call(AG as never)).deny).toContain('registers this folder')
-  expect((await $.tool.call(BASH('bash bin/lean-gate delegate run b.md o.md go'))).deny).toContain('registers this folder')
+  expect((await $.tool.call({ ...EDIT })).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call(AG as never)).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call(BASH('bash bin/lean-gate delegate run b.md o.md go'))).deny).toContain('adds this folder as a project')
   // Reads, other commands and Claude's own files stay free.
   expect((await $.tool.call({ ...READ })).deny).toBeUndefined()
   expect((await $.tool.call(BASH('git status'))).deny).toBeUndefined()
   expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/projects/p/memory/a.md` })).deny).toBeUndefined()
   // A path that climbs out of the Claude folder is project work, not Claude's own file.
-  expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/../../proj/src/a.ts` })).deny).toContain('registers this folder')
+  expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/../../proj/src/a.ts` })).deny).toContain('adds this folder as a project')
   // Registered but no mode resolves: still held.
   registerProj(w)
   w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), default_mode: '' })
-  expect((await $.tool.call({ ...EDIT })).deny).toContain('registers this folder')
+  expect((await $.tool.call({ ...EDIT })).deny).toContain('adds this folder as a project')
   setUp(w)
   expect((await $.tool.call({ ...EDIT })).deny).toBeUndefined()
   expect((await $.tool.call(AG as never)).deny).toBeUndefined()
@@ -1859,13 +1859,13 @@ test('modes: the folder mode applies by git remote, then path, then the default;
   // Lean by remote: read and code go outside, so an agent at no Claude section is refused; the lead level is refused too.
   expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toContain('lean-gate delegate run <brief> <output> read')
   expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'high' } as never)).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toContain("lead session's level (mode Lean)")
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toContain("lead session's level (how careful: Lean)")
   // The repo's own lead (sonnet:high) is ignored: only the global file and the mode set it.
   // No remote and no path match: the default (Quality) applies, whose lead is opus:max and plan opus:max.
   delete w.files['C:/proj/.git/config']
   w.files[CONFIG] = JSON.stringify({ mode: 'block', default_mode: 'Quality', folder_modes: [{ path: 'C:/other', mode: 'Balanced' }] })
   expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toBeUndefined()
-  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toContain('mode Quality')
+  expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toContain('how careful: Quality')
   // No mode at all: 2.x behaviour, no lead rule.
   w.files[CONFIG] = JSON.stringify({ mode: 'block' })
   expect((await $.tool.call({ ...AGENT, model: 'opus', effort: 'max' } as never)).deny).toBeUndefined()
@@ -1877,7 +1877,7 @@ test('verdict-before-next: a delegated run with no verdict holds a commit and th
     ...config({ mode: 'block' }),
     [board]: '# Board\n\n- 2026-12-02 16:17 | lead | add | D4 | code run: b.md\n- 2026-12-02 16:17 | lead | run | D4 | model opencode-go/kimi; kind code; brief b.md; output o.md; files none; tokens 9\n',
   })
-  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toContain('give the verdict on D4 first')
+  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toContain('accept, fix or redo the delegated job D4 first')
   expect((await $.tool.call(BASH('bash lean-gate delegate run b.md o.md code'))).deny).toContain('D4')
   expect((await $.tool.call(BASH('git status'))).deny).toBeUndefined()
   expect((await $.tool.call(BASH('lean-gate board verdict D4 accepted'))).deny).toBeUndefined()
@@ -1950,14 +1950,28 @@ test('text pack: symbols, phrases and copy-needs-source on writes; the reply is 
   await $.tool.call({ tool: 'Grep', pattern: 'feature' })
   expect((await $.tool.call({ tool: 'Write', file_path: 'C:/proj/README.md', content: 'Plain text.' })).deny).toBeUndefined()
 
-  // The final reply: open items, an unverified claim and a symbol are flagged for the next prompt.
+  // The final reply: open items and a symbol are flagged for the next prompt. "It works" alone is not (4.0 D12: words never count).
   const PENDING = 'C:/home/.claude/lean-gate/pending/sess-1.txt'
   await $.turn.complete({ ...DONE, answer: ['Done, it works.', '', '## Next steps', '- push it', '', `Size ${arrow} small.`].join(NL) })
   await settle()
   expect(w.files[PENDING]).toContain('no-open-items')
-  expect(w.files[PENDING]).toContain('no-unverified-claims')
+  expect(w.files[PENDING]).not.toContain('no-unverified-claims')
   expect(w.files[PENDING]).toContain('no-typographic-symbols: the last reply has arrows')
+  // D13: the owner gets one toast for every reminder of the turn.
+  expect(w.toasts.filter(t => t.startsWith('lean-gate: 2 reminders for Claude: ')).length).toBe(1)
   delete w.files[PENDING]
+
+  // 4.0 D12, D21: a subagent's result with nothing checking it after is flagged, whatever the reply says; a read after it clears it.
+  await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)
+  await $.turn.complete({ ...DONE, turnId: 't1b', answer: 'Here is what the agent found.' })
+  await settle()
+  expect(w.files[PENDING]).toContain('no-unverified-claims: a subagent or delegated run reported back this turn')
+  delete w.files[PENDING]
+  await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/proj/src/a.ts' })
+  await $.turn.complete({ ...DONE, turnId: 't1c', answer: 'Checked: it works.' })
+  await settle()
+  expect(w.files[PENDING] ?? '').not.toContain('no-unverified-claims')
 
   // A test this turn backs the claim; a reply that asks passes the open-items rule.
   await $.tool.call(BASH('npm test | tail -5'))

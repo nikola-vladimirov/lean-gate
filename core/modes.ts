@@ -209,8 +209,8 @@ export const modeLayer = (m: Mode): Record<string, unknown> => ({ routing: { ...
 export function modeText(c: ModeChoice): string[] {
   if (c.mode === undefined) return []
   const m = c.mode
-  const why = c.source === 'remote' ? 'chosen by git remote' : c.source === 'path' ? 'chosen by folder' : 'the default: this folder has no mode of its own'
-  const out = [`Mode ${m.name} (${why}); outside delegation: ${m.scope}.`]
+  const why = c.source === 'remote' ? 'chosen by git remote' : c.source === 'path' ? 'chosen by folder' : 'the default: this folder has no setting of its own'
+  const out = [`How careful: ${m.name} (${why}); work may go to helpers outside Claude: ${m.scope}.`]
   if (m.lead !== '') out.push(`This session is the lead (${m.lead}): it decides and delegates, writes the briefs and checks every answer; no agent runs at the lead's level.`)
   for (const r of ROLES) if (m.hints[r] !== undefined) out.push(`${r}: ${m.hints[r]}`)
   return out

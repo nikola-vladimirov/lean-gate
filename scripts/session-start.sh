@@ -55,7 +55,7 @@ if [ ! -f "$lg/migrated-3.0" ] && { [ -d "${LEAN_MEMORY:-$HOME/.claude/lean-gate
 fi
 # D13: a machine with no global file and no setup mark gets one line pointing at the first-run setup.
 if [ ! -f "$lg/setup-done" ] && [ ! -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; then
-  echo "lean-gate: first run on this machine. lean-gate setup shows the setup (mode, tracker preset, machine scan); --yes does it."
+  echo "lean-gate: first run on this machine. lean-gate setup shows the setup (how careful, the task tracker, the tools on this machine); --yes does it."
 fi
 # D9: the settings repo, when set up, fast-forwards at startup (10 s cap, never blocks; prints only on a change or failure).
 if [ "$src" != resume ] && [ "$src" != compact ] && [ -d "$lg/settings-repo/.git" ] && command -v node >/dev/null 2>&1; then
@@ -77,7 +77,7 @@ if [ ! -f .lean-project-setup ] && { [ -d docs ] || [ -d .git ]; }; then needs_s
 mark="$state/setup-nag-$(printf '%s' "$PWD" | cksum | cut -d' ' -f1)"
 shown=$(cat "$mark" 2>/dev/null); shown=${shown:-0}
 if [ -n "$needs_setup" ] && [ "$shown" -lt 3 ]; then
-  echo "lean-gate setup not recorded here: before any plan or code change, run lean-gate project detect and follow $root/skills/lean-gate/STARTUP.md (ask only its open questions; the owner runs the setup), and ask once where delegated work goes (lean-gate delegate set runner <value>)."
+  echo "lean-gate setup not recorded here: before any plan or code change, run lean-gate project detect and follow $root/skills/lean-gate/STARTUP.md (ask only its open questions; the owner runs the setup), and ask once whether helpers outside Claude may take work here (lean-gate delegate set runner <value>)."
   mkdir -p "$(dirname "$mark")" 2>/dev/null && echo $((shown + 1)) > "$mark" 2>/dev/null
 fi
 # The lean-gate skill itself in project folders (inProject in hooks/register.tsx), so no session edits code before it;

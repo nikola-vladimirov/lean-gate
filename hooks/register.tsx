@@ -77,7 +77,7 @@ import {
 } from './gate'
 import type { Config, Level, Project, Release, RoutingKey } from './gate'
 import { readsPrivateInstructions } from './gate'
-import { isLevel, layerPhrases, loadLayers, maxLevel, resolveLevels } from '../core/rules'
+import { isLevel, layerPhrases, LEVEL_WORD, loadLayers, maxLevel, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
@@ -85,7 +85,7 @@ import { LEAN_DIR, LEAN_FILES, leanSettings, vaultCandidates, withLean } from '.
 import { findBoard, parseBoard, splitOpenRuns, STALE_RUN_HOURS } from '../core/board'
 import { textHash } from '../core/tokens'
 import { insecureLine, manifestsWithoutLock } from '../core/release'
-import { isUserFacing, openItemsIn, phrasesIn, proseOnly, symbolsIn, unverifiedClaimIn } from '../core/prose'
+import { isUserFacing, openItemsIn, phrasesIn, proseOnly, symbolsIn } from '../core/prose'
 import { DEFAULT_TAB, TABS, TOP_ROW, visibleItems } from '../core/tabs'
 import type { TabId } from '../core/tabs'
 import { DEMO_PRESETS, GROUP_COLOR, GROUP_HELP, HELPER_LABEL, LEVEL_COLOR, MODEL_COLOR, PACKS, PRESETS, REMINDER_LABEL, REMINDER_RULES, ROUTING_HELP, ROUTING_LABEL, RULE_GROUPS, RULE_INFO, SECTION_COLOR, STATE_FILES, TOP_LEGEND, explainFor } from './text'
@@ -252,7 +252,7 @@ async function statusFacts($: EngineInterface, b: LeanGateBand, cfg: Config) {
   const now = await $.clock.now()
   const stale = b.codeAt > b.stateAt || (b.stateAt > 0 && now - b.stateAt > 3600000)
   const next = !isSetUp ? 'run lean-gate setup (machine setup, once)'
-    : !registered ? 'register this folder with a mode (Project tab)'
+    : !registered ? 'add this folder as a project (Project tab)'
     : stale ? 'update the state file'
     : b.tests !== 'pass' ? 'run the tests'
     : b.release === 'due' ? 'review before the release'
@@ -286,6 +286,8 @@ type Mem = {
   live: boolean
   // D42: a lint, syntax or static check ran this turn (fast-checks-before-done).
   checked: boolean
+  // 4.0 D12, D21: a subagent's or delegated run's result came back this turn and no test, check, live run, read or diff followed it.
+  unchecked: boolean
   agents: number
   // Agents this turn per routing section, and the sections each call counted toward (so a refused call can be taken back out).
   agentsBy: Record<string, number>
@@ -798,7 +800,7 @@ async function wporgCheck($: EngineInterface, mem: Mem, cfg: Config, cmd: string
 }
 
 // Records a violation and returns the deny text when the rule blocks. Warn: allow and toast once per turn.
-async function trip($: EngineInterface, mem: Mem, cfg: Config, rule: string, detail: string, message: string, canBlock = true): Promise<string | undefined> {
+async function trip($: EngineInterface, mem: Mem, cfg: Config, rule: string, detail: string, message: string, canBlock = true, toast = true): Promise<string | undefined> {
   const level = effective(cfg, rule)
   if (level === 'off') return undefined
   // A one-shot override is spent on the first hit of its rule; a rule that cannot block ignores "block once" and keeps it.
@@ -822,7 +824,7 @@ async function trip($: EngineInterface, mem: Mem, cfg: Config, rule: string, det
   if (action === 'block') return message
   if (action === 'allow-once') return undefined
   // Quiet warnings (Settings): counted and listed, no pop-up.
-  if (!cfg.quiet && !mem.warned.has(rule)) {
+  if (toast && !cfg.quiet && !mem.warned.has(rule)) {
     mem.warned.add(rule)
     $.ui.toast(`lean-gate: ${rule}: ${cut(detail, 60)}`)
   }
@@ -1000,7 +1002,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   if (isLead && gated && effective(cfg, 'lean-gate-first') !== 'off' && !(editPath !== '' && (await ownFile($, editPath))) && (await inProject($))) {
     const missing: string[] = []
     if (!mem.leanLoaded && !(mem.leanLoaded = await skillInTranscript($, isLeanSkill, LEAN_MARKER))) missing.push('load the lean-gate skill')
-    if (!(await registeredHere($, cfg))) missing.push('the owner registers this folder with a mode (Register in the panel, or lean-gate project setup --yes)')
+    if (!(await registeredHere($, cfg))) missing.push('the owner adds this folder as a project and picks how careful it is (lean-gate project setup --yes, in a terminal)')
     if (missing.length > 0) {
       const what = editPath !== '' ? base(editPath) : tool === 'Agent' || tool === 'Task' ? 'an agent' : 'a delegated run'
       const deny = await trip($, mem, cfg, 'lean-gate-first', `${what} before: ${missing.join('; ')}`, `lean-gate: first ${missing.join(', then ')}. Reads stay allowed; lean-gate project detect shows what setup would record`, await setupDone($, mem))
@@ -1077,10 +1079,10 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     }
     const runners = runnerSections(cfg.routing)
     const msg = {
-      'agent-needs-model-effort': `lean-gate: set model and effort on every subagent (routing: ${ROUTING_KEYS.map(k => `${k}=${cfg.routing[k]}`).join(', ')})`,
+      'agent-needs-model-effort': `lean-gate: set model and effort on every subagent (who does what: ${ROUTING_KEYS.map(k => `${k}=${cfg.routing[k]}`).join(', ')})`,
       'no-haiku-coding': 'lean-gate: never use Haiku for coding, pick sonnet or opus',
-      'opencode-routed-work': `lean-gate: ${runners.join(', ')} work is routed outside Claude, so a Claude agent must use the model and effort of a Claude section. For ${runners.map(k => `${k} work: ${runnerText(cfg.routing[k], k)}`).join('; ')}`,
-      'lead-only': `lean-gate: ${cfg.lead} is the lead session's level (mode ${cfg.mode_name}): only this session runs at it. Give the agent the model and effort of its kind of work, or do the work here`,
+      'opencode-routed-work': `lean-gate: ${runners.join(', ')} work goes to a helper outside Claude, so a Claude agent must use the model and effort of work Claude does here. For ${runners.map(k => `${k} work: ${runnerText(cfg.routing[k], k)}`).join('; ')}`,
+      'lead-only': `lean-gate: ${cfg.lead} is the lead session's level (how careful: ${cfg.mode_name}): only this session runs at it. Give the agent the model and effort of its kind of work, or do the work here`,
     } as const
     for (const p of agentProblems(e, cfg.routing, cfg.lead)) {
       const deny = await trip($, mem, cfg, p.rule, p.detail, msg[p.rule as keyof typeof msg])
@@ -1099,7 +1101,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
         await trip($, mem, cfg, 'verdict-before-next', staleNote, '', false)
       }
       if (open.length > 0) {
-        const deny = await trip($, mem, cfg, 'verdict-before-next', `no verdict on ${open.join(', ')}`, `lean-gate: give the verdict on ${open.join(', ')} first: lean-gate board verdict <card> accepted|fixed|redone [why] (fixed and redone say why; it becomes a lesson)`)
+        const deny = await trip($, mem, cfg, 'verdict-before-next', `no result given on ${open.join(', ')}`, `lean-gate: accept, fix or redo the delegated job ${open.join(', ')} first: lean-gate board verdict <id> accepted|fixed|redone [why] (fixed and redone say why; it becomes a lesson)`)
         if (deny !== undefined) return deny
       }
     }
@@ -1234,6 +1236,10 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
     if (typeof out !== 'string' || /WPORG AUDIT: \d+ finding/.test(out)) mem.wporg = true
   }
   const tool = String(e.tool)
+  // 4.0 D12, D21: a helper's result counts as checked once a test, check, live run, read or diff follows it; words never count.
+  if (!ran.isError && (tool === 'Agent' || tool === 'Task' || (cmd !== undefined && isDelegation(cmd)))) mem.unchecked = true
+  else if (['Read', 'Grep', 'Glob'].includes(tool) || /Browser|claude-in-chrome|preview_/i.test(tool)) mem.unchecked = false
+  else if (cmd !== undefined && (isTestCommand(cmd) || isCheckCommand(cmd) || /(^|[\s;&|(])(curl|wget|http|ssh|wp)\s|\bgit\s+(diff|show)\b/.test(cmd))) mem.unchecked = false
   if ((tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') && !ran.isError) {
     const path = norm(String((e as unknown as Record<string, unknown>).file_path ?? ''))
     const now = await $.clock.now()
@@ -1255,7 +1261,7 @@ async function after($: EngineInterface, mem: Mem, e: ToolCallInput, ran: { deny
 }
 
 export const register: Register = on => {
-  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), logged: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, checked: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
+  const mem: Mem = { edited: new Set(), stateTouched: false, tested: false, phpcs: false, php: 0, warned: new Set(), logged: new Set(), nagged: new Set(), leanLoaded: false, wpSkill: false, draft: { preset: 0, level: 'warn' }, docsRead: false, sourceRead: false, live: false, checked: false, unchecked: false, agents: 0, agentsBy: {}, counted: new Map(), tagged: false, pushed: false, wporg: false, started: new Map(), claimed: new Set(), codes: new Set(), mirrored: new Set(), trPushed: new Set(), unsynced: new Set(), once: new Map(), reads: new Map(), seqs: new Map(), run: 0, lead: 0, sub: 0, chain: Promise.resolve() }
   const resetTurn = () => {
     mem.edited.clear()
     mem.stateTouched = false
@@ -1268,6 +1274,7 @@ export const register: Register = on => {
     mem.warned.clear()
     mem.live = false
     mem.checked = false
+    mem.unchecked = false
   }
 
   on('tool.call', async ($, e, next) => {
@@ -1314,6 +1321,7 @@ export const register: Register = on => {
       const tested = mem.tested
       const live = mem.live
       const checked = mem.checked
+      const unchecked = mem.unchecked
       const answer = typeof e.answer === 'string' ? e.answer : ''
       const php = mem.php > 0
       const phpcsRan = mem.phpcs
@@ -1326,16 +1334,19 @@ export const register: Register = on => {
         // These rules run after the turn, so they cannot deny anything; Claude reads them with its next prompt instead
         // (scripts/pending-note.sh), since a toast only reaches the person.
         const notes: string[] = []
+        const fired: string[] = []
+        // D13: each reminder is logged and told to Claude; the owner gets one toast for all of them, below.
         const miss = async (rule: string, detail: string) => {
           const level = effective(cfg, rule)
           if (level === 'off') return
-          await trip($, mem, cfg, rule, detail, '', false)
-          notes.push(`${rule}: ${detail}${level === 'block' ? ' (set to block: fix this before you report the work done)' : ''}`)
+          await trip($, mem, cfg, rule, detail, '', false, false)
+          fired.push(rule)
+          notes.push(`${rule}: ${detail}${level === 'block' ? ' (set to Stop me: fix this before you report the work done)' : ''}`)
         }
         if (unpushed) await miss('push-after-tag', 'a tag was made this turn and nothing was pushed')
         if (effective(cfg, 'verdict-before-next') !== 'off') {
           const { open } = await openCards($).catch(() => ({ open: [] as string[], stale: [] as string[] }))
-          if (open.length > 0) await miss('verdict-before-next', `delegated run card(s) ${open.join(', ')} have no verdict: give it with lean-gate board verdict <card> accepted|fixed|redone [why] before you report the work done`)
+          if (open.length > 0) await miss('verdict-before-next', `the delegated job(s) ${open.join(', ')} still wait to be accepted, fixed or redone: lean-gate board verdict <id> accepted|fixed|redone [why], before you report the work done`)
         }
         for (const name of unsynced) await miss('tracker-sync-after-push', `pushed to a ${name} repo after editing mirrored docs, and ${cfg.trackers.find(t => t.name === name)?.sync || 'the tracker sync'} did not run after the push`)
         // Warned once, then quiet until a turn fixes it (touches the state file, runs tests or PHPCS), which re-arms it.
@@ -1364,10 +1375,11 @@ export const register: Register = on => {
           }
           const open = openItemsIn(answer)
           if (open !== undefined) await miss('no-open-items', `the last reply lists "${open}": finish those items, or ask about them instead of listing them`)
-          const claim = unverifiedClaimIn(answer)
-          if (claim !== undefined && !tested && !live) await miss('no-unverified-claims', `the last reply says "${claim}" with no test or live check this turn: run one, or say it was not checked`)
         }
+        // D12, D21: judged on what ran, not on the reply's words.
+        if (unchecked) await miss('no-unverified-claims', 'a subagent or delegated run reported back this turn and nothing checked its result after it (a test, a check, a live run, a read or a diff): check it, or say it was not checked')
         if (notes.length > 0) await pendingNote($, mem, `lean-gate, last turn: ${notes.join('; ')}.`).catch(() => undefined)
+        if (fired.length > 0 && !cfg.quiet) $.ui.toast(`lean-gate: ${fired.length === 1 ? 'one reminder' : `${fired.length} reminders`} for Claude: ${fired.join(', ')}`)
         await refreshRelease($)
       })().catch(() => undefined)
     }
@@ -1466,9 +1478,9 @@ export const register: Register = on => {
     const out: string[] = []
     if (mode !== 'off') {
       const choice = await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))
-      out.push(...modeText(choice), ...choice.problems.map(p => `Mode problem (tell the person): ${p}.`))
+      out.push(...modeText(choice), ...choice.problems.map(p => `How careful problem (tell the person): ${p}.`))
       const table = ROUTING_KEYS.map(k => `${k} ${routing[k]}${agent_caps[k] ? ` (max ${agent_caps[k]})` : ''}`).join('; ')
-      out.push(`lean-gate is on (${mode}); its routing outranks any model, effort or agent count in the skill guides: ${table}. Every Agent call names model and effort; a block is a stop.`)
+      out.push(`lean-gate is on (guardrails: ${LEVEL_WORD[mode]}); its Who does what list outranks any model, effort or agent count in the skill guides: ${table}. Every Agent call names model and effort; a Stop me is a stop.`)
       for (const k of runnerSections(routing)) out.push(`${k} work goes to ${runnerText(routing[k], k)}; security, architecture and the final check stay on Claude.`)
       if (opencode_go !== '' && runnerSections(routing).length === 0) out.push(`OpenCode Go is on (${opencode_go}): bulk reading, sweeps, fixtures and lint loops may go to lean-gate delegate run <brief> <output> go first.`)
     }
@@ -1476,10 +1488,11 @@ export const register: Register = on => {
     if (auto_lessons) out.push('When corrected or repeating a mistake, record it: lean-gate lesson "<what to do differently>".')
     if (workflow !== '') out.push(`Workflow for this project: ${workflow}`)
     if (out.length > 0) sections.push({ id: 'lean-gate', text: out.join('\n'), scope: 'session' as const })
-    if (route !== 'main') sections.push({ id: 'lean-gate:route', text: `Routing for this task: ${routeText(route)}`, scope: 'session' as const })
+    if (route !== 'main') sections.push({ id: 'lean-gate:route', text: `Who does what for this task: ${routeText(route)}`, scope: 'session' as const })
     return sections.length === result.sections.length ? result : { sections }
   }).catch(($, e, next) => next(e))
 
+  // retired UI (4.0 D43): from here to the end of the file is the pill and the panel, kept but off (hooks/words.test.ts skips it).
   // The pill (3.0.1): one rounded row floating above the prompt with the mode, the one next action, tests, review, warnings and
   // context, and a button that opens or closes the full panel. It yields to a survey; other mods' rows draw below it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

@@ -596,7 +596,7 @@ export function agentProblems(input: { model?: unknown; effort?: unknown }, rout
   // With work routed to OpenCode, an agent must match a Claude section: any other model:effort is runner work done on Claude.
   const runners = routing === undefined ? [] : runnerSections(routing)
   if (routing !== undefined && model !== '' && effort !== '' && runners.length > 0 && sectionsFor(routing, input).length === 0)
-    out.push({ rule: 'opencode-routed-work', detail: `${model}:${effort} matches no Claude section (${runners.map(k => `${k}=${routing[k]}`).join(', ')})` })
+    out.push({ rule: 'opencode-routed-work', detail: `${model}:${effort} matches no work Claude does here (helpers outside Claude: ${runners.map(k => `${k}=${routing[k]}`).join(', ')})` })
   return out
 }
 

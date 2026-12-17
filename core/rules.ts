@@ -6,6 +6,8 @@ import { agentsType, LEAN_DIR } from './vault.js'
 
 export type Level = 'off' | 'warn' | 'block'
 export const LEVELS: Level[] = ['off', 'warn', 'block']
+// 4.0 D11: the words the owner reads for the three levels; the files keep off, warn and block.
+export const LEVEL_WORD: Record<Level, string> = { off: 'Off', warn: 'Remind me', block: 'Stop me' }
 export const isLevel = (v: unknown): v is Level => v === 'off' || v === 'warn' || v === 'block'
 const rank = (l: Level | undefined) => LEVELS.indexOf(l ?? 'off')
 export const maxLevel = (a: Level, b: Level): Level => (rank(a) >= rank(b) ? a : b)

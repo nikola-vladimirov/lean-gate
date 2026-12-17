@@ -412,7 +412,7 @@ test('modeText names the mode and source and omits an unset lead', () => {
   })!.mode
 
   expect(modeText({ mode, source: 'path', problems: [] })).toEqual([
-    'Mode Text (chosen by folder); outside delegation: off.',
+    'How careful: Text (chosen by folder); work may go to helpers outside Claude: off.',
     'read: Read carefully',
     'review: Review twice',
   ])
@@ -425,7 +425,7 @@ test('modeText includes a set lead and one line per hint', () => {
   const lines = modeText({ mode, source: 'remote', problems: [] })
 
   expect(lines.length).toBe(3)
-  expect(lines[0]).toBe('Mode LeadText (chosen by git remote); outside delegation: off.')
+  expect(lines[0]).toBe('How careful: LeadText (chosen by git remote); work may go to helpers outside Claude: off.')
   expect(lines[1]).toContain('This session is the lead (opus:high)')
   expect(lines[2]).toBe('code: Check the work')
 })

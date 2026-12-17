@@ -456,6 +456,10 @@ doc_coverage() {
     grep -qF "\`$x\`" "$man" || miss="$miss $x"
   done
   [ -z "$miss" ] || { echo "FAIL docs/MANUAL.md does not name:$miss"; fail=1; }
+  # 4.0 P2: the text lean-gate shows uses the plain words (core/words-check.mjs lists any old term it finds).
+  if command -v node >/dev/null 2>&1; then
+    words=$(node "$root/core/words-check.mjs" 2>&1) || { echo "FAIL old terms in the text lean-gate shows:"; echo "$words"; fail=1; }
+  fi
   # The compiled core (core/dist/*.js, run by the CLI and git hooks) has every function its source exports: a stale copy fails.
   for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project; do
     miss=""

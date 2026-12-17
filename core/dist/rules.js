@@ -4,6 +4,8 @@
 import { insecureLine } from './release.js';
 import { agentsType, LEAN_DIR } from './vault.js';
 export const LEVELS = ['off', 'warn', 'block'];
+// 4.0 D11: the words the owner reads for the three levels; the files keep off, warn and block.
+export const LEVEL_WORD = { off: 'Off', warn: 'Remind me', block: 'Stop me' };
 export const isLevel = (v) => v === 'off' || v === 'warn' || v === 'block';
 const rank = (l) => LEVELS.indexOf(l ?? 'off');
 export const maxLevel = (a, b) => (rank(a) >= rank(b) ? a : b);
