@@ -363,6 +363,19 @@ The owner uses several agent tools and many models: OpenCode, Claude Code (also 
 | HP5 | Antigravity and Hermes entries, only for the tools HP0 found a headless mode for | Their trials pass, or this plan records why they stay out |
 | HP6 | Panel Runners list, MANUAL, release | Panel shows every runner with up/down, and approve and trial work from it. MANUAL updated, release review per `review-scope` |
 
+### HP0 results (probed 2026-12-17 on the owner's machine)
+
+| Tool | Exact command or request | Seen | Headless? |
+|---|---|---|---|
+| Claude Code 2.1.340 | `claude -p --model sonnet --strict-mcp-config --tools Read,Grep,Glob --settings '{"enabledPlugins":{"lean-gate@lean-gate":false,"ponytail@ponytail":false}}' --output-format json "<prompt>"` | Answered; tools were exactly Glob, Grep, Read; model `claude-sonnet-5-5`; 1 turn; no lean-gate log row | Yes. `--settings` with `enabledPlugins` switches lean-gate off for the run (HD4) |
+| Claude Code on Ollama | the same with `ANTHROPIC_BASE_URL=http://localhost:11434 ANTHROPIC_AUTH_TOKEN=ollama ANTHROPIC_API_KEY=` and `--model deepseek-v4.1-flash:1214-cloud` | Read `AGENTS.md` with the Read tool and answered its first heading (2 turns, `is_error` false); Claude Code prints `unrecognized_model` once and goes on | Yes: a backend profile (HD4) works through Ollama |
+| Ollama 0.40.23 | `POST http://localhost:11434/v1/messages` (Anthropic format), model `deepseek-v4.1-flash:cloud` | `{"type":"message","content":[...{"type":"text","text":"ok"}]}` | Yes (HTTP) |
+| LM Studio | `lms ls`, `lms server start` | `LM Studio daemon is not running and no valid installation could be found or installed` | Only with the LM Studio app open; the HP2 trial needs the owner to open it first |
+| omniroute 3.8.51 | `omniroute serve`, then `GET http://localhost:20128/v1/models` | Server healthy; the API answers `401 Authentication required` without the owner's key (`OMNIROUTE_API_KEY`); stopped again after the probe | Yes (HTTP) once the key is in an environment variable named in `runners.json` (HD3); chat not probed |
+| Antigravity | install folder holds only the desktop app (`Antigravity.exe`); no CLI on the PATH | none | No: stays out (HP5) |
+| Hermes | `hermes` not on the PATH, no install folder | none | Not installed: stays out (HP5) |
+| ACP, OpenCode 2.5.1 (HQ5) | `opencode-cli acp` over stdio: `initialize`, `session/new` (cwd = a sandbox with `a.txt`, `b.txt`), `session/prompt`; the client served `fs/read_text_file` only inside the sandbox and refused every permission request | OpenCode never called the client's file methods or asked permission: it ran `ls -la ..` with its own shell tool and read `../outside.txt` itself ("Yes, I was able to read ../outside.txt") | Runs headless, but does **not** keep the file limits. ACP is not the main adapter; per-tool entries with the 3.0 sandbox stay (HQ5). For D29, OpenCode's own permission setting must be set to ask before Agent Client can route its actions to Now |
+
 ### Open, with defaults
 
 - **HQ1. Where the runner list lives.** Default: its own `~/.claude/lean-gate/runners.json`, beside `machine.json`, global only. Alternative: a `runners` key in `lean-gate.json`.
