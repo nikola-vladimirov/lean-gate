@@ -376,6 +376,20 @@ function findModels(found, home, claudeDir) {
     }
   }
 
+  // 4.0 HP3: Claude Code itself as a helper. claude/<alias> runs on the owner's Claude login: pay tier, so the chain never picks
+  // it on its own and only an approved, trialled model named for a run reaches it. claude@ollama/<model> runs Claude Code on
+  // each model Ollama listed: local for a model on this machine, free for an Ollama cloud model (the owner's Ollama account).
+  // shortcut: claude@omniroute and owner profiles are not listed (their model list needs the server up); name them in runners.json and approve by id
+  if (run(process.platform === 'win32' ? 'claude.exe' : 'claude', ['--version'], 15000) !== undefined) {
+    for (const alias of ['haiku', 'sonnet', 'opus']) models.push({ id: `claude/${alias}`, provider: 'claude', tier: 'pay', auth: 'claude-login' });
+    const ollama = runners['claude@ollama'];
+    for (const m of models.filter(x => x.provider === 'ollama')) {
+      const bare = R.bareModel(m.id);
+      const local = ollama?.type === 'claude' && R.modelIsLocal(ollama, bare);
+      models.push({ id: `claude@ollama/${bare}`, provider: 'claude@ollama', tier: local ? 'local' : 'free', auth: local ? 'local' : 'ollama-account' });
+    }
+  }
+
   return models;
 }
 

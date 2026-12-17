@@ -47,12 +47,38 @@ runner_up() {
     *) return 1 ;;
   esac
 }
+# 4.0 HD5: the project file says whether, not which. delegate=on|off wins; without it the old runner= decides (none or no
+# file: off; any other runner: on), so no existing file needs editing.
+delegate_on() {
+  local r
+  case "$(cfg_get delegate)" in
+    on) return 0 ;;
+    '') r=$(cfg_get runner); [ -n "$r" ] && [ "$r" != none ] ;;
+    *) return 1 ;;
+  esac
+}
+# A preferred model id: runner[@profile]/model. The repo file is untrusted, so only ids of this shape reach the scan.
+PREFER_ID='^[a-z][a-z0-9-]{0,30}(@[a-z][a-z0-9-]{0,30})?/[A-Za-z0-9_.:@/-]{1,120}$'
+valid_prefer_id() { printf %s "$1" | grep -Eq "$PREFER_ID"; }
+# The project's prefer.<kind> ids, one per line: at most 5 valid ones; the rest are named on stderr and dropped.
+prefer_list() {
+  local id n=0
+  # One id per line, never word-split: a value like * must not expand to file names.
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    if ! valid_prefer_id "$id"; then echo "lean-gate: prefer.$1 in $DELEGATE_CFG: $id is not a model id, skipped" >&2
+    elif [ "$n" -ge 5 ]; then echo "lean-gate: prefer.$1 in $DELEGATE_CFG: more than 5 models, $id skipped" >&2
+    else n=$((n + 1)); echo "$id"; fi
+  done < <(cfg_get "prefer.$1" | tr ',' '\n')
+}
 # Runners to try in order: the chosen one, then the fallbacks (default opencode), no repeats.
-# Empty when the project chose none, so the work stays with Claude. A removed runner is named on stderr and skipped.
+# Empty when the project does not delegate, so the work stays with Claude. A removed runner is named on stderr and skipped.
 delegate_chain() {
   local first fb r seen="" out=""
+  delegate_on || return 0
   first=$(cfg_get runner); fb=$(cfg_get fallback); fb=${fb:-opencode}
-  [ -n "$first" ] && [ "$first" != none ] || return 0
+  # delegate=on with no runner (or runner=none overridden): OpenCode, the one CLI runner the tiers use.
+  { [ -n "$first" ] && [ "$first" != none ]; } || { echo opencode; return 0; }
   for r in $first $(echo "$fb" | tr ',' ' '); do
     case " $seen " in *" $r "*) continue ;; esac
     seen="$seen $r"
@@ -108,11 +134,12 @@ card_run() {
 }
 # Send the sandboxed brief (<dir>/brief.md) to one provider and model. Non-zero when it fails, so the caller tries the next.
 run_on() {
-  local provider="$1" dir="$2" out="$3" model="$4" auto="" spec input output prog
+  local provider="$1" dir="$2" out="$3" model="$4" kind="${5:-read}" auto="" spec input output prog
   local -a a args
   runner_auto && auto=1   # off unless the global opencode_auto is true: without it the agent asks first
   # 4.0 HD1: the adapter is data (core/runners.ts, plus ~/.claude/lean-gate/runners.json); bash only runs what it says.
-  spec=$(node "$(dirname "$0")/../core/cli.mjs" runner spec "$provider" "${model:-none}" "$out" "$(runner_cli)" "$auto" 2>/dev/null) || return 1
+  # The kind picks a claude helper's tools (code may edit inside the sandbox).
+  spec=$(node "$(dirname "$0")/../core/cli.mjs" runner spec "$provider" "${model:-none}" "$out" "$(runner_cli)" "$auto" "$kind" 2>/dev/null) || return 1
   mapfile -t a <<< "$spec"
   input=${a[0]}; output=${a[1]}; prog=${a[2]}; args=("${a[@]:3}")
   [ -f "$prog" ] || command -v "$prog" >/dev/null 2>&1 || return 1
@@ -138,27 +165,35 @@ cmd_delegate() {
   case "$sub" in
     config)
       if [ -f "$DELEGATE_CFG" ]; then cat "$DELEGATE_CFG"; delegate_chain > /dev/null
-      else echo "no delegation choice for this project: ask the user (none or opencode), then 'lean-gate delegate set runner <value>'"; fi
+      else echo "no delegation choice for this project: ask the user (on or off), then 'lean-gate delegate set delegate <on|off>'"; fi
+      local src; src=$(cfg_get delegate); if [ -n "$src" ]; then src="delegate=$src"; elif [ -n "$(cfg_get runner)" ]; then src="runner=$(cfg_get runner)"; else src="no choice"; fi
+      if delegate_on; then echo "delegation: on (from $src)"; else echo "delegation: off (from $src)"; fi
+      for m in read code review; do [ -n "$(cfg_get "prefer.$m")" ] && echo "prefer.$m: $(prefer_list "$m" 2>/dev/null | paste -sd, -)"; done
       m=$(go_model); echo "OpenCode Go: ${m:-off} (global; the panel's Workflow and limits switches it)" ;;
     set)
       [ $# -eq 2 ] || die "delegate set: give <key> <value>"
       case "$1" in
         runner) case "$2" in none|opencode) ;; *) die "delegate set: runner is none or opencode" ;; esac ;;
         fallback) case "$2" in none|opencode) ;; *) die "delegate set: fallback is opencode or none" ;; esac ;;
+        delegate) case "$2" in on|off) ;; *) die "delegate set: delegate is on or off" ;; esac ;;
+        prefer.read|prefer.code|prefer.review)
+          printf '%s\n' "$2" | tr ',' '\n' | grep -Evq "$PREFER_ID" && die "delegate set: $1 holds something that is not a model id (runner/model, as ollama/qwen3:8b), or an empty entry"
+          [ "$(printf '%s\n' "$2" | tr ',' '\n' | grep -c .)" -le 5 ] || die "delegate set: $1 takes at most 5 models" ;;
         opencode_cli|opencode_auto) die "delegate set: $1 is global only (a repo file could name its own program): set \"$1\" in ~/.claude/lean-gate.json" ;;
         opencode_model) case "$2" in
             opencode/*-free) ;;
             opencode-go/*) [ -n "$(go_model)" ] || die "delegate set: OpenCode Go is off (turn it on in the panel, Workflow and limits)" ;;
             *) die "delegate set: opencode_model must be an opencode/*-free model, or opencode-go/* while Go is on" ;;
           esac ;;
-        *) die "delegate set: unknown key $1 (runner, fallback, opencode_model)" ;;
+        *) die "delegate set: unknown key $1 (delegate, prefer.read, prefer.code, prefer.review, runner, fallback, opencode_model)" ;;
       esac
       # A temp file, not sed -i: BSD sed reads the next argument as a backup suffix
       touch "$DELEGATE_CFG"; sed "/^$1=/d" "$DELEGATE_CFG" > "$DELEGATE_CFG.tmp" && mv "$DELEGATE_CFG.tmp" "$DELEGATE_CFG"; echo "$1=$2" >> "$DELEGATE_CFG"
-      echo "saved $1=$2 in $DELEGATE_CFG" ;;
+      echo "saved $1=$2 in $DELEGATE_CFG"
+      if [ "$1" = runner ]; then if [ "$2" = none ]; then echo "4.0 reads runner=none as delegate=off"; else echo "4.0 reads runner=$2 as delegate=on"; fi; fi ;;
     check)
-      runner=$(cfg_get runner); runner=${runner:-none}; chain=$(delegate_chain)
-      if [ "$runner" = none ]; then echo "delegation off: do the work here"
+      runner=$(cfg_get runner); { [ -n "$runner" ] && [ "$runner" != none ]; } || runner=opencode; chain=$(delegate_chain)
+      if ! delegate_on; then echo "delegation off: do the work here"
       elif runner_up "$runner"; then echo "$runner is up"
       else echo "$runner is not available: delegation falls back in order (${chain:-none})"; fi ;;
     pick)
@@ -187,14 +222,24 @@ cmd_delegate() {
       esac
       case "${3:-}" in
         read|code|review)
-          [ -f "$(machine_file)" ] || { echo "lean-gate: no machine scan yet (lean-gate scan, then the owner approves): do the work here" >&2; return 3; }
-          if [ -n "${4:-}" ]; then
-            prov=$(scan_cli can-run "$4") || { echo "lean-gate: $4 cannot run, using the chain" >&2; prov=""; }
-            if [ -n "$prov" ] && [ "$scope" = local ] && [ "$(scan_cli model "$4" | cut -f2)" != local ]; then
-              echo "lean-gate: $4 is not a local model and this folder's mode allows local only, using the chain" >&2; prov=""
-            fi
-            [ -n "$prov" ] && pairs="$prov	$4"
+          # HD5: the project file says whether. An explicit delegate=off (or the old runner=none) keeps the work here; a folder
+          # with no choice runs the machine chain, as in 3.0.
+          if [ -n "$(cfg_get delegate)$(cfg_get runner)" ] && ! delegate_on; then
+            echo "lean-gate: delegation is off for this project ($DELEGATE_CFG): do the work here" >&2; return 3
           fi
+          [ -f "$(machine_file)" ] || { echo "lean-gate: no machine scan yet (lean-gate scan, then the owner approves): do the work here" >&2; return 3; }
+          # The model named for this run first, then the project's prefer.<kind> list, then the machine chain; each must be
+          # able to run here (approved, trialled) and, in a local-only folder, be local.
+          for m in ${4:+"$4"} $(prefer_list "$3"); do
+            case "$pairs" in *"	$m"|*"	$m
+"*) continue ;; esac
+            prov=$(scan_cli can-run "$m") || { echo "lean-gate: $m cannot run, using the next model" >&2; continue; }
+            if [ "$scope" = local ] && [ "$(scan_cli model "$m" | cut -f2)" != local ]; then
+              echo "lean-gate: $m is not a local model and this folder's mode allows local only, using the next model" >&2; continue
+            fi
+            pairs="${pairs:+$pairs
+}$prov	$m"
+          done
           if [ "$scope" = local ]; then p=$(scan_cli chain "$3" --local); else p=$(scan_cli chain "$3"); fi
           [ -n "$p" ] && pairs="${pairs:+$pairs
 }$p"
@@ -235,7 +280,7 @@ cmd_delegate() {
         local in_tok; in_tok=$(( $(find "$dir" -type f -exec cat {} + 2>/dev/null | wc -c) / 4 ))
         while IFS='	' read -r prov m; do
           [ -n "$m" ] || continue
-          if run_on "$prov" "$dir" "$out" "$m"; then
+          if run_on "$prov" "$dir" "$out" "$m" "${3:-read}"; then
             drop_sandbox "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."
             node "$(lg_root)/core/cli.mjs" tokens add --ledger "$(data_dir)/ledger.tsv" --project "$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")" \
               --kind "${3:-default}" --model "$m" --in "$in_tok" --out "$(tok "$out")" 2>/dev/null || true

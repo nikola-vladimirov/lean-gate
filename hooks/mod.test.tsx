@@ -50,8 +50,10 @@ function world(on: On, files: Record<string, string>) {
     lastTag: '',
     // The tags `git rev-parse -q --verify refs/tags/<name>` finds; undefined = every name is a tag.
     tags: undefined as string[] | undefined,
+    // Environment variables the hooks see; a test may add to it.
+    env: { HOME: 'C:/home' } as Record<string, string>,
   }
-  mock.env(on, { HOME: 'C:/home' })
+  on('env.get', (_, e) => ({ value: ctx.env[e.name] }))
   mock.clock(on, { now: 1_700_000_000_000 })
   on('session.cwd', () => (ctx.cwdFails ? { deny: 'boom' } : { value: ctx.cwd }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -644,6 +646,16 @@ test('session.start trims the violation log to its last 2000 lines, after the se
   expect(kept.length).toBe(2000)
   expect(kept[0]).toBe('row 101')
   expect(kept.at(-1)).toBe('row 2100')
+})
+
+test('4.0 D51: on a non-Anthropic server the Claude-only agent rules are off, the rest stay', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  w.env.ANTHROPIC_BASE_URL = 'http://localhost:11434'
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toBeUndefined()
+  expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
+  // Anthropic's own host is still Claude.
+  w.env.ANTHROPIC_BASE_URL = 'https://api.anthropic.com'
+  expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toContain('Haiku')
 })
 
 test('config: a project file may only raise rules (D62), never the mode, and bad JSON falls back to defaults', async ($, on) => {

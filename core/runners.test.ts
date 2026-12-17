@@ -1,6 +1,45 @@
 import { expect, test } from 'claude-code/testing'
 
-import { argvFor, BUILTIN_RUNNERS, isLocal, runnersFrom, type CliRunner } from './runners'
+import { argvFor, BUILTIN_RUNNERS, claudeRunFor, isLocal, modelIsLocal, runnersFrom, type ClaudeRunner, type CliRunner } from './runners'
+
+test('HP3: claude helpers: built-ins, profiles in runners.json, and which models are local', () => {
+  expect(BUILTIN_RUNNERS['claude@ollama']).toEqual({ type: 'claude', base_url: 'http://localhost:11434', token: 'ollama', local: true })
+  expect(modelIsLocal(BUILTIN_RUNNERS['claude@ollama'] as ClaudeRunner, 'qwen3:8b')).toBe(true)
+  expect(modelIsLocal(BUILTIN_RUNNERS['claude@ollama'] as ClaudeRunner, 'deepseek-v4.1-flash:1214-cloud')).toBe(false)
+  expect(isLocal(BUILTIN_RUNNERS.claude as ClaudeRunner)).toBe(false)
+  expect(isLocal(BUILTIN_RUNNERS['claude@omniroute'] as ClaudeRunner)).toBe(false)
+  const { runners, problems } = runnersFrom(JSON.stringify({
+    'claude@mine': { type: 'claude', base_url: 'http://localhost:9999', token: 'x', local: true },
+    'claude@spaced': { type: 'claude', base_url: 'http://localhost:1', token: 'has space' },
+    'other@x': { type: 'claude', base_url: 'http://localhost:2' },
+    'http@x': { type: 'http', url: 'http://localhost:2/v1' },
+    'cli@x': { command: 'x', run: [], input: 'stdin', output: 'text' },
+  }))
+  expect(runners['claude@mine']).toEqual({ type: 'claude', base_url: 'http://localhost:9999', token: 'x', local: true })
+  expect(problems.map(p => p.split(' ')[1])).toEqual(['claude@spaced', 'other@x', 'http@x', 'cli@x'])
+})
+
+test('HP3: a claude run: tools by kind, never Agent or Bash (D52), lean-gate off inside, profile env, and a missing key', () => {
+  const login = BUILTIN_RUNNERS.claude as ClaudeRunner
+  const read = claudeRunFor(login, 'claude/sonnet', 'read', { A: '1', B: undefined, ANTHROPIC_BASE_URL: 'http://localhost:11434', ANTHROPIC_MODEL: 'x' })
+  expect(read.args.slice(0, 5)).toEqual(['-p', '--model', 'sonnet', '--tools', 'Read,Grep,Glob'])
+  expect(read.args.join(' ')).toContain('"lean-gate@lean-gate":false')
+  // A parent session on another backend never redirects a run on the owner's login.
+  expect(read.env).toEqual({ A: '1' })
+  // Read-only for code too: a headless acceptEdits run once edited a file outside its folder.
+  const code = claudeRunFor(login, 'claude/opus', 'code', {})
+  for (const r of [read, code]) {
+    const at = (flag: string) => r.args[r.args.indexOf(flag) + 1]
+    expect([at('--tools'), at('--allowedTools'), at('--permission-mode')]).toEqual(['Read,Grep,Glob', 'Read,Grep,Glob', 'default'])
+    expect(at('--disallowedTools')).toBe('Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task')
+  }
+  const omni = BUILTIN_RUNNERS['claude@omniroute'] as ClaudeRunner
+  const p = claudeRunFor(omni, 'claude@omniroute/gpt-oss', 'review', { ANTHROPIC_AUTH_TOKEN: 's', OMNIROUTE_API_KEY: 'k' })
+  expect(p.args.slice(0, 2)).toEqual(['-p', '--bare'])
+  expect(p.env).toMatchObject({ ANTHROPIC_BASE_URL: 'http://localhost:20128', ANTHROPIC_API_KEY: 'k', ANTHROPIC_MODEL: 'gpt-oss', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'gpt-oss', CLAUDE_CODE_SUBAGENT_MODEL: 'gpt-oss' })
+  expect(p.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+  expect(() => claudeRunFor(omni, 'claude@omniroute/gpt-oss', 'read', {})).toThrow('OMNIROUTE_API_KEY')
+})
 
 test('HP2: http helpers: LM Studio is local, omniroute is not; a local flag on a remote URL never counts; bad entries are skipped', () => {
   expect(isLocal(BUILTIN_RUNNERS.lmstudio!)).toBe(true)

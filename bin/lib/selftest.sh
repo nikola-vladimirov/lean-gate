@@ -310,6 +310,20 @@ cmd_selftest() {
   printf '{\n  "opencode_cli": "C:\\\\x\\\\oc.exe",\n  "opencode_auto": true\n}\n' > "$dl/lean-gate.json"
   [ "$(CLAUDE_CONFIG_DIR="$dl" runner_cli)" = "C:/x/oc.exe" ] || { echo "FAIL global opencode_cli not read: $(CLAUDE_CONFIG_DIR="$dl" runner_cli)"; fail=1; }
   CLAUDE_CONFIG_DIR="$dl" runner_auto || { echo "FAIL global opencode_auto not read"; fail=1; }
+  # 4.0 HD5: the project file says whether; old runner= files read the same; prefer lists are checked before use
+  printf 'runner=opencode\n' > "$dl/.lean-project"; (cd "$dl" && delegate_on) || { echo "FAIL runner=opencode is not delegate=on"; fail=1; }
+  printf 'runner=none\n' > "$dl/.lean-project"; (cd "$dl" && delegate_on) && { echo "FAIL runner=none is not delegate=off"; fail=1; }
+  printf 'delegate=off\nrunner=opencode\n' > "$dl/.lean-project"; (cd "$dl" && delegate_on) && { echo "FAIL delegate=off lost to runner="; fail=1; }
+  [ -z "$(cd "$dl" && delegate_chain)" ] || { echo "FAIL delegate=off still has a chain"; fail=1; }
+  printf 'delegate=on\n' > "$dl/.lean-project"; [ "$(cd "$dl" && delegate_chain)" = opencode ] || { echo "FAIL delegate=on has no chain"; fail=1; }
+  printf 'prefer.code=bad id,*,ollama/qwen3:8b,claude@ollama/x:1\n' > "$dl/.lean-project"
+  [ "$(cd "$dl" && prefer_list code 2> "$dl/err" | paste -sd, -)" = "ollama/qwen3:8b,claude@ollama/x:1" ] || { echo "FAIL prefer list: $(cd "$dl" && prefer_list code 2>/dev/null)"; fail=1; }
+  [ "$(grep -c 'not a model id' "$dl/err")" = 2 ] || { echo "FAIL bad prefer ids not named: $(cat "$dl/err")"; fail=1; }
+  (cd "$dl" && cmd_delegate set prefer.code 'ollama/qwen3:8b,bad id') > /dev/null 2>&1 && { echo "FAIL set prefer.code took a bad id"; fail=1; }
+  (cd "$dl" && cmd_delegate set prefer.code 'ollama/qwen3:8b' > /dev/null) && grep -q '^prefer.code=ollama/qwen3:8b$' "$dl/.lean-project" || { echo "FAIL set prefer.code did not save"; fail=1; }
+  printf 'delegate=off\n' > "$dl/.lean-project"
+  (cd "$dl" && LEAN_BOARD="$dl/none.md" cmd_delegate run "$dl/.lean-project" "$dl/out" code) > /dev/null 2> "$dl/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'delegation is off for this project' "$dl/err" || { echo "FAIL code run with delegate=off: $rc $(cat "$dl/err")"; fail=1; }
   # session-end draft: nothing under two user messages; one dated draft otherwise, never overwritten
   hk="$(dirname "$0")/../scripts/session-end.sh"; mkdir -p "$tmp/hook"
   printf '%s\n' '{"type":"user","message":"hi"}' > "$tmp/hook/one.jsonl"

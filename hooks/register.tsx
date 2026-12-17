@@ -327,6 +327,13 @@ function enqueue<T>(mem: Mem, job: () => Promise<T>): Promise<T> {
 }
 
 // Windows sets USERPROFILE, not HOME.
+// 4.0 D51: Claude Code pointed at a non-Anthropic server (ollama launch claude, a proxy) or running a non-Claude model.
+const otherBackend = async ($: EngineInterface): Promise<boolean> => {
+  const base = (await $.env.get('ANTHROPIC_BASE_URL')) ?? ''
+  if (base !== '' && !/^https:\/\/([a-z0-9-]+\.)*anthropic\.com(\/|$)/i.test(base)) return true
+  const model = await $.session.model().catch(() => '')
+  return model !== '' && !/claude|opus|sonnet|haiku|fable/i.test(model)
+}
 const home = async ($: EngineInterface) => (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
 const claudeDir = async ($: EngineInterface) => norm((await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${await home($)}/.claude`)
 
@@ -1044,11 +1051,13 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   }
 
   if (e.tool === 'Agent') {
+    // 4.0 D51: on another backend every subagent runs on that backend too, so the Claude-only model rules are off.
+    const claude = !(await otherBackend($))
     if (isLead && cfg.max_agents > 0 && mem.agents > cfg.max_agents) {
       const deny = await trip($, mem, cfg, 'max-agents', `${mem.agents} subagents this turn, the limit is ${cfg.max_agents}`, `lean-gate: at most ${cfg.max_agents} subagents per turn for this project; fold the work into fewer agents`)
       if (deny !== undefined) return deny
     }
-    if (isLead) {
+    if (isLead && claude) {
       // Count and check in one step, with nothing awaited between, so parallel agents are each counted.
       const hit = sectionsFor(cfg.routing, rec)
       for (const k of hit) mem.agentsBy[k] = (mem.agentsBy[k] ?? 0) + 1
@@ -1070,7 +1079,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
       if (deny !== undefined) return deny
     }
     // A task routed to OpenCode (the route button) keeps every agent off Claude.
-    if (isLead) {
+    if (isLead && claude) {
       const { route } = await load($)
       if (isRunner(route)) {
         const deny = await trip($, mem, cfg, 'opencode-routed-work', `agent during a task routed to ${route}`, `lean-gate: this task is routed to ${runnerText(route)}`)
@@ -1084,7 +1093,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
       'opencode-routed-work': `lean-gate: ${runners.join(', ')} work goes to a helper outside Claude, so a Claude agent must use the model and effort of work Claude does here. For ${runners.map(k => `${k} work: ${runnerText(cfg.routing[k], k)}`).join('; ')}`,
       'lead-only': `lean-gate: ${cfg.lead} is the lead session's level (how careful: ${cfg.mode_name}): only this session runs at it. Give the agent the model and effort of its kind of work, or do the work here`,
     } as const
-    for (const p of agentProblems(e, cfg.routing, cfg.lead)) {
+    for (const p of claude ? agentProblems(e, cfg.routing, cfg.lead) : []) {
       const deny = await trip($, mem, cfg, p.rule, p.detail, msg[p.rule as keyof typeof msg])
       if (deny !== undefined) return deny
     }
@@ -1480,8 +1489,9 @@ export const register: Register = on => {
       const choice = await folderMode($, (await layers($)).global).catch((): ModeChoice => ({ source: 'none', problems: [] }))
       out.push(...modeText(choice), ...choice.problems.map(p => `How careful problem (tell the person): ${p}.`))
       const table = ROUTING_KEYS.map(k => `${k} ${routing[k]}${agent_caps[k] ? ` (max ${agent_caps[k]})` : ''}`).join('; ')
-      out.push(`lean-gate is on (guardrails: ${LEVEL_WORD[mode]}); its Who does what list outranks any model, effort or agent count in the skill guides: ${table}. Every Agent call names model and effort; a Stop me is a stop.`)
-      for (const k of runnerSections(routing)) out.push(`${k} work goes to ${runnerText(routing[k], k)}; security, architecture and the final check stay on Claude.`)
+      if (await otherBackend($)) out.push(`lean-gate is on (guardrails: ${LEVEL_WORD[mode]}). This session runs on a model outside Claude, so do the work here: the Who does what list and lean-gate delegate are for Claude sessions.`)
+      else out.push(`lean-gate is on (guardrails: ${LEVEL_WORD[mode]}); its Who does what list outranks any model, effort or agent count in the skill guides: ${table}. Every Agent call names model and effort; a Stop me is a stop.`)
+      if (!(await otherBackend($))) for (const k of runnerSections(routing)) out.push(`${k} work goes to ${runnerText(routing[k], k)}; security, architecture and the final check stay on Claude.`)
       if (opencode_go !== '' && runnerSections(routing).length === 0) out.push(`OpenCode Go is on (${opencode_go}): bulk reading, sweeps, fixtures and lint loops may go to lean-gate delegate run <brief> <output> go first.`)
     }
     if (auto_memory) out.push('Record decisions, milestones and facts the next session needs yourself: lean-gate memory add "<one line>" --tag decision|state|link|note.')

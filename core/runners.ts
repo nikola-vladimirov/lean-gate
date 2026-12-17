@@ -9,11 +9,20 @@ export type CliRunner = { type?: 'cli'; command: string; run: string[]; input: '
 // HD3: any OpenAI-compatible server (LM Studio, omniroute, Ollama's /v1, any URL). key_env names the environment variable that
 // holds its key (never the key itself). local: the server runs the models on this machine; a URL that is not localhost never is.
 export type HttpRunner = { type: 'http'; url: string; key_env?: string; local: boolean }
-export type Runner = CliRunner | HttpRunner
+// HD4: Claude Code headless. No base_url: the owner's own Claude login. base_url: a backend profile (HD4), its key from `token`
+// (a literal that is no secret, as Ollama's) or from the environment variable `key_env` names.
+export type ClaudeRunner = { type: 'claude'; base_url?: string; token?: string; key_env?: string; local: boolean }
+export type Runner = CliRunner | HttpRunner | ClaudeRunner
 
 const LOCAL_URL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i
 // HD7: the `local` scope admits only a helper that runs here.
-export const isLocal = (r: Runner): boolean => r.type === 'http' ? r.local && LOCAL_URL.test(r.url) : true
+export const isLocal = (r: Runner): boolean => {
+  if (r.type === 'http') return r.local && LOCAL_URL.test(r.url)
+  if (r.type === 'claude') return r.local && r.base_url !== undefined && LOCAL_URL.test(r.base_url)
+  return true
+}
+// An Ollama model named `...:cloud` or `...-cloud` runs on Ollama's servers, whatever the helper.
+export const modelIsLocal = (r: Runner, model: string): boolean => isLocal(r) && !/(?:^|[-:])cloud$/.test(model)
 
 // Placeholders in `command` and `run`: {model} (the full id), {model_bare} (without its `runner/` prefix), {out}, {auto} (the
 // global opencode_auto flag; dropped when off), {opencode_cli} (the global or scanned OpenCode program).
@@ -31,9 +40,15 @@ export const BUILTIN_RUNNERS: Record<string, Runner> = {
   // HP2: LM Studio's local server (only while its app is open) and omniroute, which routes to remote models with its own key.
   lmstudio: { type: 'http', url: 'http://localhost:1234/v1', local: true },
   omniroute: { type: 'http', url: 'http://localhost:20128/v1', key_env: 'OMNIROUTE_API_KEY', local: false },
+  // HP3: Claude Code itself, on the owner's login or on a backend profile (ids claude/<model>, claude@<profile>/<model>).
+  claude: { type: 'claude', local: false },
+  'claude@ollama': { type: 'claude', base_url: 'http://localhost:11434', token: 'ollama', local: true },
+  'claude@omniroute': { type: 'claude', base_url: 'http://localhost:20128', key_env: 'OMNIROUTE_API_KEY', local: false },
 }
 
-const NAME = /^[a-z][a-z0-9-]{0,30}$/
+// Only a claude helper may carry an @profile part.
+const NAME = /^[a-z][a-z0-9-]{0,30}(@[a-z][a-z0-9-]{0,30})?$/
+const KEY_ENV = /^[A-Z_][A-Z0-9_]{0,60}$/
 const INPUTS = ['file', 'stdin', 'inline'] as const
 const OUTPUTS = ['text', 'opencode-json', 'out-file'] as const
 // One argument per line goes to the shell, so a value may not hold a line break.
@@ -52,9 +67,22 @@ export function runnersFrom(text: string | undefined): { runners: Record<string,
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { runners, problems: ['runners.json is not an object: the built-in helpers only'] }
   for (const [name, v] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof v === 'object' && v !== null && (v as { type?: unknown }).type === 'claude') {
+      const c = v as Partial<ClaudeRunner>
+      const ok = NAME.test(name) && (name === 'claude' || name.startsWith('claude@'))
+        && (c.base_url === undefined || (typeof c.base_url === 'string' && /^https?:\/\/[^\s]+$/.test(c.base_url)))
+        && (c.token === undefined || (typeof c.token === 'string' && /^\S{1,200}$/.test(c.token)))
+        && (c.key_env === undefined || (typeof c.key_env === 'string' && KEY_ENV.test(c.key_env)))
+      if (!ok) {
+        problems.push(`runners.json: ${name} skipped (a claude helper is named claude or claude@<name>, base_url is http(s)://..., token one word of at most 200 characters, key_env an environment variable name)`)
+        continue
+      }
+      runners[name] = { type: 'claude', ...(c.base_url === undefined ? {} : { base_url: c.base_url }), ...(c.token === undefined ? {} : { token: c.token }), ...(c.key_env === undefined ? {} : { key_env: c.key_env }), local: c.local === true }
+      continue
+    }
     if (typeof v === 'object' && v !== null && (v as { type?: unknown }).type === 'http') {
       const h = v as Partial<HttpRunner>
-      const ok = NAME.test(name) && typeof h.url === 'string' && /^https?:\/\/[^\s]+$/.test(h.url) && (h.key_env === undefined || (typeof h.key_env === 'string' && /^[A-Z_][A-Z0-9_]{0,60}$/.test(h.key_env)))
+      const ok = NAME.test(name) && !name.includes('@') && typeof h.url === 'string' && /^https?:\/\/[^\s]+$/.test(h.url) && (h.key_env === undefined || (typeof h.key_env === 'string' && KEY_ENV.test(h.key_env)))
       if (!ok) {
         problems.push(`runners.json: ${name} skipped (an http helper needs url http(s)://..., and key_env, when given, is an environment variable name)`)
         continue
@@ -63,7 +91,7 @@ export function runnersFrom(text: string | undefined): { runners: Record<string,
       continue
     }
     const e = v as Partial<CliRunner> | null
-    const ok = NAME.test(name) && typeof e === 'object' && e !== null && oneLine(e.command) && Array.isArray(e.run) && e.run.every(oneLine)
+    const ok = NAME.test(name) && !name.includes('@') && typeof e === 'object' && e !== null && oneLine(e.command) && Array.isArray(e.run) && e.run.every(oneLine)
       && INPUTS.includes(e.input as CliRunner['input']) && OUTPUTS.includes(e.output as CliRunner['output'])
     if (!ok) {
       problems.push(`runners.json: ${name} skipped (needs command, run as a list of one-line strings, input file|stdin|inline, output text|opencode-json|out-file)`)
@@ -83,4 +111,30 @@ export function argvFor(r: CliRunner, v: Vars): { program: string; args: string[
   const bare = bareModel(v.model)
   const fill = (s: string) => s.replace(/\{model\}/g, v.model).replace(/\{model_bare\}/g, bare).replace(/\{out\}/g, v.out).replace(/\{opencode_cli\}/g, v.opencodeCli)
   return { program: fill(r.command), args: r.run.flatMap(a => (a === '{auto}' ? (v.auto ? ['--auto'] : []) : [fill(a)])) }
+}
+
+// Settings Claude Code reads that would point a run at another server or model: a plain `claude` run drops them, so a parent
+// session on another backend never redirects it.
+const BACKEND_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']
+
+// HD4: the arguments and environment of one headless Claude Code run. Read-only for every kind (no Edit, Write, Bash, web or
+// agents): seen 2026-12-17, acceptEdits let a headless run edit a file outside its folder, and the job folder is thrown away
+// anyway, so code comes back as text like every helper's. `kind` stays in the signature for the job contract (P4). lean-gate's
+// own hooks and ponytail are off inside it. A profile adds --bare (no hooks, plugins or CLAUDE.md; Claude Code then offers Read
+// and Edit only, so Read is all that is left) and points every model alias at the one model.
+export function claudeRunFor(r: ClaudeRunner, model: string, _kind: string, env: Record<string, string | undefined>): { args: string[]; env: Record<string, string> } {
+  const m = bareModel(model)
+  const tools = 'Read,Grep,Glob'
+  const args = ['-p', ...(r.base_url === undefined ? [] : ['--bare']), '--model', m, '--tools', tools, '--allowedTools', tools,
+    '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task',
+    '--permission-mode', 'default', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
+    '--settings', JSON.stringify({ enabledPlugins: { 'lean-gate@lean-gate': false, 'ponytail@ponytail': false } })]
+  const clean: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !BACKEND_ENV.includes(k)) clean[k] = v
+  if (r.base_url === undefined) return { args, env: clean }
+  const key = r.token ?? (r.key_env === undefined ? undefined : env[r.key_env])
+  if (key === undefined || key === '') throw new Error(`the ${r.key_env ?? 'key'} for ${r.base_url} is not set`)
+  Object.assign(clean, { ANTHROPIC_BASE_URL: r.base_url, ANTHROPIC_API_KEY: key, ANTHROPIC_MODEL: m, ANTHROPIC_DEFAULT_OPUS_MODEL: m,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: m, ANTHROPIC_DEFAULT_HAIKU_MODEL: m, CLAUDE_CODE_SUBAGENT_MODEL: m })
+  return { args, env: clean }
 }
