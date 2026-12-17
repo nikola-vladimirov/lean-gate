@@ -16,7 +16,8 @@ export const modelIsLocal = (r, model) => isLocal(r) && !/(?:^|[-:])cloud$/.test
 export const BUILTIN_RUNNERS = {
     opencode: {
         command: '{opencode_cli}',
-        run: ['run', '--model', '{model}', '{auto}', '--format', 'json', '--file', 'brief.md', 'Do the task in the attached brief. Reply with the result only.'],
+        // D53: plan, OpenCode's agent that refuses file changes; runs only when the owner allows unconfined OpenCode at all.
+        run: ['run', '--agent', 'plan', '--model', '{model}', '{auto}', '--format', 'json', '--file', 'brief.md', 'Do the task in the attached brief. Reply with the result only.'],
         input: 'file',
         output: 'opencode-json',
     },

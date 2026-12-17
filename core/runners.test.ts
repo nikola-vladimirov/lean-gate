@@ -60,8 +60,8 @@ test('HP2: http helpers: LM Studio is local, omniroute is not; a local flag on a
 const v = { model: 'ollama/deepseek-v4.1-flash:cloud', out: 'C:/job/answer.md', auto: false, opencodeCli: 'C:/oc/opencode-cli.exe' }
 
 test('HP1: the built-in helpers give the same command lines as 3.0.4 run_on', () => {
-  expect(argvFor(BUILTIN_RUNNERS.opencode as CliRunner, v)).toEqual({ program: 'C:/oc/opencode-cli.exe', args: ['run', '--model', 'ollama/deepseek-v4.1-flash:cloud', '--format', 'json', '--file', 'brief.md', 'Do the task in the attached brief. Reply with the result only.'] })
-  expect(argvFor(BUILTIN_RUNNERS.opencode as CliRunner, { ...v, auto: true }).args.slice(0, 4)).toEqual(['run', '--model', 'ollama/deepseek-v4.1-flash:cloud', '--auto'])
+  expect(argvFor(BUILTIN_RUNNERS.opencode as CliRunner, v)).toEqual({ program: 'C:/oc/opencode-cli.exe', args: ['run', '--agent', 'plan', '--model', 'ollama/deepseek-v4.1-flash:cloud', '--format', 'json', '--file', 'brief.md', 'Do the task in the attached brief. Reply with the result only.'] })
+  expect(argvFor(BUILTIN_RUNNERS.opencode as CliRunner, { ...v, auto: true }).args.slice(0, 6)).toEqual(['run', '--agent', 'plan', '--model', 'ollama/deepseek-v4.1-flash:cloud', '--auto'])
   expect(argvFor(BUILTIN_RUNNERS.ollama as CliRunner, v)).toEqual({ program: 'ollama', args: ['run', 'deepseek-v4.1-flash:cloud'] })
   expect(argvFor(BUILTIN_RUNNERS.codex as CliRunner, v).args).toEqual(['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--output-last-message', 'C:/job/answer.md', '-'])
   expect(BUILTIN_RUNNERS.gemini).toMatchObject({ command: 'gemini', input: 'stdin', output: 'text' })

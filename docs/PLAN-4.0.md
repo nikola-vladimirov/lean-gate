@@ -293,6 +293,18 @@ The owner tried a hosted ICM workspace product and asked for six of its ideas, b
 
 - **D52. Only the lead starts sessions; a helper stays on its own model.** Owner, 2026-12-17. A helper run (Ollama, OpenCode, a Claude Code helper, a Sonnet agent) never starts a session, and never starts work on another provider or another model: at most subagents of its own model on its own provider. Decided by the lead: helpers get no subagent tool at all for now, the simplest form that keeps the rule. The Claude Code adapter's tool list holds no Agent, Task or session tool (a test pins it), and with a profile every model alias points at the one model anyway. OpenCode's own `task` subagent tool is turned off for delegated runs (P4). Up to 3 Sonnet agents at max effort may run beside the helpers, started by the lead only.
 
+- **D53. OpenCode runs are suspended until they can be held in.** Seen 2026-12-17 with OpenCode 2.6.1 and `opencode/deepseek-v4.1-flash-free`:
+  - an `opencode run` for a delegated job ran a shell command, wrote files and started a subagent;
+  - its tool list also holds session and worktree creation, browser and Android (adb) tools, and an `execute` tool that runs code calling the others;
+  - `OPENCODE_CONFIG_CONTENT` with a deny-all `permission` or `tools` map changed nothing (the run attaches to the desktop app's server, whose config is fixed);
+  - `--agent plan` refused the file writes but still started a subagent.
+
+  So OpenCode breaks D52 and the sandbox. Decided by the lead:
+  - the chain skips the `opencode` helper and the `free` and `go` tiers stop with a plain message, unless the owner sets `"opencode_unconfined": true` in the global config (owner-only file), knowing what it allows;
+  - when it is allowed, runs use `--agent plan`;
+  - the same DeepSeek models run instead through Ollama (`ollama/...`, no tools at all) or `claude@ollama/...` (read-only, checked);
+  - re-test with each OpenCode release, and lift the suspension when a deny holds. [P3, built after P4's first pass]
+
 ## P3 in detail: Helpers (any tool, any model)
 
 Merged from the former `docs/PLAN-runners.md` on 2026-12-17. Its ids carry an H (HD1, HQ1, HP0) so they never clash with this plan's D, Q and P numbers. Builds on 3.0.4.

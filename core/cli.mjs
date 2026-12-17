@@ -145,6 +145,11 @@ async function main() {
     runVault(args.slice(1));
     return;
   }
+  if (args[0] === 'job') {
+    const { runJob } = await import('./jobs-cli.mjs');
+    runJob(args.slice(1));
+    return;
+  }
   let project = slash(process.cwd());
   const run = (command, commandArgs, timeout) => {
     try {
@@ -198,6 +203,7 @@ async function main() {
       'lean-gate migrate [--apply | --undo] [--workspace <dir>]',
       'lean-gate mode [show | scope | list | use | forget | edit | reset]',
       'lean-gate scan [status | approve | revoke | tools | versions | env | chain <kind>]',
+      'lean-gate job [new <short-name> | list | run <job> [model] | verdict <job> <verdict> [why] | check <job>]',
     ].join('\n'));
     process.exitCode = 2;
   };

@@ -38,6 +38,7 @@
 #   lean-gate move-to-vault [--path <dir>] [--apply|--undo]   4.0: copy settings and standing rules into <dir>/_lean/, undo
 #   lean-gate scan [status | approve | revoke | tools confirm | versions | env | chain <kind>]   machine scan: models, the allowlist, toolchains
 #   lean-gate mode [show | scope | list | use | forget | edit | reset]   the folder mode (by git remote, then path, then the default)
+#   lean-gate job new <short-name> [--kind K] | list | run <job> [model] | verdict <job> accepted|fixed|redone [why] | check <job>   4.0: jobs as folders
 set -u
 # Command groups live in bin/lib; sourcing them defines their functions before the dispatch below runs.
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib"
@@ -1116,6 +1117,7 @@ case "$cmd" in
   migrate) cmd_core migrate "$@" ;;
   move-to-vault) cmd_core move-to-vault "$@" ;;
   runner) cmd_core runner "$@" ;;
+  job) cmd_job "$@" ;;
   scan) cmd_core scan "$@" ;;
   mode) cmd_core mode "$@" ;;
   tokens) cmd_tokens "$@" ;;

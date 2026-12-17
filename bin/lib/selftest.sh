@@ -324,6 +324,89 @@ cmd_selftest() {
   printf 'delegate=off\n' > "$dl/.lean-project"
   (cd "$dl" && LEAN_BOARD="$dl/none.md" cmd_delegate run "$dl/.lean-project" "$dl/out" code) > /dev/null 2> "$dl/err"; rc=$?
   [ "$rc" = 3 ] && grep -q 'delegation is off for this project' "$dl/err" || { echo "FAIL code run with delegate=off: $rc $(cat "$dl/err")"; fail=1; }
+  # 4.0 D53: OpenCode never runs unless the owner set opencode_unconfined (scan and runner stubbed: no machine file, no model)
+  rm -f "$dl/ran"; printf 'delegate=on\n' > "$dl/.lean-project"; echo '{}' > "$dl/lean-gate.json"
+  ( cd "$dl" && machine_file() { echo "$dl/lean-gate.json"; }; board_open() { :; }; run_on() { echo "$1" >> "$dl/ran"; return 1; }
+    scan_cli() { case "$1" in can-run) echo opencode ;; sandbox) mkdir -p "$4" && cp "$2" "$4/brief.md" ;; *) return 0 ;; esac; }
+    CLAUDE_CONFIG_DIR="$dl" cmd_delegate run "$dl/.lean-project" "$dl/out" free ) > /dev/null 2> "$dl/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'OpenCode runs are suspended' "$dl/err" && [ ! -f "$dl/ran" ] || { echo "FAIL OpenCode ran or was not named as suspended: $rc $(cat "$dl/ran" 2>/dev/null) $(cat "$dl/err")"; fail=1; }
+  echo '{"opencode_unconfined": true}' > "$dl/lean-gate.json"
+  ( cd "$dl" && machine_file() { echo "$dl/lean-gate.json"; }; board_open() { :; }; run_on() { echo "$1" >> "$dl/ran"; return 1; }
+    scan_cli() { case "$1" in can-run) echo opencode ;; sandbox) mkdir -p "$4" && cp "$2" "$4/brief.md" ;; *) return 0 ;; esac; }
+    CLAUDE_CONFIG_DIR="$dl" cmd_delegate run "$dl/.lean-project" "$dl/out" free ) > /dev/null 2>&1
+  grep -q '^opencode$' "$dl/ran" 2>/dev/null || { echo "FAIL opencode_unconfined did not let OpenCode run"; fail=1; }
+  # jobs (4.0 P4, D8, D9, D31): a job is a folder named for its day; a run sends the helper the contract and only the files its Inputs list names
+  jb="$tmp/jobs"; mkdir -p "$jb/proj/docs" "$jb/_templates/brief" "$jb/cfg"; git init -q "$jb/proj"
+  printf 'alpha\n' > "$jb/proj/docs/a.md"; printf 'beta\n' > "$jb/proj/docs/b.md"; printf 'private\n' > "$jb/proj/docs/unlisted.md"
+  printf '%s\n' '---' 'brief: <NNN-short-name>' 'project: <Project>' 'status: draft' '---' '' '<!-- test template -->' '## Inputs' '- `<exact path>`' '' '## Process' 'x' '' '## Outputs' 'x' '' '## Check' 'x' > "$jb/_templates/brief/CONTEXT.md"
+  jctx() { local d="$1"; shift; { printf '%s\n' '---' "brief: ${d##*/}" 'project: proj' 'kind: code' 'status: draft' '---' '' "# ${d##*/}: test" '' '## Inputs'; printf '%s\n' "$@"
+    printf '%s\n' '' '## Process' '1. Read them.' '' '## Outputs' '- `answer.md` in `output/`' '' '## Check' 'A person.'; } > "$d/CONTEXT.md"; }
+  # a stand-in for a helper that answered: the answer file, the board card and the lines the real delegate prints
+  job_stub_delegate() {
+    local n; n=$(( $(cat "$jb/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$jb/n"; pwd > "$jb/stub-pwd"; printf '%s\n' "$*" > "$jb/stub-args"; printf 'the answer\n' > "$3"
+    board_append add "D$n" "$4 run: stub"; board_append move "D$n" "doing awaiting a verdict"; board_append run "D$n" "model m/x; kind $4; brief $2; output $3; files none; tokens 1"
+    echo "delegated to stub (m/x): 1 tokens in $3. Verify it before using it."; echo "card D$n: give the verdict with lean-gate board verdict D$n accepted|fixed|redone [why]"
+  }
+  # a job folder is today's date and the name; the same name again that day gets -2
+  j1=$(cd "$jb/proj" && cmd_job new fix-login); j2=$(cd "$jb/proj" && cmd_job new second --kind review); j1b=$(cd "$jb/proj" && cmd_job new fix-login); jday=$(date +%F)
+  [ "${j1##*/}" = "$jday-fix-login" ] && [ "${j2##*/}" = "$jday-second" ] && [ "${j1b##*/}" = "$jday-fix-login-2" ] && [ -d "$j1/output" ] && grep -qx "brief: $jday-fix-login" "$j1/CONTEXT.md" \
+    && grep -qx 'status: draft' "$j1/CONTEXT.md" && grep -qx 'kind: review' "$j2/CONTEXT.md" && grep -q 'test template' "$j1/CONTEXT.md" || { echo "FAIL job new: $j1 $j2 $j1b"; fail=1; }
+  (cd "$jb/proj" && cmd_job new 'Bad Name') > /dev/null 2>&1 && { echo "FAIL job new took a bad name"; fail=1; }
+  # two inputs and a third file the contract does not list: the brief names exactly the two, and so does the sandbox
+  jctx "$j1" '- Working (this job): `docs/a.md`' '- Reference (every job): `docs/b.md`'
+  jspec=$(cd "$jb/proj" && job_node brief fix-login); jrc=$?; IFS=$'\t' read -r jbrief jout jkind <<< "$jspec"
+  [ "$jrc" = 0 ] && [ "$jkind" = code ] && [ "$(grep -c '^@file ' "$jbrief")" = 2 ] && grep -qx '@file docs/a.md' "$jbrief" && grep -qx '@file docs/b.md' "$jbrief" && ! grep -q unlisted "$jbrief" \
+    || { echo "FAIL job brief (rc $jrc): $jspec"; fail=1; }
+  # (scan_cli finds the core from $0, which is relative here: it runs from this folder and is given the project, as make_sandbox gives it $PWD)
+  jsb=$(mktemp -d "$tmp/jobs/sb.XXXXXX"); scan_cli sandbox "$jbrief" "$jb/proj" "$jsb" > /dev/null 2>&1
+  [ "$(cd "$jsb" && find . -type f | sort | tr '\n' ' ')" = './brief.md ./docs/a.md ./docs/b.md ' ] || { echo "FAIL job sandbox held: $(cd "$jsb" && find . -type f | sort | tr '\n' ' ')"; fail=1; }
+  # the next output goes beside the first
+  IFS=$'\t' read -r _ jout2 _ <<< "$(cd "$jb/proj" && job_node brief "${j1##*/}")"
+  [ "${jout##*/}" = answer.md ] && [ "${jout2##*/}" = answer-2.md ] || { echo "FAIL job output names: ${jout##*/} ${jout2##*/}"; fail=1; }
+  # a missing input is a fail: check.md says why, the status is failed, nothing is reserved or sent, exit 3
+  jctx "$j2" '- `docs/a.md`' '- `docs/nope.md`'
+  (cd "$jb/proj" && job_node brief second) > /dev/null 2> "$jb/err"; jrc=$?
+  [ "$jrc" = 3 ] && [ "$(sed -n 1p "$j2/check.md")" = 'fail: input missing: docs/nope.md' ] && grep -qx 'status: failed' "$j2/CONTEXT.md" && grep -q 'input missing: docs/nope.md' "$jb/err" \
+    && [ "$(cd "$jb/proj" && cmd_job check second)" = 'fail: input missing: docs/nope.md' ] && [ ! -e "$j2/.brief.md" ] && [ -z "$(ls -A "$j2/output")" ] || { echo "FAIL job with a missing input: rc $jrc"; fail=1; }
+  (cd "$jb/proj" && bash "$self" job verdict second accepted) > /dev/null 2>&1 && { echo "FAIL a failed job took a verdict"; fail=1; }
+  # a file named by an @file line outside the Inputs list would reach the sandbox, so the contract is refused
+  jctx "$j2" '- `docs/a.md`'; printf '%s\n' '@file docs/unlisted.md' >> "$j2/CONTEXT.md"
+  (cd "$jb/proj" && job_node brief second) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" = 3 ] && sed -n 1p "$j2/check.md" | grep -q 'starts with @file' && [ ! -e "$j2/.brief.md" ] || { echo "FAIL job let an @file line outside the Inputs list through: rc $jrc"; fail=1; }
+  # the whole run: the delegate starts in the project, gets the kind and the model, and the job waits with its card and its output
+  j3=$(cd "$jb/proj" && cmd_job new flow); jctx "$j3" '- `docs/a.md`' '- `docs/b.md`'; export LEAN_BOARD="$jb/BOARD.md"
+  (cd "$jb/proj"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job run flow ollama/qwen3:8b) > "$jb/run.out" 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && grep -q "judge it with lean-gate job verdict ${j3##*/} " "$jb/run.out" && grep -qx 'status: waiting' "$j3/CONTEXT.md" && grep -qx 'card: D1' "$j3/CONTEXT.md" && [ "$(cat "$j3/output/answer.md")" = 'the answer' ] \
+    && [ "$(cat "$jb/stub-pwd")" = "$(cd "$jb/proj" && pwd)" ] && grep -q "^run .*/${j3##*/}/.brief.md .*/${j3##*/}/output/answer.md code ollama/qwen3:8b\$" "$jb/stub-args" \
+    && grep -q "| note | D1 | job docs/jobs/${j3##*/}\$" "$LEAN_BOARD" || { echo "FAIL job run: rc $jrc $(cat "$jb/run.out" "$jb/stub-args")"; fail=1; }
+  (cd "$jb/proj" && cmd_job run flow) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" = 4 ] && [ "$(ls "$j3/output")" = answer.md ] && grep -qx 'status: waiting' "$j3/CONTEXT.md" || { echo "FAIL job run while it waits for its verdict: rc $jrc"; fail=1; }
+  # a verdict: fixed and redone need a why; accepted writes pass, the verdict line and the status, and the board card gets the same verdict
+  (cd "$jb/proj" && bash "$self" job verdict flow redone) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" != 0 ] && [ ! -e "$j3/check.md" ] && grep -qx 'status: waiting' "$j3/CONTEXT.md" || { echo "FAIL verdict redone without a why: rc $jrc"; fail=1; }
+  (cd "$jb/proj" && bash "$self" job verdict flow accepted) > "$jb/v.out" 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && [ "$(sed -n 1p "$j3/check.md")" = pass ] && [ "$(sed -n 2p "$j3/check.md")" = "verdict: accepted $(date +%F)" ] && grep -qx 'status: accepted' "$j3/CONTEXT.md" \
+    && grep -q '| verdict | D1 | accepted$' "$LEAN_BOARD" || { echo "FAIL verdict accepted: rc $jrc $(cat "$jb/v.out")"; fail=1; }
+  # a new run starts with no check: the earlier one is kept beside it, the new output goes beside the first; redone says why on the board too
+  (cd "$jb/proj"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job run flow) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && [ -f "$j3/output/answer-2.md" ] && [ "$(sed -n 1p "$j3/check-1.md")" = pass ] && [ ! -e "$j3/check.md" ] && [ "$(cd "$jb/proj" && cmd_job check flow)" = none ] && grep -qx 'card: D2' "$j3/CONTEXT.md" \
+    || { echo "FAIL job run again: rc $jrc"; fail=1; }
+  (cd "$jb/proj" && LESSONS_FILE="$jb/LESSONS.md" CLAUDE_CONFIG_DIR="$jb/cfg" bash "$self" job verdict flow redone 'the answer used the wrong title') > "$jb/v2.out" 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && [ "$(sed -n 1p "$j3/check.md")" = 'fail: the answer used the wrong title' ] && grep -qx 'status: redone' "$j3/CONTEXT.md" && grep -qx 'why: the answer used the wrong title' "$j3/CONTEXT.md" \
+    && grep -q '| verdict | D2 | redone: the answer used the wrong title$' "$LEAN_BOARD" && grep -q 'wrong title' "$jb/LESSONS.md" || { echo "FAIL verdict redone: rc $jrc $(cat "$jb/v2.out")"; fail=1; }
+  # a run that gets no answer leaves the job a draft and leaves no empty output behind
+  (cd "$jb/proj"; cmd_delegate() { return 3; }; cmd_job run flow) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" = 3 ] && grep -qx 'status: draft' "$j3/CONTEXT.md" && [ "$(ls "$j3/output" | LC_ALL=C sort | tr '\n' ' ')" = 'answer-2.md answer.md ' ] || { echo "FAIL job run with no answer: rc $jrc $(ls "$j3/output")"; fail=1; }
+  # a name that two jobs share is refused with both listed; the folder name reaches one; a part of a name reaches none; the -2 job has its own name
+  mkdir -p "$jb/proj/docs/jobs/2026-01-01-second"
+  jamb=$(cd "$jb/proj" && bash "$self" job check second 2>&1); jrc=$?
+  [ "$jrc" != 0 ] && [ "$jamb" = "lean-gate: job: second is more than one job (2026-01-01-second, $jday-second): give the whole folder name" ] \
+    && [ "$(cd "$jb/proj" && bash "$self" job check "$jday-second")" = "$(sed -n 1p "$j2/check.md")" ] && [ "$(cd "$jb/proj" && bash "$self" job check fix-login-2)" = none ] \
+    && ! (cd "$jb/proj" && bash "$self" job check login) > /dev/null 2>&1 || { echo "FAIL job names: rc $jrc $jamb"; fail=1; }
+  jl=$(cd "$jb/proj" && bash "$self" job list)
+  printf '%s\n' "$jl" | grep -qxF "${j1##*/}  running  code  inputs:2  outputs:0  check:none" && printf '%s\n' "$jl" | grep -qxF "${j3##*/}  draft  code  inputs:2  outputs:2  check:none" \
+    && printf '%s\n' "$jl" | grep -qxF '2026-01-01-second  ?  ?  inputs:?  outputs:0  check:none' && [ "$(printf '%s\n' "$jl" | head -n 1)" = '2026-01-01-second  ?  ?  inputs:?  outputs:0  check:none' ] || { echo "FAIL job list was: $jl"; fail=1; }
+  unset LEAN_BOARD
   # session-end draft: nothing under two user messages; one dated draft otherwise, never overwritten
   hk="$(dirname "$0")/../scripts/session-end.sh"; mkdir -p "$tmp/hook"
   printf '%s\n' '{"type":"user","message":"hi"}' > "$tmp/hook/one.jsonl"
@@ -479,7 +562,7 @@ doc_coverage() {
     words=$(node "$root/core/words-check.mjs" 2>&1) || { echo "FAIL old terms in the text lean-gate shows:"; echo "$words"; fail=1; }
   fi
   # The compiled core (core/dist/*.js, run by the CLI and git hooks) has every function its source exports: a stale copy fails.
-  for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project; do
+  for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project jobs; do
     miss=""
     for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/$m.ts" | awk '{print $NF}'); do
       grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/$m.js" 2>/dev/null || miss="$miss $x"

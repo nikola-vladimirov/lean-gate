@@ -27,6 +27,13 @@ runner_auto() {
   local g="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json"
   [ -f "$g" ] && tr -d '\n' < "$g" | grep -q -E '"opencode_auto"[[:space:]]*:[[:space:]]*true'
 }
+# 4.0 D53: an OpenCode run cannot be held in (seen 2026-12-17: it ran shell commands, wrote files and started a subagent whatever
+# lean-gate asked), so OpenCode runs only when the owner sets "opencode_unconfined": true in the global file. Global only.
+opencode_unconfined() {
+  local g="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json"
+  [ -f "$g" ] && tr -d '\n' < "$g" | grep -q -E '"opencode_unconfined"[[:space:]]*:[[:space:]]*true'
+}
+OPENCODE_SUSPENDED='lean-gate: OpenCode runs are suspended (4.0 D53: an OpenCode run can run shell commands, write files and start subagents whatever lean-gate asks). Use a kind run (read, code or review) with an ollama/ or claude@ollama/ model, or the owner sets "opencode_unconfined": true in ~/.claude/lean-gate.json'
 # The model for a tier: go (the Go model) or free (the project's free model, else the default). No tier: the project's model,
 # where an opencode-go/ one counts only while Go is on.
 tier_model() {
@@ -206,7 +213,7 @@ cmd_delegate() {
       # it uses OpenCode whatever this project chose. Either way an allowlist is in force once the machine is scanned (D57).
       { [ $# -ge 2 ] && [ $# -le 4 ]; } || die "delegate run: give <brief file> <output file> [read|code|review|free|go] [model]"
       [ -f "$1" ] || die "delegate run: no brief at $1"
-      local out pairs="" p prov dir scope open
+      local out pairs="" p prov dir scope open suspended=""
       open=$(board_open)
       if [ -n "$open" ]; then
         echo "lean-gate: run card(s) without a verdict: $(printf '%s\n' "$open" | cut -f1 | tr '\n' ' ')" >&2
@@ -280,6 +287,7 @@ cmd_delegate() {
         local in_tok; in_tok=$(( $(find "$dir" -type f -exec cat {} + 2>/dev/null | wc -c) / 4 ))
         while IFS='	' read -r prov m; do
           [ -n "$m" ] || continue
+          if [ "$prov" = opencode ] && ! opencode_unconfined; then suspended=1; continue; fi
           if run_on "$prov" "$dir" "$out" "$m" "${3:-read}"; then
             drop_sandbox "$dir"; echo "delegated to $prov ($m): $(tok "$out") tokens in $2. Verify it before using it."
             node "$(lg_root)/core/cli.mjs" tokens add --ledger "$(data_dir)/ledger.tsv" --project "$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")" \
@@ -292,6 +300,7 @@ $pairs
 PAIRS
         drop_sandbox "$dir"
       fi
+      [ -n "$suspended" ] && echo "$OPENCODE_SUSPENDED" >&2
       if [ -z "$chain" ]; then echo "lean-gate: delegation is off for this project: do the work here" >&2
       else echo "lean-gate: no approved model gave an answer: do the work here" >&2; fi
       return 3 ;;
