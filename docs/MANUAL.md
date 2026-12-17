@@ -368,7 +368,7 @@ Small shell scripts that run on their own. Each is one button (on or off) and ob
 
 ### Project memory
 
-Short dated notes kept per project, so a new session knows what was decided. Notes live in `~/.claude/lean-gate/memory/<project>/`. The line shown is the index: note count, newest note and linked projects.
+Short dated notes kept per project, so a new session knows what was decided. Notes live in `~/.claude/lean-gate/memory/<project>/`. In 4.0 (D36), once `lean-gate move-to-vault --apply` has copied them, they live in the vault at `_lean/notes/<project>/` (`notes.md`, `notes-archive.md`, `links`, and `_layers/` for shared notes): inside the vault lean-gate reads and writes there, outside it the old folder is still used, and `LEAN_MEMORY` still overrides both. The line shown is the index: note count, newest note and linked projects.
 
 | Key | Label | What it does |
 | --- | --- | --- |

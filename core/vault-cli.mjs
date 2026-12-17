@@ -89,6 +89,11 @@ function planFor(claudeDir) {
   const names = isDir(rulesDir) ? fs.readdirSync(rulesDir).filter(n => /\.md$/i.test(n)).sort() : []
   // D33: the standing workspace rules become the global rule layer.
   for (const n of names) out.push({ rel: `rules/${n.toLowerCase() === 'workspace.md' ? 'global.md' : n}`, text: read(join(rulesDir, n)) ?? '', from: `lean-gate/rules/${n}` })
+  // D36 (owner, option A): every project's memory folder, as it is, into _lean/notes/<project>/ (notes.md, notes-archive.md, links,
+  // and the _layers folder).
+  const memDir = join(claudeDir, 'lean-gate', 'memory')
+  const files = isDir(memDir) ? fs.readdirSync(memDir, { recursive: true }).map(slash).filter(f => fs.statSync(join(memDir, f)).isFile()).sort() : []
+  for (const f of files) out.push({ rel: `notes/${f}`, text: read(join(memDir, f)) ?? '', from: `lean-gate/memory/${f}` })
   return { global, out }
 }
 

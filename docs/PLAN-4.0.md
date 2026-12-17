@@ -234,7 +234,7 @@ Each answer is a decision for the build; the phase it lands in is in brackets.
   - One pane lists every skill: where it comes from, which projects see it, and a switch per project or per type.
   - Health flags duplicates.
   - A new or updated skill is backed up and tried in one project first. [P5, P6, P7]
-- **D36. One memory home: `_lean/notes/<project>.md`.** lean-gate memory moves there. Claude's auto-memory stays for Claude's own use, and Health lists entries there that duplicate or contradict `_lean`. [P1, P7]
+- **D36. One memory home: `_lean/notes/<project>/`.** Owner's decision of 2026-12-17 (option A): each project's notes are `_lean/notes/<project>/notes.md` with `notes-archive.md` beside it, the shape the memory script already uses, instead of one `<project>.md` file. lean-gate memory moves there. Claude's auto-memory stays for Claude's own use, and Health lists entries there that duplicate or contradict `_lean`. [P1, P7]
 
 **Helpers** (also recorded in "P3 in detail", "Settled with the owner")
 - **D37. The owner picks the helper for every kind of work at three levels: workspace, project card and single run.** Reviewing defaults to Claude and can be changed like the rest. **No silent fallback:** when the chosen helper is down, lean-gate asks. It does not switch to the next one. This rule also covers D32.

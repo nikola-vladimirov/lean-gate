@@ -243,6 +243,7 @@ cmd_selftest() {
   # refused; --undo puts the workspace back byte for byte
   mv="$tmp/mv"; mkdir -p "$mv/cfg/lean-gate/rules" "$mv/ws/proj"
   printf '{"default_mode":"Lean","mode":"warn","trackers":[]}\n' > "$mv/cfg/lean-gate.json"; printf '# Rules\n\n- be kind\n' > "$mv/cfg/lean-gate/rules/workspace.md"; printf 'keep\n' > "$mv/ws/note.md"
+  mkdir -p "$mv/cfg/lean-gate/memory/proj"; printf -- '- 2026-12-17 [note] vault memory works\n' > "$mv/cfg/lean-gate/memory/proj/notes.md"
   mvr() { (cd "$mv/ws/proj" && CLAUDE_CONFIG_DIR="$mv/cfg" node "$(dirname "$self")/../core/cli.mjs" "$@" 2>&1); }
   mvsum() { (cd "$mv" && find ws cfg/lean-gate.json -type f | sort | xargs md5sum); }
   mvbefore=$(mvsum)
@@ -250,6 +251,9 @@ cmd_selftest() {
   mvr move-to-vault --path "$mv/ws" --apply > /dev/null
   [ -f "$mv/ws/_lean/careful.md" ] && [ -f "$mv/ws/_lean/guardrails.md" ] && grep -q 'be kind' "$mv/ws/_lean/rules/global.md" && ! grep -q trackers "$mv/ws/_lean/guardrails.md" || { echo "FAIL move-to-vault --apply did not write the _lean files"; fail=1; }
   mvr mode show | grep -q '^mode: Lean' || { echo "FAIL mode show changed after move-to-vault"; fail=1; }
+  # D36: the memory notes are copied to _lean/notes/<project>/ and read from there inside the vault
+  cmp -s "$mv/cfg/lean-gate/memory/proj/notes.md" "$mv/ws/_lean/notes/proj/notes.md" || { echo "FAIL move-to-vault did not copy the memory notes"; fail=1; }
+  [ "$(cd "$mv/ws/proj" && mem_root)" = "$mv/ws/_lean/notes" ] || { echo "FAIL memory inside the vault does not use _lean/notes: $(cd "$mv/ws/proj" && mem_root)"; fail=1; }
   sed -i 's/^default_mode: Lean$/default_mode: Quality/' "$mv/ws/_lean/careful.md"
   mvr mode show | grep -q '^mode: Quality' || { echo "FAIL _lean/careful.md was not read before lean-gate.json"; fail=1; }
   mvr mode use Balanced --default | grep -q 'default_mode lives in' || { echo "FAIL a mode write of a key _lean holds was not refused"; fail=1; }

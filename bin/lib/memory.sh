@@ -11,10 +11,20 @@
 #   lean-gate memory layers                   this folder's memory layers (group folders, then packs)
 #   lean-gate memory merge [--apply]          the inbox into the three homes: plan decisions, the state file (D26)
 #   lean-gate memory inbox | done <file>      what waits for the model (newer drafts, Claude project notes) | archive one
-# Store: $LEAN_MEMORY, else ~/.claude/lean-gate/memory/<project>/{notes.md,notes-archive.md,links}.
+# Store: $LEAN_MEMORY, else the vault's _lean/notes/ (4.0 D36), else ~/.claude/lean-gate/memory/<project>/{notes.md,notes-archive.md,links}.
 # The project is the git top-level folder's name (else the working folder's), lowercased; --project overrides it.
 
-mem_root() { echo "${LEAN_MEMORY:-$HOME/.claude/lean-gate/memory}"; }
+# 4.0 D36: the vault's _lean/notes/ (the nearest one above this folder), once move-to-vault has made it; else the old home.
+mem_root() {
+  [ -n "${LEAN_MEMORY:-}" ] && { echo "$LEAN_MEMORY"; return; }
+  local d="$PWD"
+  while :; do
+    [ -d "$d/_lean/notes" ] && { echo "$d/_lean/notes"; return; }
+    [ "$d" = "$(dirname "$d")" ] && break
+    d=$(dirname "$d")
+  done
+  echo "$HOME/.claude/lean-gate/memory"
+}
 
 mem_key() { # $1 optional name
   local n="${1:-}"
