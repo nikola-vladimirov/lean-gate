@@ -1,0 +1,199 @@
+// 4.0 P1: the `_lean/` folder on disk. Readers merge it over lean-gate.json (globalWithLean), writers refuse a key it holds
+// (leanShadow), and `lean-gate move-to-vault` copies the settings and standing rules in, keeping the originals, with --undo.
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import * as os from 'node:os'
+import { execFileSync } from 'node:child_process'
+import * as V from './dist/vault.js'
+
+const slash = p => p.replace(/\\/g, '/')
+const join = (...parts) => slash(path.join(...parts))
+const isObject = v => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isDir = p => {
+  try {
+    return fs.statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+const read = p => {
+  try {
+    return fs.readFileSync(p, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+const parseObject = text => {
+  try {
+    const v = JSON.parse(text ?? '')
+    return isObject(v) ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+const pad = n => String(n).padStart(2, '0')
+const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+
+// The folder that holds `_lean/` for `dir` (the nearest one up), or undefined.
+export function findVault(dir) {
+  return V.vaultCandidates(slash(path.resolve(dir))).find(c => isDir(`${c}/${V.LEAN_DIR}`))
+}
+
+// The settings `_lean/` holds for `dir`, and where it is.
+export function leanFor(dir) {
+  const vault = findVault(dir)
+  if (vault === undefined) return { lean: {} }
+  const files = {}
+  for (const name of Object.keys(V.LEAN_FILES)) {
+    const text = read(`${vault}/${V.LEAN_DIR}/${name}`)
+    if (text !== undefined) files[name] = text
+  }
+  return { vault, lean: V.leanSettings(files) }
+}
+
+// lean-gate.json as lean-gate reads it for `dir`: `_lean/` first, the file for the rest.
+export const globalWithLean = (global, dir) => V.withLean(global, leanFor(dir).lean)
+
+// Why a write of lean-gate.json would not take effect for `dir`: the keys it changes that `_lean/` sets, or undefined.
+export function leanShadow(dir, before, after) {
+  const { vault, lean } = leanFor(dir)
+  if (vault === undefined) return undefined
+  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
+    .filter(k => k in lean && JSON.stringify((before ?? {})[k]) !== JSON.stringify((after ?? {})[k]))
+  if (keys.length === 0) return undefined
+  return keys.map(k => `${k} lives in ${vault}/${V.LEAN_DIR}/${V.leanHome(k)} now: the owner edits it there (lean-gate.json is not changed)`).join('\n')
+}
+
+// ---- lean-gate move-to-vault
+
+const USAGE = [
+  'lean-gate move-to-vault [--path <workspace>]           show what would be copied into <workspace>/_lean/ (writes nothing)',
+  'lean-gate move-to-vault [--path <workspace>] --apply   copy it, keeping every original; a backup and manifest make --undo possible',
+  'lean-gate move-to-vault [--path <workspace>] --undo    put the workspace back as it was before the last --apply',
+]
+
+function insideGit(dir) {
+  try {
+    return execFileSync('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true'
+  } catch {
+    return false
+  }
+}
+
+// What --apply writes: path under _lean/ to the text, and where each came from.
+function planFor(claudeDir) {
+  const out = []
+  const global = parseObject(read(join(claudeDir, 'lean-gate.json')))
+  if (global !== undefined) for (const [name, text] of Object.entries(V.toLean(global))) out.push({ rel: name, text, from: 'lean-gate.json' })
+  const rulesDir = join(claudeDir, 'lean-gate', 'rules')
+  const names = isDir(rulesDir) ? fs.readdirSync(rulesDir).filter(n => /\.md$/i.test(n)).sort() : []
+  // D33: the standing workspace rules become the global rule layer.
+  for (const n of names) out.push({ rel: `rules/${n.toLowerCase() === 'workspace.md' ? 'global.md' : n}`, text: read(join(rulesDir, n)) ?? '', from: `lean-gate/rules/${n}` })
+  return { global, out }
+}
+
+// Moves a folder into the backup, never deleting: a rename, else a copy whose file count is checked before the original goes.
+function archiveDir(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  try {
+    fs.renameSync(from, to)
+    return
+  } catch {
+    // another volume: copy, count, then remove
+  }
+  fs.cpSync(from, to, { recursive: true })
+  const count = d => fs.readdirSync(d, { recursive: true }).length
+  if (count(from) !== count(to)) throw new Error(`archive check failed: ${from} and ${to} hold different file counts; nothing removed`)
+  fs.rmSync(from, { recursive: true })
+}
+
+export function runVault(args) {
+  let where = process.cwd()
+  let mode = 'show'
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--path' && args[i + 1] !== undefined) where = args[++i]
+    else if (a === '--apply' || a === '--undo') mode = a.slice(2)
+    else {
+      for (const l of USAGE) console.error(l)
+      process.exitCode = 2
+      return
+    }
+  }
+  const vault = slash(path.resolve(where))
+  const claudeDir = slash(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'))
+  const backups = join(claudeDir, 'lean-gate', 'backups')
+  const lean = `${vault}/${V.LEAN_DIR}`
+
+  if (mode === 'undo') {
+    const runs = isDir(backups) ? fs.readdirSync(backups).filter(n => n.startsWith('move-to-vault-') && fs.existsSync(join(backups, n, 'manifest.json'))).sort() : []
+    const run = runs.reverse().find(n => parseObject(read(join(backups, n, 'manifest.json')))?.vault === vault)
+    if (run === undefined) {
+      console.error(`move-to-vault: no --apply to undo for ${vault}`)
+      process.exitCode = 1
+      return
+    }
+    const dir = join(backups, run)
+    const m = parseObject(read(join(dir, 'manifest.json')))
+    if (!m.leanExisted) archiveDir(lean, join(dir, 'undone', V.LEAN_DIR))
+    else {
+      for (const w of m.written) {
+        const target = `${lean}/${w.rel}`
+        if (w.before !== null) fs.copyFileSync(join(dir, w.before), target)
+        else if (fs.existsSync(target)) {
+          fs.mkdirSync(path.dirname(join(dir, 'undone', w.rel)), { recursive: true })
+          fs.renameSync(target, join(dir, 'undone', w.rel))
+        }
+      }
+    }
+    fs.renameSync(join(dir, 'manifest.json'), join(dir, 'manifest.undone.json'))
+    console.log(`undone: ${vault} is back as it was before ${run}; what --apply wrote is kept in ${dir}/undone`)
+    return
+  }
+
+  // D22: lean files never go inside a code repo.
+  if (insideGit(vault)) {
+    console.error(`move-to-vault: ${vault} is inside a git work tree; _lean/ belongs in the workspace folder next to the repos, never in one`)
+    process.exitCode = 1
+    return
+  }
+  const { global, out } = planFor(claudeDir)
+  if (global === undefined && fs.existsSync(join(claudeDir, 'lean-gate.json'))) {
+    console.error('lean-gate.json is not a JSON object; fix it by hand first')
+    process.exitCode = 1
+    return
+  }
+  if (out.length === 0) {
+    console.log('move-to-vault: nothing to copy (no settings in lean-gate.json and no standing rules)')
+    return
+  }
+  const changes = out.filter(o => read(`${lean}/${o.rel}`) !== o.text)
+  for (const o of out) console.log(`${changes.includes(o) ? (mode === 'apply' ? 'wrote' : 'would write') : 'same'} ${lean}/${o.rel} (from ${o.from})`)
+  const kept = global === undefined ? [] : Object.keys(global).filter(k => !V.LEAN_KEYS.includes(k))
+  if (kept.length > 0) console.log(`stays in lean-gate.json: ${kept.join(', ')}`)
+  if (mode !== 'apply') {
+    console.log(changes.length === 0 ? 'nothing to change' : 'dry run: run with --apply to copy (the owner runs it); originals are kept, --undo puts the folder back')
+    return
+  }
+  if (changes.length === 0) return
+  const dir = join(backups, `move-to-vault-${stamp(new Date())}`)
+  fs.mkdirSync(dir, { recursive: true })
+  const leanExisted = isDir(lean)
+  const written = []
+  changes.forEach((o, i) => {
+    const target = `${lean}/${o.rel}`
+    let before = null
+    if (fs.existsSync(target)) {
+      before = `before-${i}`
+      fs.copyFileSync(target, join(dir, before))
+    }
+    written.push({ rel: o.rel, before })
+  })
+  // The manifest first, so a write that fails half way can still be undone.
+  fs.writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify({ vault, leanExisted, written }, null, 2)}\n`)
+  for (const o of changes) {
+    fs.mkdirSync(path.dirname(`${lean}/${o.rel}`), { recursive: true })
+    fs.writeFileSync(`${lean}/${o.rel}`, o.text)
+  }
+  console.log(`backup and undo manifest: ${dir}`)
+}

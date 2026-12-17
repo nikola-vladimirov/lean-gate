@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import * as S from './dist/setup.js'
 import { parseMachine } from './dist/scan.js'
+import { leanShadow } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -163,6 +164,13 @@ export async function runSetup(args = []) {
     fs.writeFileSync(paths.migrated, `fresh 3.0 setup ${today()}, nothing from 2.x\n`, 'utf8')
   }
   if (plan.changes.length > 0) {
+    // 4.0 P1: a key `_lean/` holds is the owner's to edit there; writing it here would change nothing.
+    const shadow = leanShadow(process.cwd(), current, plan.next)
+    if (shadow !== undefined) {
+      console.error(`lean-gate setup: ${shadow}`)
+      process.exitCode = 1
+      return
+    }
     const backup = writeGlobal(paths, plan.next)
     console.log(`wrote ${paths.globalFile}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)
   }

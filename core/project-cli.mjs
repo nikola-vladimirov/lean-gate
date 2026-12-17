@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import * as P from './dist/project.js'
 import { findRemote } from './dist/modes.js'
 import { PACK_NAME } from './dist/rules.js'
+import { globalWithLean, leanShadow } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -94,7 +95,9 @@ async function gather(dir, paths) {
     files,
     remote: await findRemote(read, dir),
     registry: read(paths.registry),
-    global,
+    // 4.0 P1: detection sees the settings as lean-gate reads them, `_lean/` first.
+    global: globalWithLean(global, dir),
+    rawGlobal: global,
     packs: [...new Set([...packNames(join(pluginRoot, 'packs')), ...packNames(paths.userPacks)])].sort(),
   }
 }
@@ -136,6 +139,16 @@ async function setup(dir, opts) {
   for (const note of plan.notes) console.log(`note: ${note}`)
   if (plan.changes.length === 0) {
     console.log('nothing to change: this folder is set up')
+    return
+  }
+  // A mode row for a folder whose modes live in `_lean/careful.md` goes there, by the owner's hand; nothing is half written.
+  // The plan is built on the merged view: only the keys it changes go onto the file as it is.
+  const changed = plan.global === undefined ? [] : Object.keys(plan.global).filter(k => JSON.stringify(plan.global[k]) !== JSON.stringify(facts.global[k]))
+  if (plan.global !== undefined) plan.global = { ...facts.rawGlobal, ...Object.fromEntries(changed.map(k => [k, plan.global[k]])) }
+  const shadow = plan.global === undefined ? undefined : leanShadow(dir, facts.rawGlobal, plan.global)
+  if (shadow !== undefined) {
+    console.error(`lean-gate project setup: ${shadow}`)
+    process.exitCode = 1
     return
   }
   if (!opts.yes) {

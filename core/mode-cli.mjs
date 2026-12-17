@@ -3,6 +3,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import * as M from './dist/modes.js'
 import { isLevel } from './dist/rules.js'
+import { globalWithLean, leanShadow } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -41,6 +42,14 @@ function readGlobal(file) {
 function writeGlobal(paths, json) {
   const raw = read(paths.globalFile)
   const exists = fs.existsSync(paths.globalFile)
+  // 4.0 P1: a key `_lean/` holds is the owner's to edit there; writing it here would change nothing.
+  // shortcut: the vault is the one above the current folder, not above a --path folder elsewhere
+  const shadow = leanShadow(process.cwd(), readGlobal(paths.globalFile), json)
+  if (shadow !== undefined) {
+    console.error(shadow)
+    process.exitCode = 1
+    return false
+  }
   if (exists) {
     let current
     try {
@@ -111,7 +120,7 @@ function rowMatches(row, target) {
 const targetName = target => target.kind === 'default' ? 'default' : target.kind === 'remote' ? target.remote : target.path
 
 async function showMode(paths, folder) {
-  const settings = readGlobal(paths.globalFile)
+  const settings = globalWithLean(readGlobal(paths.globalFile), folder)
   const remote = await M.findRemote(read, folder)
   const choice = M.resolveMode(settings, { remote, dir: folder })
   if (choice.mode === undefined) {
@@ -139,14 +148,14 @@ async function showMode(paths, folder) {
 }
 
 async function showScope(paths, folder) {
-  const settings = readGlobal(paths.globalFile)
+  const settings = globalWithLean(readGlobal(paths.globalFile), folder)
   const remote = await M.findRemote(read, folder)
   const choice = M.resolveMode(settings, { remote, dir: folder })
   console.log(choice.mode === undefined ? 'on' : choice.mode.scope)
 }
 
 function listModes(paths) {
-  const settings = readGlobal(paths.globalFile)
+  const settings = globalWithLean(readGlobal(paths.globalFile), process.cwd())
   const userModes = isObject(settings.modes) ? settings.modes : {}
   for (const name of M.modeNames(settings.modes)) {
     const built = M.buildMode(name, settings.modes)

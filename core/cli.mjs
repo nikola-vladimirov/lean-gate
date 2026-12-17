@@ -135,6 +135,11 @@ async function main() {
     await runScan(args.slice(1));
     return;
   }
+  if (args[0] === 'move-to-vault') {
+    const { runVault } = await import('./vault-cli.mjs');
+    runVault(args.slice(1));
+    return;
+  }
   let project = slash(process.cwd());
   const run = (command, commandArgs, timeout) => {
     try {
@@ -158,7 +163,8 @@ async function main() {
   };
   const remoteList = () => (run('git', ['remote', '-v']) ?? '').replace(/\r/g, '');
 
-  const globalConfig = asObject(read(join(claudeDir, 'lean-gate.json')));
+  const { globalWithLean, findVault } = await import('./vault-cli.mjs');
+  const globalConfig = globalWithLean(asObject(read(join(claudeDir, 'lean-gate.json'))), project);
   const projectConfig = asObject(read(join(project, '.lean-gate.json')));
   const mode = R.isLevel(globalConfig.mode) ? globalConfig.mode : 'warn';
   const tightened = R.tightenOnly(
@@ -169,7 +175,7 @@ async function main() {
   const known = id => R.RULES.includes(id) || customRules.some(rule =>
     rule !== null && typeof rule === 'object' && !Array.isArray(rule) && rule.id === id
   );
-  const { layers, missingPacks } = await R.loadLayers(io, { project, claudeDir, pluginRoot });
+  const { layers, missingPacks } = await R.loadLayers(io, { project, claudeDir, pluginRoot, vault: findVault(project) });
   const resolved = R.resolveLevels(tightened.levels, layers, known);
   const agentsPath = join(project, 'AGENTS.md');
 

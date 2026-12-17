@@ -239,6 +239,23 @@ cmd_selftest() {
   # ignore: the find fallback skips .git, node_modules and vendor, as rg does
   mkdir -p "$ig/w/kid"; mv "$ig/w/Old [2024]" "$ig/w/kid/node_modules"
   CLAUDE_CONFIG_DIR="$ig/cfg" norg cmd_ignore "$ig/w" | grep -q '/kid/' && { echo "FAIL ignore fallback counted node_modules"; fail=1; }
+  # move-to-vault (4.0 P1): a dry run writes nothing; --apply copies; _lean/ is read first; a CLI write of a key _lean/ holds is
+  # refused; --undo puts the workspace back byte for byte
+  mv="$tmp/mv"; mkdir -p "$mv/cfg/lean-gate/rules" "$mv/ws/proj"
+  printf '{"default_mode":"Lean","mode":"warn","trackers":[]}\n' > "$mv/cfg/lean-gate.json"; printf '# Rules\n\n- be kind\n' > "$mv/cfg/lean-gate/rules/workspace.md"; printf 'keep\n' > "$mv/ws/note.md"
+  mvr() { (cd "$mv/ws/proj" && CLAUDE_CONFIG_DIR="$mv/cfg" node "$(dirname "$self")/../core/cli.mjs" "$@" 2>&1); }
+  mvsum() { (cd "$mv" && find ws cfg/lean-gate.json -type f | sort | xargs md5sum); }
+  mvbefore=$(mvsum)
+  mvr move-to-vault --path "$mv/ws" | grep -q "^would write .*/ws/_lean/careful.md (from lean-gate.json)" && [ ! -e "$mv/ws/_lean" ] || { echo "FAIL move-to-vault dry run wrote or did not report"; fail=1; }
+  mvr move-to-vault --path "$mv/ws" --apply > /dev/null
+  [ -f "$mv/ws/_lean/careful.md" ] && [ -f "$mv/ws/_lean/guardrails.md" ] && grep -q 'be kind' "$mv/ws/_lean/rules/global.md" && ! grep -q trackers "$mv/ws/_lean/guardrails.md" || { echo "FAIL move-to-vault --apply did not write the _lean files"; fail=1; }
+  mvr mode show | grep -q '^mode: Lean' || { echo "FAIL mode show changed after move-to-vault"; fail=1; }
+  sed -i 's/^default_mode: Lean$/default_mode: Quality/' "$mv/ws/_lean/careful.md"
+  mvr mode show | grep -q '^mode: Quality' || { echo "FAIL _lean/careful.md was not read before lean-gate.json"; fail=1; }
+  mvr mode use Balanced --default | grep -q 'default_mode lives in' || { echo "FAIL a mode write of a key _lean holds was not refused"; fail=1; }
+  sed -i 's/^default_mode: Quality$/default_mode: Lean/' "$mv/ws/_lean/careful.md"
+  mvr move-to-vault --path "$mv/ws" --undo > /dev/null
+  [ "$(mvsum)" = "$mvbefore" ] && [ ! -e "$mv/ws/_lean" ] || { echo "FAIL move-to-vault --undo did not restore the workspace byte for byte"; fail=1; }
   # on-demand packs: skills move out and back, and the plugin switch flips, all inside the given folders
   pk="$tmp/pk"; mkdir -p "$pk/skills/wp-a" "$pk/skills/bricks-x" "$pk/skills/bricksextras-y" "$pk/skills/other"
   echo '{"enabledPlugins":{"ui-ux-pro-max@ui-ux-pro-max-skill":true}}' > "$pk/settings.json"

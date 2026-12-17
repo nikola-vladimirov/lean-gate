@@ -2,6 +2,7 @@
 // file text in through `RuleIO`. The Claude Code adapter (hooks/gate.ts, hooks/register.tsx) imports this file; the CLI and the
 // git hooks run its compiled copy in core/dist (`lean-gate core build` refreshes it).
 import { insecureLine } from './release.js';
+import { agentsType, LEAN_DIR } from './vault.js';
 export const LEVELS = ['off', 'warn', 'block'];
 export const isLevel = (v) => v === 'off' || v === 'warn' || v === 'block';
 const rank = (l) => LEVELS.indexOf(l ?? 'off');
@@ -230,8 +231,19 @@ export async function loadLayers(io, w) {
             layers.push(parseLayer(t, name, kind));
     };
     await add(`${slash(w.pluginRoot)}/rules/hard.md`, 'hard', 'hard');
-    for (const f of (await io.list(rulesDir)).filter(n => /\.md$/i.test(n)).sort())
-        await add(`${rulesDir}/${f}`, `global:${f}`, 'global');
+    const agents = await io.read(`${project}/AGENTS.md`);
+    // D33: `_lean/rules/global.md`, then `_lean/rules/<type>.md` for the project's type, replace ~/.claude/lean-gate/rules/ when
+    // the vault has a global.md; otherwise the old folder is read as before (D3).
+    const leanRules = w.vault === undefined ? undefined : `${slash(w.vault)}/${LEAN_DIR}/rules`;
+    if (leanRules !== undefined && (await io.list(leanRules)).includes('global.md')) {
+        await add(`${leanRules}/global.md`, '_lean:rules/global.md', 'global');
+        const type = agentsType(agents);
+        if (type !== undefined && type !== 'global')
+            await add(`${leanRules}/${type}.md`, `_lean:rules/${type}.md`, 'global');
+    }
+    else
+        for (const f of (await io.list(rulesDir)).filter(n => /\.md$/i.test(n)).sort())
+            await add(`${rulesDir}/${f}`, `global:${f}`, 'global');
     // A parent inside the project's own git repo (a session opened in a package of a monorepo) is that repo's file, so it may only
     // raise (D62); only folders outside the repo are the owner's group folders.
     const all = [...parents(project), project];
@@ -244,7 +256,6 @@ export async function loadLayers(io, w) {
         await add(`${p}/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/RULES.md`, inRepo ? 'repo' : 'group');
         await add(`${p}/docs/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/docs/RULES.md`, inRepo ? 'repo' : 'group');
     }
-    const agents = await io.read(`${project}/AGENTS.md`);
     const repo = agents === undefined ? undefined : parseLayer(agents, 'repo:AGENTS.md', 'repo');
     const missingPacks = [];
     // D59: the text pack loads for every project, so every layer can add to its phrases; a listed `text` is not read twice.

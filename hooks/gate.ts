@@ -381,13 +381,19 @@ function ownerVerb(a: string[]): string | undefined {
   if (s0 === 'scan' && (['approve', 'revoke', 'demote'].includes(s1) || (s1 === 'tools' && s2 === 'confirm'))) return s1 === 'tools' ? 'confirming tools' : 'approving models'
   if (s0 === 'settings' && (s1 === 'set' || a.includes('--web'))) return 'changing settings'
   if (s0 === 'migrate' && (a.includes('--apply') || a.includes('--undo'))) return 'the migration'
+  if (s0 === 'move-to-vault' && (a.includes('--apply') || a.includes('--undo'))) return 'moving settings into _lean'
   return undefined
 }
 // Windows reaches the same file through `name.json.`, `name.json ` and `name.json::$DATA`.
 const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
 const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
-const ownerFile = (p: string) => OWNER_FILES[plainName(p.replace(/^:(?:\([^)]*\)|[/!^])*/, ''))]
+// 4.0 D28: everything under a `_lean/` folder is the owner's; agents propose changes as a job.
+const LEAN_PATH = /(^|\/)_lean(\/|$)/i
+const ownerFile = (p: string): string | undefined => {
+  const s = p.replace(/^:(?:\([^)]*\)|[/!^])*/, '')
+  return OWNER_FILES[plainName(s)] ?? (LEAN_PATH.test(norm(s).replace(/^["']|["']$/g, '')) ? 'the _lean settings folder' : undefined)
+}
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
   const match = (value: unknown): boolean => {

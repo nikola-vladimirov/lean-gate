@@ -505,6 +505,16 @@ test('proseTarget: prose files, commits, gh posts and outward MCP posts; never c
   expect(proseTarget('mcp__slack__list_channels', { q: 'x' })).toBeUndefined()
 })
 
+test('4.0 D28: the _lean settings folder is owner-only; reading it and a folder merely named like it pass', () => {
+  expect(ownerOnly('Write', { file_path: 'E:/Claude Sessions/_lean/guardrails.md' })).toContain('_lean')
+  expect(ownerOnly('Edit', { file_path: 'E:\\Claude Sessions\\_lean\\rules\\global.md' })).toContain('_lean')
+  for (const command of ['echo x > "E:/ws/_lean/careful.md"', 'cp a.md _lean/who-does-what.md', 'mv _lean old', 'sed -i s/a/b/ _lean/guardrails.md', 'lean-gate move-to-vault --apply', 'lean-gate move-to-vault --undo'])
+    expect(ownerOnly('Bash', { command })).toBeDefined()
+  for (const command of ['cat _lean/guardrails.md', 'grep -r mode _lean', 'lean-gate move-to-vault', 'ls my_lean/x'])
+    expect(ownerOnly('Bash', { command })).toBeUndefined()
+  expect(ownerOnly('Write', { file_path: 'E:/ws/not_lean/x.md' })).toBeUndefined()
+})
+
 test('owner-only (D65 G4) reads the command, not its text: every spelling of lean-gate counts, quoted mentions do not', () => {
   const B = (command: string) => ownerOnly('Bash', { command })
   for (const c of [

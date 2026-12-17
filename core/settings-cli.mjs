@@ -13,6 +13,7 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { URL } from 'node:url'
 import * as S from './dist/settings.js'
 import { TABS } from './dist/tabs.js'
+import { globalWithLean, leanShadow } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -67,6 +68,9 @@ function writeGlobal(paths, json) {
   return { ok: true, backup }
 }
 
+// The settings as lean-gate reads them here: `_lean/` first, then lean-gate.json (4.0 P1).
+const effective = file => globalWithLean(readGlobal(file), process.cwd())
+
 // Validate, apply and write one key. No change means no write.
 function change(paths, key, raw) {
   const json = readGlobal(paths.globalFile)
@@ -74,6 +78,9 @@ function change(paths, key, raw) {
   if (!checked.ok) return checked
   const next = S.apply(json, key, checked.value)
   if (JSON.stringify(next) === JSON.stringify(json)) return { ok: true, value: checked.value, changed: false, json }
+  // 4.0 P1: a key `_lean/` holds is the owner's to edit there; writing it here would change nothing.
+  const shadow = leanShadow(process.cwd(), json, next)
+  if (shadow !== undefined) return { ok: false, error: shadow }
   const written = writeGlobal(paths, next)
   if (!written.ok) return written
   return { ok: true, value: checked.value, changed: true, backup: written.backup, json: next }
@@ -108,7 +115,7 @@ function printItem(item) {
 }
 
 function printView(paths, tabId, advanced) {
-  const view = S.view(readGlobal(paths.globalFile), advanced)
+  const view = S.view(effective(paths.globalFile), advanced)
   console.log(`lean-gate settings (${paths.globalFile}), ${advanced ? 'Advanced' : 'Simple'} view${advanced ? '' : ': --advanced shows everything'}`)
   console.log('Top row')
   for (const item of view.top) printItem(item)
@@ -137,7 +144,7 @@ export async function runMenu(paths, io, start, advanced) {
       else out('not a tab')
       continue
     }
-    const view = S.view(readGlobal(paths.globalFile), adv)
+    const view = S.view(effective(paths.globalFile), adv)
     const shown = view.tabs.find(t => t.id === tab)
     const rows = []
     out(shown.title)
@@ -437,7 +444,7 @@ function serve(paths, port) {
     if (req.method === 'GET' && url.pathname === '/app.css') return send(res, 200, 'text/css', PAGE_CSS)
     if (url.pathname !== '/api/settings') return send(res, 404, 'text/plain', 'not found')
 
-    if (req.method === 'GET') return sendJson(res, 200, S.view(readGlobal(paths.globalFile), true))
+    if (req.method === 'GET') return sendJson(res, 200, S.view(effective(paths.globalFile), true))
     const body = await readBody(req)
     if (body === undefined) return sendJson(res, 413, { error: 'body is over 16 KB' })
     const parsed = S.parseChange(body)
@@ -499,7 +506,7 @@ export async function runSettings(args) {
   const paths = { globalFile: join(claudeDir, 'lean-gate.json'), backups: join(claudeDir, 'lean-gate', 'backups') }
 
   if (args[0] === 'get' && args.length === 2) {
-    const row = S.lookup(readGlobal(paths.globalFile), args[1])
+    const row = S.lookup(effective(paths.globalFile), args[1])
     if (row === undefined) {
       console.error(`unknown key ${args[1]} (lean-gate settings lists them)`)
       process.exitCode = 1

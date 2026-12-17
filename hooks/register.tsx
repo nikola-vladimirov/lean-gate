@@ -81,6 +81,7 @@ import { isLevel, layerPhrases, loadLayers, maxLevel, resolveLevels } from '../c
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
+import { LEAN_DIR, LEAN_FILES, leanSettings, vaultCandidates, withLean } from '../core/vault'
 import { findBoard, parseBoard, splitOpenRuns, STALE_RUN_HOURS } from '../core/board'
 import { textHash } from '../core/tokens'
 import { insecureLine, manifestsWithoutLock } from '../core/release'
@@ -344,10 +345,21 @@ const readText = async ($: EngineInterface, path: string) => {
   return r.kind === 'ok' ? r.text : undefined
 }
 
-// The global file and the session project's file as JSON objects; a missing or bad file reads as {} (defaults).
+// 4.0 P1: the nearest folder holding `_lean/` for the session's folder (one exists check per parent, not cached, so an owner's
+// new `_lean/` counts at once).
+async function vaultOf($: EngineInterface): Promise<string | undefined> {
+  for (const c of vaultCandidates(norm(await $.session.cwd()))) if (await $.fs.exists(`${c}/${LEAN_DIR}`).catch(() => false)) return c
+  return undefined
+}
+
+// The global settings (`_lean/` first, then lean-gate.json) and the session project's file as JSON objects; a missing or bad
+// file reads as {} (defaults).
 const layers = async ($: EngineInterface) => {
   const text = async (path: string) => readText($, path).then(t => t ?? '')
-  return { global: parseJson(await text(`${await claudeDir($)}/lean-gate.json`)), project: parseJson(await text(`${norm(await $.session.cwd())}/.lean-gate.json`)) }
+  const vault = await vaultOf($)
+  const files = vault === undefined ? {} : Object.fromEntries(await Promise.all(Object.keys(LEAN_FILES).map(async n => [n, await readText($, `${vault}/${LEAN_DIR}/${n}`)] as const)))
+  const global = withLean(parseJson(await text(`${await claudeDir($)}/lean-gate.json`)), leanSettings(files))
+  return { global, project: parseJson(await text(`${norm(await $.session.cwd())}/.lean-gate.json`)) }
 }
 
 // The rule files (hard, global, group folders, packs, AGENTS.md; core/rules.ts) for this folder, kept 30 s so a burst of tool
@@ -363,7 +375,7 @@ async function ruleLayers($: EngineInterface): Promise<Layer[]> {
     // Files, plus a `.git` folder, which marks the repo top for the repo layer (D62).
     list: async (d: string) => (await $.fs.list(d).catch(() => [])).filter(e => e.kind === 'file' || e.name === '.git').map(e => e.name),
   }
-  const { layers: ls } = await loadLayers(io, { project, claudeDir: await claudeDir($), pluginRoot })
+  const { layers: ls } = await loadLayers(io, { project, claudeDir: await claudeDir($), pluginRoot, vault: await vaultOf($) })
   ruleCache = { key, at: Date.now(), layers: ls }
   return ls
 }

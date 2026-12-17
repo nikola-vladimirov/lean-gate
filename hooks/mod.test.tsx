@@ -803,6 +803,19 @@ test('Status: Migrate shows only after the owner has seen the report; setup runs
   expect(await ui.find({ key: 'setup-run' })).toBeUndefined()
 })
 
+test('4.0 P1: the gate reads _lean/ in a parent folder before lean-gate.json, key by key', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
+  w.dirs['C:/_lean'] = []
+  w.files['C:/_lean/guardrails.md'] = '---\nmode: off\n---\n# Guardrails\n'
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
+  // The rules map comes whole from _lean/: the mode and the other rules still come from lean-gate.json.
+  w.files['C:/_lean/guardrails.md'] = '---\nrules.agent-needs-model-effort: off\nrules.lean-gate-first: off\n---\n'
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
+  w.files['C:/_lean/guardrails.md'] = '---\nrules.lean-gate-first: off\n---\n'
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
+})
+
 test('4.0 D43: the pill and panel are retired by default; the gate still answers', async ($, on) => {
   world(on, config({ mode: 'block', panel_start: 'details' }))
   const opened: string[] = []
