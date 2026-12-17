@@ -931,6 +931,21 @@ Any path that tries to leave the project (using `..` segments, resolving outside
 | `lean-gate delegate trial <model>` | Run the machine-checked JSON trial against `<model>` and record `pass` or `fail` in `~/.claude/lean-gate/machine.json`. |
 | `lean-gate delegate run <brief> <output> <read\|code\|review> [model]` | Run `<brief>` in a sandbox through the runnable chain (the named model, the preferred one, then by rank), or exit `3` so the main model does the work. |
 
+### Helpers: adapters as data (4.0)
+
+A helper is a tool plus a model. How lean-gate drives each tool is data (HD1), not code: `lean-gate runner list` shows the adapters. Built in: `opencode` (`run --model <model> --format json --file brief.md`, with `--auto` only when the global `opencode_auto` is true), `gemini` (`-p`, the brief on stdin), `codex` (`exec --sandbox read-only`, the answer written to the output file) and `ollama` (`run <model>`, with the brief and then every copied file pasted into the prompt, since it has no file tools). These are the same command lines 3.0.4 ran.
+
+The owner can add or replace an adapter in `~/.claude/lean-gate/runners.json` (read from the global folder only, never from a project, so a cloned repo cannot name a program). Each entry is named in lower case and has:
+
+| Field | Meaning |
+|---|---|
+| `command` | the program: a name on the PATH or a full path; `{opencode_cli}` is the global or scanned OpenCode |
+| `run` | the arguments as a list of one-line strings, never a shell string; placeholders `{model}`, `{model_bare}` (without its `tool/` prefix), `{out}` and `{auto}` |
+| `input` | `file` (the brief is `brief.md` in the job folder), `stdin` (piped in) or `inline` (the brief and the copied files piped in) |
+| `output` | `text` (what it prints is the answer), `opencode-json` (OpenCode's JSON events) or `out-file` (it writes `{out}` itself) |
+
+An entry missing a field, or with a line break in a value, is skipped and named (`runners.json: <name> skipped ...`); a file that is not a JSON object leaves only the built-in adapters. The run itself keeps the 3.0 sandbox, the approved-model list and the trial (see above). Probed on 2026-12-17 (`docs/PLAN-4.0.md`, "HP0 results"): Claude Code and an Ollama-backed Claude Code run headless; LM Studio needs its app open; omniroute needs its key; Antigravity and Hermes have no headless mode here; ACP does not keep the file limits.
+
 ## Delegation cards, verdicts and lessons
 
 ### Board format and 3.0 verbs
@@ -1489,6 +1504,7 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled. You can
 | `rules` | `rules show`, `rules build [--dry-run]`, `rules check [--quiet]`, `rules waivers [base]` | The rule layers (see [Rule layers and git hooks](#rule-layers-and-git-hooks)): what loads and how it resolves, the generated block in `AGENTS.md` (with the board, lesson and cheapest-way-to-work cards; `build` also adds the `@AGENTS.md` import to `CLAUDE.md`, and to `GEMINI.md` when it exists), whether that block is stale (exit 1), and the waivers since a tag. Needs node; without it the command says so and exits 0. |
 | `hooks` | `hooks install`, `hooks uninstall`, `hooks status` | The git `pre-commit` and `pre-push` hooks that check the changed lines, chaining any hook already there. |
 | `migrate` | `migrate`, `migrate --apply`, `migrate --undo`, `--workspace <dir>` | The 2.x to 3.0 migration (see [Migrating from 2.x](#migrating-from-2x)): a dry-run report, then the conversion after a verified backup, and the undo. Needs node. |
+| `runner` | `runner list`, `runner spec <name> <model> <out> <opencode-cli> [auto]` | 4.0 P3: the helper adapters (see [Helpers: adapters as data](#helpers-adapters-as-data-40)). `list` shows each one and where it comes from; `spec` is what `delegate run` uses to build a run. Needs node. |
 | `move-to-vault` | `move-to-vault [--path <workspace>]`, `--apply`, `--undo` | 4.0: copy the settings and standing rules into `<workspace>/_lean/`, keeping the originals, and the byte-for-byte undo (see [Settings in the vault](#settings-in-the-vault-_lean-40)). The owner runs `--apply` and `--undo`. Needs node. |
 | `mode` | `mode [show [folder]]`, `mode scope [folder]`, `mode list`, `mode use <name> --default\|--here\|--path <folder>\|--remote [<url>]`, `mode forget ...`, `mode edit <name> <key>=<value>...`, `mode reset <name>` | The folder's mode (see [Modes and the lead session](#modes-and-the-lead-session)): which mode applies and why, the presets and your own modes, mapping folders and remotes, editing. Writes only `~/.claude/lean-gate.json`, after a backup. |
 | `scan` | `scan`, `scan status`, `scan approve --proposal\|<id>...\|--for <kind> <id>`, `scan approved <id>`, `scan revoke <id>`, `scan demote <kind> <id> [--undo]`, `scan tools confirm <name>...\|all`, `scan model <id>`, `scan can-run <id>`, `scan chain <kind>`, `scan trial-brief`, `scan trial-record <id> <answer>`, `scan sandbox <brief> <project> <dir>`, `scan env`, `scan versions [dir]` | The machine scan (see [Machine scan and delegation](#machine-scan-and-delegation)): finds providers, models and toolchains from `catalog/catalog.json`, writes `~/.claude/lean-gate/machine.json`, and keeps the approved models (the allowlist), preferences, trials and confirmed tools. |

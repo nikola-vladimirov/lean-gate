@@ -108,28 +108,26 @@ card_run() {
 }
 # Send the sandboxed brief (<dir>/brief.md) to one provider and model. Non-zero when it fails, so the caller tries the next.
 run_on() {
-  local provider="$1" dir="$2" out="$3" model="$4" cli auto
-  case "$provider" in
-    opencode)
-      cli=$(runner_cli); [ -f "$cli" ] || return 1
-      auto=""; runner_auto && auto="--auto"   # off unless the global opencode_auto is true: without it the agent asks first
-      ( cd "$dir" && "$cli" run --model "$model" $auto --format json --file brief.md "Do the task in the attached brief. Reply with the result only." 2>/dev/null ) \
-        | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o="";for(const l of s.split("\n")){try{const e=JSON.parse(l);if(e.type==="text")o+=e.part.text}catch(_){}}process.stdout.write(o+"\n")})' > "$out" || return 1 ;;
-    gemini)
-      # shortcut: the gemini and codex on PATH are used, not the scanned path; pass the path when a machine has several
-      command -v gemini >/dev/null 2>&1 || return 1
-      ( cd "$dir" && gemini -p "Do the task in the brief above. The files it names are in this folder. Reply with the result only." < brief.md 2>/dev/null ) > "$out" || return 1 ;;
-    codex)
-      command -v codex >/dev/null 2>&1 || return 1
-      ( cd "$dir" && codex exec --sandbox read-only --skip-git-repo-check --output-last-message "$out" - < brief.md > /dev/null 2>&1 ) || return 1 ;;
-    ollama)
-      command -v ollama >/dev/null 2>&1 || return 1
-      # Ollama has no file tools, so the copied files go into the prompt after the brief.
-      ( cd "$dir" && { cat brief.md; find . -type f ! -name brief.md | sort | while IFS= read -r f; do printf '\n--- file: %s ---\n' "${f#./}"; cat "$f"; done; } \
-          | ollama run "${model#ollama/}" 2>/dev/null ) > "$out" || return 1 ;;
-    # shortcut: LM Studio has no one-shot prompt CLI, so its models are listed but skipped; add an adapter for its local server when one is wanted
-    *) return 1 ;;
-  esac
+  local provider="$1" dir="$2" out="$3" model="$4" auto="" spec input output prog
+  local -a a args
+  runner_auto && auto=1   # off unless the global opencode_auto is true: without it the agent asks first
+  # 4.0 HD1: the adapter is data (core/runners.ts, plus ~/.claude/lean-gate/runners.json); bash only runs what it says.
+  spec=$(node "$(dirname "$0")/../core/cli.mjs" runner spec "$provider" "${model:-none}" "$out" "$(runner_cli)" "$auto" 2>/dev/null) || return 1
+  mapfile -t a <<< "$spec"
+  input=${a[0]}; output=${a[1]}; prog=${a[2]}; args=("${a[@]:3}")
+  [ -f "$prog" ] || command -v "$prog" >/dev/null 2>&1 || return 1
+  ( cd "$dir" || exit 1
+    case "$input" in
+      file) "$prog" "${args[@]}" < /dev/null ;;
+      stdin) "$prog" "${args[@]}" < brief.md ;;
+      # A tool with no file tools gets the copied files in the prompt after the brief.
+      inline) { cat brief.md; find . -type f ! -name brief.md | sort | while IFS= read -r f; do printf '\n--- file: %s ---\n' "${f#./}"; cat "$f"; done; } | "$prog" "${args[@]}" ;;
+    esac 2>/dev/null
+  ) | case "$output" in
+    opencode-json) node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let o="";for(const l of s.split("\n")){try{const e=JSON.parse(l);if(e.type==="text")o+=e.part.text}catch(_){}}process.stdout.write(o+"\n")})' > "$out" ;;
+    out-file) cat > /dev/null ;;
+    *) cat > "$out" ;;
+  esac || return 1
   # A failed runner still leaves a newline in the file, so look for real text
   grep -q '[^[:space:]]' "$out" 2>/dev/null
 }

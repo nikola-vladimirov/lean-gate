@@ -1115,6 +1115,7 @@ case "$cmd" in
   core) cmd_core core "$@" ;;
   migrate) cmd_core migrate "$@" ;;
   move-to-vault) cmd_core move-to-vault "$@" ;;
+  runner) cmd_core runner "$@" ;;
   scan) cmd_core scan "$@" ;;
   mode) cmd_core mode "$@" ;;
   tokens) cmd_tokens "$@" ;;

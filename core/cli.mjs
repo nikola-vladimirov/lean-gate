@@ -135,6 +135,11 @@ async function main() {
     await runScan(args.slice(1));
     return;
   }
+  if (args[0] === 'runner') {
+    const { runRunner } = await import('./runners-cli.mjs');
+    runRunner(args.slice(1));
+    return;
+  }
   if (args[0] === 'move-to-vault') {
     const { runVault } = await import('./vault-cli.mjs');
     runVault(args.slice(1));
