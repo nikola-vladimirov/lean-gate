@@ -542,6 +542,9 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
     `node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mode' ~/.claude/lean-gate.json`,
   ]) expect(B(c)).toBeDefined()
   expect(ownerOnly('PowerShell', { command: '& "E:\\x\\bin\\lean-gate" mode use Lean --here' })).toBeDefined()
+  // 4.0 P7: a health Fix and housekeeping remove files under ~/.claude after zipping them; listing stays open to agents.
+  for (const c of ['lean-gate health fix old-transcripts', 'lean-gate health housekeeping']) expect(B(c)).toBeDefined()
+  for (const c of ['lean-gate health', 'lean-gate health --json', 'lean-gate health fix --help']) expect(B(c)).toBeUndefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
     expect(B(c)).toBeUndefined()
   }
@@ -670,6 +673,9 @@ test('the walk is a release action; its helpers are not. Delegation and outward 
   expect(releaseActions('lean-gate release plan prod', 'C:/p')).toEqual([])
   for (const c of ['opencode-cli run "x"', 'opencode-ai run x', '"lean-gate" delegate run b o', 'bash bin/lean-gate delegate run b o go']) expect(isDelegation(c)).toBe(true)
   for (const c of ['opencode models', 'echo lean-gate delegate run', 'lean-gate delegate check']) expect(isDelegation(c)).toBe(false)
+  // 4.0 P4: a job run or stage run is a delegation; listing jobs or giving a verdict is not.
+  for (const c of ['lean-gate job run fix-login', 'bash bin/lean-gate job stage 02 ollama/x']) expect(isDelegation(c)).toBe(true)
+  for (const c of ['lean-gate job list', 'lean-gate job verdict fix-login accepted', 'lean-gate job new x']) expect(isDelegation(c)).toBe(false)
   for (const t of ['mcp__slack__send_message', 'mcp__github__create_issue', 'mcp__x__add_comment']) expect(isOutwardTool(t)).toBe(true)
   for (const t of ['mcp__wordpress__get_posts', 'mcp__browser__read_console_messages', 'mcp__slack__list_messages']) expect(isOutwardTool(t)).toBe(false)
   expect(isLeanSkill('lean-gate:ponytail')).toBe(false)

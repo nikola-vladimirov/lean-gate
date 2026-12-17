@@ -38,7 +38,8 @@
 #   lean-gate move-to-vault [--path <dir>] [--apply|--undo]   4.0: copy settings and standing rules into <dir>/_lean/, undo
 #   lean-gate scan [status | approve | revoke | tools confirm | versions | env | chain <kind>]   machine scan: models, the allowlist, toolchains
 #   lean-gate mode [show | scope | list | use | forget | edit | reset]   the folder mode (by git remote, then path, then the default)
-#   lean-gate job new <short-name> [--kind K] | list | run <job> [model] | verdict <job> accepted|fixed|redone [why] | check <job>   4.0: jobs as folders
+#   lean-gate job new <short-name> [--kind K] | list | run <job> [model] | stage <NN or name> [model] | verdict <job> accepted|fixed|redone [why] | check <job>   4.0: jobs as folders, stages
+#   lean-gate health [fix <id> | housekeeping] [--workspace <dir>] [--json]   4.0: what to look at in the Claude folder and PATH, one Fix each (backup first), monthly archive run
 set -u
 # Command groups live in bin/lib; sourcing them defines their functions before the dispatch below runs.
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib"
@@ -1129,5 +1130,6 @@ case "$cmd" in
   setup) cmd_core setup "$@" ;;
   settings) cmd_core settings "$@" ;;
   adapters) cmd_core adapters "$@" ;;
+  health) cmd_core health "$@" ;;
   *) sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

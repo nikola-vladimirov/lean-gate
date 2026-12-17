@@ -150,6 +150,18 @@ async function main() {
     runJob(args.slice(1));
     return;
   }
+  if (args[0] === 'health') {
+    const { runHealth } = await import('./health-cli.mjs');
+    runHealth(args.slice(1));
+    return;
+  }
+  // 4.0 P8 batch 2: ported from bin/lib/{stats,packs,icm,phpcs}.sh; the bash functions now call these.
+  const ported = { stats: ['./stats-cli.mjs', 'runStats'], pack: ['./packs-cli.mjs', 'runPack'], icm: ['./icm-cli.mjs', 'runIcm'], phpcs: ['./phpcs-cli.mjs', 'runPhpcs'] };
+  if (Object.hasOwn(ported, args[0] ?? '')) {
+    const [file, name] = ported[args[0]];
+    await (await import(file))[name](args.slice(1));
+    return;
+  }
   let project = slash(process.cwd());
   const run = (command, commandArgs, timeout) => {
     try {
@@ -203,7 +215,8 @@ async function main() {
       'lean-gate migrate [--apply | --undo] [--workspace <dir>]',
       'lean-gate mode [show | scope | list | use | forget | edit | reset]',
       'lean-gate scan [status | approve | revoke | tools | versions | env | chain <kind>]',
-      'lean-gate job [new <short-name> | list | run <job> [model] | verdict <job> <verdict> [why] | check <job>]',
+      'lean-gate job [new <short-name> | list | run <job> [model] | stage <NN or name> [model] | verdict <job> <verdict> [why] | check <job>]',
+      'lean-gate health [fix <id> | housekeeping] [--workspace <folder>] [--json]',
     ].join('\n'));
     process.exitCode = 2;
   };

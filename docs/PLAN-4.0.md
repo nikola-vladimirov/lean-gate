@@ -305,6 +305,29 @@ The owner tried a hosted ICM workspace product and asked for six of its ideas, b
   - the same DeepSeek models run instead through Ollama (`ollama/...`, no tools at all) or `claude@ollama/...` (read-only, checked);
   - re-test with each OpenCode release, and lift the suspension when a deny holds. [P3, built after P4's first pass]
 
+## P8 in detail: the bash port, in batches (mapped 2026-12-17)
+
+About 95 bash functions and subcommands, plus 6 hook scripts. The direct `node core/cli.mjs` subcommands (rules, scan, mode, migrate, move-to-vault, runner, sync, project, setup, settings, job checks) already run in Node. Each batch below can go to two builders at once, because no two pieces touch the same file. Each piece ends with its selftest lines passing under Node with Git Bash off the PATH.
+
+1. **Shared helpers:**
+   - `scripts/gate-on.sh` (config gate, project file);
+   - the path and token helpers in `bin/lean-gate` (`die`, `tok`, `find_files`, `data_dir`, `lessons_file`, `sessions_dir`, `auto_loaded`, `start_bytes`).
+2. **Small read-only modules:** `bin/lib/phpcs.sh`, `stats.sh`, `icm.sh`, `packs.sh`, `vendor.sh`.
+3. **Read and display commands in `bin/lean-gate`:**
+   - `map`, `toc`, `cost`;
+   - `ignore`, `sessions`, `review-scope`, `frontier`, and `lessons` (list, review, export, drop).
+4. **Commands that write:**
+   - `board` first (delegate, jobs and release use it), with `check`, `predict` and `handoff`;
+   - `audit` (waste, security, wporg).
+5. **Delegation and release:**
+   - `bin/lib/delegate.sh` and `jobs.sh`;
+   - `release.sh` with `tokens`, `start` and `gain`.
+6. **Hooks last:** `session-start`, `session-end`, `context-check`, `guard-hint`, `pending-note` and `run-vendor` become `.mjs`, and `hooks/hooks.json` calls `node`.
+
+The one shell dependency left is the vendored WooCommerce performance scan (`vendor/wp-audit/.../scan.sh`): either port it or call it through a Node shim.
+
+Risks to test in every batch: Windows paths with spaces, CRLF, BSD versus GNU `date` and `sed`, appends to the board from two processes at once, and child processes that hold a folder open.
+
 ## P3 in detail: Helpers (any tool, any model)
 
 Merged from the former `docs/PLAN-runners.md` on 2026-12-17. Its ids carry an H (HD1, HQ1, HP0) so they never clash with this plan's D, Q and P numbers. Builds on 3.0.4.

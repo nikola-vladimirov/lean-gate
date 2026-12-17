@@ -350,7 +350,8 @@ export const GATED_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'
 export const isDelegation = (cmd: string) =>
   walk(cmd, '', '').some(({ n, a }) => {
     const l = leanArgs(n, a)
-    if (l !== undefined) return l[0] === 'delegate' && l[1] === 'run'
+    // 4.0 P4: `job run` and `job stage` send a job to a helper through `delegate run`.
+    if (l !== undefined) return (l[0] === 'delegate' && l[1] === 'run') || (l[0] === 'job' && (l[1] === 'run' || l[1] === 'stage'))
     return ['opencode', 'opencode-ai', 'opencode-cli'].includes(n) && a.find(x => !x.v.startsWith('-'))?.v === 'run'
   })
 
@@ -382,6 +383,7 @@ function ownerVerb(a: string[]): string | undefined {
   if (s0 === 'settings' && (s1 === 'set' || a.includes('--web'))) return 'changing settings'
   if (s0 === 'migrate' && (a.includes('--apply') || a.includes('--undo'))) return 'the migration'
   if (s0 === 'move-to-vault' && (a.includes('--apply') || a.includes('--undo'))) return 'moving settings into _lean'
+  if (s0 === 'health' && (s1 === 'fix' || s1 === 'housekeeping')) return 'a health fix (it archives and removes files under the Claude folder)'
   return undefined
 }
 // Windows reaches the same file through `name.json.`, `name.json ` and `name.json::$DATA`.

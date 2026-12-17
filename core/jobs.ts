@@ -3,6 +3,7 @@
 // file is untrusted: it is checked here before it names a path, a board card or a status.
 import type { Verdict } from './board.js'
 import { denied } from './scan.js'
+import { sharedAllowed, STAGE_DIR } from './stages.js'
 import { readFront, writeFront } from './vault.js'
 
 export const KINDS = ['read', 'code', 'review'] as const
@@ -100,9 +101,11 @@ export type Contract = {
   status: Status | undefined
   card: string
   why: string
+  // The stage folder (01_alpha) a job made by `job stage` runs, or empty: an accepted answer is handed on to that stage's outputs.
+  stage: string
 }
 
-const FENCE = /^\s*(```|~~~)/
+const FENCE =/^\s*(```|~~~)/
 
 // A line without its <!-- ... --> parts, and whether a comment is still open at its end. One pass, so a line of nothing but
 // `<!--` costs no more than a short one.
@@ -180,6 +183,9 @@ export function parseContract(text: string): { contract: Contract; problems: str
   if (status === undefined) problems.push(`status is ${STATUSES.join(', ')}, not "${clip(statusRaw, 30)}"`)
   // The card is passed to the board as a card id, so it is checked here.
   if (card !== '' && !/^D\d{1,6}$/.test(card)) problems.push(`card is a board card like D12, not "${clip(card, 30)}"`)
+  // The stage names a folder to write into, so it is only ever a stage folder name.
+  const stage = str(front.stage)
+  if (stage !== '' && !STAGE_DIR.test(stage)) problems.push(`stage is a stage folder like 01_alpha, not "${clip(stage, 30)}"`)
   const { sections, repeated } = sectionsOf(text)
   for (const name of SECTIONS) {
     const key = name.toLowerCase()
@@ -189,13 +195,18 @@ export function parseContract(text: string): { contract: Contract; problems: str
   // The sandbox copies every line that starts with @file, whatever section it is in: only the list may name a file.
   if (text.replace(/\r/g, '').split('\n').some(l => /^\s*@file/i.test(l))) problems.push('a line starts with @file: name a file under "## Inputs" instead')
   if (text.length > MAX_CONTRACT) problems.push(`CONTEXT.md is over ${MAX_CONTRACT} characters`)
-  return { contract: { brief: str(front.brief), project: str(front.project), worker: str(front.worker), kind, status, card, why: str(front.why) }, problems }
+  return { contract: { brief: str(front.brief), project: str(front.project), worker: str(front.worker), kind, status, card, why: str(front.why), stage }, problems }
 }
 
-// The list items under `## Inputs`, as written (trimmed).
-export function inputItems(text: string): string[] {
-  const lines = sectionsOf(text).sections.get('inputs') ?? []
+// The list items under a `## Heading` (its name in lower case), as written (trimmed).
+export function sectionItems(text: string, section: string): string[] {
+  const lines = sectionsOf(text).sections.get(section) ?? []
   return lines.flatMap(line => /^\s*(?:[-*+]|\d{1,3}[.)])\s+(\S.*)$/.exec(line)?.[1]?.trim() ?? [])
+}
+
+// The list items under `## Inputs`.
+export function inputItems(text: string): string[] {
+  return sectionItems(text, 'inputs')
 }
 
 // ---- Inputs: the desk (D9). Only what the list names reaches the helper.
@@ -238,23 +249,127 @@ function inputPath(raw: string, project: string): { path?: string; problem?: str
 // so a prose item such as "do not read `x`" can never put x on the desk.
 const ITEM = /^(?:(?:Working|Reference)\b[^`]*:\s*)?`([^`]+)`\s*$/
 
-// The files a contract's Inputs list names (project-relative, no repeats) and what was refused, in plain words.
-export function inputPaths(text: string, project: string): { paths: string[]; refused: string[] } {
+// The files a list under `## <section>` names (project-relative, no repeats) and what was refused, in plain words.
+export function listedPaths(text: string, section: string, project: string): { paths: string[]; refused: string[] } {
+  const label = section.charAt(0).toUpperCase() + section.slice(1)
   const paths: string[] = []
   const refused: string[] = []
-  for (const item of inputItems(text)) {
+  for (const item of sectionItems(text, section)) {
     const m = ITEM.exec(item)
     if (m === null) {
-      refused.push(`Inputs: "${clip(item, 50)}" is not one backticked path (write - \`docs/file.md\` or - Working: \`docs/file.md\`)`)
+      refused.push(`${label}: "${clip(item, 50)}" is not one backticked path (write - \`docs/file.md\` or - Working: \`docs/file.md\`)`)
       continue
     }
     const got = inputPath(m[1] ?? '', project)
     if (got.path !== undefined) paths.push(got.path)
-    else refused.push(`Inputs: ${got.problem ?? 'refused'}`)
+    else refused.push(`${label}: ${got.problem ?? 'refused'}`)
   }
   const unique = [...new Set(paths)]
-  if (unique.length > MAX_INPUTS) refused.push(`Inputs: ${unique.length} files; the most is ${MAX_INPUTS}`)
+  if (unique.length > MAX_INPUTS) refused.push(`${label}: ${unique.length} files; the most is ${MAX_INPUTS}`)
   return { paths: unique, refused }
+}
+
+// The files a contract's Inputs list names.
+export function inputPaths(text: string, project: string): { paths: string[]; refused: string[] } {
+  return listedPaths(text, 'inputs', project)
+}
+
+// ---- Shared data (D50): the vault's _lean/shared/<name>/ folders, which a job reads only when the project lists the folder.
+
+// A path made project-relative that points into the vault's shared data (_lean/shared/...), whatever its case.
+export const isSharedPath = (rel: string): boolean => /^(?:\.\/)?_lean\/shared\//i.test(rel.replace(/\\/g, '/'))
+
+// Why a path into shared data may not go to a helper (its folder is not in the project's `shared:` list, or the path is not a file
+// inside one folder), or undefined. A path that is not shared data is never a problem here.
+export function sharedProblem(rel: string, listed: string[]): string | undefined {
+  if (!isSharedPath(rel) || sharedAllowed(rel, listed)) return undefined
+  const parts = rel.replace(/\\/g, '/').replace(/^\.\//, '').split('/')
+  if (parts.length < 4 || parts.includes('..') || parts.at(-1) === '') return `${rel} is not a file inside one shared folder`
+  return `${rel} is shared data and AGENTS.md does not list ${(parts[2] ?? '').toLowerCase()} under shared:`
+}
+
+// ---- Stages (D48): a stage is stages/NN_name/CONTEXT.md; a job runs one stage, and its accepted answer is handed on
+
+type Stage = { dir: string; n: number; name: string }
+
+// A stage by its number (1 or 01), its name (alpha) or its folder (01_alpha). Two stages with one name are refused and listed.
+export function findStage(stages: Stage[], id: string): { stage?: Stage; problem?: string } {
+  const t = id.trim()
+  const byNumber = /^\d{1,2}$/.test(t) ? stages.find(s => s.n === Number(t)) : undefined
+  if (byNumber !== undefined) return { stage: byNumber }
+  const hits = stages.filter(s => s.dir === t || s.name === t)
+  const only = hits[0]
+  if (hits.length === 1 && only !== undefined) return { stage: only }
+  if (hits.length > 1) return { problem: `${t} is more than one stage (${hits.map(s => s.dir).join(', ')}): give its number` }
+  return { problem: `no stage ${clip(t, 40) || '(nothing)'} (the stages are ${stages.map(s => s.dir).join(', ') || 'none: a stage is stages/01_name/CONTEXT.md'})` }
+}
+
+// The kind of work a stage asks for in its frontmatter (`kind: read`), code when it says nothing, undefined for one that does not exist.
+export function stageKind(text: string): Kind | undefined {
+  const raw = str(readFront(text).front.kind)
+  return raw === '' ? 'code' : isKind(raw) ? raw : undefined
+}
+
+// The stage before `n`: the one with the highest number below it.
+export function previousStage(stages: Stage[], n: number): Stage | undefined {
+  return stages.filter(s => s.n < n).sort((a, b) => b.n - a.n)[0]
+}
+
+// The short name of the job that runs a stage (stage-01-alpha), cut to fit a short name. Undefined for a name that is no stage folder.
+export function stageJobName(stageDir: string): string | undefined {
+  const m = STAGE_DIR.exec(stageDir)
+  return m === null ? undefined : `stage-${m[1]}-${m[2]}`.slice(0, 41).replace(/-+$/, '')
+}
+
+// The newest run folder (YYYY-MM-DD-NN, as nextRunFolder makes them) among `names`, or undefined.
+export function newestRun(names: string[]): string | undefined {
+  return names.filter(n => /^\d{4}-\d{2}-\d{2}-\d{2}$/.test(n)).sort().at(-1)
+}
+
+// The output a verdict judges: the newest answer (answer-3.md before answer-2.md before answer.md), or undefined.
+export function newestOutput(names: string[]): string | undefined {
+  let best: string | undefined
+  let bestN = 0
+  for (const name of names) {
+    const lower = name.toLowerCase()
+    const n = lower === 'answer.md' ? 1 : Number(/^answer-(\d{1,3})\.md$/.exec(lower)?.[1] ?? 0)
+    if (n > bestN) {
+      best = name
+      bestN = n
+    }
+  }
+  return best
+}
+
+// The contract of the job that runs one stage: its Inputs are the stage's own CONTEXT.md, its Reads and the files of the newest
+// run of the stage before. `stage` in the frontmatter tells `job verdict` where an accepted answer goes. Paths are already checked.
+export function stageJobText(f: { id: string; project: string; kind: Kind; stage: string; reads: string[]; previous: string[] }): string {
+  if ([...f.reads, ...f.previous].some(p => /[`\r\n]/.test(p))) throw new Error('a stage path with a backtick or a line break')
+  const context = `stages/${f.stage}/CONTEXT.md`
+  const body = [
+    '',
+    `# ${f.id}: stage ${f.stage}`,
+    '',
+    '## Inputs',
+    `- Reference (this stage): \`${context}\``,
+    ...f.reads.map(p => `- Working (this stage reads): \`${p}\``),
+    ...f.previous.map(p => `- Working (the stage before): \`${p}\``),
+    '',
+    'Do NOT load: anything not listed above.',
+    '',
+    '## Process',
+    '1. If an input is missing or empty, stop and say which.',
+    `2. Do what \`${context}\` asks, using only the files listed under Inputs.`,
+    '3. Reply with the result only. Once the owner accepts it, it is handed on as this stage\'s next run.',
+    '',
+    '## Outputs',
+    '- `answer.md` in `output/`',
+    '',
+    '## Check',
+    'A person gives the verdict: `lean-gate job verdict <job> accepted|fixed|redone [why]`. An accepted answer is handed on.',
+    '',
+  ].join('\n')
+  return setFrontmatter(body, { brief: f.id, project: f.project, worker: `stage ${f.stage}`, kind: f.kind, status: 'draft', stage: f.stage })
 }
 
 // ---- Frontmatter, kept byte for byte

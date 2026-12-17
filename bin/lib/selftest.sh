@@ -406,6 +406,59 @@ cmd_selftest() {
   jl=$(cd "$jb/proj" && bash "$self" job list)
   printf '%s\n' "$jl" | grep -qxF "${j1##*/}  running  code  inputs:2  outputs:0  check:none" && printf '%s\n' "$jl" | grep -qxF "${j3##*/}  draft  code  inputs:2  outputs:2  check:none" \
     && printf '%s\n' "$jl" | grep -qxF '2026-01-01-second  ?  ?  inputs:?  outputs:0  check:none' && [ "$(printf '%s\n' "$jl" | head -n 1)" = '2026-01-01-second  ?  ?  inputs:?  outputs:0  check:none' ] || { echo "FAIL job list was: $jl"; fail=1; }
+  # shared data (D50): the vault's _lean/shared/<name>/ is read only when the project's AGENTS.md lists the folder, on the desk and in the sandbox
+  sp="$jb/sproj"; mkdir -p "$sp/docs" "$jb/_lean/shared/alpha" "$jb/_lean/shared/beta" "$jb/docs"; git init -q "$sp"
+  printf 'a data\n' > "$sp/docs/a.md"; printf 'b data\n' > "$sp/docs/b.md"; printf 'prices\n' > "$jb/_lean/shared/alpha/prices.md"; printf 'costs\n' > "$jb/_lean/shared/beta/costs.md"
+  printf '%s\n' '---' 'shared: [alpha]' '---' '# project' > "$sp/AGENTS.md"
+  js=$(cd "$sp" && cmd_job new shared-ok); jctx "$js" '- `docs/a.md`' '- `_lean/shared/alpha/prices.md`'
+  jspec=$(cd "$sp" && job_node brief shared-ok); jrc=$?; IFS=$'\t' read -r jbrief _ _ <<< "$jspec"
+  [ "$jrc" = 0 ] && [ "$(grep '^@file ' "$jbrief" | tr '\n' ' ')" = '@file docs/a.md @file _lean/shared/alpha/prices.md ' ] || { echo "FAIL job with listed shared data (rc $jrc): $jspec"; fail=1; }
+  jsb=$(mktemp -d "$tmp/jobs/sb.XXXXXX"); scan_cli sandbox "$jbrief" "$sp" "$jsb" > /dev/null 2>&1
+  [ "$(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = './_lean/shared/alpha/prices.md ./brief.md ./docs/a.md ' ] || { echo "FAIL sandbox with listed shared data held: $(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"; fail=1; }
+  js2=$(cd "$sp" && cmd_job new shared-no); jctx "$js2" '- `docs/a.md`' '- `_lean/shared/beta/costs.md`'
+  (cd "$sp" && job_node brief shared-no) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" = 3 ] && sed -n 1p "$js2/check.md" | grep -q 'does not list beta under shared:' && grep -qx 'status: failed' "$js2/CONTEXT.md" && [ ! -e "$js2/.brief.md" ] || { echo "FAIL job with unlisted shared data: rc $jrc"; fail=1; }
+  # the sandbox decides for itself, whoever wrote the brief: an unlisted folder, a .. and another spelling of the name get nothing
+  printf '%s\n' 'x' '@file _lean/shared/alpha/prices.md' '@file _lean/shared/beta/costs.md' '@file _lean/shared/alpha/../beta/costs.md' '@file _LEAN/Shared/Beta/costs.md' '@file docs/a.md' > "$jb/hand.md"
+  jsb=$(mktemp -d "$tmp/jobs/sb.XXXXXX"); scan_cli sandbox "$jb/hand.md" "$sp" "$jsb" > /dev/null 2> "$jb/sb.err"
+  [ "$(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = './_lean/shared/alpha/prices.md ./brief.md ./docs/a.md ' ] && [ "$(grep -c '^refused' "$jb/sb.err")" = 3 ] || { echo "FAIL sandbox let unlisted shared data in: $(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ') $(cat "$jb/sb.err")"; fail=1; }
+  # a project that is the vault itself holds the shared data inside the project: the list still decides (even for a trailing-dot spelling Windows reads as the same folder)
+  printf '%s\n' '---' 'shared: [alpha]' '---' > "$jb/AGENTS.md"; printf 'x\n' > "$jb/docs/x.md"
+  printf '%s\n' 'x' '@file _lean./shared/beta/costs.md' '@file _lean/shared/beta/costs.md' '@file _lean/shared/alpha/prices.md' '@file docs/x.md' > "$jb/hand2.md"
+  jsb=$(mktemp -d "$tmp/jobs/sb.XXXXXX"); scan_cli sandbox "$jb/hand2.md" "$jb" "$jsb" > /dev/null 2>&1
+  [ "$(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = './_lean/shared/alpha/prices.md ./brief.md ./docs/x.md ' ] || { echo "FAIL sandbox of a vault project held: $(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ')"; fail=1; }
+  # stages (D48): a stage runs as a job whose Inputs are its Reads and the newest run of the stage before; an accepted answer is handed on
+  mkdir -p "$sp/stages/01_alpha" "$sp/stages/02_beta" "$sp/stages/03_gamma"
+  printf '%s\n' '---' 'kind: read' '---' '# Alpha' '## Reads' '- `docs/a.md`' '## Hands on' '- `answer.md`' > "$sp/stages/01_alpha/CONTEXT.md"
+  printf '%s\n' '# Beta' '## Reads' '- `docs/b.md`' '- Reference: `_lean/shared/alpha/prices.md`' '## Hands on' '- `answer.md`' > "$sp/stages/02_beta/CONTEXT.md"
+  printf '%s\n' '# Gamma' '## Reads' '- `../x.md`' > "$sp/stages/03_gamma/CONTEXT.md"
+  jn=$(ls "$sp/docs/jobs" | wc -l)
+  (cd "$sp" && bash "$self" job stage 2) > /dev/null 2> "$jb/err"; jrc=$?
+  [ "$jrc" = 3 ] && grep -q 'has no accepted answer yet' "$jb/err" && [ "$(ls "$sp/docs/jobs" | wc -l)" = "$jn" ] || { echo "FAIL stage 2 before stage 1 had an answer: rc $jrc $(cat "$jb/err")"; fail=1; }
+  (cd "$sp" && bash "$self" job stage 3) > /dev/null 2> "$jb/err"; jrc=$?
+  [ "$jrc" = 3 ] && grep -q 'parent segment' "$jb/err" && [ "$(ls "$sp/docs/jobs" | wc -l)" = "$jn" ] || { echo "FAIL stage with a refused Read: rc $jrc $(cat "$jb/err")"; fail=1; }
+  (cd "$sp" && bash "$self" job stage nope) > /dev/null 2> "$jb/err"; jrc=$?
+  [ "$jrc" = 1 ] && grep -q 'no stage nope (the stages are 01_alpha, 02_beta, 03_gamma)' "$jb/err" || { echo "FAIL unknown stage: rc $jrc $(cat "$jb/err")"; fail=1; }
+  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage alpha) > "$jb/stage.out" 2>&1; jrc=$?; sj1="$sp/docs/jobs/$jday-stage-01-alpha"
+  [ "$jrc" = 0 ] && [ "$(grep '^@file ' "$sj1/.brief.md" | tr '\n' ' ')" = '@file stages/01_alpha/CONTEXT.md @file docs/a.md ' ] && grep -qx 'stage: 01_alpha' "$sj1/CONTEXT.md" && grep -qx 'kind: read' "$sj1/CONTEXT.md" \
+    && grep -qx 'status: waiting' "$sj1/CONTEXT.md" && grep -q ' read$' "$jb/stub-args" || { echo "FAIL job stage: rc $jrc $(cat "$jb/stage.out")"; fail=1; }
+  r1="stages/01_alpha/outputs/$jday-01/answer.md"
+  (cd "$sp" && bash "$self" job verdict stage-01-alpha accepted) > "$jb/v3.out" 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && grep -qx "handed on: $r1" "$jb/v3.out" && [ "$(cat "$sp/$r1")" = 'the answer' ] || { echo "FAIL accepted stage answer not handed on: rc $jrc $(cat "$jb/v3.out")"; fail=1; }
+  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage 2) > "$jb/stage2.out" 2>&1; jrc=$?; sj2="$sp/docs/jobs/$jday-stage-02-beta"
+  [ "$jrc" = 0 ] && [ "$(grep '^@file ' "$sj2/.brief.md" | tr '\n' ' ')" = "@file stages/02_beta/CONTEXT.md @file docs/b.md @file _lean/shared/alpha/prices.md @file $r1 " ] || { echo "FAIL stage 2 desk: rc $jrc $(grep '^@file ' "$sj2/.brief.md" | tr '\n' ' ') $(cat "$jb/stage2.out")"; fail=1; }
+  (cd "$sp" && LESSONS_FILE="$jb/LESSONS2.md" CLAUDE_CONFIG_DIR="$jb/cfg" bash "$self" job verdict stage-02-beta fixed 'mended the title by hand') > "$jb/v4.out" 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && ! grep -q 'handed on' "$jb/v4.out" && [ ! -e "$sp/stages/02_beta/outputs" ] || { echo "FAIL a fixed stage answer was handed on: rc $jrc $(cat "$jb/v4.out")"; fail=1; }
+  # a stage gone: the verdict is refused before the board hears of it; back in place, the answer becomes the stage's second run
+  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage alpha) > /dev/null 2>&1; sj1b="$sp/docs/jobs/$jday-stage-01-alpha-2"; jcard=$(sed -n 's/^card: //p' "$sj1b/CONTEXT.md")
+  mv "$sp/stages/01_alpha" "$sp/stages/01_alpha.away"
+  (cd "$sp" && bash "$self" job verdict stage-01-alpha-2 accepted) > /dev/null 2> "$jb/err"; jrc=$?
+  mv "$sp/stages/01_alpha.away" "$sp/stages/01_alpha"
+  [ "$jrc" = 1 ] && grep -q 'stage 01_alpha is gone' "$jb/err" && grep -qx 'status: waiting' "$sj1b/CONTEXT.md" && ! grep -q "| verdict | $jcard |" "$LEAN_BOARD" || { echo "FAIL verdict with its stage gone: rc $jrc $(cat "$jb/err")"; fail=1; }
+  (cd "$sp" && bash "$self" job verdict stage-01-alpha-2 accepted) > /dev/null 2>&1; jrc=$?
+  [ "$jrc" = 0 ] && [ "$(ls "$sp/stages/01_alpha/outputs" | LC_ALL=C sort | tr '\n' ' ')" = "$jday-01 $jday-02 " ] && grep -q "| verdict | $jcard | accepted\$" "$LEAN_BOARD" || { echo "FAIL second run of a stage: rc $jrc $(ls "$sp/stages/01_alpha/outputs")"; fail=1; }
+  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage 2) > /dev/null 2>&1
+  [ "$(grep '^@file ' "$sp/docs/jobs/$jday-stage-02-beta-2/.brief.md" | tail -n 1)" = "@file stages/01_alpha/outputs/$jday-02/answer.md" ] || { echo "FAIL the next stage did not read the newest run"; fail=1; }
   unset LEAN_BOARD
   # session-end draft: nothing under two user messages; one dated draft otherwise, never overwritten
   hk="$(dirname "$0")/../scripts/session-end.sh"; mkdir -p "$tmp/hook"
@@ -531,6 +584,101 @@ cmd_selftest() {
   echo "$out" | grep -q "last 7 days: 3 " && echo "$out" | grep -q '^ *2  lean-gate-first  (1 block, 1 warn)$' && echo "$out" | grep -q '^ *2  p1$' && ! echo "$out" | grep -q 'old-rule\|p3' || { echo "FAIL stats counts"; fail=1; }
   doc_coverage || fail=1
 
+  # health (4.0 P7): a small fake Claude home with the issues of 2026-12-16. The listing finds each one and writes nothing; each Fix
+  # leaves a backup and says what it did; an archive is zipped, counted against the originals and only then removed (a zip with a
+  # file missing removes nothing); memory folders, the owner's files and sign-in files stay; a Fix that would write an owner-only
+  # file is printed for the owner, not run.
+  hu1=11111111-1111-1111-1111-111111111111; hu2=22222222-2222-2222-2222-222222222222; hu3=33333333-3333-3333-3333-333333333333
+  hu4=44444444-4444-4444-4444-444444444444; hu5=55555555-5555-5555-5555-555555555555; hu6=66666666-6666-6666-6666-666666666666
+  hw() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); }
+  hmk() {
+    local d="$1" w
+    mkdir -p "$d/home/.claude/plugins/cache/lean-gate/lean-gate"/{2.0.0,3.0.1,3.0.4} "$d/home/.claude/projects/E--Claude-Sessions-proj/memory" "$d/home/.claude/projects/E--Claude-Sessions-proj/$hu1/subagents" \
+      "$d/home/.claude/projects/E--Claude-Worktrees-gone/memory" "$d/home/.claude/projects/E--Claude-Worktrees-live" "$d/home/.claude/file-history/$hu4" "$d/home/.claude/file-history/$hu5" \
+      "$d/home/.claude/skills"/{wp-rest-api,wp-plugins,keepme} "$d/home/.claude/lean-gate" "$d/home/.local/bin" "$d/home/Apps/opencode" "$d/home/Apps/ollama" "$d/live" "$d/ws" \
+      "$d/home/.claude.old-20261214-1151/projects/p/memory" "$d/home/.claude.old-20261214-1151/big"
+    w=$(hw "$d")
+    cat > "$d/home/.claude/settings.json" <<'EOF'
+{"model":"opus","enabledPlugins":{"lean-gate@lean-gate":true,"ponytail@ponytail":true,"keep@x":true},"hooks":{"PreToolUse":[{"matcher":"Edit|Write","hooks":[{"type":"command","command":"node \"$HOME/.claude/hooks/laravel-guard.mjs\""}]}]}}
+EOF
+    printf '{"version":2,"plugins":{"lean-gate@lean-gate":[{"scope":"user","installPath":"X:/anywhere/.claude/plugins/cache/lean-gate/lean-gate/3.0.4"}]}}\n' > "$d/home/.claude/plugins/installed_plugins.json"
+    printf 'old\n' > "$d/home/.claude/settings.json.bak-2026-11-01"; printf 'old\n' > "$d/home/.claude/plugins/installed_plugins.json.bak-0.13.1"
+    for x in 2.0.0/a.txt 2.0.0/b.txt 3.0.1/a.txt 3.0.4/a.txt; do printf 'x\n' > "$d/home/.claude/plugins/cache/lean-gate/lean-gate/$x"; done
+    printf '{"type":"user"}\n' > "$d/home/.claude/projects/E--Claude-Sessions-proj/$hu1.jsonl"; printf '{"type":"user"}\n' > "$d/home/.claude/projects/E--Claude-Sessions-proj/$hu1/subagents/a.jsonl"
+    printf '{"type":"user"}\n' > "$d/home/.claude/projects/E--Claude-Sessions-proj/$hu2.jsonl"; printf 'note\n' > "$d/home/.claude/projects/E--Claude-Sessions-proj/memory/notes.md"
+    printf '{"type":"x"}\n{"cwd":"%s/wt-gone"}\n' "$w" > "$d/home/.claude/projects/E--Claude-Worktrees-gone/$hu3.jsonl"; printf 'mem\n' > "$d/home/.claude/projects/E--Claude-Worktrees-gone/memory/m.md"
+    printf '{"cwd":"%s/live"}\n' "$w" > "$d/home/.claude/projects/E--Claude-Worktrees-live/$hu6.jsonl"
+    printf 's\n' > "$d/home/.claude/file-history/$hu4/a@v1"; printf 's\n' > "$d/home/.claude/file-history/$hu5/b@v1"
+    for x in wp-rest-api wp-plugins keepme; do printf 'skill\n' > "$d/home/.claude/skills/$x/SKILL.md"; done
+    printf '{"found":[{"name":"ollama","kind":"provider","path":"%s/home/Apps/ollama/ollama.exe"},{"name":"lmstudio","kind":"provider","path":"%s/home/Apps/lmstudio/lms.exe"},{"name":"opencode","kind":"provider","path":"%s/home/Apps/opencode/opencode-cli.exe"}]}\n' "$w" "$w" "$w" > "$d/home/.claude/lean-gate/machine.json"
+    : > "$d/home/Apps/ollama/ollama.exe"; : > "$d/home/Apps/opencode/opencode-cli.exe"; : > "$d/home/.local/bin/claude.exe"
+    printf '#!/bin/sh\nexec "%s/home/Apps/opencode/resources/opencode-cli.exe" "$@"\n' "$w" > "$d/home/.local/bin/opencode"
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) x="$w/home/Apps/opencode/resources/opencode-cli.exe"; printf '@echo off\r\n"%s" %%*\r\n' "${x//\//\\}" > "$d/home/.local/bin/opencode.cmd" ;; esac
+    printf 's\n' > "$d/home/.claude.old-20261214-1151/settings.json"; printf '{}\n' > "$d/home/.claude.old-20261214-1151/lean-gate.json"; printf 'k\n' > "$d/home/.claude.old-20261214-1151/.credentials.json"
+    printf 'n\n' > "$d/home/.claude.old-20261214-1151/projects/p/memory/n.md"; printf 'a\n' > "$d/home/.claude.old-20261214-1151/big/a.txt"; printf 'b\n' > "$d/home/.claude.old-20261214-1151/big/b.txt"; printf 'c\n' > "$d/home/.claude.old-20261214-1151/CLAUDE.md"
+    # everything that is old is from 2020; the newest chat and the newest snapshot are from now
+    find "$d/home" -type f ! -path '*/Apps/*' ! -path '*/.local/*' ! -name "$hu2.jsonl" ! -name b@v1 ! -name machine.json -exec touch -t 202001010000 {} +
+    touch "$d/home/.claude/projects/E--Claude-Sessions-proj/$hu2.jsonl" "$d/home/.claude/file-history/$hu5/b@v1"
+  }
+  hset() { hh="$1"; hwin=$(hw "$hh/home"); hws=$(hw "$hh/ws"); }
+  hnode=$(command -v node)
+  # The Claude home, the home folder and the PATH are the fake ones; the CLI is the real one.
+  hrun() { (cd "$hh" && HOME="$hwin" USERPROFILE="$hwin" CLAUDE_CONFIG_DIR="$hwin/.claude" PATH="${HPATH:-/usr/bin:/bin}" "$hnode" "$(dirname "$self")/../core/cli.mjs" health "$@" 2>&1); }
+  # The CLI module itself (process.argv[1]), for what the command line cannot reach: a zip that lies.
+  hmod() { (cd "$hh" && HOME="$hwin" USERPROFILE="$hwin" CLAUDE_CONFIG_DIR="$hwin/.claude" PATH="/usr/bin:/bin" "$hnode" --input-type=module -e "const m = await import((await import('node:url')).pathToFileURL(process.argv[1]).href); const env = m.makeEnv({ workspace: process.argv[2] }); $1" "$(dirname "$self")/../core/health-cli.mjs" "$hws" 2>&1); }
+  hsum() { (cd "$hh" && find . -type f | sort | xargs md5sum); }
+  hh="$tmp/hh"; mkdir -p "$hh"; hmk "$hh"; hset "$hh"
+  cp "$hh/home/.claude/settings.json" "$hh/settings.orig"; cp "$hh/home/.local/bin/opencode" "$hh/opencode.orig"; hbefore=$(hsum)
+  hids=$(hrun --workspace "$hws" --json | "$hnode" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).findings.map(f=>f.id).join(" ")))')
+  [ "$hids" = "duplicate-tools skills-everywhere guards-everywhere path-local-bin launcher-opencode path-ollama moved-lmstudio old-transcripts removed-worktrees old-snapshots old-plugin-versions old-claude-copy loose-backups" ] || { echo "FAIL health listing found: $hids"; fail=1; }
+  hrun --workspace "$hws" | grep -q '^Health: 13 things to look at. Nothing changes until you run a Fix.' && [ "$(hsum)" = "$hbefore" ] || { echo "FAIL health listing wrote something, or did not list in words"; fail=1; }
+  hrun fix duplicate-tools --workspace "$hws" | grep -q '^Switched off ponytail@ponytail' && grep -q '"ponytail@ponytail": false' "$hh/home/.claude/settings.json" && grep -q '"lean-gate@lean-gate": true' "$hh/home/.claude/settings.json" \
+    && grep -q '"keep@x": true' "$hh/home/.claude/settings.json" && cmp -s "$hh/settings.orig" "$hh"/ws/backups/health-*/settings.json.* || { echo "FAIL health fix duplicate-tools"; fail=1; }
+  hrun fix skills-everywhere --workspace "$hws" > /dev/null
+  [ -f "$hh/home/.claude/skills-off/wp/wp-rest-api/SKILL.md" ] && [ -f "$hh/home/.claude/skills/keepme/SKILL.md" ] && [ ! -e "$hh/home/.claude/skills/wp-plugins" ] && ls "$hh"/ws/backups/health-*/skills-parked-*.json > /dev/null 2>&1 || { echo "FAIL health fix skills-everywhere"; fail=1; }
+  hrun fix loose-backups --workspace "$hws" > /dev/null
+  [ -f "$hh/home/.claude/backups/config/settings.json.bak-2026-11-01" ] && [ ! -e "$hh/home/.claude/settings.json.bak-2026-11-01" ] && [ -f "$hh/home/.claude/backups/config/installed_plugins.json.bak-0.13.1" ] || { echo "FAIL health fix loose-backups"; fail=1; }
+  hrun fix launcher-opencode --workspace "$hws" > /dev/null
+  grep -qF "$hwin/Apps/opencode/opencode-cli.exe" "$hh/home/.local/bin/opencode" && ! grep -q resources "$hh/home/.local/bin/opencode" && [ "$(wc -l < "$hh/home/.local/bin/opencode")" = 2 ] \
+    && cmp -s "$hh/opencode.orig" "$hh"/ws/backups/health-*/launchers/opencode.[0-9]* || { echo "FAIL health fix launcher-opencode"; fail=1; }
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) grep -qF 'Apps\opencode\opencode-cli.exe' "$hh/home/.local/bin/opencode.cmd" && ! grep -q resources "$hh/home/.local/bin/opencode.cmd" || { echo "FAIL health fix left the .cmd launcher stale"; fail=1; } ;; esac
+  hrun fix path-ollama --workspace "$hws" > /dev/null
+  grep -q 'lean-gate launcher' "$hh/home/.local/bin/ollama" && grep -qF 'Apps/ollama/ollama.exe' "$hh/home/.local/bin/ollama" && ls "$hh"/ws/backups/health-*/launchers-ollama-*.json > /dev/null 2>&1 || { echo "FAIL health fix path-ollama"; fail=1; }
+  # a Fix that would write an owner-only file (machine.json), one that needs the owner's choice, and the PATH are printed, not run
+  hmd5=$(md5sum < "$hh/home/.claude/lean-gate/machine.json"); hout=$(hrun fix moved-lmstudio --workspace "$hws"); hrc=$?
+  [ "$hrc" = 3 ] && echo "$hout" | grep -qx '  lean-gate scan' && [ "$(md5sum < "$hh/home/.claude/lean-gate/machine.json")" = "$hmd5" ] || { echo "FAIL health ran or hid an owner-only Fix: $hout"; fail=1; }
+  hout=$(hrun fix guards-everywhere --workspace "$hws"); hrc=$?
+  [ "$hrc" = 3 ] && grep -q laravel-guard "$hh/home/.claude/settings.json" || { echo "FAIL health fix guards-everywhere ran or hid the choice: $hout"; fail=1; }
+  hout=$(hrun fix path-local-bin --workspace "$hws"); hrc=$?
+  [ "$hrc" = 3 ] && echo "$hout" | grep -q 'yours to run' || { echo "FAIL health ran or hid the PATH Fix: $hout"; fail=1; }
+  HPATH="$hh/home/.local/bin:/usr/bin:/bin" hrun --workspace "$hws" | grep -q 'is not on the PATH' && { echo "FAIL health still reports a folder that is on the PATH"; fail=1; }
+  hrun fix nosuchfinding --workspace "$hws" | grep -q 'no finding named' || { echo "FAIL health fix of an unknown id"; fail=1; }
+  if hmod 'process.exit(m.haveZipTool() ? 0 : 1)' > /dev/null; then
+    hc="$hh/home/.claude"
+    hrun fix old-transcripts --workspace "$hws" | grep -q 'the zip holds 3 files, the same as the originals' && ls "$hh"/ws/backups/claude-home-cleanup-*/old-transcripts-*.zip > /dev/null 2>&1 \
+      && [ ! -e "$hc/projects/E--Claude-Sessions-proj/$hu1.jsonl" ] && [ ! -e "$hc/projects/E--Claude-Sessions-proj/$hu1" ] && [ -f "$hc/projects/E--Claude-Sessions-proj/$hu2.jsonl" ] \
+      && [ -f "$hc/projects/E--Claude-Sessions-proj/memory/notes.md" ] || { echo "FAIL health fix old-transcripts"; fail=1; }
+    hrun fix removed-worktrees --workspace "$hws" | grep -q 'the zip holds 1 file, the same as the originals' && [ ! -e "$hc/projects/E--Claude-Worktrees-gone/$hu3.jsonl" ] && [ -f "$hc/projects/E--Claude-Worktrees-gone/memory/m.md" ] || { echo "FAIL health fix removed-worktrees"; fail=1; }
+    hrun fix old-snapshots --workspace "$hws" | grep -q 'the same as the originals' && [ ! -e "$hc/file-history/$hu4" ] && [ -f "$hc/file-history/$hu5/b@v1" ] || { echo "FAIL health fix old-snapshots"; fail=1; }
+    hrun fix old-plugin-versions --workspace "$hws" | grep -q 'the zip holds 3 files' && [ ! -e "$hc/plugins/cache/lean-gate/lean-gate/2.0.0" ] && [ ! -e "$hc/plugins/cache/lean-gate/lean-gate/3.0.1" ] && [ -f "$hc/plugins/cache/lean-gate/lean-gate/3.0.4/a.txt" ] || { echo "FAIL health fix old-plugin-versions"; fail=1; }
+    hrun fix old-claude-copy --workspace "$hws" | grep -q 'the zip holds 4 files' && [ ! -e "$hh/home/.claude.old-20261214-1151/big" ] && [ ! -e "$hh/home/.claude.old-20261214-1151/settings.json" ] \
+      && [ -f "$hh/home/.claude.old-20261214-1151/lean-gate.json" ] && [ -f "$hh/home/.claude.old-20261214-1151/.credentials.json" ] && [ -f "$hh/home/.claude.old-20261214-1151/projects/p/memory/n.md" ] || { echo "FAIL health fix old-claude-copy"; fail=1; }
+    [ "$(hrun --workspace "$hws" --json | "$hnode" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).findings.map(f=>f.id).join(" ")))')" = "guards-everywhere path-local-bin moved-lmstudio" ] || { echo "FAIL health still lists what its Fixes dealt with"; fail=1; }
+    # the count check: a zip with one file missing removes nothing and is kept for a look
+    hh="$tmp/hh2"; mkdir -p "$hh"; hmk "$hh"; hset "$hh"
+    hout=$(hmod 'const plan = m.gather(env, "old-plugin-versions").plans["old-plugin-versions"]; try { m.archivePlan(env, plan, { zip: (files, o) => m.defaultZip(files.slice(1), o) }); console.log("NOT REFUSED") } catch (e) { console.log(e.message) }')
+    echo "$hout" | grep -q 'the zip holds 2 files but 3 were archived. Nothing was removed' && [ "$(cd "$hh/home/.claude/plugins/cache" && find . -type f | wc -l | tr -d ' ')" = 4 ] \
+      && ls "$hh"/ws/backups/claude-home-cleanup-*/old-plugin-versions-*.failed.zip > /dev/null 2>&1 || { echo "FAIL health removed files after a zip with a file missing: $hout"; fail=1; }
+    # housekeeping: off until lean-gate.json says monthly; then the four archives once in 30 days, memory folders untouched
+    hrun housekeeping --workspace "$hws" | grep -q '^Housekeeping is off' && [ -f "$hh/home/.claude/file-history/$hu4/a@v1" ] || { echo "FAIL housekeeping ran while it was off"; fail=1; }
+    printf '{"housekeeping":"monthly"}\n' > "$hh/home/.claude/lean-gate.json"
+    hrun housekeeping --workspace "$hws" | grep -q '^Housekeeping done' && [ ! -e "$hh/home/.claude/file-history/$hu4" ] && [ ! -e "$hh/home/.claude/projects/E--Claude-Worktrees-gone/$hu3.jsonl" ] \
+      && [ -f "$hh/home/.claude/projects/E--Claude-Worktrees-gone/memory/m.md" ] && [ -f "$hh/home/.claude/projects/E--Claude-Sessions-proj/memory/notes.md" ] && [ -d "$hh/home/.claude.old-20261214-1151/big" ] || { echo "FAIL housekeeping"; fail=1; }
+    hrun housekeeping --workspace "$hws" | grep -q '^Housekeeping is not due' || { echo "FAIL housekeeping ran twice in a month"; fail=1; }
+  else
+    echo "note: no bsdtar here; the health archive checks were skipped"
+  fi
+
   # D37: start keeps the short prompt, no MCP, no skill listing and six tools; --with adds Agent or the skills back.
   out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --dry-run 2>&1)
   echo "$out" | grep -q -- '--system-prompt-file' && echo "$out" | grep -q -- '--strict-mcp-config' && echo "$out" | grep -q -- '--disable-slash-commands' && echo "$out" | grep -q -- '--disallowedTools EndConversation' && echo "$out" | grep -q 'ponytail@ponytail' && echo "$out" | grep -q 'Bash\\,Read\\,Edit\\,Write $' || { echo "FAIL start dry run: $out"; fail=1; }
@@ -562,7 +710,7 @@ doc_coverage() {
     words=$(node "$root/core/words-check.mjs" 2>&1) || { echo "FAIL old terms in the text lean-gate shows:"; echo "$words"; fail=1; }
   fi
   # The compiled core (core/dist/*.js, run by the CLI and git hooks) has every function its source exports: a stale copy fails.
-  for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project jobs; do
+  for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project jobs health; do
     miss=""
     for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/$m.ts" | awk '{print $NF}'); do
       grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/$m.js" 2>/dev/null || miss="$miss $x"

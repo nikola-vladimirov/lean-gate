@@ -1,0 +1,10 @@
+{
+  "id": "lean-gate",
+  "name": "lean-gate",
+  "version": "4.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "A control room for lean-gate: your projects, what waits on you, what is running, and the helpers jobs can go to.",
+  "author": "nikola-vladimirov",
+  "authorUrl": "https://github.com/nikola-vladimirov/lean-gate",
+  "isDesktopOnly": true
+}

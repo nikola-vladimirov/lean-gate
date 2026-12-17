@@ -36,22 +36,5 @@ phpcs_files() {
   { [ -n "$tag" ] && git diff --name-only "$tag" -- '*.php' 2>/dev/null || git diff --name-only HEAD -- '*.php' 2>/dev/null; git ls-files -o --exclude-standard -- '*.php' 2>/dev/null; } | sort -u | grep -Ev '(^|/)(vendor|node_modules)/' | while IFS= read -r f; do [ -f "$f" ] && echo "$f"; done
 }
 
-cmd_phpcs() {
-  local action="run" bin std files
-  case "${1:-}" in status|fix) action="$1"; shift ;; run) shift ;; esac
-  phpcs_path
-  std=$(phpcs_standard)
-  if [ "$action" = status ]; then
-    if bin=$(phpcs_find phpcs); then
-      echo "phpcs: $("$bin" --version 2>/dev/null | head -n 1), standard $std$("$bin" -i 2>/dev/null | grep -q "$std" || echo " (not installed: composer require --dev wp-coding-standards/wpcs dealerdirect/phpcodesniffer-composer-installer)")"
-    else
-      echo "phpcs: not installed (needs PHP and Composer: composer require --dev wp-coding-standards/wpcs dealerdirect/phpcodesniffer-composer-installer)"
-    fi
-    return 0
-  fi
-  if [ "$action" = fix ]; then bin=$(phpcs_find phpcbf) || die "phpcs fix: phpcbf is not installed (lean-gate phpcs status)"; else bin=$(phpcs_find phpcs) || die "phpcs: not installed (lean-gate phpcs status)"; fi
-  if [ $# -gt 0 ]; then files=$(printf '%s\n' "$@"); else files=$(phpcs_files); fi
-  [ -n "$files" ] || { echo "phpcs: no PHP files to check"; return 0; }
-  # shellcheck disable=SC2086
-  printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 "$bin" --standard="$std" --report=summary
-}
+# 4.0 P8: the command itself runs in Node (core/phpcs-cli.mjs); the helpers above stay for `lean-gate check` until it is ported.
+cmd_phpcs() { cmd_core phpcs "$@"; }

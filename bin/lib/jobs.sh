@@ -4,6 +4,7 @@
 #   lean-gate job new <short-name> [--kind read|code|review]   a new job folder from the nearest _templates/brief/CONTEXT.md
 #   lean-gate job list                                          <folder name>  status  kind  inputs:N  outputs:N  check:pass|fail|none
 #   lean-gate job run <job> [model]                             exit 3: the check failed or no helper answered; 4: a verdict is owed first
+#   lean-gate job stage <NN or name> [model]                    a job for one stage of stages/NN_name/ (D48), run like job run; an accepted answer is handed on
 #   lean-gate job verdict <job> accepted|fixed|redone [why]     writes check.md and the status; the board card gets the same verdict
 #   lean-gate job check <job>                                   the first line of check.md, or none
 # The node core does the checks and the files (core/jobs-cli.mjs, core/jobs.ts); this file runs the delegate and the board around it.
@@ -42,6 +43,16 @@ job_run() {
   echo "job $id: the answer is in $out; judge it with lean-gate job verdict $id accepted|fixed|redone [why]"
 }
 
+# A stage (stages/NN_name/) as a job: the node side checks the stage and makes the job (exit 3 and nothing made when the stage cannot
+# run), then it runs like any job. The model is checked first, so a bad one leaves no job behind.
+job_stage() {
+  local stage="${1:-}" model="${2:-}" made
+  { [ $# -ge 1 ] && [ $# -le 2 ]; } || die "job stage: give <NN or name> [model]"
+  if [ -n "$model" ] && ! valid_prefer_id "$model"; then die "job stage: $model is not a model id (runner/model, as ollama/qwen3:8b)"; fi
+  made=$(job_node stage "$stage") || return $?
+  job_run "$made" ${model:+"$model"}
+}
+
 # The board first: it can refuse (only the lead writes verdicts, the card must have a run), and then the job stays as it was.
 job_verdict() {
   local id="${1:-}" word="${2:-}" why top found card
@@ -67,7 +78,8 @@ cmd_job() {
     new|list|check) job_node "$sub" "$@" ;;
     set) job_node set "$@" ;;
     run) job_run "$@" ;;
+    stage) job_stage "$@" ;;
     verdict) job_verdict "$@" ;;
-    *) die "job: 'new <short-name> [--kind read|code|review]', 'list', 'run <job> [model]', 'verdict <job> accepted|fixed|redone [why]' or 'check <job>'" ;;
+    *) die "job: 'new <short-name> [--kind read|code|review]', 'list', 'run <job> [model]', 'stage <NN or name> [model]', 'verdict <job> accepted|fixed|redone [why]' or 'check <job>'" ;;
   esac
 }

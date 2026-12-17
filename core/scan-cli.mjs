@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
 import * as S from './dist/scan.js';
 import * as R from './dist/runners.js';
+import * as G from './dist/stages.js';
+import { sharedFor, sharedReal } from './vault-cli.mjs';
 
 const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const isWindows = process.platform === 'win32';
@@ -489,6 +491,11 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
     return exit(1);
   }
 
+  // 4.0 D50: the vault's shared data (_lean/shared/<name>/) is the one thing a brief may name from outside the project, and only a
+  // folder the project's AGENTS.md lists under `shared:`. Every check below stays as it was; shared data adds its own, and a path
+  // that reaches shared data another way (a .. in it, a link) must pass the same list.
+  const { vault, listed } = sharedFor(project);
+
   let copied = 0;
   for (const name of S.briefFiles(brief ?? '')) {
     const display = slash(name);
@@ -497,9 +504,37 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
       continue;
     }
 
+    if (/^(\.\/)?_lean\/shared\//i.test(slash(name))) {
+      const shared = vault === undefined || !G.sharedAllowed(slash(name), listed) ? undefined : path.resolve(vault, slash(name).replace(/^\.\//, ''));
+      if (shared === undefined) {
+        err(`refused (shared data this project does not list, or no _lean folder above it): ${display}`);
+        continue;
+      }
+      if (!isFile(shared)) {
+        out(`missing: ${display}`);
+        continue;
+      }
+      // The real place decides, so a link inside a listed folder cannot lead into an unlisted one or out of _lean/shared/.
+      const real = sharedReal(vault, listed, shared);
+      if (real.rel === undefined || S.denied(real.rel)) {
+        if (real.problem === 'missing') out(`missing: ${display}`);
+        else err(`refused (shared data${real.problem === undefined ? '' : `: ${real.problem}`}): ${display}`);
+        continue;
+      }
+      const target = path.join(sandbox, real.rel);
+      try {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(shared, target);
+        copied += 1;
+      } catch {
+        continue;
+      }
+      continue;
+    }
+
     const source = path.resolve(project, name);
     const relative = path.relative(project, source);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    if (relative.startsWith('..') || path.isAbsolute(relative) || !G.sharedAllowed(slash(relative), listed)) {
       err(`refused (secret or outside the project): ${display}`);
       continue;
     }
@@ -517,7 +552,7 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
       continue;
     }
     const realRelative = path.relative(realProject, real);
-    if (realRelative.startsWith('..') || path.isAbsolute(realRelative) || S.denied(slash(realRelative))) {
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative) || S.denied(slash(realRelative)) || !G.sharedAllowed(slash(realRelative), listed)) {
       err(`refused (secret or outside the project): ${display}`);
       continue;
     }

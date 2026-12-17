@@ -1,0 +1,25 @@
+{
+  "name": "lean-gate-obsidian",
+  "version": "4.0.0",
+  "private": true,
+  "description": "lean-gate's Obsidian plugin: its own dev dependencies only; Obsidian loads main.js, manifest.json and styles.css.",
+  "main": "main.js",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "lint": "eslint .",
+    "test": "node io-check.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "eslint-plugin-security": "4.2.1",
+    "obsidian": "1.16.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import { execFileSync } from 'node:child_process'
 import * as V from './dist/vault.js'
+import * as G from './dist/stages.js'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -53,6 +54,37 @@ export function leanFor(dir) {
 
 // lean-gate.json as lean-gate reads it for `dir`: `_lean/` first, the file for the rest.
 export const globalWithLean = (global, dir) => V.withLean(global, leanFor(dir).lean)
+
+// 4.0 D50: the vault's shared data (_lean/shared/<name>/). A project may read only the folders its AGENTS.md lists under `shared:`;
+// without an AGENTS.md (or a link or a huge file at its name) nothing is listed.
+export function sharedFor(project) {
+  const file = `${slash(path.resolve(project))}/AGENTS.md`
+  let text = ''
+  try {
+    const st = fs.lstatSync(file)
+    if (st.isFile() && st.size <= 200000) text = fs.readFileSync(file, 'utf8')
+  } catch {
+    // no AGENTS.md
+  }
+  return { vault: findVault(project), listed: G.sharedListed(text) }
+}
+
+// A file in the vault's shared data, by its real place: `_lean/shared/<folder>/...` with the folder the file really lies in, when
+// the project lists that folder (a link inside a listed folder cannot lead into an unlisted one), else why not.
+export function sharedReal(vault, listed, file) {
+  let real
+  let root
+  try {
+    real = fs.realpathSync.native(file)
+    root = fs.realpathSync.native(`${vault}/${V.LEAN_DIR}/shared`)
+  } catch {
+    return { problem: 'missing' }
+  }
+  const inside = slash(path.relative(root, real))
+  if (inside.startsWith('..') || path.isAbsolute(inside)) return { problem: 'its real place is outside _lean/shared/' }
+  const rel = `${V.LEAN_DIR}/shared/${inside}`
+  return G.sharedAllowed(rel, listed) ? { rel } : { problem: 'its real place is a shared folder this project does not list' }
+}
 
 // Why a write of lean-gate.json would not take effect for `dir`: the keys it changes that `_lean/` sets, or undefined.
 export function leanShadow(dir, before, after) {

@@ -1,21 +1,25 @@
-// 4.0 P4 (D8, D9, D31): `lean-gate job new | list | brief | set | verdict | check`, jobs as folders. bin/lib/jobs.sh runs the delegate
-// around it; this does the file work and every check, with the pure rules in core/jobs.ts. A job is
+// 4.0 P4 (D8, D9, D31, D48, D50): `lean-gate job new | list | stage | brief | set | verdict | check`, jobs as folders. bin/lib/jobs.sh
+// runs the delegate around it; this does the file work and every check, with the pure rules in core/jobs.ts. A job is
 // <project>/docs/jobs/YYYY-MM-DD-short-name/ with CONTEXT.md (the contract), output/ and check.md. The project is the git top level,
 // else the current folder. A job is named on the command line by its folder name, or by its name after the date when only one job
-// has it. `brief <job>` and `set <job> key=value...` are for bin/lib/jobs.sh. Exit codes: 0 done, 1 refused, 2 usage, 3 a failed
-// check stops the run, 4 the job waits for its verdict.
+// has it. `stage <NN or name>` makes the job for one stage of the project (stages/NN_name/); `brief <job>` and
+// `set <job> key=value...` are for bin/lib/jobs.sh. Exit codes: 0 done, 1 refused, 2 usage, 3 a failed check stops the run (or the
+// stage), 4 the job waits for its verdict.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import * as B from './dist/board.js'
 import * as J from './dist/jobs.js'
 import * as S from './dist/scan.js'
+import * as G from './dist/stages.js'
 import * as V from './dist/vault.js'
+import { sharedFor, sharedReal } from './vault-cli.mjs'
 
 const USAGE = [
   'lean-gate job new <short-name> [--kind read|code|review]',
   'lean-gate job list',
   'lean-gate job run <job> [model]',
+  'lean-gate job stage <NN or name> [model]',
   'lean-gate job verdict <job> accepted|fixed|redone [why]',
   'lean-gate job check <job>',
   '<job> is the folder name (2026-12-17-fix-login), or the name after the date (fix-login) when only one job has it',
@@ -103,10 +107,8 @@ function outputsOf(dir) {
   })
 }
 
-// Whether an input can go on the desk: a plain file with something in it whose real place is still inside the project (a link
-// could lead out of it, or to a secret).
-function inputProblem(project, rel) {
-  const file = path.join(project, rel)
+// Whether a file can go on the desk: a plain file with something in it. A problem in plain words, or undefined.
+function fileProblem(file, rel) {
   let st
   try {
     st = fs.statSync(file)
@@ -115,6 +117,15 @@ function inputProblem(project, rel) {
   }
   if (!st.isFile()) return `input is not a file: ${rel}`
   if (st.size === 0) return `input is empty: ${rel}`
+  return undefined
+}
+
+// Whether a project file can go on the desk: its real place is still inside the project (a link could lead out of it, or to a
+// secret).
+function inputProblem(project, rel) {
+  const file = path.join(project, rel)
+  const plain = fileProblem(file, rel)
+  if (plain !== undefined) return plain
   try {
     const back = slash(path.relative(fs.realpathSync.native(project), fs.realpathSync.native(file)))
     if (back.startsWith('..') || path.isAbsolute(back) || J.pathRefusal(back) !== undefined) return `input is refused (a link leads outside the project or to a secret file): ${rel}`
@@ -122,6 +133,35 @@ function inputProblem(project, rel) {
     return `input missing: ${rel}`
   }
   return undefined
+}
+
+// Shared data (D50) lies in the vault, not in the project: a path `_lean/shared/<folder>/...` is read from the vault root, and by
+// its real place, which must be inside a folder the project lists.
+function sharedInputProblem(vault, listed, rel) {
+  const file = path.join(vault, rel)
+  const plain = fileProblem(file, rel)
+  if (plain !== undefined) return plain
+  const real = sharedReal(vault, listed, file)
+  if (real.problem === 'missing') return `input missing: ${rel}`
+  if (real.rel === undefined) return `input is refused (${real.problem}): ${rel}`
+  return J.pathRefusal(real.rel) === undefined ? undefined : `input is refused (a secret file): ${rel}`
+}
+
+// What stops these Inputs paths (project-relative, from the pure check) from going on the desk, in plain words. A path into
+// _lean/shared/ passes only when the project's AGENTS.md lists its folder under `shared:`.
+function deskProblems(project, paths) {
+  const { vault, listed } = sharedFor(project)
+  const problems = []
+  for (const p of paths) {
+    const shared = J.isSharedPath(p)
+    const listing = shared ? J.sharedProblem(p, listed) : undefined
+    const why = !shared ? inputProblem(project, p)
+      : listing !== undefined ? listing
+        : vault === undefined ? `${p} is shared data and there is no _lean folder above the project`
+          : sharedInputProblem(vault, listed, p)
+    if (why !== undefined) problems.push(why)
+  }
+  return problems
 }
 
 // The check there judged an earlier run: keep it beside the new one (check-1.md, check-2.md), unless it is the same as `next`.
@@ -175,10 +215,7 @@ function runBrief(args) {
   const { paths, refused } = J.inputPaths(c.text, job.project)
   const all = [...problems, ...refused]
   if (paths.length === 0 && refused.length === 0 && !problems.some(p => p.includes('"## Inputs"'))) all.push('Inputs lists no file')
-  for (const p of paths) {
-    const why = inputProblem(job.project, p)
-    if (why !== undefined) all.push(why)
-  }
+  all.push(...deskProblems(job.project, paths))
   const outDir = `${job.dir}/output`
   if (lstat(outDir) !== undefined && !lstat(outDir).isDirectory()) all.push('output is not a plain folder')
   // The sandbox and the check drop every \r before they read lines, so the brief is written without them: no line can start
@@ -217,7 +254,48 @@ function runSet(args) {
   writeContext(file, c.text, updates)
 }
 
-// job verdict [--check] <job> accepted|fixed|redone [why]: check.md gets the verdict line, the frontmatter the status and why.
+// Where the accepted answer of a stage job goes (D48): a new run folder in the stage's outputs/. A problem in plain words, or the
+// answer to copy and the folder to put it in.
+function handOnPlan(job, stage) {
+  const stageDir = `${job.project}/stages/${stage}`
+  if (!lstat(stageDir)?.isDirectory() || !lstat(`${stageDir}/CONTEXT.md`)?.isFile()) return { problem: `its stage ${stage} is gone (stages/${stage}/CONTEXT.md)` }
+  const outputs = `${stageDir}/outputs`
+  if (lstat(outputs) !== undefined && !lstat(outputs).isDirectory()) return { problem: `stages/${stage}/outputs is not a plain folder` }
+  const answer = J.newestOutput(outputsOf(job.dir))
+  return answer === undefined ? { problem: 'it has no answer to hand on' } : { source: `${job.dir}/output/${answer}`, outputs }
+}
+
+// Copies the answer into the stage's next run folder, as answer.md, and returns where it went (project-relative). The folder is
+// made with a plain mkdir, so two answers handed on at once never share a run.
+function handOn(stage, plan) {
+  fs.mkdirSync(plan.outputs, { recursive: true })
+  for (let tries = 0; tries < 20; tries++) {
+    const run = G.nextRunFolder(names(plan.outputs), today())
+    const dir = `${plan.outputs}/${run}`
+    try {
+      fs.mkdirSync(dir)
+    } catch (error) {
+      if (error.code === 'EEXIST') continue
+      throw error
+    }
+    try {
+      fs.copyFileSync(plan.source, `${dir}/answer.md`, fs.constants.COPYFILE_EXCL)
+    } catch (error) {
+      // an empty run folder would be the newest run of the stage and hand on nothing
+      try {
+        fs.rmdirSync(dir)
+      } catch {
+        // not empty after all: leave it
+      }
+      throw error
+    }
+    return `stages/${stage}/outputs/${run}/answer.md`
+  }
+  throw new Error('no free run folder')
+}
+
+// job verdict [--check] <job> accepted|fixed|redone [why]: check.md gets the verdict line, the frontmatter the status and why. An
+// accepted answer of a stage job is handed on to its stage's next run folder.
 // --check only looks (and prints the job's folder name and its board card, tab-separated), so bin/lib/jobs.sh can give the board
 // the verdict first and then name the job by its folder.
 function runVerdict(args) {
@@ -240,13 +318,18 @@ function runVerdict(args) {
   const checkFile = `${job.dir}/check.md`
   const old = readPlain(checkFile, 200000)
   if (old.text === undefined && lstat(checkFile) !== undefined) return stop(1, `job verdict: ${job.name}: ${old.problem}`)
+  // Only an accepted answer is handed on: a fixed one was mended by hand, and the file here is the helper's own.
+  const hand = word === 'accepted' && contract.stage !== '' ? handOnPlan(job, contract.stage) : undefined
+  if (hand?.problem !== undefined) return stop(1, `job verdict: ${job.name}: ${hand.problem}`)
   if (check) {
     console.log(`${job.name}\t${contract.card}`)
     return
   }
+  const handed = hand === undefined ? undefined : handOn(contract.stage, hand)
   writeFile(checkFile, J.checkText(old.text, word, why, today()))
   writeContext(file, c.text, { status: word, why })
   console.log(`verdict ${word} on ${job.name}`)
+  if (handed !== undefined) console.log(`handed on: ${handed}`)
 }
 
 // job check <job>: the first line of check.md, or none.
@@ -284,8 +367,30 @@ function findTemplate(project) {
   return J.TEMPLATE
 }
 
-// job new <short-name> [--kind read|code|review]: a folder named for today and the short name (-2, -3 when taken) with CONTEXT.md and
-// output/. The folder is made with a plain mkdir, so two jobs created at once never share a name: the second one tries the next.
+// The folder of a new job: today's date and the short name (-2, -3 when taken), with output/ and a CONTEXT.md made by text(id). The
+// folder is made with a plain mkdir, so two jobs created at once never share a name: the second one tries the next.
+function createJob(project, short, text) {
+  const root = `${project}/docs/jobs`
+  fs.mkdirSync(root, { recursive: true })
+  const date = today()
+  for (let tries = 0; tries < 20; tries++) {
+    const id = J.jobFolderName(names(root), date, short)
+    if (id === undefined) return { problem: `${short} already has 99 jobs for ${date}; use another name` }
+    const dir = `${root}/${id}`
+    try {
+      fs.mkdirSync(dir)
+    } catch (error) {
+      if (error.code === 'EEXIST') continue
+      throw error
+    }
+    fs.mkdirSync(`${dir}/output`)
+    fs.writeFileSync(`${dir}/CONTEXT.md`, text(id), { flag: 'wx' })
+    return { id, dir }
+  }
+  return { problem: 'other jobs took every name tried; run it again' }
+}
+
+// job new <short-name> [--kind read|code|review]: a job folder from the nearest brief template.
 function runNew(args) {
   let name
   let kind = 'code'
@@ -299,26 +404,52 @@ function runNew(args) {
   if (bad !== undefined) return stop(1, `job new: ${bad}`)
   if (!J.KINDS.includes(kind)) return stop(1, 'job new: --kind is read, code or review')
   const project = projectRoot()
-  const root = `${project}/docs/jobs`
   const template = findTemplate(project)
-  fs.mkdirSync(root, { recursive: true })
-  const date = today()
-  for (let tries = 0; tries < 20; tries++) {
-    const id = J.jobFolderName(names(root), date, name)
-    if (id === undefined) return stop(1, `job new: ${name} already has 99 jobs for ${date}; use another name`)
-    const dir = `${root}/${id}`
-    try {
-      fs.mkdirSync(dir)
-    } catch (error) {
-      if (error.code === 'EEXIST') continue
-      throw error
-    }
-    fs.mkdirSync(`${dir}/output`)
-    fs.writeFileSync(`${dir}/CONTEXT.md`, J.fillTemplate(template, { id, project: path.basename(project), kind }), { flag: 'wx' })
-    console.log(dir)
-    return
-  }
-  stop(1, 'job new: other jobs took every name tried; run it again')
+  const made = createJob(project, name, id => J.fillTemplate(template, { id, project: path.basename(project), kind }))
+  if (made.problem !== undefined) return stop(1, `job new: ${made.problem}`)
+  console.log(made.dir)
+}
+
+// The files of the newest run of a stage: stages/<dir>/outputs/<run>/<file>, project-relative, or why there are none.
+function runFiles(stagesDir, dir) {
+  const outputs = `${stagesDir}/${dir}/outputs`
+  const run = J.newestRun(names(outputs).filter(r => lstat(`${outputs}/${r}`)?.isDirectory()))
+  const files = run === undefined ? [] : names(`${outputs}/${run}`).filter(f => !f.startsWith('.') && (lstat(`${outputs}/${run}/${f}`)?.size ?? 0) > 0 && lstat(`${outputs}/${run}/${f}`)?.isFile())
+  if (files.length === 0) return { problem: `the stage before (${dir}) has no accepted answer yet: run it, and accept it, first` }
+  const odd = files.filter(f => /[`\r\n]/.test(f))
+  if (odd.length > 0) return { problem: `the newest run of ${dir} holds a file name with a backtick or a line break` }
+  return { paths: files.map(f => `stages/${dir}/outputs/${run}/${f}`) }
+}
+
+// job stage <NN or name>: the job for one stage of the project (D48). Its Inputs are the stage's own CONTEXT.md, the files its
+// `## Reads` list names and, from the second stage on, the files of the newest run of the stage before. `stage:` in its contract
+// says where an accepted answer is handed on. Nothing is made when the stage cannot run (exit 3), so no failed job is left behind.
+function runStage(args) {
+  if (args.length !== 1) return usage()
+  const project = projectRoot()
+  const stagesDir = `${project}/stages`
+  const stages = G.listStages(names(stagesDir).filter(n => lstat(`${stagesDir}/${n}`)?.isDirectory()))
+  const found = J.findStage(stages, args[0] ?? '')
+  if (found.stage === undefined) return stop(1, `job stage: ${found.problem}`)
+  const { dir, n } = found.stage
+  const context = readPlain(`${stagesDir}/${dir}/CONTEXT.md`, J.MAX_CONTRACT)
+  if (context.text === undefined) return stop(3, `job stage: ${dir}: ${context.problem}`)
+  // stageContract says whether the stage file is sound; its Reads are then read as strictly as any Inputs list.
+  const reads = J.listedPaths(context.text, 'reads', project)
+  const kind = J.stageKind(context.text)
+  const problems = [...G.stageContract(context.text).problems, ...reads.refused]
+  if (kind === undefined) problems.push('kind is read, code or review')
+  const before = J.previousStage(stages, n)
+  const previous = before === undefined ? { paths: [] } : runFiles(stagesDir, before.dir)
+  if (previous.problem !== undefined) problems.push(previous.problem)
+  const desk = [...new Set([`stages/${dir}/CONTEXT.md`, ...reads.paths, ...(previous.paths ?? [])])]
+  if (desk.length > J.MAX_INPUTS) problems.push(`${desk.length} files on the desk; the most is ${J.MAX_INPUTS}`)
+  if (problems.length === 0) problems.push(...deskProblems(project, desk))
+  if (problems.length > 0) return stop(3, `job stage: ${dir} cannot run: ${[...new Set(problems)].join('; ')}`)
+  const made = createJob(project, J.stageJobName(dir) ?? 'stage', id => J.stageJobText({ id, project: path.basename(project), kind: kind ?? 'code', stage: dir, reads: reads.paths, previous: previous.paths ?? [] }))
+  if (made.problem !== undefined) return stop(1, `job stage: ${made.problem}`)
+  console.error(`lean-gate: job stage: ${made.id} made for ${dir}: ${desk.length} files on the desk${before === undefined ? '' : `, ${(previous.paths ?? []).length} from ${before.dir}`}`)
+  console.log(made.id)
 }
 
 function usage() {
@@ -328,7 +459,7 @@ function usage() {
 
 export function runJob(args) {
   const [cmd = '', ...rest] = args
-  const table = { new: runNew, list: runList, brief: runBrief, set: runSet, verdict: runVerdict, check: runCheck }
+  const table = { new: runNew, list: runList, stage: runStage, brief: runBrief, set: runSet, verdict: runVerdict, check: runCheck }
   if (Object.hasOwn(table, cmd)) table[cmd](rest)
   else usage()
 }

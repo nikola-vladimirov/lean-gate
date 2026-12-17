@@ -7,21 +7,33 @@ import {
   failLine,
   fillTemplate,
   findJob,
+  findStage,
   inputItems,
   inputPaths,
   isDate,
+  isSharedPath,
   isStatus,
   jobFolderName,
   jobNames,
+  listedPaths,
+  newestOutput,
+  newestRun,
   nextOutputName,
   oneLine,
   parseCheck,
   parseContract,
   pathRefusal,
+  previousStage,
+  sectionItems,
   setFrontmatter,
   settingProblem,
+  sharedProblem,
+  stageJobName,
+  stageJobText,
+  stageKind,
   TEMPLATE,
 } from './jobs'
+import { listStages } from './stages'
 import { readFront } from './vault'
 
 const BOM = String.fromCharCode(0xfeff)
@@ -117,6 +129,7 @@ test('P4: the built-in template fills in and reads as a valid contract, with Uni
     status: 'draft',
     card: '',
     why: '',
+    stage: '',
   })
   expect(parseContract(FILLED.replace(/\n/g, '\r\n')).problems).toEqual([])
   expect(inputItems(FILLED.replace(/\n/g, '\r\n'))).toEqual(inputItems(FILLED))
@@ -298,4 +311,98 @@ test('P4: job set takes only status, card and why, each checked', () => {
   for (const key of ['kind', 'brief', '__proto__', 'project']) expect(settingProblem(key, 'x')).toContain('cannot be set here')
   expect(['draft', 'running', 'waiting', 'accepted', 'fixed', 'redone', 'failed'].every(isStatus)).toBe(true)
   for (const v of ['Waiting', 'done', '', 3, undefined]) expect(isStatus(v)).toBe(false)
+})
+
+test('D50: a path into _lean/shared/ passes only when its folder is listed; other paths are not this check\'s business', () => {
+  for (const shared of ['_lean/shared/a/b.md', './_lean/shared/a/b.md', '_LEAN\\Shared\\a\\b.md']) expect(isSharedPath(shared)).toBe(true)
+  for (const plain of ['docs/a.md', 'docs/_lean/shared/a/b.md', '_lean/shared', '_lean/sharedx/a.md', '_lean/notes/a.md', 'lean/shared/a.md']) expect(isSharedPath(plain)).toBe(false)
+
+  expect(sharedProblem('docs/a.md', [])).toBeUndefined()
+  expect(sharedProblem('_lean/shared/alpha/b.md', ['alpha'])).toBeUndefined()
+  expect(sharedProblem('_LEAN/Shared/Alpha/dir/b.md', ['alpha'])).toBeUndefined()
+  expect(sharedProblem('_lean/shared/beta/b.md', ['alpha'])).toBe('_lean/shared/beta/b.md is shared data and AGENTS.md does not list beta under shared:')
+  expect(sharedProblem('_lean/shared/Beta/b.md', [])).toBe('_lean/shared/Beta/b.md is shared data and AGENTS.md does not list beta under shared:')
+  expect(sharedProblem('./_lean/shared/beta/b.md', ['alpha'])).toContain('does not list beta')
+  expect(sharedProblem('_lean/shared/alpha', ['alpha'])).toBe('_lean/shared/alpha is not a file inside one shared folder')
+  expect(sharedProblem('_lean/shared/alpha/', ['alpha'])).toContain('not a file inside one shared folder')
+  expect(sharedProblem('_lean/shared/alpha/../beta/b.md', ['alpha'])).toContain('not a file inside one shared folder')
+})
+
+test('D48: a list under any heading is read as strictly as Inputs; its refusals name the heading', () => {
+  const text = '---\nkind: read\n---\n# Alpha\n## Reads\n- `docs/a.md`\n- Working: `b.md`\n- Do not read `c.md`\n- `../d.md`\n- `.env`\n```\n- `fenced.md`\n```\n## Hands on\n- `e.md`\n'
+  expect(sectionItems(text, 'reads')).toEqual(['`docs/a.md`', 'Working: `b.md`', 'Do not read `c.md`', '`../d.md`', '`.env`'])
+  const got = listedPaths(text, 'reads', '/p')
+  expect(got.paths).toEqual(['docs/a.md', 'b.md'])
+  expect(got.refused).toHaveLength(3)
+  expect(got.refused[0]).toBe('Reads: "Do not read `c.md`" is not one backticked path (write - `docs/file.md` or - Working: `docs/file.md`)')
+  expect(got.refused[1]).toBe('Reads: ../d.md has a ".." in it')
+  expect(got.refused[2]).toBe('Reads: .env is refused: a secret-looking file name')
+  expect(listedPaths(text, 'hands on', '/p')).toEqual({ paths: ['e.md'], refused: [] })
+  expect(listedPaths(text, 'missing', '/p')).toEqual({ paths: [], refused: [] })
+  // inputPaths is the same read of the Inputs list
+  expect(inputPaths(contractWith('- `a.md`'), '/p')).toEqual(listedPaths(contractWith('- `a.md`'), 'inputs', '/p'))
+})
+
+test('D48: a stage is found by its number, its name or its folder; two with one name are refused; the one before is the next lower number', () => {
+  const stages = listStages(['02_beta', '01_alpha', '04_beta', '03_gamma', 'notes'])
+  expect(findStage(stages, '1').stage?.dir).toBe('01_alpha')
+  expect(findStage(stages, '01').stage?.dir).toBe('01_alpha')
+  expect(findStage(stages, ' 3 ').stage?.dir).toBe('03_gamma')
+  expect(findStage(stages, 'alpha').stage?.dir).toBe('01_alpha')
+  expect(findStage(stages, '03_gamma').stage?.dir).toBe('03_gamma')
+  expect(findStage(stages, 'beta').problem).toBe('beta is more than one stage (02_beta, 04_beta): give its number')
+  expect(findStage(stages, '4').stage?.dir).toBe('04_beta')
+  expect(findStage(stages, 'nope').problem).toBe('no stage nope (the stages are 01_alpha, 02_beta, 03_gamma, 04_beta)')
+  for (const none of ['5', '00', '', 'alp', '1_alpha']) expect(findStage(stages, none).stage).toBeUndefined()
+  expect(findStage([], '1').problem).toContain('a stage is stages/01_name/CONTEXT.md')
+
+  expect(previousStage(stages, 1)).toBeUndefined()
+  expect(previousStage(stages, 2)?.dir).toBe('01_alpha')
+  expect(previousStage(stages, 4)?.dir).toBe('03_gamma')
+  expect(previousStage(listStages(['01_a', '05_e']), 5)?.dir).toBe('01_a')
+})
+
+test('D48: the job for a stage is named for it, and the newest run and answer are found by name', () => {
+  expect(stageJobName('01_alpha')).toBe('stage-01-alpha')
+  expect(stageJobName('12_x-y')).toBe('stage-12-x-y')
+  expect(stageJobName('01_' + 'a'.repeat(40))).toBe('stage-01-' + 'a'.repeat(32))
+  expect(stageJobName('01_' + 'a'.repeat(31) + '-bbbbbbbbb')).toBe('stage-01-' + 'a'.repeat(31))
+  for (const bad of ['alpha', '1_alpha', '01-alpha', '01_Alpha', '../01_a', '01_']) expect(stageJobName(bad)).toBeUndefined()
+  expect(jobFolderName([], '2026-12-17', stageJobName('01_' + 'a'.repeat(40)) ?? '')).toBeDefined()
+
+  expect(newestRun([])).toBeUndefined()
+  expect(newestRun(['2026-12-17-01', '2026-12-17-02', '2026-12-16-09', 'notes', '2026-12-17-1', '2026-12-17-003'])).toBe('2026-12-17-02')
+  expect(newestRun(['2026-12-18-01', '2026-12-17-02'])).toBe('2026-12-18-01')
+
+  expect(newestOutput([])).toBeUndefined()
+  expect(newestOutput(['notes.md', '.gitkeep'])).toBeUndefined()
+  expect(newestOutput(['answer.md'])).toBe('answer.md')
+  expect(newestOutput(['answer.md', 'answer-2.md', 'answer-10.md', 'answer-3.md'])).toBe('answer-10.md')
+  expect(newestOutput(['answer-2.md', 'answer.md', 'other.md'])).toBe('answer-2.md')
+  expect(newestOutput(['Answer-2.MD', 'answer.md'])).toBe('Answer-2.MD')
+
+  expect(stageKind('---\nkind: review\n---\n## Reads\n')).toBe('review')
+  expect(stageKind('## Reads\n- `a.md`\n')).toBe('code')
+  expect(stageKind('---\nkind:\n---\n')).toBe('code')
+  expect(stageKind('---\nkind: write\n---\n')).toBeUndefined()
+  expect(stageKind('---\nkind:\n  - read\n---\n')).toBeUndefined()
+})
+
+test('D48: the contract of a stage job is valid, lists the stage file, its Reads and the stage before, and names its stage', () => {
+  const f = { id: '2026-12-17-stage-02-beta', project: 'Shop', kind: 'read' as const, stage: '02_beta', reads: ['docs/b.md', '_lean/shared/alpha/p.md'], previous: ['stages/01_alpha/outputs/2026-12-17-01/answer.md'] }
+  const text = stageJobText(f)
+  const { contract, problems } = parseContract(text)
+  expect(problems).toEqual([])
+  expect(contract).toMatchObject({ brief: '2026-12-17-stage-02-beta', project: 'Shop', worker: 'stage 02_beta', kind: 'read', status: 'draft', stage: '02_beta', card: '', why: '' })
+  expect(inputPaths(text, '/p')).toEqual({ paths: ['stages/02_beta/CONTEXT.md', 'docs/b.md', '_lean/shared/alpha/p.md', 'stages/01_alpha/outputs/2026-12-17-01/answer.md'], refused: [] })
+  expect(text).toContain('## Process')
+  expect(text).toContain('Do what `stages/02_beta/CONTEXT.md` asks')
+  // the first stage has nothing before it, and a Read that names the stage file twice is one input
+  expect(inputPaths(stageJobText({ ...f, reads: ['stages/02_beta/CONTEXT.md'], previous: [] }), '/p').paths).toEqual(['stages/02_beta/CONTEXT.md'])
+  // what is put in backticks cannot break out of them
+  expect(() => stageJobText({ ...f, reads: ['a`b.md'] })).toThrow()
+  expect(() => stageJobText({ ...f, previous: ['a\nb.md'] })).toThrow()
+  // a job that names a stage folder that does not exist as one is refused, so a verdict never writes outside stages/
+  for (const bad of ['../x', 'alpha', '01_', '1_a', '01_a/../..', '01_A']) expect(parseContract(setFrontmatter(text, { stage: bad })).problems[0]).toContain('stage is a stage folder like 01_alpha')
+  expect(parseContract(setFrontmatter(text, { stage: '' })).problems).toEqual([])
 })
