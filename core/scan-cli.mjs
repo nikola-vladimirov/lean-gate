@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
 import * as S from './dist/scan.js';
+import * as R from './dist/runners.js';
 
 const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const isWindows = process.platform === 'win32';
@@ -357,6 +358,21 @@ function findModels(found, home, claudeDir) {
           ? 'api-key'
           : 'unknown';
       add('codex', 'codex/default', auth);
+    }
+  }
+
+  // 4.0 HP2: each http helper (built in, or the owner's runners.json) that no CLI above listed: its GET <url>/models, ids named
+  // <helper>/<model>. Local only when the helper runs here (R.isLocal); the rest is pay-per-token until the owner approves it.
+  const { runners } = R.runnersFrom(readText(path.join(claudeDir, 'lean-gate', 'runners.json')));
+  for (const [name, r] of Object.entries(runners)) {
+    if (r.type !== 'http' || providers.has(name)) continue;
+    const key = r.key_env ? process.env[r.key_env] : undefined;
+    if (r.key_env && !key) continue;
+    const script = 'fetch(process.argv[1] + "/models", { headers: process.argv[2] ? { authorization: "Bearer " + process.argv[2] } : {}, signal: AbortSignal.timeout(4000) }).then(r => r.json()).then(j => console.log((j.data || []).map(m => m.id).join("\\n"))).catch(() => {})';
+    const output = run(process.execPath, ['-e', script, r.url.replace(/\/+$/, ''), key ?? ''], 6000);
+    for (const id of (output ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(s => /^[\w.:/@-]{1,120}$/.test(s))) {
+      const local = R.isLocal(r);
+      models.push({ id: `${name}/${id}`, provider: name, tier: local ? 'local' : 'pay', auth: local ? 'local' : 'remote' });
     }
   }
 

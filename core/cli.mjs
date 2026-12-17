@@ -137,7 +137,7 @@ async function main() {
   }
   if (args[0] === 'runner') {
     const { runRunner } = await import('./runners-cli.mjs');
-    runRunner(args.slice(1));
+    await runRunner(args.slice(1));
     return;
   }
   if (args[0] === 'move-to-vault') {
