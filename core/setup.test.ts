@@ -4,14 +4,17 @@ import { mergeConfig, regexOk } from '../hooks/gate'
 import { BLOCK_END, BLOCK_START } from './rules'
 import {
   APPS,
+  RULE_POINTER_FILES,
   TRACKER_CHOICES,
   adapterLines,
   adapterReport,
   hookState,
   planSetup,
+  pointerLine,
   setupStatus,
   statusLines,
   trackerPreset,
+  withPointer,
   type AdapterFacts,
   type TrackerChoice,
 } from './setup'
@@ -221,4 +224,54 @@ test('adapterReport: apps not on the PATH need no import, a foreign hook is chai
 test('adapterReport: a block with no end marker does not count', () => {
   const r = adapterReport({ onPath: ALL_ON_PATH, repo: 'E:/proj', files: { agents: `${BLOCK_START}\n- a rule\n` }, hooks: {} })
   expect(r.apps[1]?.block).toBe('no')
+})
+
+const MARKER = '<!-- lean-gate: workspace rules -->'
+const PTR = pointerLine('E:/Claude Sessions/CLAUDE.md')
+
+test('pointerLine is one line with the marker and the path', () => {
+  expect(PTR).toContain(MARKER)
+  expect(PTR).toContain('E:/Claude Sessions/CLAUDE.md')
+  expect(PTR.includes('\n')).toBe(false)
+})
+
+test('RULE_POINTER_FILES names the three agents and their files', () => {
+  expect(RULE_POINTER_FILES.map(f => f.id)).toEqual(['opencode', 'codex', 'gemini'])
+  expect(RULE_POINTER_FILES.every(f => f.file.endsWith('.md'))).toBe(true)
+})
+
+test('withPointer on undefined makes a file that is just the line', () => {
+  expect(withPointer(undefined, PTR)).toBe(`${PTR}\n`)
+})
+
+test('withPointer appends the line to a file that lacks it and keeps its text', () => {
+  const out = withPointer('# my rules\nsome text', PTR)
+  expect(out).toContain('# my rules')
+  expect(out).toContain('some text')
+  expect(out?.endsWith(`${PTR}\n`)).toBe(true)
+})
+
+test('withPointer does nothing when the same line is already there', () => {
+  expect(withPointer(`${PTR}\n`, PTR)).toBeUndefined()
+  expect(withPointer(PTR, PTR)).toBeUndefined()
+})
+
+test('withPointer replaces an old path and keeps the other lines', () => {
+  const old = pointerLine('E:/old/CLAUDE.md')
+  const out = withPointer(`keep one\n${old}\nkeep two\n`, PTR)
+  expect(out).not.toContain('E:/old/CLAUDE.md')
+  expect(out).toContain('E:/Claude Sessions/CLAUDE.md')
+  expect(out).toContain('keep one')
+  expect(out).toContain('keep two')
+  expect((out ?? '').split(MARKER).length - 1).toBe(1)
+})
+
+test('withPointer keeps CRLF in a CRLF file', () => {
+  const old = pointerLine('E:/old/CLAUDE.md')
+  const replaced = withPointer(`a\r\n${old}\r\nb\r\n`, PTR)
+  expect(replaced).toContain(PTR)
+  expect((replaced ?? '').split('\r\n').join('')).not.toContain('\n')
+  const appended = withPointer('a\r\nb\r\n', PTR)
+  expect(appended).toContain(PTR)
+  expect((appended ?? '').split('\r\n').join('')).not.toContain('\n')
 })

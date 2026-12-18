@@ -330,6 +330,20 @@ function launcherFacts(env, scanned) {
   return [...stale.values()]
 }
 
+// D8: the version of the global chat adapter (@agentclientprotocol/claude-agent-acp), read from the folder where npm puts global
+// packages, so no npm runs and nothing is fetched. null when it is not installed there or its package.json cannot be read.
+function acpVersionFact() {
+  const roots = WIN
+    ? [process.env.APPDATA ? path.join(process.env.APPDATA, 'npm', 'node_modules') : undefined]
+    : [process.env.npm_config_prefix ? path.join(process.env.npm_config_prefix, 'lib', 'node_modules') : undefined, '/opt/homebrew/lib/node_modules', '/usr/local/lib/node_modules']
+  for (const root of roots) {
+    if (root === undefined) continue
+    const json = parseObject(read(path.join(root, '@agentclientprotocol', 'claude-agent-acp', 'package.json')))
+    if (typeof json?.version === 'string') return json.version
+  }
+  return null
+}
+
 // ---- Everything Health looks at. `only`: one finding's id, so a Fix does not walk what it will not touch.
 
 export function gather(env, only) {
@@ -361,6 +375,8 @@ export function gather(env, only) {
     movedTools: tools.movedTools,
     // 3.1 D14 to D16: how old the WordPress standards are, from the record in the plugin.
     standards: standingNow(env.date),
+    // D8: the global Claude chat adapter's version, or null when it is not installed there.
+    acpVersion: acpVersionFact(),
   }
   return { facts, plans, loose }
 }

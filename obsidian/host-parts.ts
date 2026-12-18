@@ -1,0 +1,200 @@
+// What the chat keeps in the plugin's data (data.json, next to the two lean-gate paths of lean.ts), and how it is read back. Pure: no
+// Obsidian, no disk, so the tests run it. host.ts joins it to the plugin.
+import { PRESETS } from './agents'
+import type { CacheData } from './answer-cache'
+import type { ChatAgent, Pool } from './chat-types'
+import { prune, type LedgerData } from './ledger'
+import type { OwnSession } from './sessions'
+
+export const LEDGER_DAYS = 60
+// A question or an answer longer than this is not cached: data.json holds up to 500 of them and is rewritten on every save.
+export const QUESTION_CHARS = 2000
+export const ANSWER_CHARS = 12_000
+export const KEY_CHARS = 8000
+// What data.json may hold at most, so a file that grew or was edited by hand cannot slow the plugin down or skew the ledger.
+export const MAX_AGENTS = 50
+export const MAX_DAYS = 400
+export const MAX_SESSIONS = 5000
+export const MAX_ASKED = 500
+export const MAX_ENTRIES = 500
+export const MAX_OWN = 1000
+
+// ---- What is kept
+
+export interface ChatSettings {
+  chatAgents: ChatAgent[]
+  defaultAgent: string
+  defaultPool: Pool
+  // Fixed: when an account limit is reached the chat asks, and offers the others (Host.fallbacks).
+  limitFallback: 'ask'
+  // Daily spend cap in USD per chat agent, API pool only; a hard stop. No entry means no cap.
+  capUsd: Record<string, number>
+  // Seconds a note stays open before its path goes to an idle chat; 0 is never.
+  noteDelaySec: number
+  appRecordsDir: string
+  // Empty: look on the PATH, then in ~/.local/bin.
+  claudeExe: string
+}
+
+export interface ChatData {
+  ledger: LedgerData
+  answers: CacheData
+  ownSessions: OwnSession[]
+}
+
+// Every reader below takes what data.json holds, which may be old, hand-edited or damaged, and returns something safe to use.
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.length <= max ? v : undefined)
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const strings = (v: unknown, items: number, max: number): string[] | undefined =>
+  Array.isArray(v) && v.length <= items && v.every(x => typeof x === 'string' && x.length <= max) ? (v as string[]) : undefined
+// The last `max` entries of an object of non-negative numbers; a key that is not a short string or a value that is not a number is left out.
+const sums = (v: unknown, max: number): Record<string, number> =>
+  Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([k, n]) => (k.length <= 100 && typeof n === 'number' && Number.isFinite(n) && n >= 0 ? [[k, n] as [string, number]] : [])).slice(-max) : [])
+
+const POOLS: Pool[] = ['account', 'api']
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const VAR = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+const copyAgent = (a: ChatAgent): ChatAgent => ({ ...a, args: [...a.args], keyVars: [...a.keyVars], pools: [...a.pools] })
+
+// A missing field takes the preset's value when the id is a preset; a field of the wrong type drops the agent.
+function readAgent(v: unknown): ChatAgent | undefined {
+  if (!isObj(v)) return undefined
+  const id = str(v.id, 64)
+  const command = str(v.command, 500)?.trim()
+  if (id === undefined || !ID.test(id) || command === undefined || command === '') return undefined
+  const preset = PRESETS.find(p => p.id === id)
+  const args = v.args === undefined ? (preset?.args ?? []) : strings(v.args, 50, 500)
+  const keyVars = v.keyVars === undefined ? (preset?.keyVars ?? []) : strings(v.keyVars, 8, 64)
+  if (args === undefined || keyVars === undefined || !keyVars.every(k => VAR.test(k))) return undefined
+  const given: unknown[] = Array.isArray(v.pools) ? v.pools : (preset?.pools ?? [])
+  // The API pool needs a variable to put the key in.
+  const pools = POOLS.filter(p => given.includes(p) && (p === 'account' || keyVars.length > 0))
+  const name = str(v.name, 80)?.trim()
+  return {
+    id,
+    name: name === undefined || name === '' ? (preset?.name ?? id) : name,
+    command,
+    args: [...args],
+    keyVars: [...keyVars],
+    enabled: typeof v.enabled === 'boolean' ? v.enabled : (preset?.enabled ?? false),
+    pools: pools.length > 0 ? pools : ['account'],
+  }
+}
+
+function readAgents(v: unknown): ChatAgent[] {
+  const out: ChatAgent[] = []
+  for (const item of Array.isArray(v) ? v.slice(0, MAX_AGENTS) : []) {
+    const agent = readAgent(item)
+    if (agent !== undefined && !out.some(a => a.id === agent.id)) out.push(agent)
+  }
+  return out.length > 0 ? out : PRESETS.map(copyAgent)
+}
+
+function readCaps(v: unknown): Record<string, number> {
+  return Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([id, n]) => (ID.test(id) && typeof n === 'number' && Number.isFinite(n) && n > 0 ? [[id, n] as [string, number]] : [])) : [])
+}
+
+function readLedger(v: unknown): LedgerData {
+  const o = isObj(v) ? v : {}
+  const days = isObj(o.days) ? Object.entries(o.days).filter(([day, b]) => DAY.test(day) && isObj(b)).slice(-MAX_DAYS) : []
+  return {
+    days: Object.fromEntries(days.map(([day, b]): [string, Record<string, number>] => [day, sums(b, 100)])),
+    sessions: sums(o.sessions, MAX_SESSIONS),
+    firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? [],
+  }
+}
+
+function readAnswers(v: unknown): CacheData {
+  const rows: [string, { answer: string; at: number }][] = []
+  for (const [key, e] of Object.entries(isObj(v) && isObj(v.entries) ? v.entries : {})) {
+    const at = isObj(e) ? num(e.at) : undefined
+    if (isObj(e) && typeof e.answer === 'string' && e.answer.length <= ANSWER_CHARS && at !== undefined && key.length <= KEY_CHARS) rows.push([key, { answer: e.answer, at }])
+  }
+  return { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES)) }
+}
+
+function readOwn(v: unknown): OwnSession[] {
+  const out: OwnSession[] = []
+  const seen = new Set<string>()
+  for (const s of Array.isArray(v) ? v : []) {
+    if (!isObj(s)) continue
+    const id = str(s.id, 200)
+    const agent = str(s.agent, 64)
+    const title = str(s.title, 300)
+    const cwd = str(s.cwd, 1000)
+    const created = num(s.created)
+    const lastActivity = num(s.lastActivity)
+    if (id === undefined || id === '' || seen.has(id) || agent === undefined || title === undefined || cwd === undefined || created === undefined || lastActivity === undefined) continue
+    seen.add(id)
+    out.push({ id, agent, title, cwd, created, lastActivity, archived: s.archived === true })
+  }
+  return out.slice(-MAX_OWN)
+}
+
+// Old data.json files (only the two lean-gate paths, or nothing) give the defaults. The ledger is cut to its last 60 days.
+// appRecordsDefault: where the Claude app keeps its records when the file does not say (app-records.ts knows it).
+export function readChat(raw: unknown, appRecordsDefault: string): { settings: ChatSettings; data: ChatData } {
+  const o = isObj(raw) ? raw : {}
+  const ledger = readLedger(o.ledger)
+  prune(ledger, new Date(), LEDGER_DAYS)
+  const delay = num(o.noteDelaySec)
+  return {
+    settings: {
+      chatAgents: readAgents(o.chatAgents),
+      defaultAgent: str(o.defaultAgent, 64) ?? 'claude-code',
+      defaultPool: o.defaultPool === 'api' ? 'api' : 'account',
+      limitFallback: 'ask',
+      capUsd: readCaps(o.capUsd),
+      noteDelaySec: delay === undefined ? 15 : Math.min(3600, Math.max(0, delay)),
+      appRecordsDir: str(o.appRecordsDir, 500)?.trim() ?? appRecordsDefault,
+      claudeExe: str(o.claudeExe, 500)?.trim() ?? '',
+    },
+    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) },
+  }
+}
+
+export const capOf = (caps: Record<string, number>, agentId: string): number | undefined => Object.entries(caps).find(([id]) => id === agentId)?.[1]
+
+// The caps with one agent's changed; a cap of 0 takes the entry out.
+export const withCap = (caps: Record<string, number>, agentId: string, usd: number): Record<string, number> => ({
+  ...Object.fromEntries(Object.entries(caps).filter(([id]) => id !== agentId)),
+  ...(usd > 0 ? { [agentId]: usd } : {}),
+})
+
+// Agent Client's own ids for the agents this plugin knows under another id.
+const AGENT_CLIENT_IDS = new Map([
+  ['claude-code-acp', 'claude-code'],
+  ['codex-acp', 'codex'],
+  ['gemini-cli', 'gemini'],
+  ['kiro-cli', 'kiro'],
+  ['hermes-agent', 'hermes'],
+  ['pi-acp', 'pi'],
+  ['grok-build', 'grok'],
+])
+
+// An agent this plugin knows takes the command, arguments and switch of the imported one (its name, key variables and pools stay); any
+// other imported agent is added.
+export function mergeImported(current: ChatAgent[], imported: ChatAgent[]): ChatAgent[] {
+  const out = current.map(copyAgent)
+  for (const imp of imported) {
+    const id = AGENT_CLIENT_IDS.get(imp.id) ?? imp.id
+    const known = out.find(a => a.id === id)
+    if (known !== undefined) {
+      known.command = imp.command
+      known.args = [...imp.args]
+      known.enabled = imp.enabled
+    } else if (out.length < MAX_AGENTS) out.push({ ...copyAgent(imp), id })
+  }
+  return out
+}
+
+// ---- Small words
+
+// Obsidian wants lower-case letters, digits and dashes in a secret's id.
+export const keyId = (agentId: string): string => `lean-gate-key-${agentId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+
+export const poolName = (pool: Pool): string => (pool === 'api' ? 'API key' : 'account')

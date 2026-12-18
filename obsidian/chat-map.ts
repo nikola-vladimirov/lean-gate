@@ -1,0 +1,595 @@
+// What the chat engine decides without a process, the disk or the protocol library: how an agent's messages become ChatEvents, how
+// its quota and cost reports become bars and prices, how a limit refusal is told from other errors, how a program is started on
+// Windows, and which files an agent may touch. Everything here comes from another program, so each value is narrowed before it is
+// used and a shape that does not fit is skipped, never guessed at. No obsidian and no node imports, so `claude plugin test .` runs it.
+import type { Attachment, Caps, ChatEvent, Command, Limit, Limits, Option, SessionRow, Tokens } from './chat-types'
+
+type Rec = Record<string, unknown>
+const isObj = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v)
+const rec = (v: unknown): Rec => (isObj(v) ? (v as Rec) : {})
+const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s)
+// Text on one line, with control characters made into spaces.
+const plain = (s: string): string => Array.from(s, c => (c.charCodeAt(0) < 32 ? ' ' : c)).join('').replace(/\s+/g, ' ').trim()
+// Money to a millionth of a dollar: the difference of two running totals should not carry float noise.
+const micro = (usd: number): number => Math.round(usd * 1e6) / 1e6
+
+const MAX_TRACKED = 2000
+const MAX_DETAIL = 4000
+const DIFF_LINES = 20
+const MAX_COMMANDS = 500
+const MAX_OPTIONS = 12
+const MAX_ROWS = 500
+
+// ---- What an agent can do, from its answer to `initialize`
+
+// How a saved session is reopened: `session/load` replays the conversation, `session/resume` does not.
+export function resumeHow(init: unknown): 'load' | 'resume' | undefined {
+  const a = rec(rec(init).agentCapabilities)
+  if (a.loadSession === true) return 'load'
+  return isObj(rec(a.sessionCapabilities).resume) ? 'resume' : undefined
+}
+
+export function capsOf(init: unknown): Caps {
+  const a = rec(rec(init).agentCapabilities)
+  const sessions = rec(a.sessionCapabilities)
+  return {
+    images: rec(a.promptCapabilities).image === true,
+    load: resumeHow(init) !== undefined,
+    list: isObj(sessions.list),
+    // An agent that has subagent sessions says so in its session capabilities, or (claude-agent-acp) in what its session reads offer.
+    subagents: isObj(sessions.subagents) || isObj(rec(rec(rec(init)._meta).sessionRead).subagents),
+    quota: isObj(a.quota),
+  }
+}
+
+// The modes a session offers, from the answer to `session/new`, `session/load` or `session/resume`.
+export function modesOf(response: unknown): { mode: string; modes: string[] } | undefined {
+  const m = rec(rec(response).modes)
+  const mode = str(m.currentModeId)
+  if (mode === undefined) return undefined
+  return { mode, modes: list(m.availableModes).flatMap(x => str(rec(x).id) ?? []) }
+}
+
+// ---- Messages from the agent during a chat
+
+export interface MapState {
+  // The session the chat opened. Any other session that sends updates is a subagent's.
+  root: string
+  seq: number
+  // The text message being streamed: chunks that name no message continue it until something else happens.
+  open: string
+  openId: string
+  tools: Map<string, { title: string; status: string; detail?: string }>
+  kids: Map<string, { name: string; state: string; parentTool?: string }>
+  modes: string[]
+  turn: boolean
+  // True while an agent replays a saved session: the cost it reports then is history, not spending.
+  replay: boolean
+  // base and last: the agent's running total at its last report. turn: spent in the running turn. moved: a total arrived in the turn.
+  // resumed: the first total of a reopened session already holds the cost of everything before, so it is only a starting point.
+  cost: { base?: number; last?: number; turn?: number; moved: boolean; resumed: boolean }
+}
+
+export const newState = (resumed = false): MapState => ({
+  root: '',
+  seq: 0,
+  open: '',
+  openId: '',
+  tools: new Map(),
+  kids: new Map(),
+  modes: [],
+  turn: false,
+  replay: false,
+  cost: { moved: false, resumed },
+})
+
+// A map that keeps at most MAX_TRACKED entries: the oldest goes first.
+function remember<V>(m: Map<string, V>, key: string, value: NoInfer<V>): void {
+  if (!m.has(key) && m.size >= MAX_TRACKED) {
+    const oldest = m.keys().next().value
+    if (oldest !== undefined) m.delete(oldest)
+  }
+  m.set(key, value)
+}
+
+const textOf = (content: unknown): string => {
+  const c = rec(content)
+  return c.type === 'text' ? (str(c.text) ?? '') : ''
+}
+
+function chunk(s: MapState, u: Rec, role: 'agent' | 'user' | 'thought', child: string | undefined): ChatEvent[] {
+  const text = textOf(u.content)
+  // The pane already shows what the owner typed: an agent that echoes it back during a live turn would show it twice.
+  if (text === '' || (role === 'user' && s.turn && !s.replay && child === undefined)) return []
+  const given = str(u.messageId)
+  const scope = `${child ?? 'root'}:${role}`
+  const key = given === undefined ? scope : `${scope}:${given}`
+  if (given !== undefined) s.openId = key
+  else if (s.open !== key) s.openId = `${scope}:m${++s.seq}`
+  s.open = key
+  return [{ kind: 'text', id: s.openId, ...(child === undefined ? {} : { child }), role, text }]
+}
+
+const marked = (mark: string, text: string): string =>
+  text
+    .split('\n')
+    .slice(0, DIFF_LINES)
+    .map(l => `${mark} ${l}`)
+    .join('\n')
+
+function diffText(d: Rec): string {
+  const before = str(d.oldText) ?? ''
+  return [str(d.path) ?? '', ...(before === '' ? [] : [marked('-', before)]), marked('+', str(d.newText) ?? '')].join('\n')
+}
+
+// What a tool call shows when it is opened: the text it produced and the edits it made.
+function toolDetail(u: Rec): string | undefined {
+  const parts: string[] = []
+  for (const item of list(u.content)) {
+    const c = rec(item)
+    if (c.type === 'content') {
+      const t = textOf(c.content)
+      if (t !== '') parts.push(t)
+    } else if (c.type === 'diff') {
+      parts.push(diffText(c))
+    }
+  }
+  return parts.length === 0 ? undefined : clip(parts.join('\n'), MAX_DETAIL)
+}
+
+const childEvent = (id: string, k: { name: string; state: string; parentTool?: string }): ChatEvent => ({
+  kind: 'child',
+  id,
+  ...(k.parentTool === undefined ? {} : { parentTool: k.parentTool }),
+  name: k.name,
+  state: k.state,
+})
+
+// A subagent's card goes under the tool call that started it, once that call is known.
+function adopt(s: MapState, kid: string, parentTool: string): ChatEvent[] {
+  const k = s.kids.get(kid)
+  if (k === undefined || k.parentTool !== undefined) return []
+  k.parentTool = parentTool
+  return [childEvent(kid, k)]
+}
+
+function tool(s: MapState, u: Rec, child: string | undefined): ChatEvent[] {
+  const id = str(u.toolCallId)
+  if (id === undefined || id === '') return []
+  s.open = ''
+  const before = s.tools.get(id)
+  const title = str(u.title) ?? before?.title ?? str(u.name) ?? 'Tool'
+  const status = str(u.status) ?? before?.status ?? 'pending'
+  const detail = toolDetail(u) ?? before?.detail
+  remember(s.tools, id, { title, status, detail })
+  const events: ChatEvent[] = [{ kind: 'tool', id, ...(child === undefined ? {} : { child }), title, status, ...(detail === undefined ? {} : { detail }) }]
+  // A call that works on a subagent's session names it: the card goes under that call.
+  for (const item of list(u.content)) {
+    const ref = rec(item)
+    const kid = ref.type === 'session' ? str(ref.sessionId) : undefined
+    if (kid !== undefined) events.push(...adopt(s, kid, id))
+  }
+  return events
+}
+
+// A subagent's state in plain words.
+function childState(v: unknown): string | undefined {
+  const o = rec(v)
+  const state = str(o.state)
+  if (state === undefined) return undefined
+  if (state === 'requires_action') return 'waiting'
+  if (state !== 'idle') return state
+  const why = str(o.stopReason)
+  return why === 'cancelled' ? 'stopped' : why === 'error' || why === 'refusal' ? 'failed' : 'done'
+}
+
+// An announcement of a subagent session, or a patch of one: a field the update leaves out keeps its value.
+function subagent(s: MapState, u: Rec): ChatEvent[] {
+  const id = str(u.sessionId)
+  if (id === undefined || id === '') return []
+  const before = s.kids.get(id)
+  const k = {
+    name: clip(str(u.title) ?? before?.name ?? str(u.description) ?? id.slice(0, 8), 80),
+    state: childState(u.state) ?? before?.state ?? 'running',
+    parentTool: before?.parentTool,
+  }
+  remember(s.kids, id, k)
+  return [childEvent(id, k)]
+}
+
+// A message between two sessions. In a subagent's own view it is that subagent's first message or its report; in the parent's
+// view it names the subagent it was sent to, and the call that sent it (its id is the message id) is the call the card belongs under.
+function sessionMessage(s: MapState, sid: string, u: Rec): ChatEvent[] {
+  const to = str(u.recipientSessionId)
+  const mid = str(u.messageId)
+  if (s.root !== '' && sid !== s.root) {
+    const text = list(u.content).map(textOf).join('')
+    if (text === '') return []
+    return [{ kind: 'text', id: `${sid}:msg:${mid ?? ++s.seq}`, child: sid, role: to === sid ? 'user' : 'agent', text }]
+  }
+  return to !== undefined && to !== sid && mid !== undefined ? adopt(s, to, mid) : []
+}
+
+function commands(u: Rec): ChatEvent[] {
+  const out: Command[] = []
+  for (const item of list(u.availableCommands).slice(0, MAX_COMMANDS)) {
+    const c = rec(item)
+    const name = str(c.name)
+    if (name === undefined || name === '') continue
+    const hint = str(rec(c.input).hint)
+    out.push({ name, description: clip(str(c.description) ?? '', 300), ...(hint === undefined ? {} : { hint }) })
+  }
+  return [{ kind: 'commands', commands: out }]
+}
+
+// `usage_update` carries the session's running cost. Only dollars are priced: another unit (credits) is never turned into a price.
+function usage(s: MapState, u: Rec): ChatEvent[] {
+  const cost = rec(u.cost)
+  const amount = num(cost.amount)
+  if (amount === undefined || amount < 0 || cost.currency !== 'USD') return []
+  const c = s.cost
+  const total = micro(amount)
+  let spent: number | undefined
+  if (c.base !== undefined) spent = micro(total >= c.base ? total - c.base : total)
+  else if (!c.resumed) spent = total
+  c.base = total
+  c.last = total
+  if (s.replay) return []
+  if (s.turn) {
+    // The turn's price waits for the turn's end, to go out with its tokens.
+    if (spent !== undefined) c.turn = micro((c.turn ?? 0) + spent)
+    c.moved = true
+    return []
+  }
+  return [{ kind: 'cost', ...(spent === undefined ? {} : { turnUsd: spent }), sessionUsd: total }]
+}
+
+export function mapUpdate(s: MapState, params: unknown): ChatEvent[] {
+  const n = rec(params)
+  const sid = str(n.sessionId) ?? ''
+  const u = rec(n.update)
+  const kind = str(u.sessionUpdate)
+  const child = s.root !== '' && sid !== '' && sid !== s.root ? sid : undefined
+  // Whatever a subagent says, its card exists first.
+  const intro = child !== undefined && kind !== 'subagent_update' && !s.kids.has(child) ? subagent(s, { sessionId: child }) : []
+  return [...intro, ...byKind(s, kind, u, sid, child)]
+}
+
+function byKind(s: MapState, kind: string | undefined, u: Rec, sid: string, child: string | undefined): ChatEvent[] {
+  switch (kind) {
+    case 'agent_message_chunk':
+      return chunk(s, u, 'agent', child)
+    case 'agent_thought_chunk':
+      return chunk(s, u, 'thought', child)
+    case 'user_message_chunk':
+      return chunk(s, u, 'user', child)
+    case 'tool_call':
+    case 'tool_call_update':
+      return tool(s, u, child)
+    case 'available_commands_update':
+      return commands(u)
+    case 'current_mode_update': {
+      const mode = str(u.currentModeId)
+      return mode === undefined ? [] : [{ kind: 'mode', mode, modes: [...s.modes] }]
+    }
+    case 'usage_update':
+      return usage(s, u)
+    case 'subagent_update':
+      return subagent(s, u)
+    case 'session_message':
+      return sessionMessage(s, sid, u)
+    default:
+      return []
+  }
+}
+
+// ---- A turn: from the prompt to the agent's answer
+
+export function turnStart(s: MapState): void {
+  s.turn = true
+  s.open = ''
+  s.cost.turn = undefined
+  s.cost.moved = false
+}
+
+const count = (v: unknown): number => Math.max(0, Math.round(num(v) ?? 0))
+
+// The tokens a turn used, from the prompt answer's `usage`. An agent that reports none gets none.
+export function tokensOf(u: unknown): Tokens | undefined {
+  const r = rec(u)
+  if (num(r.inputTokens) === undefined && num(r.outputTokens) === undefined) return undefined
+  return { input: count(r.inputTokens), output: count(r.outputTokens), cacheRead: count(r.cachedReadTokens), cacheWrite: count(r.cachedWriteTokens) }
+}
+
+function costEvent(s: MapState, tokens: Tokens | undefined): ChatEvent[] {
+  const { turn: turnUsd, moved } = s.cost
+  s.cost.turn = undefined
+  s.cost.moved = false
+  if (turnUsd === undefined && tokens === undefined && !moved) return []
+  return [{ kind: 'cost', ...(turnUsd === undefined ? {} : { turnUsd }), ...(s.cost.last === undefined ? {} : { sessionUsd: s.cost.last }), ...(tokens === undefined ? {} : { tokens }) }]
+}
+
+// The turn ended: its price and tokens (when the agent reported them), then `done` with the agent's stop reason as it gave it.
+export function turnDone(s: MapState, response: unknown): ChatEvent[] {
+  s.turn = false
+  s.open = ''
+  const r = rec(response)
+  return [...costEvent(s, tokensOf(r.usage)), { kind: 'done', stop: str(r.stopReason) ?? 'end_turn' }]
+}
+
+// The turn failed: a stop the owner asked for is a normal end, a refused account is `limit-hit`, anything else is `error`.
+export function turnFailed(s: MapState, error: unknown): ChatEvent[] {
+  s.turn = false
+  s.open = ''
+  const spent = costEvent(s, undefined)
+  if (rec(error).code === -32800) return [...spent, { kind: 'done', stop: 'cancelled' }]
+  const limit = limitRefusal(error)
+  return [...spent, limit === undefined ? { kind: 'error', message: errorText(error) } : { kind: 'limit-hit', message: limit }]
+}
+
+// ---- Errors
+
+// Quota exceeded is -32003 in claude-agent-acp. Another agent may say it in words, so a few plain phrases count too.
+const LIMIT_TEXT = /\b(?:quota exceeded|usage limit|limit reached|out of (?:credits|usage)|credit balance is too low)\b/i
+
+function when(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return clip(plain(iso), 40)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+// A sentence when a turn was refused because the account's limit is used up, else undefined.
+export function limitRefusal(error: unknown): string | undefined {
+  const e = rec(error)
+  const data = rec(e.data)
+  const message = clip(plain(str(e.message) ?? ''), 300)
+  // A burst limit of the API is not a used-up account: only a window that rejected the request counts.
+  const rejected = data.errorKind === 'rate_limit' && rec(data.rateLimit).status === 'rejected'
+  if (e.code !== -32003 && !rejected && !LIMIT_TEXT.test(message)) return undefined
+  const resets = str(data.resetsAt)
+  const said = message === '' ? 'The account limit is reached' : message.replace(/\.+$/, '')
+  return `${said}.${resets === undefined ? '' : ` Resets ${when(resets)}.`}`
+}
+
+// What an error says, for the owner. An agent's own words sit in `data` when the error itself is only "Internal error".
+export function errorText(error: unknown): string {
+  const e = rec(error)
+  const base = plain(str(e.message) ?? '')
+  const d = rec(e.data)
+  const more = plain(str(d.details) ?? str(d.message) ?? str(d.error) ?? '')
+  const text = more !== '' && !base.includes(more) ? (base === '' ? more : `${base}: ${more}`) : base
+  return clip(text === '' ? 'The agent reported an error.' : text, 600)
+}
+
+// Why a chat agent could not be started, in a sentence; stderr is the end of what the program printed.
+export function startProblem(name: string, error: unknown, stderr: string): string {
+  const code = rec(error).code
+  if (code === -32800) return `${name} did not answer in time.`
+  if (code === -32000) return `${name} needs you to sign in first. Sign in with its own login, then start the chat again.`
+  const said = plain(stderr).slice(-400)
+  return `${name} could not start: ${errorText(error)}${said === '' ? '' : ` (${said})`}`
+}
+
+// ---- Quota: the account's windows, as the two bars
+
+// One meter as a bar: used 0..1, the reset in unix seconds (0 when the agent gave none). A meter with no number says nothing.
+function limitOf(m: Rec): Limit | undefined {
+  const percent = num(m.usedPercent)
+  const used = num(m.used)
+  const cap = num(m.limit)
+  const status = str(m.status) ?? 'ok'
+  const fraction = percent !== undefined ? percent / 100 : used !== undefined && cap !== undefined && cap > 0 ? used / cap : status === 'exceeded' ? 1 : undefined
+  if (fraction === undefined) return undefined
+  const at = Date.parse(str(m.resetsAt) ?? '')
+  return { used: Math.min(1, Math.max(0, fraction)), resetsAt: Number.isNaN(at) ? 0 : Math.floor(at / 1000), status }
+}
+
+// The snapshot of `quota/status` (or a `quota/status_update`) as the 5-hour and 7-day bars. claude-agent-acp names them in its
+// `plan` pool; another agent is read by the window each meter covers (PT5H, P7D). A weekly window of one model and the extra-usage
+// pool are not the account's own windows.
+export function limitsOf(payload: unknown, now: number): Limits {
+  const pools = list(rec(payload).pools).map(rec)
+  const plan = pools.find(p => p.poolId === 'plan')
+  const others = pools.filter(p => p !== plan && !/^(?:extra_usage|seven_day_)/.test(str(p.poolId) ?? ''))
+  const find = (meterId: string, window: string): Limit | undefined => {
+    for (const m of list(plan?.meters).map(rec)) {
+      const hit = m.meterId === meterId ? limitOf(m) : undefined
+      if (hit !== undefined) return hit
+    }
+    for (const pool of others) {
+      for (const m of list(pool.meters).map(rec)) {
+        const hit = m.meterId === meterId || m.window === window ? limitOf(m) : undefined
+        if (hit !== undefined) return hit
+      }
+    }
+    return undefined
+  }
+  const fiveHour = find('five_hour', 'PT5H')
+  const sevenDay = find('seven_day', 'P7D')
+  return { ...(fiveHour === undefined ? {} : { fiveHour }), ...(sevenDay === undefined ? {} : { sevenDay }), at: now }
+}
+
+// ---- Asking and answering
+
+// A permission request as a question: its title and the options the agent gave, kept as they came.
+export function askOf(params: unknown): { title: string; options: Option[] } {
+  const p = rec(params)
+  const options: Option[] = []
+  for (const item of list(p.options).slice(0, MAX_OPTIONS)) {
+    const o = rec(item)
+    const id = str(o.optionId)
+    if (id !== undefined && id !== '') options.push({ id, name: clip(plain(str(o.name) ?? id), 120), kind: str(o.kind) ?? 'allow_once' })
+  }
+  return { title: clip(plain(str(rec(p.toolCall).title) ?? 'Permission needed'), 300), options }
+}
+
+export type Block = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+const MAX_IMAGES = 8
+// About 10 MB of picture: the pane scales pictures down first, so this is only a stop for a mistake.
+const MAX_IMAGE_CHARS = 14_000_000
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
+
+// The content blocks of a prompt: the pictures first (a model reads them best that way), then the text. Pictures go only to an
+// agent that said it takes them, and only in a type and size that make sense.
+export function promptOf(text: string, images: readonly Attachment[], takesImages: boolean): { blocks: Block[] } | { problem: string } {
+  if (images.length > 0 && !takesImages) return { problem: 'This chat agent does not take images.' }
+  if (images.length > MAX_IMAGES) return { problem: `At most ${MAX_IMAGES} images can go with one message.` }
+  const blocks: Block[] = []
+  for (const image of images) {
+    if (!IMAGE_TYPES.has(image.mediaType)) return { problem: `${clip(plain(image.mediaType), 40)} is not a picture type that can be sent (png, jpeg, gif or webp).` }
+    const data = image.base64
+    if (data.length === 0 || data.length > MAX_IMAGE_CHARS || data.length % 4 !== 0 || !BASE64.test(data.slice(0, 1024))) {
+      return { problem: 'An image is empty, too large, or not plain base64.' }
+    }
+    blocks.push({ type: 'image', data, mimeType: image.mediaType })
+  }
+  if (text.trim() !== '') blocks.push({ type: 'text', text })
+  return blocks.length === 0 ? { problem: 'There is nothing to send.' } : { blocks }
+}
+
+// ---- Sessions an agent lists
+
+export function rowsOf(agent: string, response: unknown, live: ReadonlySet<string>): SessionRow[] {
+  const rows: SessionRow[] = []
+  for (const item of list(rec(response).sessions).slice(0, MAX_ROWS)) {
+    const s = rec(item)
+    const id = str(s.sessionId)
+    if (id === undefined || id === '') continue
+    const at = Date.parse(str(s.updatedAt) ?? '')
+    rows.push({
+      id,
+      agent,
+      title: clip(plain(str(s.title) ?? ''), 200),
+      cwd: str(s.cwd) ?? '',
+      lastActivity: Number.isNaN(at) ? 0 : at,
+      fromApp: false,
+      archived: s.archived === true,
+      live: live.has(id),
+      recentInApp: false,
+    })
+  }
+  return rows
+}
+
+// ---- Paths: which files an agent may touch
+
+const slash = (p: string): string => p.replace(/\\/g, '/')
+
+// A path with its . and .. resolved, written with slashes. Going up from the root stays at the root.
+export function normalize(p: string): string {
+  const parts = slash(p).split('/')
+  const out: string[] = []
+  for (const part of parts.slice(1)) {
+    if (part === '' || part === '.') continue
+    if (part === '..') out.pop()
+    else out.push(part)
+  }
+  return [parts[0] ?? '', ...out].join('/')
+}
+
+// The target as a clean path when it is the root or lies under it, else undefined. Only a full path counts. On Windows the case of
+// a name does not matter.
+export function insideRoot(root: string, target: string, win: boolean): string | undefined {
+  if (!/^(?:[A-Za-z]:[\\/]|[\\/])/.test(target)) return undefined
+  const fold = (p: string): string => (win ? p.toLowerCase() : p)
+  const r = fold(normalize(root)).replace(/\/+$/, '')
+  const t = normalize(target)
+  const f = fold(t)
+  return f === r || f.startsWith(`${r}/`) ? t : undefined
+}
+
+// ---- Starting a program. Never through a shell. On Windows the system cannot start a .cmd file without one, and an npm program is
+// one (claude-agent-acp is a .cmd that runs node on a script), so the program the .cmd starts is found by reading it, and started
+// directly. A .cmd that is not one of the plain forms below is refused, with the way out.
+
+export interface LaunchHost {
+  platform: string
+  env: Record<string, string | undefined>
+  isFile: (path: string) => boolean
+  // The start of a small text file, or undefined when it cannot be read.
+  head: (path: string) => Promise<string | undefined>
+}
+export type Launched = { file: string; args: string[] } | { problem: string }
+export type Shim = { script: string } | { exe: string }
+
+const KNOWN = ['.exe', '.com', '.cmd', '.bat']
+const SCRIPTS = ['.js', '.mjs', '.cjs']
+const dirOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf('/')))
+const extOf = (p: string): string => /\.[A-Za-z0-9]{1,4}$/.exec(p.slice(p.lastIndexOf('/') + 1))?.[0]?.toLowerCase() ?? ''
+const envOf = (env: Record<string, string | undefined>, name: string): string | undefined => Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1]
+const dirsOf = (env: Record<string, string | undefined>): string[] =>
+  (envOf(env, 'PATH') ?? '')
+    .split(';')
+    .map(d => slash(d.trim().replace(/^"|"$/g, '')).replace(/\/+$/, ''))
+    .filter(d => d !== '')
+
+// Only these names are started, in the order the system would try them. A file with no extension (the sh script npm leaves beside
+// its .cmd) is never one of them.
+function runnable(env: Record<string, string | undefined>): string[] {
+  const given = (envOf(env, 'PATHEXT') ?? '').toLowerCase().split(';').filter(e => KNOWN.includes(e))
+  return given.length > 0 ? given : ['.exe', '.cmd', '.bat']
+}
+
+function which(name: string, dirs: readonly string[], exts: readonly string[], isFile: (path: string) => boolean): string | undefined {
+  const names = KNOWN.includes(extOf(name)) ? [name] : exts.map(e => `${name}${e}`)
+  for (const dir of dirs) {
+    for (const n of names) {
+      const file = `${dir}/${n}`
+      if (isFile(file)) return file
+    }
+  }
+  return undefined
+}
+
+// The plain forms of a .cmd that only starts another program: node on a script (npm's current and older spelling), a program in the
+// .cmd's own folder tree, and a program at a full path. Each captures a path made of nothing but name characters: a % or a quote in
+// it would be a variable or a second argument, so such a line is not read.
+const SHIM_NODE = /"%_prog%"\s+"%dp0%[\\/]([^"%\r\n]+)"\s+%\*\s*$/im
+const SHIM_NODE_OLD = /(?:"%~dp0[\\/]node\.exe"|\bnode)\s+"%~dp0[\\/]([^"%\r\n]+)"\s+%\*\s*$/im
+const SHIM_EXE_HERE = /^"%dp0%[\\/]([^"%\r\n]+\.exe)"\s+%\*\s*$/im
+const SHIM_EXE_FULL = /^"([A-Za-z]:[\\/][^"%\r\n]+\.exe)"\s+%\*\s*$/im
+
+// What an npm .cmd starts: a script for node, or a program. dir is the folder of the .cmd. Undefined when it is neither.
+export function parseShim(text: string, dir: string): Shim | undefined {
+  const head = text.slice(0, 65536)
+  const full = SHIM_EXE_FULL.exec(head)?.[1]
+  if (full !== undefined) return { exe: normalize(full) }
+  const here = SHIM_EXE_HERE.exec(head)?.[1]
+  if (here !== undefined) return { exe: normalize(`${slash(dir)}/${slash(here)}`) }
+  const script = SHIM_NODE.exec(head)?.[1] ?? SHIM_NODE_OLD.exec(head)?.[1]
+  return script === undefined ? undefined : { script: normalize(`${slash(dir)}/${slash(script)}`) }
+}
+
+// The program and arguments that start `command`, or what is wrong with it, in words for the owner.
+export async function launchFor(command: string, args: readonly string[], host: LaunchHost): Promise<Launched> {
+  const name = command.trim()
+  if (name === '' || /["\0\r\n]/.test(name)) return { problem: 'The chat agent has no usable command.' }
+  if (args.some(a => typeof a !== 'string' || a.includes('\0'))) return { problem: 'An argument of the chat agent cannot be passed.' }
+  const given = slash(name)
+  const hasDir = given.includes('/')
+  if (hasDir && !/^(?:[A-Za-z]:\/|\/)/.test(given)) return { problem: `${clip(name, 80)} is a relative path. Use a command name or a full path.` }
+  // Where the system starts a program by its name, it is left to do so: still no shell.
+  if (host.platform !== 'win32') return { file: name, args: [...args] }
+  const dirs = hasDir ? [dirOf(given)] : dirsOf(host.env)
+  const target = which(hasDir ? given.slice(given.lastIndexOf('/') + 1) : given, dirs, runnable(host.env), host.isFile)
+  if (target === undefined) return { problem: `${clip(name, 80)} was not found. Install it, or give the full path to its .exe in the chat agent's settings.` }
+  const ext = extOf(target)
+  if (ext === '.exe' || ext === '.com') return { file: target, args: [...args] }
+  const shim = parseShim((await host.head(target)) ?? '', dirOf(target))
+  if (shim === undefined) return { problem: `${clip(target, 120)} is a batch file that cannot be started safely. Give the full path to the program's .exe instead.` }
+  if ('exe' in shim) {
+    return host.isFile(shim.exe) ? { file: shim.exe, args: [...args] } : { problem: `${clip(target, 120)} starts ${clip(shim.exe, 120)}, which was not found.` }
+  }
+  if (!SCRIPTS.includes(extOf(shim.script)) || !host.isFile(shim.script)) return { problem: `${clip(target, 120)} starts ${clip(shim.script, 120)}, which was not found.` }
+  // As the .cmd itself does: the node.exe beside it, else the one on the PATH.
+  const beside = `${dirOf(target)}/node.exe`
+  const node = host.isFile(beside) ? beside : which('node', dirsOf(host.env), ['.exe'], host.isFile)
+  if (node === undefined) return { problem: 'Node.js was not found. Install it, or give the full path to the chat agent\'s own .exe.' }
+  return { file: node, args: [shim.script, ...args] }
+}

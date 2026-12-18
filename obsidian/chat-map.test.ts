@@ -1,0 +1,585 @@
+import { expect, test } from 'claude-code/testing'
+
+import {
+  askOf,
+  capsOf,
+  errorText,
+  insideRoot,
+  launchFor,
+  limitRefusal,
+  limitsOf,
+  mapUpdate,
+  modesOf,
+  newState,
+  normalize,
+  parseShim,
+  promptOf,
+  resumeHow,
+  rowsOf,
+  startProblem,
+  tokensOf,
+  turnDone,
+  turnFailed,
+  turnStart,
+  type LaunchHost,
+  type MapState,
+} from './chat-map'
+
+// The shapes below follow what claude-agent-acp 0.118.1 sends (read from its code) and what the protocol library types; the probe
+// card replaces them with captured lines.
+const note = (sessionId: string, update: Record<string, unknown>) => ({ sessionId, update })
+const say = (text: string, extra: Record<string, unknown> = {}) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...extra })
+const fresh = (): MapState => {
+  const s = newState()
+  s.root = 'root'
+  return s
+}
+const cost = (amount: number, currency = 'USD') => note('root', { sessionUpdate: 'usage_update', used: 1000, size: 200000, cost: { amount, currency } })
+
+// ---- What an agent can do
+
+const FULL_INIT = {
+  protocolVersion: 1,
+  agentCapabilities: {
+    loadSession: true,
+    promptCapabilities: { image: true, embeddedContext: true },
+    quota: {},
+    sessionCapabilities: { list: {}, resume: {}, close: {}, title: {} },
+  },
+  _meta: { sessionRead: { supported: true, subagents: {}, filters: { subagents: {} } }, steering: { supported: true } },
+}
+const NOTHING = { images: false, load: false, list: false, subagents: false, quota: false }
+
+test('S1: what an agent can do is read from its initialize answer; an agent that offers nothing gets nothing', () => {
+  expect(capsOf(FULL_INIT)).toEqual({ images: true, load: true, list: true, subagents: true, quota: true })
+  expect(capsOf({ protocolVersion: 1 })).toEqual(NOTHING)
+  expect(capsOf('junk')).toEqual(NOTHING)
+  expect(capsOf(null)).toEqual(NOTHING)
+  // null means not offered, and resume alone is enough to reopen a session
+  expect(capsOf({ agentCapabilities: { quota: null, sessionCapabilities: { list: null, resume: {} } } })).toEqual({ ...NOTHING, load: true })
+  expect(capsOf({ agentCapabilities: { sessionCapabilities: { subagents: {} } } })).toEqual({ ...NOTHING, subagents: true })
+  expect(resumeHow(FULL_INIT)).toBe('load')
+  expect(resumeHow({ agentCapabilities: { sessionCapabilities: { resume: {} } } })).toBe('resume')
+  expect(resumeHow({})).toBeUndefined()
+})
+
+test('S1: the modes of a session come from the answer to session/new, and a mode change keeps the list', () => {
+  const answer = { sessionId: 's', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }, { name: 'no id' }] } }
+  expect(modesOf(answer)).toEqual({ mode: 'default', modes: ['default', 'plan'] })
+  expect(modesOf({ sessionId: 's' })).toBeUndefined()
+  expect(modesOf(null)).toBeUndefined()
+  const s = fresh()
+  s.modes = ['default', 'plan']
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'current_mode_update', currentModeId: 'plan' }))).toEqual([{ kind: 'mode', mode: 'plan', modes: ['default', 'plan'] }])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'current_mode_update' }))).toEqual([])
+})
+
+test('S1: slash commands become a list; a command without a name is skipped and a hint is kept', () => {
+  const s = fresh()
+  const update = {
+    sessionUpdate: 'available_commands_update',
+    availableCommands: [{ name: 'compact', description: 'Compact the chat', input: { hint: 'what to keep' } }, { name: 'init', description: 'Set up CLAUDE.md' }, { name: '', description: 'nameless' }, 'junk'],
+  }
+  expect(mapUpdate(s, note('root', update))).toEqual([
+    { kind: 'commands', commands: [{ name: 'compact', description: 'Compact the chat', hint: 'what to keep' }, { name: 'init', description: 'Set up CLAUDE.md' }] },
+  ])
+})
+
+// ---- Text
+
+test('S1: chunks of one message share an id, a given message id wins, and thoughts and subagents keep their own', () => {
+  const s = fresh()
+  expect(mapUpdate(s, note('root', say('Hel')))).toEqual([{ kind: 'text', id: 'root:agent:m1', role: 'agent', text: 'Hel' }])
+  expect(mapUpdate(s, note('root', say('lo')))).toEqual([{ kind: 'text', id: 'root:agent:m1', role: 'agent', text: 'lo' }])
+  // A thought in between is a message of its own, and the text after it is a new message.
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hmm' } }))).toEqual([
+    { kind: 'text', id: 'root:thought:m2', role: 'thought', text: 'hmm' },
+  ])
+  expect(mapUpdate(s, note('root', say('again')))).toEqual([{ kind: 'text', id: 'root:agent:m3', role: 'agent', text: 'again' }])
+  // A message id from the agent is used as it is, with the role in front, since a thought and an answer can share one id.
+  expect(mapUpdate(s, note('root', say('x', { messageId: 'msg_1' })))).toEqual([{ kind: 'text', id: 'root:agent:msg_1', role: 'agent', text: 'x' }])
+  expect(mapUpdate(s, note('root', say('y', { messageId: 'msg_1' })))).toEqual([{ kind: 'text', id: 'root:agent:msg_1', role: 'agent', text: 'y' }])
+  // A tool call ends the message.
+  mapUpdate(s, note('root', { sessionUpdate: 'tool_call', toolCallId: 't', title: 'Read', status: 'pending' }))
+  expect(mapUpdate(s, note('root', say('after')))).toEqual([{ kind: 'text', id: 'root:agent:m4', role: 'agent', text: 'after' }])
+  // Nothing to show, or something this pane does not show.
+  expect(mapUpdate(s, note('root', say('')))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: 'AAAA', mimeType: 'image/png' } }))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'plan', entries: [] }))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'something_new' }))).toEqual([])
+  expect(mapUpdate(s, { sessionId: 'root' })).toEqual([])
+  expect(mapUpdate(s, 'junk')).toEqual([])
+})
+
+test('S1: what the owner typed is not shown twice during a live turn, but a replayed conversation shows both sides', () => {
+  const s = fresh()
+  const user = note('root', { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'hello' }, messageId: 'u1' })
+  s.replay = true
+  expect(mapUpdate(s, user)).toEqual([{ kind: 'text', id: 'root:user:u1', role: 'user', text: 'hello' }])
+  s.replay = false
+  turnStart(s)
+  expect(mapUpdate(s, user)).toEqual([])
+  turnDone(s, { stopReason: 'end_turn' })
+  expect(mapUpdate(s, user)).toEqual([{ kind: 'text', id: 'root:user:u1', role: 'user', text: 'hello' }])
+})
+
+// ---- Tools
+
+test('S1: a tool call and its updates are one row that keeps its title; text and edits become its detail', () => {
+  const s = fresh()
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read src/a.ts', kind: 'read', status: 'pending' }))).toEqual([
+    { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'pending' },
+  ])
+  const done = { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', title: null, content: [{ type: 'content', content: { type: 'text', text: 'line one' } }] }
+  expect(mapUpdate(s, note('root', done))).toEqual([{ kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'completed', detail: 'line one' }])
+  // A later update without content keeps what was shown.
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' }))).toEqual([
+    { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'failed', detail: 'line one' },
+  ])
+  // An edit shows the path and the changed lines.
+  const edit = { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit a.ts', status: 'in_progress', content: [{ type: 'diff', path: '/p/a.ts', oldText: 'a\nb', newText: 'a\nc' }] }
+  expect(mapUpdate(s, note('root', edit))).toEqual([{ kind: 'tool', id: 't2', title: 'Edit a.ts', status: 'in_progress', detail: '/p/a.ts\n- a\n- b\n+ a\n+ c' }])
+  // An update of a call that was never announced still shows; a call without an id does not.
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't9', status: 'completed' }))).toEqual([{ kind: 'tool', id: 't9', title: 'Tool', status: 'completed' }])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call', title: 'no id' }))).toEqual([])
+  // A long output is cut.
+  const big = mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't1', content: [{ type: 'content', content: { type: 'text', text: 'x'.repeat(9000) } }] }))
+  const row = big[0]
+  expect(row?.kind === 'tool' ? row.detail?.length : -1).toBe(4000)
+})
+
+// ---- Subagents
+
+const ANNOUNCE = { sessionUpdate: 'subagent_update', sessionId: 'kid1', title: 'Explore', description: 'Find the login code', capabilities: { cancel: {} }, state: { state: 'running' } }
+const SENT = { sessionUpdate: 'session_message', messageId: 'toolu_9', senderSessionId: 'root', recipientSessionId: 'kid1', content: [{ type: 'text', text: 'Find the login code' }] }
+
+test('S1: a subagent gets a card from its announcement, under the call that started it, and its words and tools carry its id', () => {
+  const s = fresh()
+  expect(mapUpdate(s, note('root', ANNOUNCE))).toEqual([{ kind: 'child', id: 'kid1', name: 'Explore', state: 'running' }])
+  // The parent's view of the message that started it names the call (its id is the message id): the card goes under that call.
+  expect(mapUpdate(s, note('root', SENT))).toEqual([{ kind: 'child', id: 'kid1', parentTool: 'toolu_9', name: 'Explore', state: 'running' }])
+  // The subagent's own view of that message is its first line.
+  expect(mapUpdate(s, note('kid1', { ...SENT, senderMessageId: 'toolu_9' }))).toEqual([
+    { kind: 'text', id: 'kid1:msg:toolu_9', child: 'kid1', role: 'user', text: 'Find the login code' },
+  ])
+  expect(mapUpdate(s, note('kid1', say('Looking')))).toEqual([{ kind: 'text', id: 'kid1:agent:m1', child: 'kid1', role: 'agent', text: 'Looking' }])
+  expect(mapUpdate(s, note('kid1', { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Grep login', status: 'in_progress' }))).toEqual([
+    { kind: 'tool', id: 'c1', child: 'kid1', title: 'Grep login', status: 'in_progress' },
+  ])
+})
+
+test('S1: a subagent update that leaves a field out keeps its name and the call it belongs under', () => {
+  const s = fresh()
+  mapUpdate(s, note('root', ANNOUNCE))
+  mapUpdate(s, note('root', SENT))
+  const patch = { sessionUpdate: 'subagent_update', sessionId: 'kid1', description: 'other words', state: { state: 'idle', stopReason: 'end_turn' } }
+  expect(mapUpdate(s, note('root', patch))).toEqual([{ kind: 'child', id: 'kid1', parentTool: 'toolu_9', name: 'Explore', state: 'done' }])
+})
+
+test('S1: a subagent state is shown in plain words', () => {
+  const words: [Record<string, unknown>, string][] = [
+    [{ state: 'running' }, 'running'],
+    [{ state: 'idle', stopReason: 'end_turn' }, 'done'],
+    [{ state: 'idle', stopReason: 'max_tokens' }, 'done'],
+    [{ state: 'idle', stopReason: 'cancelled' }, 'stopped'],
+    [{ state: 'idle', stopReason: 'error' }, 'failed'],
+    [{ state: 'idle', stopReason: 'refusal' }, 'failed'],
+    [{ state: 'requires_action' }, 'waiting'],
+    [{ state: 'unknown' }, 'unknown'],
+  ]
+  for (const [state, word] of words) {
+    expect(mapUpdate(fresh(), note('root', { sessionUpdate: 'subagent_update', sessionId: 'k', state }))).toEqual([{ kind: 'child', id: 'k', name: 'k', state: word }])
+  }
+})
+
+test('S1: a subagent that was never announced still gets its card before its first words', () => {
+  const events = mapUpdate(fresh(), note('ghost-session-1', say('hi')))
+  expect(events[0]).toEqual({ kind: 'child', id: 'ghost-session-1', name: 'ghost-se', state: 'running' })
+  expect(events[1]).toMatchObject({ kind: 'text', child: 'ghost-session-1', role: 'agent', text: 'hi' })
+})
+
+test('S1: a tool call that names a subagent session puts the card under it, once', () => {
+  const s = fresh()
+  mapUpdate(s, note('root', { sessionUpdate: 'subagent_update', sessionId: 'kid2' }))
+  const wait = { sessionUpdate: 'tool_call', toolCallId: 't5', title: 'Wait for agent', status: 'in_progress', content: [{ type: 'session', sessionId: 'kid2' }] }
+  expect(mapUpdate(s, note('root', wait))).toEqual([
+    { kind: 'tool', id: 't5', title: 'Wait for agent', status: 'in_progress' },
+    { kind: 'child', id: 'kid2', parentTool: 't5', name: 'kid2', state: 'running' },
+  ])
+  // A later call that only talks to it does not take it over.
+  expect(mapUpdate(s, note('root', { ...wait, toolCallId: 't6' })).length).toBe(1)
+})
+
+// ---- Quota
+
+const at = (iso: string): number => Math.floor(Date.parse(iso) / 1000)
+
+test('S1: the quota snapshot becomes the 5-hour and 7-day bars; per-model and extra-usage pools are not the account windows', () => {
+  const snapshot = {
+    pools: [
+      {
+        poolId: 'plan',
+        label: 'Plan usage',
+        state: 'available',
+        meters: [
+          { meterId: 'five_hour', label: '5-hour limit', usedPercent: 12.5, window: 'PT5H', resetsAt: '2026-12-18T20:00:00.000Z', status: 'ok' },
+          { meterId: 'seven_day', label: 'Weekly limit', usedPercent: 40, window: 'P7D', resetsAt: '2026-12-22T09:00:00.000Z', status: 'warning' },
+          { meterId: 'seven_day_overage_included', usedPercent: 99, window: 'P7D' },
+        ],
+      },
+      { poolId: 'seven_day_big', label: 'Big model weekly', meters: [{ meterId: 'seven_day', usedPercent: 90, window: 'P7D' }] },
+      { poolId: 'extra_usage', label: 'Extra usage', state: 'available', meters: [{ meterId: 'monthly_cap', usedPercent: 10 }] },
+    ],
+  }
+  expect(limitsOf(snapshot, 1000)).toEqual({
+    fiveHour: { used: 0.125, resetsAt: at('2026-12-18T20:00:00.000Z'), status: 'ok' },
+    sevenDay: { used: 0.4, resetsAt: at('2026-12-22T09:00:00.000Z'), status: 'warning' },
+    at: 1000,
+  })
+  // A window that rejected the request with no percentage is full.
+  const full = { pools: [{ poolId: 'plan', meters: [{ meterId: 'five_hour', status: 'exceeded', resetsAt: '2026-12-18T20:00:00.000Z' }] }] }
+  expect(limitsOf(full, 5)).toEqual({ fiveHour: { used: 1, resetsAt: at('2026-12-18T20:00:00.000Z'), status: 'exceeded' }, at: 5 })
+  // Only a per-model pool, a meter without a number, or junk: no bars.
+  expect(limitsOf({ pools: [{ poolId: 'seven_day_big', meters: [{ meterId: 'seven_day', usedPercent: 90 }] }] }, 5)).toEqual({ at: 5 })
+  expect(limitsOf({ pools: [{ poolId: 'plan', meters: [{ meterId: 'five_hour' }] }] }, 5)).toEqual({ at: 5 })
+  expect(limitsOf('junk', 5)).toEqual({ at: 5 })
+  expect(limitsOf({ pools: [] }, 5)).toEqual({ at: 5 })
+})
+
+test('S1: another agent is read by the window each meter covers; a number over the limit stops at full', () => {
+  const other = {
+    pools: [
+      {
+        poolId: 'usage',
+        meters: [
+          { meterId: 'session', window: 'PT5H', usedPercent: 150 },
+          { meterId: 'week', window: 'P7D', used: 30, limit: 120, resetsAt: 'not a date' },
+        ],
+      },
+    ],
+  }
+  expect(limitsOf(other, 7)).toEqual({ fiveHour: { used: 1, resetsAt: 0, status: 'ok' }, sevenDay: { used: 0.25, resetsAt: 0, status: 'ok' }, at: 7 })
+})
+
+// ---- Cost
+
+test('S1: a turn gets its price from the running total, and its tokens, in one cost event before done', () => {
+  const s = fresh()
+  turnStart(s)
+  expect(mapUpdate(s, cost(0.0123))).toEqual([])
+  const usage = { inputTokens: 10, outputTokens: 5, cachedReadTokens: 100, cachedWriteTokens: 7, totalTokens: 122 }
+  expect(turnDone(s, { stopReason: 'end_turn', usage })).toEqual([
+    { kind: 'cost', turnUsd: 0.0123, sessionUsd: 0.0123, tokens: { input: 10, output: 5, cacheRead: 100, cacheWrite: 7 } },
+    { kind: 'done', stop: 'end_turn' },
+  ])
+  // The next turn is the difference of two totals.
+  turnStart(s)
+  mapUpdate(s, cost(0.03))
+  expect(turnDone(s, { stopReason: 'max_tokens' })).toEqual([{ kind: 'cost', turnUsd: 0.0177, sessionUsd: 0.03 }, { kind: 'done', stop: 'max_tokens' }])
+  // A turn that reports nothing is only done.
+  turnStart(s)
+  expect(turnDone(s, {})).toEqual([{ kind: 'done', stop: 'end_turn' }])
+  expect(turnDone(s, { stopReason: 'cancelled' })).toEqual([{ kind: 'done', stop: 'cancelled' }])
+})
+
+test('S1: work the agent does on its own outside a turn is priced when it arrives', () => {
+  const s = fresh()
+  expect(mapUpdate(s, cost(0.5))).toEqual([{ kind: 'cost', turnUsd: 0.5, sessionUsd: 0.5 }])
+  expect(mapUpdate(s, cost(0.7))).toEqual([{ kind: 'cost', turnUsd: 0.2, sessionUsd: 0.7 }])
+  // A total that fell back means the count started over: the new total is what was spent since.
+  expect(mapUpdate(s, cost(0.1))).toEqual([{ kind: 'cost', turnUsd: 0.1, sessionUsd: 0.1 }])
+})
+
+test('S1: a reopened session does not charge its history to the first turn', () => {
+  // The agent replays the cost of the old conversation: it is the starting point, not spending.
+  const replayed = newState(true)
+  replayed.root = 'root'
+  replayed.replay = true
+  expect(mapUpdate(replayed, cost(5.0))).toEqual([])
+  replayed.replay = false
+  turnStart(replayed)
+  mapUpdate(replayed, cost(5.2))
+  expect(turnDone(replayed, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.2, sessionUsd: 5.2 }, { kind: 'done', stop: 'end_turn' }])
+  // The agent says nothing about the old cost: the first total is only a starting point, and the session total still goes out.
+  const silent = newState(true)
+  silent.root = 'root'
+  turnStart(silent)
+  mapUpdate(silent, cost(5.2))
+  expect(turnDone(silent, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', sessionUsd: 5.2 }, { kind: 'done', stop: 'end_turn' }])
+  turnStart(silent)
+  mapUpdate(silent, cost(5.3))
+  expect(turnDone(silent, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.1, sessionUsd: 5.3 }, { kind: 'done', stop: 'end_turn' }])
+})
+
+test('S1: only dollars are priced; another unit, a negative or a missing amount says nothing', () => {
+  const s = fresh()
+  expect(mapUpdate(s, cost(3, 'credits'))).toEqual([])
+  expect(mapUpdate(s, cost(-1))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'usage_update', used: 1, size: 2 }))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'usage_update', cost: { amount: 'a lot', currency: 'USD' } }))).toEqual([])
+  // None of it counted: the first real total is the whole price.
+  expect(mapUpdate(s, cost(0.25))).toEqual([{ kind: 'cost', turnUsd: 0.25, sessionUsd: 0.25 }])
+})
+
+test('S1: tokens are counts that cannot be negative or fractional; an agent that reports none gets none', () => {
+  expect(tokensOf({ inputTokens: 3, outputTokens: 4 })).toEqual({ input: 3, output: 4, cacheRead: 0, cacheWrite: 0 })
+  expect(tokensOf({ inputTokens: -5, outputTokens: 2.4, cachedReadTokens: 'x' })).toEqual({ input: 0, output: 2, cacheRead: 0, cacheWrite: 0 })
+  expect(tokensOf({})).toBeUndefined()
+  expect(tokensOf(null)).toBeUndefined()
+  const s = fresh()
+  turnStart(s)
+  expect(turnDone(s, { stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 2 } })).toEqual([
+    { kind: 'cost', tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } },
+    { kind: 'done', stop: 'end_turn' },
+  ])
+})
+
+// ---- Errors and limits
+
+const QUOTA_ERROR = {
+  code: -32003,
+  message: 'Quota exceeded',
+  data: { poolId: 'plan', meterId: 'five_hour', resetsAt: '2026-12-19T00:00:00.000Z', errorKind: 'rate_limit', rateLimit: { status: 'rejected' } },
+}
+
+test('S1: a refusal for the account limit is told from other errors, by its code, its window or its words', () => {
+  expect(/^Quota exceeded\. Resets \d{4}-\d{2}-\d{2} \d{2}:\d{2}\.$/.test(limitRefusal(QUOTA_ERROR) ?? '')).toBe(true)
+  expect(limitRefusal({ code: -32003, message: 'Quota exceeded' })).toBe('Quota exceeded.')
+  expect(limitRefusal({ code: -32603, message: 'Internal error', data: { errorKind: 'rate_limit', rateLimit: { status: 'rejected' } } })).toBe('Internal error.')
+  expect(limitRefusal({ code: -32603, message: 'You have reached your usage limit for today' })).toBe('You have reached your usage limit for today.')
+  expect(limitRefusal({ code: -32003 })).toBe('The account limit is reached.')
+  // A burst limit of the API, a plain failure and junk are not a used-up account.
+  expect(limitRefusal({ code: -32603, message: 'Internal error', data: { errorKind: 'rate_limit', rateLimit: { status: 'allowed_warning' } } })).toBeUndefined()
+  expect(limitRefusal({ code: -32603, message: 'Something broke' })).toBeUndefined()
+  expect(limitRefusal(new Error('boom'))).toBeUndefined()
+  expect(limitRefusal('junk')).toBeUndefined()
+  expect(limitRefusal(undefined)).toBeUndefined()
+})
+
+test('S1: a failed turn ends in limit-hit, an error, or a normal stop, and still reports what it spent', () => {
+  const s = fresh()
+  turnStart(s)
+  expect(turnFailed(s, QUOTA_ERROR)[0]).toMatchObject({ kind: 'limit-hit' })
+  expect(s.turn).toBe(false)
+  turnStart(s)
+  expect(turnFailed(s, { code: -32800, message: 'Request cancelled' })).toEqual([{ kind: 'done', stop: 'cancelled' }])
+  turnStart(s)
+  expect(turnFailed(s, { code: -32603, message: 'Internal error', data: { details: 'disk full' } })).toEqual([{ kind: 'error', message: 'Internal error: disk full' }])
+  turnStart(s)
+  mapUpdate(s, cost(0.01))
+  expect(turnFailed(s, new Error('boom'))).toEqual([{ kind: 'cost', turnUsd: 0.01, sessionUsd: 0.01 }, { kind: 'error', message: 'boom' }])
+  turnStart(s)
+  expect(turnFailed(s, 'junk')).toEqual([{ kind: 'error', message: 'The agent reported an error.' }])
+})
+
+test('S1: error text uses the agent\'s own words from data, once, on one line, and is cut', () => {
+  expect(errorText({ message: 'Internal error', data: { details: 'disk full' } })).toBe('Internal error: disk full')
+  expect(errorText({ message: 'disk full', data: { details: 'disk full' } })).toBe('disk full')
+  expect(errorText({ data: { message: 'only data' } })).toBe('only data')
+  expect(errorText({ message: 'two\nlines' })).toBe('two lines')
+  expect(errorText({ message: 'x'.repeat(2000) }).length).toBe(600)
+})
+
+test('S1: why a chat agent could not start is said in a sentence', () => {
+  expect(startProblem('Chat Agent', { code: -32800 }, '')).toBe('Chat Agent did not answer in time.')
+  expect(startProblem('Chat Agent', { code: -32000, message: 'Authentication required' }, '').includes('sign in')).toBe(true)
+  expect(startProblem('OpenCode', new Error('opencode was not found.'), 'spawn x ENOENT\n')).toBe('OpenCode could not start: opencode was not found. (spawn x ENOENT)')
+  expect(startProblem('OpenCode', new Error('no way'), '')).toBe('OpenCode could not start: no way')
+})
+
+// ---- Asking, sending, listing
+
+test('S1: a permission request becomes a question with the options the agent gave, kept as they came', () => {
+  const request = {
+    sessionId: 'root',
+    toolCall: { toolCallId: 't1', title: 'Run: git status\n' },
+    options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }, { name: 'no id' }, { optionId: '' }, 'junk'],
+  }
+  expect(askOf(request)).toEqual({
+    title: 'Run: git status',
+    options: [{ id: 'allow', name: 'Allow once', kind: 'allow_once' }, { id: 'no', name: 'Reject', kind: 'reject_once' }],
+  })
+  expect(askOf({})).toEqual({ title: 'Permission needed', options: [] })
+})
+
+const problemOf = (r: { problem: string } | { blocks: unknown[] }): string => ('problem' in r ? r.problem : '')
+
+const PNG = { mediaType: 'image/png', base64: 'AAAA' }
+
+test('S1: a prompt puts the pictures before the text, and a picture alone needs no text block', () => {
+  expect(promptOf('hi', [], false)).toEqual({ blocks: [{ type: 'text', text: 'hi' }] })
+  expect(promptOf('what is this', [PNG], true)).toEqual({ blocks: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }, { type: 'text', text: 'what is this' }] })
+  expect(promptOf('  ', [PNG], true)).toEqual({ blocks: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }] })
+})
+
+test('S1: a prompt is refused when the agent takes no images, the picture is not a picture or not plain base64, or there is nothing to send', () => {
+  const bad = (base64: string) => promptOf('x', [{ mediaType: 'image/png', base64 }], true)
+  expect(problemOf(promptOf('x', [PNG], false)).includes('does not take images')).toBe(true)
+  expect(problemOf(promptOf('x', [{ mediaType: 'image/svg+xml', base64: 'AAAA' }], true)).includes('not a picture type')).toBe(true)
+  // A wrong length, a character outside the alphabet, a data address, nothing at all, or far too much.
+  for (const base64 of ['AAA', 'AA=A', 'data:image/png;base64,AAAA', '', 'A'.repeat(14_000_004)]) expect(problemOf(bad(base64)).includes('base64')).toBe(true)
+  expect(problemOf(promptOf('x', Array.from({ length: 9 }, () => PNG), true)).includes('At most 8')).toBe(true)
+  expect(problemOf(promptOf('', [], true)).includes('nothing to send')).toBe(true)
+})
+
+test('S1: the sessions an agent lists become rows; a row without an id is skipped and a title is one line', () => {
+  const answer = {
+    sessions: [
+      { sessionId: 's1', cwd: 'E:\\proj', title: 'Fix login\n now', updatedAt: '2026-12-18T10:00:00.000Z' },
+      { sessionId: 's2', cwd: 'E:\\proj', archived: true },
+      { cwd: 'x' },
+      'junk',
+      { sessionId: '' },
+    ],
+    nextCursor: 'offset:50',
+  }
+  expect(rowsOf('agent-a', answer, new Set(['s2']))).toEqual([
+    { id: 's1', agent: 'agent-a', title: 'Fix login now', cwd: 'E:\\proj', lastActivity: Date.parse('2026-12-18T10:00:00.000Z'), fromApp: false, archived: false, live: false, recentInApp: false },
+    { id: 's2', agent: 'agent-a', title: '', cwd: 'E:\\proj', lastActivity: 0, fromApp: false, archived: true, live: true, recentInApp: false },
+  ])
+  expect(rowsOf('x', 'junk', new Set())).toEqual([])
+})
+
+// ---- Paths
+
+test('S1: normalize resolves . and .. and never goes above the root', () => {
+  expect(normalize('C:\\a\\b\\..\\c\\.\\d')).toBe('C:/a/c/d')
+  expect(normalize('C:/../..')).toBe('C:')
+  expect(normalize('/a//b/')).toBe('/a/b')
+  expect(normalize('/a/../../b')).toBe('/b')
+})
+
+test('S1: a file is allowed only under the chat folder, by its real path, and on Windows whatever the case', () => {
+  const root = 'E:/Work Files/proj'
+  expect(insideRoot(root, 'E:\\Work Files\\proj\\docs\\a.md', true)).toBe('E:/Work Files/proj/docs/a.md')
+  expect(insideRoot(root, root, true)).toBe(root)
+  expect(insideRoot(root, 'E:/Work Files/proj/../other/a.md', true)).toBeUndefined()
+  expect(insideRoot(root, 'E:/Work Files/proj/../../a.md', true)).toBeUndefined()
+  // A folder that only starts with the same letters is another folder.
+  expect(insideRoot(root, 'E:/Work Files/proj-evil/a.md', true)).toBeUndefined()
+  expect(insideRoot(root, 'e:/work files/PROJ/a.md', true)).toBe('e:/work files/PROJ/a.md')
+  expect(insideRoot(root, 'D:/Work Files/proj/a.md', true)).toBeUndefined()
+  // Only a full path counts: a relative one, a drive-relative one, an empty one.
+  expect(insideRoot(root, 'docs/a.md', true)).toBeUndefined()
+  expect(insideRoot(root, 'E:a.md', true)).toBeUndefined()
+  expect(insideRoot(root, '', true)).toBeUndefined()
+  expect(insideRoot('E:/p/', 'E:/p/a.md', true)).toBe('E:/p/a.md')
+  expect(insideRoot('E:/', 'E:/a.md', true)).toBe('E:/a.md')
+  // Elsewhere the case of a name matters.
+  expect(insideRoot('/home/u/proj', '/home/u/proj/sub/../a.md', false)).toBe('/home/u/proj/a.md')
+  expect(insideRoot('/home/u/proj', '/home/u/Proj/a.md', false)).toBeUndefined()
+  expect(insideRoot('/home/u/proj', '/home/u/proj2/a.md', false)).toBeUndefined()
+})
+
+// ---- Starting a program
+
+const NPM = 'C:/Users/me/AppData/Roaming/npm'
+const npmShim = (script: string): string =>
+  [
+    '@ECHO off',
+    'GOTO start',
+    ':find_dp0',
+    'SET dp0=%~dp0',
+    'EXIT /b',
+    ':start',
+    'SETLOCAL',
+    'CALL :find_dp0',
+    '',
+    'IF EXIST "%dp0%\\node.exe" (',
+    '  SET "_prog=%dp0%\\node.exe"',
+    ') ELSE (',
+    '  SET "_prog=node"',
+    '  SET PATHEXT=%PATHEXT:;.JS;=;%',
+    ')',
+    '',
+    `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`,
+  ].join('\r\n')
+const ACP_SCRIPT = 'node_modules\\@agentclientprotocol\\claude-agent-acp\\dist\\index.js'
+const FORWARDER = '@echo off\r\n"C:\\Users\\me\\AppData\\Local\\Programs\\ai.opencode.desktop\\opencode-cli.exe" %*\r\n'
+
+test('S1: the program an npm .cmd starts is read from it, in the three plain forms, and nothing else is read', () => {
+  expect(parseShim(npmShim(ACP_SCRIPT), NPM)).toEqual({ script: `${NPM}/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js` })
+  expect(parseShim(FORWARDER, 'C:/Users/me/.local/bin')).toEqual({ exe: 'C:/Users/me/AppData/Local/Programs/ai.opencode.desktop/opencode-cli.exe' })
+  // The older npm form, with two lines that start the same script.
+  const old = '@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\node_modules\\old\\bin\\old.js" %*\r\n) ELSE (\r\n  @SETLOCAL\r\n  node  "%~dp0\\node_modules\\old\\bin\\old.js" %*\r\n)'
+  expect(parseShim(old, NPM)).toEqual({ script: `${NPM}/node_modules/old/bin/old.js` })
+  // A program inside the .cmd's own folder tree, and a script above it (pnpm keeps its packages beside the folder).
+  expect(parseShim('@echo off\r\n"%dp0%\\node_modules\\pnpm\\pnpm.exe"   %*', NPM)).toEqual({ exe: `${NPM}/node_modules/pnpm/pnpm.exe` })
+  expect(parseShim('"%_prog%"  "%dp0%\\..\\global\\5\\node_modules\\x\\bin.js" %*', 'C:/Users/me/AppData/Local/pnpm')).toEqual({ script: 'C:/Users/me/AppData/Local/global/5/node_modules/x/bin.js' })
+  // Anything else: another command, a variable inside the path, a flag before the script.
+  expect(parseShim('@echo off\r\ncall other.bat %*\r\n', NPM)).toBeUndefined()
+  expect(parseShim('"%_prog%" "%dp0%\\a%b%\\x.js" %*', NPM)).toBeUndefined()
+  expect(parseShim('"%_prog%" --inspect "%dp0%\\x.js" %*', NPM)).toBeUndefined()
+  expect(parseShim('"C:\\tool.exe" --flag %*', NPM)).toBeUndefined()
+  expect(parseShim('', NPM)).toBeUndefined()
+})
+
+const world = (): Map<string, string> =>
+  new Map(
+    Object.entries({
+      [`${NPM}/claude-agent-acp`]: '#!/bin/sh\nexec node "$basedir/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js" "$@"\n',
+      [`${NPM}/claude-agent-acp.cmd`]: npmShim(ACP_SCRIPT),
+      [`${NPM}/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`]: '',
+      'C:/Program Files/nodejs/node.exe': '',
+      'C:/Users/me/.local/bin/opencode': '#!/bin/sh\nexec "/c/Users/me/AppData/Local/Programs/ai.opencode.desktop/opencode-cli.exe" "$@"\n',
+      'C:/Users/me/.local/bin/opencode.cmd': FORWARDER,
+      'C:/Users/me/AppData/Local/Programs/ai.opencode.desktop/opencode-cli.exe': '',
+      'C:/tools/plain.exe': '',
+      'C:/tools/odd.cmd': '@echo off\r\ncall other.bat %*\r\n',
+    }),
+  )
+const PATH = 'C:\\Windows\\System32;C:\\Users\\me\\AppData\\Roaming\\npm;"C:\\Program Files\\nodejs";C:\\Users\\me\\.local\\bin;C:\\tools\\'
+const winHost = (files: Map<string, string>, env: Record<string, string> = { Path: PATH, PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS' }): LaunchHost => ({
+  platform: 'win32',
+  env,
+  isFile: p => files.has(p),
+  head: async p => files.get(p),
+})
+const ACP_JS = `${NPM}/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js`
+const OPENCODE_EXE = 'C:/Users/me/AppData/Local/Programs/ai.opencode.desktop/opencode-cli.exe'
+const problemText = (r: { file: string; args: string[] } | { problem: string }): string => ('problem' in r ? r.problem : '')
+
+test('S1: on Windows a bare npm command is started as node on its script, never as the sh script and never through a shell', async () => {
+  const files = world()
+  expect(await launchFor('claude-agent-acp', [], winHost(files))).toEqual({ file: 'C:/Program Files/nodejs/node.exe', args: [ACP_JS] })
+  expect(await launchFor('claude-agent-acp', ['--flag', 'two words'], winHost(files))).toEqual({ file: 'C:/Program Files/nodejs/node.exe', args: [ACP_JS, '--flag', 'two words'] })
+  // The names of the PATH variables may be written in any case, and without PATHEXT the usual extensions are tried.
+  expect(await launchFor('claude-agent-acp', [], winHost(files, { PATH }))).toEqual({ file: 'C:/Program Files/nodejs/node.exe', args: [ACP_JS] })
+  // As the .cmd does: the node.exe next to it comes first.
+  files.set(`${NPM}/node.exe`, '')
+  expect(await launchFor('claude-agent-acp', [], winHost(files))).toEqual({ file: `${NPM}/node.exe`, args: [ACP_JS] })
+})
+
+test('S1: on Windows a .cmd that only forwards to a program starts that program; a full path without its extension works too', async () => {
+  const files = world()
+  expect(await launchFor('opencode', ['acp'], winHost(files))).toEqual({ file: OPENCODE_EXE, args: ['acp'] })
+  expect(await launchFor('C:\\Users\\me\\.local\\bin\\opencode', ['acp'], winHost(files))).toEqual({ file: OPENCODE_EXE, args: ['acp'] })
+  expect(await launchFor('C:/Users/me/.local/bin/opencode.cmd', [], winHost(files))).toEqual({ file: OPENCODE_EXE, args: [] })
+  expect(await launchFor('plain', ['x'], winHost(files))).toEqual({ file: 'C:/tools/plain.exe', args: ['x'] })
+  expect(await launchFor('plain.exe', [], winHost(files))).toEqual({ file: 'C:/tools/plain.exe', args: [] })
+})
+
+test('S1: on Windows what cannot be started safely is refused with the way out', async () => {
+  const files = world()
+  const host = winHost(files)
+  expect(problemText(await launchFor('nothere', [], host)).includes('was not found')).toBe(true)
+  expect(problemText(await launchFor('odd', [], host)).includes('cannot be started safely')).toBe(true)
+  for (const relative of ['./x', 'sub\\x.exe', '../x']) expect(problemText(await launchFor(relative, [], host)).includes('relative path')).toBe(true)
+  for (const bad of ['', '   ', 'a"b', 'a\nb', 'a\0b']) expect(problemText(await launchFor(bad, [], host)).includes('no usable command')).toBe(true)
+  expect(problemText(await launchFor('plain', ['a\0b'], host)).includes('cannot be passed')).toBe(true)
+  files.delete(ACP_JS)
+  expect(problemText(await launchFor('claude-agent-acp', [], host)).includes('was not found')).toBe(true)
+  files.set(ACP_JS, '')
+  files.delete('C:/Program Files/nodejs/node.exe')
+  expect(problemText(await launchFor('claude-agent-acp', [], host)).includes('Node.js was not found')).toBe(true)
+  files.delete(OPENCODE_EXE)
+  expect(problemText(await launchFor('opencode', [], host)).includes('was not found')).toBe(true)
+})
+
+test('S1: elsewhere a program is started by its name or full path, still without a shell', async () => {
+  const host: LaunchHost = { ...winHost(world()), platform: 'linux' }
+  expect(await launchFor('opencode', ['acp'], host)).toEqual({ file: 'opencode', args: ['acp'] })
+  expect(await launchFor(' /usr/bin/agent ', [], host)).toEqual({ file: '/usr/bin/agent', args: [] })
+  expect(problemText(await launchFor('./agent', [], host)).includes('relative path')).toBe(true)
+  expect(problemText(await launchFor('a"b', [], host)).includes('no usable command')).toBe(true)
+})

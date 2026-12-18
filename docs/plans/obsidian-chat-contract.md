@@ -1,0 +1,166 @@
+# Obsidian chat: the frozen contract between cards
+
+Lead's decisions of 2026-12-18 for `docs/plans/obsidian-chat.md`. Every card builds against this. Names, fields and signatures here are fixed; a card that needs a change says so in its reply instead of changing it.
+
+All new files live in `obsidian/`. TypeScript, strict, ESM, no new dependencies except `@agentclientprotocol/sdk` (engine only). No em dashes anywhere. No attribution, AI or model names in code or comments.
+
+## `chat-types.ts` (created by the engine card, verbatim, nothing else in it)
+
+```ts
+export type Pool = 'account' | 'api'
+
+export interface ChatAgent {
+  id: string                 // 'claude-code', 'opencode', 'codex', 'gemini', ...
+  name: string
+  command: string
+  args: string[]
+  keyVars: string[]          // API key variables this agent reads; keyVars[0] is the one set for the API pool
+  enabled: boolean
+  pools: Pool[]              // pools offered for this agent
+}
+
+export interface Limit { used: number; resetsAt: number; status: string }   // used 0..1, resetsAt unix seconds
+export interface Limits { fiveHour?: Limit; sevenDay?: Limit; at: number }  // at: ms when read
+export interface Option { id: string; name: string; kind: string }
+export interface Command { name: string; description: string; hint?: string }
+export interface Caps { images: boolean; load: boolean; list: boolean; subagents: boolean; quota: boolean }
+export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+
+export type ChatEvent =
+  | { kind: 'started'; sessionId: string; agent: string; pool: Pool; caps: Caps }
+  | { kind: 'text'; id: string; child?: string; role: 'agent' | 'user' | 'thought'; text: string }
+  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string }
+  | { kind: 'child'; id: string; parentTool?: string; name: string; state: string }
+  | { kind: 'ask'; id: string; title: string; options: Option[] }
+  | { kind: 'commands'; commands: Command[] }
+  | { kind: 'mode'; mode: string; modes: string[] }
+  | { kind: 'limits'; limits: Limits }
+  | { kind: 'cost'; turnUsd?: number; sessionUsd?: number; tokens?: Tokens }
+  | { kind: 'done'; stop: string }
+  | { kind: 'limit-hit'; message: string }      // the turn was refused for an account limit
+  | { kind: 'error'; message: string }
+  | { kind: 'exit'; code: number | null; stderr: string }
+
+export interface Attachment { mediaType: string; base64: string }
+
+export interface Chat {
+  readonly sessionId: string
+  readonly caps: Caps
+  send(text: string, images?: Attachment[]): Promise<void>
+  answer(askId: string, optionId: string | undefined): void   // undefined = cancelled
+  setMode(mode: string): Promise<void>
+  stop(): Promise<void>
+  close(): void
+  // Every listener that attaches before the first send is given what the chat said at its start (started, modes, the replay of a saved
+  // session), in order, so the host and the pane both see it. Nothing is kept after the first send.
+  on(listener: (e: ChatEvent) => void): () => void
+}
+
+export interface StartOptions {
+  agent: ChatAgent
+  pool: Pool
+  env: Record<string, string>   // the whole environment for the child process, already built by envFor()
+  cwd: string
+  resume?: string
+}
+
+export interface SessionRow {
+  id: string; agent: string; title: string; cwd: string; lastActivity: number   // ms
+  fromApp: boolean; archived: boolean; live: boolean; recentInApp: boolean
+}
+
+export interface Engine {
+  start(o: StartOptions): Promise<Chat>
+  list(agent: ChatAgent, env: Record<string, string>, cwd?: string): Promise<SessionRow[]>   // [] when the agent cannot list
+  stopAll(): void
+}
+
+export interface Turn { role: 'user' | 'agent'; text: string }
+
+// What the chat pane and the sessions pane need from the plugin. main.ts implements it.
+export interface ChatHost {
+  agents(): ChatAgent[]
+  defaultAgentId(): string
+  start(o: { agentId: string; pool: Pool; cwd: string; resume?: string }): Promise<Chat>   // checks the cap, builds env, asks once per session before an API chat; the host records the chat's cost itself
+  apiAllowed(agentId: string): { ok: boolean; why?: string }
+  todayUsd(agentId: string, pool: Pool): number
+  sessionUsd(sessionId: string): number
+  fallbacks(exceptAgentId: string, exceptPool: Pool): { agentId: string; pool: Pool; label: string; todayUsd: number }[]
+  cachedAnswer(question: string, notePath: string | undefined): string | undefined
+  saveAnswer(question: string, notePath: string | undefined, answer: string): void
+  handoff(turns: Turn[]): string
+  projectFolder(notePath: string | undefined): string | undefined
+  pickFolder(): Promise<string | undefined>
+  limits(): Limits | undefined
+  onLimits(cb: (l: Limits) => void): () => void
+  saveSession(row: { id: string; agent: string; title: string; cwd: string; created: number; lastActivity: number }): void
+  sessions(): Promise<SessionRow[]>
+  renameSession(id: string, title: string): void
+  archiveSession(id: string): void
+  openChat(o: { agentId?: string; pool?: Pool; cwd?: string; resume?: string }): Promise<void>
+  noteOpen(): string | undefined   // path of the open note in the vault, relative to the vault
+  setChatReady(ready: boolean): void   // the pane: true while a chat is open and waiting for the owner (the note timer may speak), else false
+  noteAsked(path: string): void   // the pane: the owner asked about this note, so the timer does not send its path as well
+}
+```
+
+## Module APIs (each card exports exactly these, plus private helpers)
+
+`agents.ts` (pure, no Obsidian import):
+- `export const PRESETS: ChatAgent[]`: claude-code (`claude-agent-acp`, [], keyVars `['ANTHROPIC_API_KEY']`, pools both, enabled), opencode (`opencode`, `['acp']`, keyVars `[]`, pools `['account']`, enabled), codex (`codex-acp`, [], `['OPENAI_API_KEY', 'CODEX_API_KEY']`), gemini (`gemini`, `['--experimental-acp']`, `['GEMINI_API_KEY', 'GOOGLE_API_KEY']`), mistral-vibe (`vibe-acp`, `['MISTRAL_API_KEY']`), kiro (`kiro-cli`, `['acp']`), hermes (`hermes`, `['acp']`), pi (`pi-acp`), grok (`grok`, `['agent', 'stdio']`, `['XAI_API_KEY']`); the last seven disabled, pools both where keyVars is not empty.
+- `export const ALWAYS_STRIP = ['ANTHROPIC_AUTH_TOKEN']`
+- `export function importAgentClient(data: unknown): ChatAgent[]`: reads Agent Client's `data.json` shape `{ presetAgents: { [id]: { id, displayName, command, args?, enabled } }, customAgents?: [...] }`; copies id, name, command, args, enabled only; never env, apiKeySecretId or any secret; skips malformed entries; keyVars from PRESETS by id, else `[]`.
+- `export function envFor(base: Record<string, string | undefined>, agent: ChatAgent, pool: Pool, apiKey: string | undefined, claudeExe: string | undefined, platform?: string): Record<string, string>` (`platform` defaults to `process.platform`; a test passes it, because a test file has no `process`): copies defined values of `base`; account: deletes every `agent.keyVars` name and `ALWAYS_STRIP`, and for claude-code also `ANTHROPIC_API_KEY`; api: throws `Error('no API key for <name>')` when apiKey is empty, else deletes `ALWAYS_STRIP` and the other keyVars and then sets `agent.keyVars[0]` to the key (so a token in the OS cannot override it); for claude-code sets `CLAUDE_CODE_EXECUTABLE` to claudeExe when given. Never logs a value.
+- `export function keysInEnv(base: Record<string, string | undefined>, agents: ChatAgent[], platform?: string): string[]`: names of key variables set (non-empty) in base, for the startup warning. Names only.
+
+`ledger.ts` (pure):
+- `export interface LedgerData { days: Record<string, Record<string, number>>; sessions: Record<string, number>; firstApiAsked: string[] }` (day `YYYY-MM-DD` local, inner key `<agentId>|<pool>`, USD)
+- `export const emptyLedger = (): LedgerData`
+- `export function addCost(d: LedgerData, sessionId: string, agentId: string, pool: Pool, usd: number, now: Date): void` (ignores NaN, negative, non-finite)
+- `export function todayUsd(d: LedgerData, agentId: string, pool: Pool, now: Date): number`
+- `export function sessionUsd(d: LedgerData, sessionId: string): number`
+- `export function capReached(d: LedgerData, agentId: string, capUsd: number | undefined, now: Date): boolean` (API pool only; cap undefined or 0 means no cap)
+- `export function prune(d: LedgerData, now: Date, keepDays: number): void`
+- `export const dayKey = (now: Date): string`
+- `export const money = (usd: number): string` ("$0.00", under one cent "<$0.01", 0 "$0")
+
+`answer-cache.ts` (pure):
+- `export interface CacheData { entries: Record<string, { answer: string; at: number }> }`
+- `export const emptyCache = (): CacheData`
+- `export function cacheKey(question: string, notePath: string, noteMtime: number): string` (trimmed question, exact text otherwise)
+- `export function getAnswer(d: CacheData, key: string, now: number): string | undefined` (24 h)
+- `export function putAnswer(d: CacheData, key: string, answer: string, now: number): void` (keeps at most 500, drops oldest)
+
+`handoff.ts` (pure, zero tokens: no model call):
+- `export function handoffText(turns: Turn[], maxChars: number): string`: "Continuing a conversation from another agent." plus the first user turn (the goal) and the last turns that fit in maxChars, newest kept whole first, each line `User:` or `Agent:`, trimmed.
+
+`sessions.ts` (pure: no disk, no Obsidian):
+- `export interface AppRecord { cliSessionId: string; title?: string; cwd?: string; model?: string; archived: boolean; lastActivity?: number }`
+- `export function parseAppRecord(data: unknown): AppRecord | undefined` (every field optional except cliSessionId; wrong types ignored)
+- `export async function readAppRecords(dir: string): Promise<{ records: AppRecord[]; skipped: number }>`, now in `app-records.ts` (it reads the disk, and a test file can load only modules that do not; walks `dir` two folder levels down for `local_*.json`, read only, skips unreadable or invalid files and counts them, never throws for one bad file; missing dir gives `{ records: [], skipped: 0 }`)
+- `export interface OwnSession { id: string; agent: string; title: string; cwd: string; created: number; lastActivity: number; archived: boolean }`
+- `export function mergeSessions(acp: SessionRow[], app: AppRecord[], own: OwnSession[], live: Set<string>, now: number): SessionRow[]` (one row per id; title from own, else app, else acp; app records give rows for claude-code even when acp has none; `recentInApp` when the app record's lastActivity is under 2 minutes old; newest first)
+- `export function sessionTitle(now: Date, firstMessage: string): string` (`HH:MM DD-MM-YYYY Topic`, topic the first six words, no line breaks, max 60 chars)
+- `export const folderName`, `relativeTime` and `countdown`: the words the sessions pane draws (the last folder of a path or "this vault"; "5 min ago", "yesterday 14:02"; "resets in 2 h 15 min"), here so that a test can load them.
+- `export const APP_RECORDS_DEFAULT: string`, now in `app-records.ts` (`%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude-code-sessions` resolved from `process.env.LOCALAPPDATA`, '' when unset)
+
+`note-context.ts` (pure timer logic, timers injected):
+- `export class NoteTimer { constructor(delayMs: number, send: (path: string) => void, timers?: { set: (f: () => void, ms: number) => unknown; clear: (h: unknown) => void }) ; setDelay(ms: number): void; opened(path: string | undefined): void; asked(path: string): void; setReady(ready: boolean): void; dispose(): void }`: after `delayMs` on the same open note, while ready (a chat is open and idle), calls `send(path)` once; a note just asked about or just sent is not sent again until another note was opened; delay 0 means never; switching notes restarts the wait.
+
+Views: `chat-view.ts` exports `CHAT_VIEW = 'lean-gate-chat'` and `class ChatView extends ItemView` with `constructor(leaf: WorkspaceLeaf, host: ChatHost)` `async startWith(o: { agentId?: string; pool?: Pool; cwd?: string; resume?: string }): Promise<void>` and `async askAbout(path: string, selection?: string): Promise<void>` (the note, and the text selected in it, go with the question typed next; the host's command and menus call it with the editor selection). `sessions-view.ts` exports `SESSIONS_VIEW = 'lean-gate-sessions'` and `class SessionsView extends ItemView` with `constructor(leaf: WorkspaceLeaf, host: ChatHost)`. Both follow the existing panes' rule in `views.ts`: `getViewType()` returns a module constant, never a field (Obsidian calls it inside the constructor).
+
+CSS: every new class starts with `lgc-`. Only the chat pane card edits `styles.css`; the sessions pane uses `lgc-` classes listed in its reply, and the assembler adds their rules.
+
+## Settings (main.ts, assembler)
+
+`chatAgents: ChatAgent[]`, `defaultAgent: string`, `defaultPool: Pool`, `limitFallback: 'ask'` (fixed by Q10), `capUsd: Record<string, number>` (daily, per agent, API pool, hard stop), `noteDelaySec: number` (15, 0 = never), `appRecordsDir: string`, `claudeExe: string` (default: `claude` resolved on PATH, else `%USERPROFILE%\.local\bin\claude.exe`), plus plugin data `ledger`, `answers`, `ownSessions`. API keys: Obsidian `app.secretStorage` when the running Obsidian has it, key id `lean-gate-key-<agentId>`; never in `data.json`.
+
+## As built (assembly, 2026-12-18)
+
+What changed from the first version of this contract while the cards were put together, and the modules the assembly added. A test file (`claude plugin test .`) can load only files that import no Obsidian and no node module, so the pure parts of the plugin sit in files of their own.
+
+- **ChatHost.** `record` is gone: the host listens to each chat it starts and records its cost itself (only a turn's own `turnUsd`). `setChatReady(ready)` and `noteAsked(path)` are in: the pane says when a chat is open and waiting (the note timer may speak) and when the owner asked about a note. `start` asks once per session before an API chat (the pane does not ask), and keeps the session ids it asked about in `LedgerData.firstApiAsked`.
+- **Engine.** `Chat.on` gives every listener that attaches before the first send what the chat said at its start, so the host and the pane both see `started`, the modes and the replay of a saved session.
+- **API pool.** `envFor` also removes `ALWAYS_STRIP` for the API pool.
+- **Files added.** `host.ts` (`Host`, `HostBacking`, the question window `ask`, `defaultClaudeExe`); `host-parts.ts` (`ChatSettings`, `ChatData`, `readChat(raw, appRecordsDefault)`, `capOf`, `withCap`, `mergeImported`, `keyId`, `poolName`); `chat-view-parts.ts` (the pane's sizes, words, cost line and `defang`); `app-records.ts` (`readAppRecords`, `APP_RECORDS_DEFAULT`); `chat.io.ts` (run by `npm test` through `io-check.mjs`: a small agent made for the test, the records reader, and one short real turn each with Claude Code on the account pool and OpenCode).
+- **Plugin.** `manifest.json` asks for Obsidian 1.11.4 (secret storage). `obsidian/package.json` depends on `@agentclientprotocol/sdk` 2.15.0 (imported as `@agentclientprotocol/sdk/unstable`) and `zod` 4.6.7, its peer; `main.js` carries both.

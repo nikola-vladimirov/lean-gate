@@ -3,146 +3,160 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 150-167: The words used here (4.0)
-- 168-182: How to keep this manual current
-- 183-217: Install, update and the old names
-- 218-585: The panel
-  - 222-229: Back to the Claude app only
-  - 230-233: What the panel was
-  - 234-242: The pill above the prompt
-  - 243-255: Opening, closing, folding
-  - 256-269: Explain
-  - 270-290: The top row
-  - 291-308: Project
-  - 309-320: Tracker
-  - 321-332: Rules
-  - 333-356: Rule builder
-  - 357-374: Who does what
-  - 375-388: Workflow and limits
-  - 389-410: Settings
-  - 411-422: Built-in helpers
-  - 423-436: Project memory
-  - 437-447: Board
-  - 448-460: Lessons and local rules
-  - 461-469: Review
-  - 470-480: Ponytail
-  - 481-498: WordPress checks
-  - 499-515: Skill sets
-  - 516-526: Rule stats (7 days)
-  - 527-535: Recent violations
-  - 536-585: Tabs (3.0)
-- 586-681: Rules
-  - 669-681: Custom rules
-- 682-755: Rule layers and git hooks
-  - 686-693: Rule files
-  - 694-702: Where layers live
-  - 703-716: Precedence
-  - 717-724: The generated block in `AGENTS.md`
-  - 725-732: Changed-line checks and waivers
-  - 733-742: Git hooks
-  - 743-755: CLI commands
-- 756-787: Settings in the vault (`_lean/`, 4.0)
-  - 778-787: `lean-gate move-to-vault`
-- 788-828: Migrating from 2.x
-  - 792-797: Dry run, apply and undo
-  - 798-807: Standing rules
-  - 808-818: Memory notes
-  - 819-828: Backups
-- 829-906: How careful, and the lead session
-  - 833-847: Presets and your own settings
-  - 848-873: How careful a folder is
-  - 874-879: How the setting applies
-  - 880-883: The lead session
-  - 884-894: Outside delegation scope in practice
-  - 895-906: Commands
-- 907-1023: Machine scan and delegation
-  - 911-916: The catalog
-  - 917-926: Bands and pay-per-token
-  - 927-936: Ranking, proposal and approval
-  - 937-944: The approved list and try-outs
-  - 945-950: Toolchains and versions
-  - 951-970: Sandboxed runs
-  - 971-993: Commands
-  - 994-1023: Helpers: adapters as data (4.0)
-- 1024-1090: Delegation cards, accept, fix or redo, and lessons
-  - 1026-1033: Board format and 3.0 verbs
-  - 1034-1047: Cards for delegated runs
-  - 1048-1057: Accept, fix or redo
-  - 1058-1065: Waiting for accept, fix or redo
-  - 1066-1075: Lessons and model demotion
-  - 1076-1079: Workflow card in `AGENTS.md`
-  - 1080-1090: Commands
-- 1091-1136: Jobs as folders (4.0)
-- 1137-1213: The Obsidian plugin (4.0)
-  - 1141-1144: Install and build
-  - 1145-1154: Settings
-  - 1155-1158: How the command is started
-  - 1159-1173: The panes
-  - 1174-1177: Providers: up, and how it signs in
-  - 1178-1193: Health: the Fix button
-  - 1194-1197: Commands
-  - 1198-1205: What it reads, and how much
-  - 1206-1213: Not built yet (P5 as built)
-- 1214-1275: Memory: three homes and layers
-  - 1216-1229: Homes and inboxes
-  - 1230-1249: Merging at session end and session start
-  - 1250-1259: Layered memory
-  - 1260-1275: Commands
-- 1276-1323: Tokens: session start, ledger and limits
-  - 1278-1283: What a fresh chat really costs
-  - 1284-1291: Session-start budget and the start card
-  - 1292-1299: The ledger and capped delegation output
-  - 1300-1307: Token-saving rules
-  - 1308-1313: AGENTS.md and MCP servers at start
-  - 1314-1323: Commands
-- 1324-1358: Text rules and end-of-turn rules
-  - 1326-1331: The text rules and banned phrases
-  - 1332-1339: Write-time prose rules
-  - 1340-1346: End-of-turn reply checks
-  - 1347-1358: Rule levels
-- 1359-1475: Releases
-  - 1361-1379: Recipes in `AGENTS.md`
-  - 1380-1403: The step library
-  - 1404-1419: The walk
-  - 1420-1436: Reviews and findings
-  - 1437-1450: Audits and checks
-  - 1451-1460: Release rules
-  - 1461-1475: Commands
-- 1476-1538: Settings repo, setup and other apps
-  - 1480-1489: The settings repo (D9)
-  - 1490-1509: First-run setup and tracker presets (D13)
-  - 1510-1513: Other agent apps (D49)
-  - 1514-1523: Settings views (D51)
-  - 1524-1538: Commands
-- 1539-1571: Project setup and the mandatory gate
-  - 1543-1555: Detect first (D14)
-  - 1556-1559: The mandatory gate (D8, D65 G4)
-  - 1560-1571: Commands
-- 1572-1611: Project templates (4.0)
-- 1612-1651: The project card (4.0)
-  - 1627-1630: Waiting on you (D45)
-  - 1631-1636: Setup questions (D46)
-  - 1637-1640: Two-read check (D47)
-  - 1641-1644: Shared folders on the card (D50)
-  - 1645-1651: Skill links and guards by type (D15, D16)
-- 1652-1704: Health and housekeeping (4.0)
-  - 1674-1680: Every Fix
-  - 1681-1688: Archives (D18)
-  - 1689-1692: The PATH and the launchers (D19)
-  - 1693-1696: Housekeeping (D18, Q6)
-  - 1697-1704: Commands
-- 1705-1768: WordPress standards updates (4.0)
-  - 1709-1726: The record
-  - 1727-1735: Where it shows
-  - 1736-1745: The nudge at session start (D14)
-  - 1746-1760: The update (D15, D16)
-  - 1761-1768: Commands
-- 1769-1887: Configuration
-  - 1826-1864: Trackers
-  - 1865-1887: Files
-- 1888-1938: CLI reference
-- 1939-1967: Hooks and helpers
-- 1968-1997: Skills and vendored tools
+- 164-181: The words used here (4.0)
+- 182-196: How to keep this manual current
+- 197-231: Install, update and the old names
+- 232-599: The panel
+  - 236-243: Back to the Claude app only
+  - 244-247: What the panel was
+  - 248-256: The pill above the prompt
+  - 257-269: Opening, closing, folding
+  - 270-283: Explain
+  - 284-304: The top row
+  - 305-322: Project
+  - 323-334: Tracker
+  - 335-346: Rules
+  - 347-370: Rule builder
+  - 371-388: Who does what
+  - 389-402: Workflow and limits
+  - 403-424: Settings
+  - 425-436: Built-in helpers
+  - 437-450: Project memory
+  - 451-461: Board
+  - 462-474: Lessons and local rules
+  - 475-483: Review
+  - 484-494: Ponytail
+  - 495-512: WordPress checks
+  - 513-529: Skill sets
+  - 530-540: Rule stats (7 days)
+  - 541-549: Recent violations
+  - 550-599: Tabs (3.0)
+- 600-695: Rules
+  - 683-695: Custom rules
+- 696-769: Rule layers and git hooks
+  - 700-707: Rule files
+  - 708-716: Where layers live
+  - 717-730: Precedence
+  - 731-738: The generated block in `AGENTS.md`
+  - 739-746: Changed-line checks and waivers
+  - 747-756: Git hooks
+  - 757-769: CLI commands
+- 770-801: Settings in the vault (`_lean/`, 4.0)
+  - 792-801: `lean-gate move-to-vault`
+- 802-842: Migrating from 2.x
+  - 806-811: Dry run, apply and undo
+  - 812-821: Standing rules
+  - 822-832: Memory notes
+  - 833-842: Backups
+- 843-920: How careful, and the lead session
+  - 847-861: Presets and your own settings
+  - 862-887: How careful a folder is
+  - 888-893: How the setting applies
+  - 894-897: The lead session
+  - 898-908: Outside delegation scope in practice
+  - 909-920: Commands
+- 921-1037: Machine scan and delegation
+  - 925-930: The catalog
+  - 931-940: Bands and pay-per-token
+  - 941-950: Ranking, proposal and approval
+  - 951-958: The approved list and try-outs
+  - 959-964: Toolchains and versions
+  - 965-984: Sandboxed runs
+  - 985-1007: Commands
+  - 1008-1037: Helpers: adapters as data (4.0)
+- 1038-1104: Delegation cards, accept, fix or redo, and lessons
+  - 1040-1047: Board format and 3.0 verbs
+  - 1048-1061: Cards for delegated runs
+  - 1062-1071: Accept, fix or redo
+  - 1072-1079: Waiting for accept, fix or redo
+  - 1080-1089: Lessons and model demotion
+  - 1090-1093: Workflow card in `AGENTS.md`
+  - 1094-1104: Commands
+- 1105-1150: Jobs as folders (4.0)
+- 1151-1227: The Obsidian plugin (4.0)
+  - 1155-1158: Install and build
+  - 1159-1168: Settings
+  - 1169-1172: How the command is started
+  - 1173-1187: The panes
+  - 1188-1191: Providers: up, and how it signs in
+  - 1192-1207: Health: the Fix button
+  - 1208-1211: Commands
+  - 1212-1219: What it reads, and how much
+  - 1220-1227: Not built yet (P5 as built)
+- 1228-1324: Chat in Obsidian (4.0)
+  - 1232-1237: What it needs
+  - 1238-1252: Chat agents and pools
+  - 1253-1260: API keys and the daily limit
+  - 1261-1266: Price lines and limit bars
+  - 1267-1273: Saving tokens
+  - 1274-1281: The open note
+  - 1282-1288: The Sessions pane
+  - 1289-1292: In the chat itself
+  - 1293-1306: Commands and settings
+  - 1307-1310: One rules file for the other agents
+  - 1311-1314: Health checks the adapter
+  - 1315-1320: What it does not do
+  - 1321-1324: Where its data is, and how it is tested
+- 1325-1386: Memory: three homes and layers
+  - 1327-1340: Homes and inboxes
+  - 1341-1360: Merging at session end and session start
+  - 1361-1370: Layered memory
+  - 1371-1386: Commands
+- 1387-1434: Tokens: session start, ledger and limits
+  - 1389-1394: What a fresh chat really costs
+  - 1395-1402: Session-start budget and the start card
+  - 1403-1410: The ledger and capped delegation output
+  - 1411-1418: Token-saving rules
+  - 1419-1424: AGENTS.md and MCP servers at start
+  - 1425-1434: Commands
+- 1435-1469: Text rules and end-of-turn rules
+  - 1437-1442: The text rules and banned phrases
+  - 1443-1450: Write-time prose rules
+  - 1451-1457: End-of-turn reply checks
+  - 1458-1469: Rule levels
+- 1470-1586: Releases
+  - 1472-1490: Recipes in `AGENTS.md`
+  - 1491-1514: The step library
+  - 1515-1530: The walk
+  - 1531-1547: Reviews and findings
+  - 1548-1561: Audits and checks
+  - 1562-1571: Release rules
+  - 1572-1586: Commands
+- 1587-1649: Settings repo, setup and other apps
+  - 1591-1600: The settings repo (D9)
+  - 1601-1620: First-run setup and tracker presets (D13)
+  - 1621-1624: Other agent apps (D49)
+  - 1625-1634: Settings views (D51)
+  - 1635-1649: Commands
+- 1650-1682: Project setup and the mandatory gate
+  - 1654-1666: Detect first (D14)
+  - 1667-1670: The mandatory gate (D8, D65 G4)
+  - 1671-1682: Commands
+- 1683-1722: Project templates (4.0)
+- 1723-1762: The project card (4.0)
+  - 1738-1741: Waiting on you (D45)
+  - 1742-1747: Setup questions (D46)
+  - 1748-1751: Two-read check (D47)
+  - 1752-1755: Shared folders on the card (D50)
+  - 1756-1762: Skill links and guards by type (D15, D16)
+- 1763-1815: Health and housekeeping (4.0)
+  - 1785-1791: Every Fix
+  - 1792-1799: Archives (D18)
+  - 1800-1803: The PATH and the launchers (D19)
+  - 1804-1807: Housekeeping (D18, Q6)
+  - 1808-1815: Commands
+- 1816-1879: WordPress standards updates (4.0)
+  - 1820-1837: The record
+  - 1838-1846: Where it shows
+  - 1847-1856: The nudge at session start (D14)
+  - 1857-1871: The update (D15, D16)
+  - 1872-1879: Commands
+- 1880-1998: Configuration
+  - 1937-1975: Trackers
+  - 1976-1998: Files
+- 1999-2049: CLI reference
+- 2050-2078: Hooks and helpers
+- 2079-2108: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -1136,11 +1150,11 @@ The shared folders a project lists show on its card (`lean-gate project status`,
 
 ## The Obsidian plugin (4.0)
 
-The vault is the control room. The plugin in `obsidian/` is a desktop-only Obsidian community plugin with six panes: Projects, Now, Running, Inspector, Providers and Health. It changes nothing by itself. Every pane runs the `lean-gate` command and shows what it printed, and the choices that are the owner's (Accept, Fix, Redo and Run, and a Health Fix after a window asks) are buttons the owner presses. It never edits lean-gate's own settings files (`lean-gate.json`, `lean-projects.json`, `machine.json`, `runners.json` and `_lean/`) and it keeps no key and no password. The only thing it saves is two paths (see Settings below), in `<vault>/.obsidian/plugins/lean-gate/data.json`. It needs a lean-gate that has the `job` commands and `health --json` (4.0): an older copy answers with its help text, which the panes show under Could not look at (the Health pane shows it as its answer).
+The vault is the control room. The plugin in `obsidian/` is a desktop-only Obsidian community plugin with six panes for lean-gate itself: Projects, Now, Running, Inspector, Providers and Health. The chat and the session list are two more panes, described under [Chat in Obsidian](#chat-in-obsidian-40). The six panes change nothing by themselves. Every pane runs the `lean-gate` command and shows what it printed, and the choices that are the owner's (Accept, Fix, Redo and Run, and a Health Fix after a window asks) are buttons the owner presses. It never edits lean-gate's own settings files (`lean-gate.json`, `lean-projects.json`, `machine.json`, `runners.json` and `_lean/`) and the six panes keep no key and no password. What they save is two paths (see Settings below), in `<vault>/.obsidian/plugins/lean-gate/data.json`; the chat keeps its own settings and data in the same file, and its API keys in Obsidian's secret storage, never in the vault. It needs a lean-gate that has the `job` commands and `health --json` (4.0): an older copy answers with its help text, which the panes show under Could not look at (the Health pane shows it as its answer).
 
 ### Install and build
 
-Copy `obsidian/main.js`, `obsidian/manifest.json` and `obsidian/styles.css` into `<vault>/.obsidian/plugins/lean-gate/`, then switch lean-gate on under Settings, Community plugins. `main.js` is built from `obsidian/main.ts` (esbuild, as in Obsidian's sample plugin, not minified) and kept in the repo the way `core/dist` is, so using the plugin needs no build. To change it, run these in `obsidian/`: `npm install` once, then `npm run build` (type check, then the bundle), `npm run lint` (ESLint with the security rules) and `npm test` (the tests of `obsidian/run.ts`, which start real processes and a server, and the Health tests, which run the real `bin/lean-gate` against a scratch Claude home, so they run under plain node). The tests of the pure parts are `obsidian/lean.test.ts` and `obsidian/parse.test.ts`, run by `claude plugin test .` with the rest. The root `tsconfig.json` only reads `hooks/`, `types/` and `tests/`, so `obsidian/` is outside the root type check and has its own.
+Copy `obsidian/main.js`, `obsidian/manifest.json` and `obsidian/styles.css` into `<vault>/.obsidian/plugins/lean-gate/`, then switch lean-gate on under Settings, Community plugins. `main.js` is built from `obsidian/main.ts` (esbuild, as in Obsidian's sample plugin, not minified) and kept in the repo the way `core/dist` is, so using the plugin needs no build. To change it, run these in `obsidian/`: `npm install` once, then `npm run build` (type check, then the bundle), `npm run lint` (ESLint with the security rules) and `npm test` (`run.io.ts`: the tests of `obsidian/run.ts`, which start real processes and a server, and the Health tests, which run the real `bin/lean-gate` against a scratch Claude home; `chat.io.ts`: the chat engine, with a small agent made for the test and one short real chat each with Claude Code and OpenCode, see [Chat in Obsidian](#chat-in-obsidian-40); all of them run under plain node). `npm install` also brings the protocol library of the chat (`@agentclientprotocol/sdk` and `zod`), which `main.js` carries inside it. The tests of the parts that need no Obsidian are the `obsidian/*.test.ts` files, run by `claude plugin test .` with the rest. The root `tsconfig.json` only reads `hooks/`, `types/` and `tests/`, so `obsidian/` is outside the root type check and has its own.
 
 ### Settings
 
@@ -1193,7 +1207,7 @@ Exit 3 is final: the plugin does not try again and does not run the command in a
 
 ### Commands
 
-In the command palette: Open Projects, Open Now, Open Running, Open Inspector, Open Providers, Open Health, and Run this job, which runs the job whose `CONTEXT.md` is open, with the helper picked in the Inspector (or the usual order). The ribbon icon opens Now.
+In the command palette: Open Projects, Open Now, Open Running, Open Inspector, Open Providers, Open Health, and Run this job, which runs the job whose `CONTEXT.md` is open, with the helper picked in the Inspector (or the usual order). The ribbon icon opens Now. The chat adds the commands New chat, Open sessions and Ask about this note, and a second ribbon icon, for the chat (see [Chat in Obsidian](#chat-in-obsidian-40)).
 
 ### What it reads, and how much
 
@@ -1205,11 +1219,108 @@ In the command palette: Open Projects, Open Now, Open Running, Open Inspector, O
 
 ### Not built yet (P5 as built)
 
-- Agent Client in the chat pane and the typed commands `/job`, `/pass`, `/fail`, `/redo`, `/fresh` and `/health` (D6); sending permission requests into Now and the one-click approval of a Stop me action (D29, D30).
-- The Running tree of a Claude Code session with its subagents (D5), and the usage bar (D38). Running shows jobs and board runs only.
+- The typed commands `/job`, `/pass`, `/fail`, `/redo`, `/fresh` and `/health` in the chat (D6; the chat itself is built, see [Chat in Obsidian](#chat-in-obsidian-40)); sending permission requests into Now and the one-click approval of a Stop me action (D29, D30).
+- The Running tree of a Claude Code session with its subagents (D5), and the usage bar (D38). Running shows jobs and board runs only; the chat pane has its own subagent cards and limit bars.
 - The Rules and Skills panes (D34, D35), the project card forms and Rename, Move and Retire (D23, D24), and writing the Excluded files list (D25).
 - A project list from lean-gate itself. No `lean-gate project list` exists, so the Projects pane lists the folders of the open vault that hold an `AGENTS.md` and asks `lean-gate project status` about each; it does not read `lean-projects.json`, so a copy of the workspace shows its own folders.
 - A project folder that sits inside a bigger git repository: `lean-gate` looks for `docs/jobs/` at the repository's top, not in the folder, so the panes may show other jobs than the ones in the folder (shortcut noted in the code of `jobs()`).
+
+## Chat in Obsidian (4.0)
+
+The plugin has two more panes, Chat and Sessions, so that Obsidian can be used in place of the Claude desktop app on the computer. The chat is Claude Code itself: the plugin starts the `claude-agent-acp` adapter, which runs the installed native `claude.exe`, so a chat has the same login, skills, hooks, MCP servers, memory and lean-gate gate as a session in a terminal. It talks to the adapter in the Agent Client Protocol (ACP), the protocol the Agent Client plugin uses, so any other ACP agent (OpenCode, Codex, Gemini CLI and the others on Agent Client's list) can be switched on and chosen for a chat. Agent Client stays installed and is not changed; it is read once, when you press Import. The phone stays on the Claude app. The chat needs Obsidian 1.11.4 or later, because it keeps API keys in Obsidian's secret storage.
+
+### What it needs
+
+- The adapter on the PATH: `npm install -g @agentclientprotocol/claude-agent-acp`. Health says when it is older than the version the chat was built against (see below).
+- The native `claude.exe`: found on the PATH, else in `~/.local/bin`. The setting Path to claude.exe overrides that.
+- For OpenCode, `opencode` on the PATH (it is started as `opencode acp`). Another agent works the same way once its command is set.
+
+### Chat agents and pools
+
+The settings list nine chat agents. Claude Code and OpenCode are on; Codex, Gemini, Mistral Vibe, Kiro, Hermes, Pi and Grok are off until you switch them on. Each has a command, arguments (separated by spaces) and a switch. A chat starts the agent's command with an argument list, never through a shell, and ends it when the chat is closed; unloading the plugin ends them all.
+
+Each chat is paid from one pool, and the header always says which one the next turn uses:
+
+| Pool | What pays | Which agents have it |
+|---|---|---|
+| Account | The agent's own sign-in: the Claude plan, or OpenCode's own providers. | Every chat agent. |
+| API key | The key set in the settings, paid per use from your credits. | Agents that read a key variable: Claude Code (`ANTHROPIC_API_KEY`), Codex, Gemini, Mistral Vibe and Grok each have their own. |
+
+Nothing is paid by accident. An Account chat starts the agent with every key variable of that agent taken out of its environment, and `ANTHROPIC_AUTH_TOKEN` too, so a key set in Windows can never take over silently. An API chat takes `ANTHROPIC_AUTH_TOKEN` out as well, so a token in Windows cannot override the key you chose. When Obsidian starts and a key variable is set in Windows, a notice names the variables (names only, never values) and says that Account chats ignore them. Switching the agent or the pool in the header starts a new session, and the conversation so far goes along as a short summary built from the text on the screen, with no model call.
+
+**Import from Agent Client** copies the command, arguments and on/off switch of each of its agents. It never copies its keys or its environment. An agent that Agent Client knows under another id (for example `claude-code-acp`) updates the matching agent here, which keeps its name, key variables and pools; the others are added.
+
+### API keys and the daily limit
+
+Under each agent that has an API pool, Set API key opens a window with a hidden field and puts the key in Obsidian's secret storage under `lean-gate-key-<agent>`. It is never written to `data.json`, never shown (the setting only says "key set" or "no key"), never logged and never put in a brief. Saving the field empty removes the key. Where Obsidian is older than 1.11.4 there is no secret storage, and the API pool is off and says why.
+
+- **The first API chat.** Starting a chat on the API pool asks once: "Pay with the API key for ..." with what that key has cost today. A session you already said yes to does not ask again when it is resumed.
+- **The daily limit.** Each agent can have a limit in USD for the API pool. It is a hard stop: past it, API chats and API turns are refused with a message until tomorrow or until you raise the limit. Account turns have no limit here.
+- **When an account limit is reached.** The turn is not lost. The pane says so and lists where to go on: every enabled agent and pool that is not at its own limit or its daily limit, each with what it has cost today. The same agent resumes its session on the other pool; another agent gets the conversation as a short summary. The refused message is sent again there.
+
+### Price lines and limit bars
+
+Every turn shows its price under the answer: an Account turn as "on plan (API price $0.15)", an API turn as "$0.15 from credits". An agent that reports no price shows its tokens only; a price is never guessed. The header shows the session's total, and the Sessions pane shows today's total for each agent and pool. The totals are kept per day and agent in `data.json` for 60 days, and the daily limit counts them.
+
+Where the agent reports its plan limits (Claude Code through the adapter does), two bars show the 5-hour and the 7-day window with a countdown to each reset, in the chat and in the Sessions pane. A reset time the agent did not give shows no countdown.
+
+### Saving tokens
+
+- **Resume, do not restart.** A session picked from the list is reopened with the agent's own load or resume, so its own prompt cache is the one in use. The adapter compacts a long idle chat shortly before its one-hour prompt cache runs out, so the next message writes a short summary instead of the whole context; the plugin starts no turn of its own to keep a cache warm.
+- **A summary on a switch.** Changing the agent or the pool, or going on after a limit, sends a short summary of the conversation with the next message (at most 6,000 characters), built here with no model call.
+- **Cached answers.** An answer to "Ask about this note" is kept and shown again, marked "cached answer" with an Ask again button, only when it is the exact same question (and selection) about the same note, the note has not been saved since, and the answer is under 24 hours old. At most 500 are kept. A note outside the vault, a question over 2,000 characters and an answer over 12,000 characters are not kept.
+- **Cache savings** show on the price line ("cache saved 5,000 tokens") when the agent reports them.
+
+### The open note
+
+Nothing about the open note is sent unless you ask, or the timer below says so.
+
+- **Ask about this note** is a button in the chat pane, a command, an editor menu item and a file menu item. From the pane it sends the open note's path and the text selected in it, with the question you typed. From the command or a menu the pane is shown, and the note and the selection go with the next question you type. The agent gets the full path on disk, so a chat started in a folder below the vault's top can still open the note.
+- **The timer** (Send the open note after (seconds), 15 by default, 0 means never): when a note has stayed open that long and a chat is open and waiting for you, its path is sent on its own as a short message that asks for no answer. The same note is not sent twice in a row, a note you already asked about counts as sent, switching notes starts the wait again, and nothing is sent while a turn is running.
+- **Where a chat starts.** In the nearest folder above the open note that holds an `AGENTS.md` or a `CLAUDE.md` (the vault's own top counts). If there is none, a window asks for a folder. A folder that does not exist is refused with a sentence.
+
+### The Sessions pane
+
+One list of sessions: those of every enabled agent that can list its own (asked at most once a minute, because each ask starts the agent for a second or two), those this plugin started, and those of the Claude desktop app. The newest activity is first, grouped by folder, and archived ones are hidden behind Show archived. A click resumes the session in the chat. The title of a new session is the time, the date and the first words of the first message, as `HH:MM DD-MM-YYYY Topic`.
+
+- **The app's sessions are read only.** The plugin reads the app's own records, from the folder in the setting Claude app sessions folder (on Windows `%LOCALAPPDATA%\Claude-Data\...\claude-code-sessions`), for their titles and folders. It never writes, renames or locks a file there, and a record it cannot read is skipped. A session the app used less than 2 minutes ago asks first, because resuming a session that is open in the app can break its history.
+- **Your own sessions** (the ones this plugin started) can be renamed and archived; that is kept in `data.json`. An app session has no menu.
+
+### In the chat itself
+
+The agent's own permission options show as buttons, and Stop cancels the turn. A mode picker appears when the agent has modes (such as plan), and the agent's slash commands are offered while you type `/`. A picture pasted or dropped on the pane is sent to agents that take pictures, scaled to 1,568 pixels on the long side; a note dragged from the file list goes in as its path only. A Claude Code subagent shows as a card with its steps, under the tool call that started it. Text from the agent is drawn as Markdown after the images and scripts in it are made harmless, never as HTML.
+
+### Commands and settings
+
+Commands: New chat, Open sessions, and Ask about this note (also in the editor and file menus). The ribbon icon opens the chat, and starts a new one when none is open.
+
+| Setting | What it is |
+|---|---|
+| Chat agent to start with | The agent a new chat uses. |
+| Pay with | The pool a new chat starts on: Account or API key. |
+| Send the open note after (seconds) | The timer above. |
+| Claude app sessions folder | Where the app's session records are read from. Empty leaves them out. |
+| Path to claude.exe | The native program the Claude Code chat runs. Empty looks on the PATH, then in `.local/bin`. |
+| Import from Agent Client | Copies the command, arguments and switch of its agents. |
+| For each agent | The switch; Command; Arguments; Pays with (Account only, API key only, or both, for an agent that has a key variable); Daily API limit (USD); Set API key. |
+
+### One rules file for the other agents
+
+Claude Code reads every `CLAUDE.md` from the chat's folder up to the drive root. OpenCode, Codex and Gemini do not, so `lean-gate setup rule-pointers <workspace rules file> [--yes]` adds one line to each one's own global rules file (`~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`) that says to follow the workspace rules in that file. Without `--yes` it only says what it would do. With it, an existing file is first copied to `<file>.lean-gate-<time>.bak`, the line is added only when it is missing (a later run updates the path in the same line, which carries the mark `<!-- lean-gate: workspace rules -->`), and an agent that is not installed (its folder is missing) is skipped.
+
+### Health checks the adapter
+
+`lean-gate health` shows the finding `chat-adapter-old` when the globally installed `claude-agent-acp` is older than the version the chat was built against (0.118.1), with the command `npm install -g @agentclientprotocol/claude-agent-acp@latest` for you to run. It reads the version from npm's global folder (no network, and npm is not run) and never updates anything. An adapter that is not installed there gives no finding.
+
+### What it does not do
+
+- **No Remote Control.** A chat started in Obsidian does not show on the phone: Claude Code started this way ignores Remote Control. Sessions started in the Claude app keep working on the phone as before.
+- **The Claude app does not list Obsidian sessions.** It lists only the sessions it holds a record for, and there is no way to add one from outside. The plugin never writes into the app's folder.
+- No browser or terminal of its own (use Obsidian's web viewer and the terminal plugin), no Obsidian mobile, and no change to Agent Client.
+
+### Where its data is, and how it is tested
+
+`data.json` holds the two paths, the chat's settings, the cost ledger (60 days), the kept answers and the sessions this plugin started. It never holds a key. `npm test` in `obsidian/` also runs `chat.io.ts`: it starts a small agent made for the test and checks what the engine tells its listeners, reads a scratch folder of app records, and then does one short real turn with Claude Code on the account pool (with a small picture; it costs a little of the plan, about 0.15 USD at API prices) and one with OpenCode. An agent that is not installed is skipped with a line that says SKIP. The parts that need no Obsidian (`host-parts.ts`, `chat-view-parts.ts`, `chat-map.ts`, `sessions.ts`, `ledger.ts`, `answer-cache.ts`, `handoff.ts`, `agents.ts` and `note-context.ts`) are tested by `claude plugin test .`.
 
 ## Memory: three homes and layers
 

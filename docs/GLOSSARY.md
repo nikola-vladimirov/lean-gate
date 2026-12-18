@@ -75,3 +75,11 @@ _Avoid_: runner (kept only in the `.lean-project` file's key)
 **Adapter**: the thin part of lean-gate that plugs into one app's own hooks and UI; the core (CLI, rule files, packs, AGENTS.md) is the same in every app.
 
 **Review mode**: the setting for who reviews at release: main only, main plus a second opinion (default), outside first, or two outside; the main model always verifies.
+
+## Chat in Obsidian
+
+**Chat agent**: a program the Obsidian chat talks to over the Agent Client Protocol (Claude Code through its adapter, OpenCode, Codex, Gemini CLI); picked per chat.
+_Avoid_: provider (that is a delegation tool), model, backend
+
+**Pool**: what a chat turn is paid from: Account (the chat agent's own plan and its limits) or API (a key, paid per token from credits).
+_Avoid_: billing mode, plan (for the pair)

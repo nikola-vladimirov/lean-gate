@@ -150,3 +150,427 @@
 .lean-gate-command {
   resize: vertical;
 }
+
+/* ---- The chat pane. Classes start with lgc-; colours and sizes are Obsidian's own variables, so light and dark themes both work. ---- */
+
+.view-content.lgc-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.lgc-chat .lgc-chat-off {
+  display: none;
+}
+
+.lgc-chat-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.lgc-chat-grow {
+  flex: 1 1 auto;
+}
+
+.lgc-chat-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+/* Account or API: two buttons side by side. The one in use is filled and also says so with aria-pressed. */
+.lgc-chat-pools {
+  display: inline-flex;
+}
+
+.lgc-chat-pool {
+  border-radius: 0;
+}
+
+.lgc-chat-pool:first-child {
+  border-top-left-radius: var(--radius-s);
+  border-bottom-left-radius: var(--radius-s);
+}
+
+.lgc-chat-pool:last-child {
+  border-top-right-radius: var(--radius-s);
+  border-bottom-right-radius: var(--radius-s);
+}
+
+.lgc-chat-pool[aria-pressed='true'],
+.lgc-chat-pool[aria-pressed='true']:hover {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.lgc-chat-pool[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The 5-hour and 7-day limit bars. The sessions pane draws the same markup, so these rules serve both panes. */
+.lgc-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.lgc-limit {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.lgc-limit-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-limit-pct,
+.lgc-limit-reset {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-limit-bar {
+  height: 6px;
+  margin: 2px 0;
+  border-radius: 3px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+
+.lgc-limit-fill {
+  height: 100%;
+  background: var(--interactive-accent);
+}
+
+.lgc-limit-fill.is-warn {
+  background: var(--text-warning);
+}
+
+.lgc-limit-fill.is-full {
+  background: var(--text-error);
+}
+
+/* The conversation: one block per turn (the owner's message, then what the agent did), newest at the bottom. */
+.lgc-chat-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 2px;
+}
+
+.lgc-chat-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lgc-chat-empty {
+  padding: 16px 0;
+  text-align: center;
+}
+
+.lgc-chat-system {
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lgc-chat-system.is-error {
+  color: var(--text-error);
+}
+
+.lgc-chat-user {
+  align-self: flex-end;
+  max-width: 92%;
+  padding: 6px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-chat-agent {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-chat-agent > :first-child {
+  margin-top: 0;
+}
+
+.lgc-chat-agent > :last-child {
+  margin-bottom: 0;
+}
+
+.lgc-chat-agent pre {
+  overflow-x: auto;
+}
+
+.lgc-chat-agent table {
+  display: block;
+  overflow-x: auto;
+}
+
+.lgc-chat-cost {
+  text-align: right;
+}
+
+/* Thoughts, tool calls and subagent steps: collapsed rows that open with a click or the keyboard. */
+.lgc-chat summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.lgc-chat-thought,
+.lgc-chat-tool {
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-chat-tool {
+  padding-left: 8px;
+  border-left: 2px solid var(--background-modifier-border);
+}
+
+.lgc-chat-tool-title {
+  overflow-wrap: anywhere;
+}
+
+.lgc-chat-status {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-chat-status.is-run {
+  border-color: var(--interactive-accent);
+  color: var(--interactive-accent);
+}
+
+.lgc-chat-status.is-bad {
+  border-color: var(--text-error);
+  color: var(--text-error);
+}
+
+.lgc-chat-detail {
+  max-height: 240px;
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  background: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-chat-detail:empty,
+.lgc-chat-kids:empty,
+.lgc-chat-child-last:empty,
+.lgc-chat-thumbs:empty,
+.lgc-chat-cmds:empty {
+  display: none;
+}
+
+.lgc-chat-kids {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 0 8px;
+}
+
+/* A subagent: its name, state and last line stay visible; its steps open on request. */
+.lgc-chat-child {
+  padding: 6px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-chat-child-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.lgc-chat-child-name {
+  font-weight: var(--font-semibold);
+}
+
+.lgc-chat-child-last {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lgc-chat-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.lgc-chat-step {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-chat-step.is-thought {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Boxes that wait for the owner (a permission, a limit hit) or mark an answer kept from before. */
+.lgc-chat-ask,
+.lgc-chat-limit-hit,
+.lgc-chat-cached {
+  padding: 8px 10px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: var(--radius-m);
+}
+
+.lgc-chat-limit-hit {
+  border-color: var(--text-error);
+}
+
+.lgc-chat-cached {
+  border-color: var(--background-modifier-border);
+}
+
+.lgc-chat-ask-title {
+  max-height: 12em;
+  overflow: auto;
+  font-weight: var(--font-semibold);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-chat-cached-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.lgc-chat-tag {
+  padding: 0 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* The input, the pictures waiting to be sent, and the slash-command suggestions above it. */
+.lgc-chat-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lgc-chat.is-drop .lgc-chat-compose {
+  outline: 2px dashed var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.lgc-chat-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 4.5em;
+  max-height: 40vh;
+  resize: vertical;
+}
+
+.lgc-chat-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lgc-chat-thumb-box {
+  position: relative;
+}
+
+.lgc-chat-thumb {
+  display: block;
+  max-width: 96px;
+  max-height: 96px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.lgc-chat-thumb-x {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  height: auto;
+  padding: 2px;
+  line-height: 1;
+  background: var(--background-primary);
+  border-radius: var(--radius-s);
+}
+
+.lgc-chat-cmds {
+  display: flex;
+  flex-direction: column;
+  max-height: 30vh;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.lgc-chat-cmd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 2px 8px;
+  height: auto;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  text-align: left;
+}
+
+.lgc-chat-cmd:hover,
+.lgc-chat-cmd:focus-visible {
+  background: var(--background-modifier-hover);
+}
+
+.lgc-chat-cmd-name {
+  font-family: var(--font-monospace);
+}
+
+.lgc-chat button:focus-visible,
+.lgc-chat select:focus-visible,
+.lgc-chat textarea:focus-visible,
+.lgc-chat summary:focus-visible,
+.lgc-chat-list:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}

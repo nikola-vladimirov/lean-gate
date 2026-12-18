@@ -1,0 +1,178 @@
+import { expect, test } from 'claude-code/testing'
+
+import { PRESETS } from './agents'
+import type { ChatAgent } from './chat-types'
+import { ANSWER_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, keyId, mergeImported, poolName, readChat, withCap } from './host-parts'
+
+const NOTHING = readChat(undefined, 'D:/records')
+const two = (n: number): string => String(n).padStart(2, '0')
+// The local calendar day n days ago, as the ledger writes it.
+const day = (ago: number): string => {
+  const d = new Date()
+  d.setDate(d.getDate() - ago)
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+test('host: nothing saved, or a data.json of an older version, gives the defaults', () => {
+  expect(NOTHING.settings.chatAgents.map(a => a.id)).toEqual(PRESETS.map(a => a.id))
+  expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '' })
+  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
+  expect(readChat(null, 'D:/records')).toEqual(NOTHING)
+  expect(readChat('text', 'D:/records')).toEqual(NOTHING)
+  // the file of the version before the chat: the two lean-gate paths and nothing else
+  expect(readChat({ leanGate: 'E:/lg', bash: 'C:/bash.exe' }, 'D:/records')).toEqual(NOTHING)
+  // the presets of one read are not the presets of the next: a change to one never reaches the table
+  NOTHING.settings.chatAgents[0]?.args.push('x')
+  expect(PRESETS[0]?.args).toEqual([])
+})
+
+test('host: what was saved is read back as it was', () => {
+  const saved = {
+    chatAgents: [
+      { id: 'claude-code', name: 'Claude Code', command: 'C:/tools/agent.cmd', args: ['--a', 'b'], keyVars: ['ANTHROPIC_API_KEY'], enabled: true, pools: ['account', 'api'] },
+      { id: 'mine', name: 'Mine', command: 'mine-acp', args: [], keyVars: [], enabled: false, pools: ['account'] },
+    ],
+    defaultAgent: 'mine',
+    defaultPool: 'api',
+    capUsd: { 'claude-code': 5 },
+    noteDelaySec: 30,
+    appRecordsDir: 'E:/app',
+    claudeExe: 'E:/bin/claude.exe',
+  }
+  expect(readChat(saved, 'D:/records').settings).toEqual({ ...saved, limitFallback: 'ask' })
+})
+
+test('host: a damaged agent is dropped, a repeated id is read once, and no valid agent gives the presets', () => {
+  const list = [
+    { id: 'ok', name: 'OK', command: 'ok-acp' },
+    'not an object',
+    { id: '', command: 'x' },
+    { id: 'has a space', command: 'x' },
+    { id: 'no-command', command: '   ' },
+    { id: 'bad-args', command: 'x', args: [1] },
+    { id: 'bad-var', command: 'x', keyVars: ['has space'] },
+    { id: 'ok', command: 'second one' },
+  ]
+  const out = readChat({ chatAgents: list }, 'x').settings.chatAgents
+  expect(out).toEqual([{ id: 'ok', name: 'OK', command: 'ok-acp', args: [], keyVars: [], enabled: false, pools: ['account'] }])
+  expect(readChat({ chatAgents: [] }, 'x').settings.chatAgents.length).toBe(PRESETS.length)
+  expect(readChat({ chatAgents: [{ id: 'only-bad', command: 5 }] }, 'x').settings.chatAgents.length).toBe(PRESETS.length)
+  expect(readChat({ chatAgents: 'junk' }, 'x').settings.chatAgents.length).toBe(PRESETS.length)
+  const many = Array.from({ length: MAX_AGENTS + 30 }, (_, i) => ({ id: `a${i}`, command: 'x' }))
+  expect(readChat({ chatAgents: many }, 'x').settings.chatAgents.length).toBe(MAX_AGENTS)
+})
+
+test('host: a field a preset agent lacks comes from the preset, and the API pool needs a key variable', () => {
+  const out = readChat({ chatAgents: [{ id: 'claude-code', command: 'my-acp' }] }, 'x').settings.chatAgents
+  expect(out).toEqual([{ id: 'claude-code', name: 'Claude Code', command: 'my-acp', args: [], keyVars: ['ANTHROPIC_API_KEY'], enabled: true, pools: ['account', 'api'] }])
+  expect(readChat({ chatAgents: [{ id: 'mine', command: 'm', pools: ['api', 'account'] }] }, 'x').settings.chatAgents[0]?.pools).toEqual(['account'])
+  expect(readChat({ chatAgents: [{ id: 'mine', command: 'm', keyVars: ['MINE_KEY'], pools: ['api'] }] }, 'x').settings.chatAgents[0]?.pools).toEqual(['api'])
+  expect(readChat({ chatAgents: [{ id: 'mine', command: 'm', pools: ['other'] }] }, 'x').settings.chatAgents[0]?.pools).toEqual(['account'])
+})
+
+test('host: the default pool, the delay, the paths and the caps are checked', () => {
+  expect(readChat({ defaultPool: 'api' }, 'x').settings.defaultPool).toBe('api')
+  expect(readChat({ defaultPool: 'other' }, 'x').settings.defaultPool).toBe('account')
+  expect(readChat({ noteDelaySec: 0 }, 'x').settings.noteDelaySec).toBe(0)
+  expect(readChat({ noteDelaySec: -4 }, 'x').settings.noteDelaySec).toBe(0)
+  expect(readChat({ noteDelaySec: 99999 }, 'x').settings.noteDelaySec).toBe(3600)
+  expect(readChat({ noteDelaySec: '30' }, 'x').settings.noteDelaySec).toBe(15)
+  expect(readChat({ noteDelaySec: Number.NaN }, 'x').settings.noteDelaySec).toBe(15)
+  // the folder the owner emptied stays empty; only a missing one takes the default
+  expect(readChat({}, 'D').settings.appRecordsDir).toBe('D')
+  expect(readChat({ appRecordsDir: '' }, 'D').settings.appRecordsDir).toBe('')
+  expect(readChat({ appRecordsDir: '  E:/x  ' }, 'D').settings.appRecordsDir).toBe('E:/x')
+  expect(readChat({ appRecordsDir: 5 }, 'D').settings.appRecordsDir).toBe('D')
+  expect(readChat({ claudeExe: ' E:/c.exe ' }, 'D').settings.claudeExe).toBe('E:/c.exe')
+  // a cap is a positive number for an agent id; a key that could reach the prototype is not one
+  const caps: unknown = JSON.parse('{"claude-code":5,"__proto__":3,"bad key":2,"mine":0,"other":-1,"text":"4"}')
+  expect(readChat({ capUsd: caps }, 'x').settings.capUsd).toEqual({ 'claude-code': 5 })
+})
+
+test('host: the ledger keeps well-formed days and numbers, and only the last 60 days', () => {
+  const ledger = {
+    days: {
+      [day(0)]: { 'claude-code|api': 1.5, 'x|api': -1, 'y|api': 'z' },
+      [day(59)]: { 'a|api': 2 },
+      [day(61)]: { 'a|api': 9 },
+      'not a day': { 'a|api': 1 },
+      [day(1)]: 'text',
+    },
+    sessions: { s1: 3, s2: -2, s3: 'x' },
+    firstApiAsked: ['s1', 5],
+  }
+  expect(readChat({ ledger }, 'x').data.ledger).toEqual({ days: { [day(0)]: { 'claude-code|api': 1.5 }, [day(59)]: { 'a|api': 2 } }, sessions: { s1: 3 }, firstApiAsked: [] })
+  expect(readChat({ ledger: { firstApiAsked: ['s1', 's2'] } }, 'x').data.ledger.firstApiAsked).toEqual(['s1', 's2'])
+  expect(readChat({ ledger: 'junk' }, 'x').data.ledger).toEqual(NOTHING.data.ledger)
+})
+
+test('host: a kept answer needs text and a time and fits the bounds', () => {
+  const entries = {
+    k1: { answer: 'a', at: 5 },
+    k2: { answer: 'b'.repeat(ANSWER_CHARS + 1), at: 5 },
+    k3: { answer: 'c' },
+    k4: 'x',
+    k5: { answer: 'd', at: 'x' },
+    [`k${'k'.repeat(KEY_CHARS)}`]: { answer: 'e', at: 1 },
+  }
+  expect(readChat({ answers: { entries } }, 'x').data.answers).toEqual({ entries: { k1: { answer: 'a', at: 5 } } })
+  expect(readChat({ answers: 'junk' }, 'x').data.answers).toEqual({ entries: {} })
+})
+
+test('host: a saved session needs its fields, is read once, and the newest 1000 are kept', () => {
+  const own = [
+    { id: 's1', agent: 'claude-code', title: 'T', cwd: 'E:/p', created: 1, lastActivity: 2, archived: true },
+    { id: 's1', agent: 'other', title: 'repeat', cwd: '', created: 1, lastActivity: 1 },
+    { id: 's2', agent: 'claude-code', title: 'no times', cwd: 'E:/p' },
+    { id: '', agent: 'a', title: 't', cwd: 'c', created: 1, lastActivity: 1 },
+    'junk',
+    { id: 's3', agent: 'opencode', title: '', cwd: '', created: 3, lastActivity: 4 },
+  ]
+  expect(readChat({ ownSessions: own }, 'x').data.ownSessions).toEqual([
+    { id: 's1', agent: 'claude-code', title: 'T', cwd: 'E:/p', created: 1, lastActivity: 2, archived: true },
+    { id: 's3', agent: 'opencode', title: '', cwd: '', created: 3, lastActivity: 4, archived: false },
+  ])
+  const long = Array.from({ length: MAX_OWN + 25 }, (_, i) => ({ id: `s${i}`, agent: 'a', title: 't', cwd: 'c', created: i, lastActivity: i }))
+  const kept = readChat({ ownSessions: long }, 'x').data.ownSessions
+  expect(kept.length).toBe(MAX_OWN)
+  expect(kept[0]?.id).toBe('s25')
+})
+
+test('host: a cap is read by the agent id and changed without touching the others', () => {
+  expect(capOf({ a: 5 }, 'a')).toBe(5)
+  expect(capOf({ a: 5 }, 'b')).toBeUndefined()
+  expect(capOf({}, '__proto__')).toBeUndefined()
+  const caps = { a: 5, b: 2 }
+  expect(withCap(caps, 'a', 7)).toEqual({ a: 7, b: 2 })
+  expect(withCap(caps, 'a', 0)).toEqual({ b: 2 })
+  expect(withCap(caps, 'c', 1)).toEqual({ a: 5, b: 2, c: 1 })
+  expect(caps).toEqual({ a: 5, b: 2 })
+})
+
+test('host: importing from Agent Client updates the agents this plugin knows under another id, and adds the others', () => {
+  const ours = readChat(undefined, 'x').settings.chatAgents
+  const theirs = (id: string, over: Partial<ChatAgent> = {}): ChatAgent => ({ id, name: id, command: `C:/their/${id}`, args: ['acp'], keyVars: [], enabled: false, pools: ['account'], ...over })
+  const merged = mergeImported(ours, [theirs('claude-code-acp', { name: 'Claude Code ACP', args: ['--x'] }), theirs('opencode', { enabled: true }), theirs('bob-acp')])
+  expect(merged.length).toBe(ours.length + 1)
+  // a known agent takes the command, arguments and switch, and keeps its own name, key variables and pools
+  expect(merged.find(a => a.id === 'claude-code')).toEqual({ id: 'claude-code', name: 'Claude Code', command: 'C:/their/claude-code-acp', args: ['--x'], keyVars: ['ANTHROPIC_API_KEY'], enabled: false, pools: ['account', 'api'] })
+  expect(merged.find(a => a.id === 'claude-code-acp')).toBeUndefined()
+  expect(merged.find(a => a.id === 'opencode')?.enabled).toBe(true)
+  expect(merged.find(a => a.id === 'bob-acp')).toEqual(theirs('bob-acp'))
+  // the list that came in is not changed
+  expect(ours.find(a => a.id === 'claude-code')?.command).toBe('claude-agent-acp')
+  // every id Agent Client uses for an agent here is mapped
+  for (const id of ['claude-code-acp', 'codex-acp', 'gemini-cli', 'kiro-cli', 'hermes-agent', 'pi-acp', 'grok-build']) {
+    expect(mergeImported(ours, [theirs(id)]).length).toBe(ours.length)
+  }
+  // the list stays within its bound
+  const full = Array.from({ length: MAX_AGENTS }, (_, i) => theirs(`full-${i}`))
+  expect(mergeImported(full, [theirs('one-more')]).length).toBe(MAX_AGENTS)
+})
+
+test('host: a secret is named by a safe id, and a pool by its words', () => {
+  expect(keyId('claude-code')).toBe('lean-gate-key-claude-code')
+  expect(keyId('My_Agent.1')).toBe('lean-gate-key-my-agent-1')
+  expect(poolName('api')).toBe('API key')
+  expect(poolName('account')).toBe('account')
+})

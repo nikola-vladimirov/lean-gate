@@ -1,0 +1,1229 @@
+// The chat pane: one conversation with one chat agent (plan C1 to C17). What it needs from the plugin comes through ChatHost. Text from
+// the agent, a tool or a note is untrusted: it is set as text, or drawn by Obsidian's Markdown renderer after defang(), never as HTML.
+import { Component, FileSystemAdapter, ItemView, MarkdownRenderer, MarkdownView, TFile, setIcon, type WorkspaceLeaf } from 'obsidian'
+import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, Limit, Limits, Pool, Turn } from './chat-types'
+import { clip, oneLine } from './lean'
+import { money } from './ledger'
+import { dataUrl, defang, fitSize, given, num, plain, costLine, statusOf, stopWords, until } from './chat-view-parts'
+import { folderName, sessionTitle } from './sessions'
+
+export const CHAT_VIEW = 'lean-gate-chat'
+
+type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
+type Cmd = Ev<'commands'>['commands'][number]
+type Fallback = ReturnType<ChatHost['fallbacks']>[number]
+type SavedRow = Parameters<ChatHost['saveSession']>[0]
+type Click = () => void | Promise<void>
+interface Start {
+  agentId?: string
+  pool?: Pool
+  cwd?: string
+  resume?: string
+}
+// What goes to the agent (text), what the owner sees (shown), and what the answer cache needs to know.
+interface Msg {
+  text: string
+  shown: string
+  images: Attachment[]
+  note?: string
+  cache?: { key: string; path: string }
+}
+interface Send {
+  composer: boolean
+  echo: boolean
+}
+// A piece of text being drawn: agent text as Markdown, everything else as plain text.
+interface Entry {
+  el: HTMLElement
+  raw: string
+  md: boolean
+  comp: Component | undefined
+  timer: number | undefined
+  working: boolean
+  dirty: boolean
+}
+interface ToolRow {
+  id: string
+  status: HTMLElement
+  title: HTMLElement
+  detail: HTMLElement
+  kids: HTMLElement
+}
+interface Card {
+  el: HTMLElement
+  name: HTMLElement
+  state: HTMLElement
+  last: HTMLElement
+  steps: HTMLElement
+}
+
+const MAX_SIDE = 1568 // the long side of a sent image, in pixels
+const MAX_IMAGES = 6
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+const MAX_B64 = 5_000_000 // characters of base64 for one image
+const MAX_SELECTION = 20_000
+const MAX_DETAIL = 4_000
+const PAINT_MS = 120
+const TICK_MS = 30_000
+const BUSY_WORDS = 'Wait for the answer, or press Stop.'
+
+// A pasted or dropped picture, drawn again in a canvas: the long side is at most MAX_SIDE, and the copy carries no camera data.
+export async function shrink(file: Blob): Promise<Attachment> {
+  if (!/^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type)) throw new Error('Only PNG, JPEG, GIF, WebP and BMP images can be attached.')
+  if (file.size > MAX_IMAGE_BYTES) throw new Error('That image is over 20 MB.')
+  const bitmap = await createImageBitmap(file)
+  try {
+    const { w, h } = fitSize(bitmap.width, bitmap.height, MAX_SIDE)
+    const canvas = createEl('canvas')
+    canvas.width = w
+    canvas.height = h
+    const g = canvas.getContext('2d')
+    if (g === null) throw new Error('Could not read that image.')
+    g.fillStyle = '#ffffff' // the picture's own background pixels (a see-through image is sent on white), not styling
+    g.fillRect(0, 0, w, h)
+    g.drawImage(bitmap, 0, 0, w, h)
+    let type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
+    let url = canvas.toDataURL(type, 0.85)
+    if (url.length > MAX_B64 && type === 'image/png') {
+      type = 'image/jpeg'
+      url = canvas.toDataURL(type, 0.85)
+    }
+    if (url.length > MAX_B64) throw new Error('That image is too large, even shrunk.')
+    return { mediaType: type, base64: url.slice(url.indexOf(',') + 1) }
+  } finally {
+    bitmap.close()
+  }
+}
+
+// ---- The pane
+
+export class ChatView extends ItemView {
+  private readonly host: ChatHost
+  private readonly ready: Promise<void>
+  private release: () => void = () => undefined
+  private closed = false
+  private gen = 0
+
+  // The session: which chat agent and pool the next turn uses, where it works, and what was said (kept for a hand-off on a switch).
+  private chat: Chat | undefined
+  private off: (() => void) | undefined
+  private offLimits: (() => void) | undefined
+  private agentId = ''
+  private pool: Pool = 'account'
+  private cwd = ''
+  private sessionId = ''
+  private busy = false
+  private starting = false
+  private replaying = false
+  private idle = false
+  private resumed = false
+  // The note (and the text selected in it) the plugin's command or menu asked about: they go with the next question typed.
+  private aim: { path: string; selection: string } | undefined
+  private turns: Turn[] = []
+  private turnStart = 0
+  private handoff: string | undefined
+  private saved: SavedRow | undefined
+  private last: Msg | undefined
+  private refused: Msg | undefined
+  private answer = ''
+  private pending: Msg['cache']
+  private lastId = ''
+  private commands: Cmd[] = []
+  private mode = ''
+  private modes: string[] = []
+  private limits: Limits | undefined
+  private counts: { el: HTMLElement; resetsAt: number }[] = []
+  private images: Attachment[] = []
+
+  // What is drawn.
+  private agentSel: HTMLSelectElement = createEl('select')
+  private poolEl: HTMLElement = createDiv()
+  private modeSel: HTMLSelectElement = createEl('select')
+  private costHead: HTMLElement = createDiv()
+  private workEl: HTMLElement = createDiv()
+  private stopBtn: HTMLButtonElement = createEl('button')
+  private infoEl: HTMLElement = createDiv()
+  private limitsEl: HTMLElement = createDiv()
+  private noteEl: HTMLElement = createDiv()
+  private list: HTMLElement = createDiv()
+  private emptyEl: HTMLElement = createDiv()
+  private thumbsEl: HTMLElement = createDiv()
+  private cmdEl: HTMLElement = createDiv()
+  private input: HTMLTextAreaElement = createEl('textarea')
+  private sendBtn: HTMLButtonElement = createEl('button')
+  private turnEl: HTMLElement | undefined
+  private costRow: HTMLElement | undefined
+  private stick = true
+  private pinning = false
+  private readonly entries = new Map<string, Entry>()
+  private readonly tools = new Map<string, ToolRow>()
+  private readonly cards = new Map<string, Card>()
+  private readonly openAsks = new Set<(said: string) => void>()
+
+  constructor(leaf: WorkspaceLeaf, host: ChatHost) {
+    super(leaf)
+    this.host = host
+    this.ready = new Promise<void>(resolve => {
+      this.release = resolve
+    })
+  }
+
+  // A constant, not a field: Obsidian calls getViewType() inside ItemView's constructor, before fields are set.
+  getViewType(): string {
+    return CHAT_VIEW
+  }
+
+  getDisplayText(): string {
+    return 'Chat'
+  }
+
+  override getIcon(): string {
+    return 'messages-square'
+  }
+
+  override async onOpen(): Promise<void> {
+    const root = this.contentEl
+    root.empty()
+    root.addClass('lgc-chat')
+    this.buildHead(root)
+    this.limitsEl = root.createDiv({ cls: 'lgc-limits-wrap' })
+    this.noteEl = root.createDiv({ cls: 'lean-gate-note', attr: { role: 'status', 'aria-live': 'polite' } })
+    this.list = root.createDiv({ cls: 'lgc-chat-list', attr: { role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation', tabindex: 0 } })
+    this.list.addEventListener('scroll', () => {
+      this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48
+    })
+    this.showEmpty()
+    this.buildComposer(root)
+    this.wireDrops(root)
+    const agents = this.enabled()
+    const first = agents.find(a => a.id === this.host.defaultAgentId()) ?? agents[0]
+    this.agentId = first?.id ?? ''
+    this.pool = first === undefined ? 'account' : this.poolFor(first, undefined)
+    this.limits = this.host.limits()
+    this.offLimits = this.host.onLimits(l => this.setLimits(l))
+    this.registerInterval(window.setInterval(() => this.tick(), TICK_MS))
+    this.drawLimits()
+    this.drawBusy()
+    this.drawMode()
+    if (agents.length === 0) this.say('No chat agent is enabled. Turn one on in the lean-gate settings.', true)
+    this.release()
+  }
+
+  override async onClose(): Promise<void> {
+    this.closed = true
+    this.gen++
+    this.off?.()
+    this.offLimits?.()
+    this.chat?.close()
+    this.chat = undefined
+    this.report()
+    for (const en of this.entries.values()) window.clearTimeout(en.timer)
+    this.contentEl.empty()
+  }
+
+  // ---- What the plugin calls
+
+  // Starts a session now (a new chat, or a session picked from the list). A failure is told in the pane, not thrown.
+  async startWith(o: Start): Promise<void> {
+    await this.ready
+    try {
+      await this.begin(o, false)
+      this.input.focus()
+    } catch (error) {
+      this.say(plain(error), true)
+    }
+  }
+
+  // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
+  async askAbout(path: string, selection = ''): Promise<void> {
+    await this.ready
+    this.aim = { path, selection }
+    this.say(`${selection === '' ? 'This note goes' : 'This note and the selected text go'} with your next question. Type it, then press Enter.`)
+    this.input.focus()
+  }
+
+  // Tells the plugin when a chat is open and waiting for the owner, which is when the note timer may speak.
+  private report(): void {
+    const idle = this.chat !== undefined && !this.busy && !this.starting && !this.closed
+    if (idle === this.idle) return
+    this.idle = idle
+    this.host.setChatReady(idle)
+  }
+
+  // ---- The header: chat agent, pool, mode, cost, Stop; then the limits and the line that says what the next turn costs
+
+  private buildHead(root: HTMLElement): void {
+    const head = root.createDiv({ cls: 'lgc-chat-head' })
+    this.agentSel = head.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Chat agent' } })
+    this.agentSel.addEventListener('change', () => this.run(() => this.switchTo({ agentId: this.agentSel.value })))
+    this.poolEl = head.createDiv({ cls: 'lgc-chat-pools', attr: { role: 'group', 'aria-label': 'Paid from' } })
+    this.modeSel = head.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Mode' } })
+    this.modeSel.addEventListener('change', () => this.run(() => this.setMode(this.modeSel.value)))
+    head.createDiv({ cls: 'lgc-chat-grow' })
+    this.workEl = head.createSpan({ cls: 'lean-gate-muted' })
+    this.costHead = head.createSpan({ cls: 'lean-gate-muted' })
+    this.stopBtn = this.btn(head, 'Stop', () => this.stop())
+    this.infoEl = root.createDiv({ cls: 'lean-gate-muted lgc-chat-info' })
+  }
+
+  private enabled(): ChatAgent[] {
+    return this.host.agents().filter(a => a.enabled)
+  }
+
+  private agentFor(id: string | undefined): ChatAgent {
+    const agents = this.enabled()
+    const found = agents.find(a => a.id === (id ?? this.agentId))
+    if (found !== undefined) return found
+    if (id !== undefined) throw new Error(`The chat agent "${id}" is not enabled.`)
+    const first = agents[0]
+    if (first === undefined) throw new Error('No chat agent is enabled. Turn one on in the lean-gate settings.')
+    return first
+  }
+
+  // The pool asked for when the agent offers it, else the plan (Account) so nothing is paid by accident, else the one it offers.
+  private poolFor(agent: ChatAgent, want: Pool | undefined): Pool {
+    if (want !== undefined && agent.pools.includes(want)) return want
+    return agent.pools.includes('account') ? 'account' : (agent.pools[0] ?? 'account')
+  }
+
+  private syncHead(): void {
+    const agents = this.enabled()
+    const agent = agents.find(a => a.id === this.agentId)
+    const lock = this.busy || this.starting
+    this.agentSel.empty()
+    for (const a of agents) this.agentSel.createEl('option', { text: a.name, value: a.id })
+    this.agentSel.value = this.agentId
+    this.agentSel.disabled = lock || agents.length === 0
+    const pools = agent?.pools ?? []
+    this.poolEl.empty()
+    this.poolEl.toggleClass('lgc-chat-off', pools.length < 2)
+    const api: { ok: boolean; why?: string } = pools.includes('api') ? this.host.apiAllowed(this.agentId) : { ok: true }
+    for (const p of pools) {
+      const b = this.poolEl.createEl('button', { text: p === 'api' ? 'API' : 'Account', cls: 'lgc-chat-pool', attr: { 'aria-pressed': String(this.pool === p) } })
+      if (p === 'api' && !api.ok) {
+        b.setAttribute('aria-disabled', 'true')
+        b.title = api.why ?? 'API turns are not allowed right now.'
+      }
+      b.disabled = lock
+      b.addEventListener('click', () => this.run(() => this.pick(p)))
+    }
+    this.infoEl.empty()
+    this.infoEl.createDiv({ text: `Next turn: ${this.pool === 'api' ? 'API (from credits)' : 'Account (on plan)'}` })
+    if (this.cwd !== '') this.infoEl.createDiv({ text: `Folder: ${folderName(this.cwd)}`, attr: { title: this.cwd } })
+    if (pools.includes('api') && !api.ok) this.infoEl.createDiv({ text: `API is off: ${api.why ?? 'not allowed right now'}` })
+  }
+
+  private drawBusy(): void {
+    this.stopBtn.disabled = !this.busy
+    this.sendBtn.disabled = this.busy || this.starting
+    this.list.setAttribute('aria-busy', String(this.busy))
+    this.workEl.setText(this.starting ? 'Starting...' : this.busy ? 'Working...' : '')
+    this.syncHead()
+    this.report()
+  }
+
+  private setBusy(busy: boolean): void {
+    this.busy = busy
+    this.drawBusy()
+  }
+
+  private drawMode(): void {
+    this.modeSel.empty()
+    this.modeSel.toggleClass('lgc-chat-off', this.modes.length < 2)
+    for (const m of this.modes) this.modeSel.createEl('option', { text: m, value: m })
+    this.modeSel.value = this.mode
+  }
+
+  private drawCost(): void {
+    const usd = this.sessionId === '' ? 0 : this.host.sessionUsd(this.sessionId)
+    this.costHead.setText(usd > 0 ? `Session ${money(usd)} ${this.pool === 'api' ? 'from credits' : 'on plan'}` : '')
+  }
+
+  private setLimits(l: Limits): void {
+    if (this.limits !== undefined && l.at < this.limits.at) return
+    this.limits = l
+    this.drawLimits()
+  }
+
+  // The same markup as the sessions pane, so one set of rules in styles.css serves both.
+  private drawLimits(): void {
+    const fresh = createDiv()
+    this.counts = []
+    const l = this.limits
+    if (l !== undefined && (l.fiveHour !== undefined || l.sevenDay !== undefined)) {
+      const box = fresh.createDiv({ cls: 'lgc-limits' })
+      this.bar(box, '5-hour', l.fiveHour)
+      this.bar(box, '7-day', l.sevenDay)
+    }
+    this.limitsEl.replaceChildren(...Array.from(fresh.childNodes))
+  }
+
+  private bar(box: HTMLElement, label: string, limit: Limit | undefined): void {
+    if (limit === undefined) return
+    const used = Number.isFinite(limit.used) ? Math.min(1, Math.max(0, limit.used)) : 0
+    const pct = Math.round(used * 100)
+    const row = box.createDiv({ cls: 'lgc-limit' })
+    const head = row.createDiv({ cls: 'lgc-limit-head' })
+    head.createSpan({ text: label })
+    head.createSpan({ cls: 'lgc-limit-pct', text: `${pct}%` })
+    const track = row.createDiv({ cls: 'lgc-limit-bar' })
+    const fill = track.createDiv({
+      cls: used >= 0.95 ? 'lgc-limit-fill is-full' : used >= 0.8 ? 'lgc-limit-fill is-warn' : 'lgc-limit-fill',
+      attr: { role: 'progressbar', 'aria-label': `${label} limit used`, 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 },
+    })
+    fill.style.width = `${pct}%`
+    const text = until(limit.resetsAt, Date.now())
+    if (text === '') return
+    this.counts.push({ el: row.createDiv({ cls: 'lgc-limit-reset', text }), resetsAt: limit.resetsAt })
+  }
+
+  private tick(): void {
+    const now = Date.now()
+    for (const c of this.counts) c.el.setText(until(c.resetsAt, now))
+  }
+
+  // ---- Starting, switching and ending a session
+
+  // A session with the chat agent and pool asked for. The old one stays until the new one is up; a failure leaves it alone.
+  // keep: the conversation on screen goes on (a switch), else the page starts empty (a new chat, or one picked from the list).
+  private async begin(o: Start, keep: boolean): Promise<void> {
+    const agent = this.agentFor(o.agentId)
+    const pool = this.poolFor(agent, keep ? (o.pool ?? this.pool) : o.pool)
+    const gen = ++this.gen
+    this.starting = true
+    this.drawBusy()
+    try {
+      const cwd =
+        given(o.cwd) ?? given(this.cwd) ?? given(this.host.projectFolder(this.host.noteOpen())) ?? given(await this.host.pickFolder())
+      if (cwd === undefined) throw new Error('Pick a folder for the chat to work in.')
+      const chat = await this.host.start({ agentId: agent.id, pool, cwd, resume: o.resume })
+      if (gen !== this.gen) {
+        chat.close()
+        return
+      }
+      this.install(chat, agent, pool, cwd, keep, o.resume !== undefined)
+    } finally {
+      if (gen === this.gen) {
+        this.starting = false
+        this.drawBusy()
+      }
+    }
+  }
+
+  private install(chat: Chat, agent: ChatAgent, pool: Pool, cwd: string, keep: boolean, resumed: boolean): void {
+    const had = this.turns.length > 0
+    this.off?.()
+    this.chat?.close()
+    this.closeAsks('Cancelled.')
+    this.chat = chat
+    this.agentId = agent.id
+    this.pool = pool
+    this.cwd = cwd
+    this.sessionId = chat.sessionId
+    this.resumed = resumed
+    this.saved = undefined
+    if (!keep) this.aim = undefined
+    this.mode = ''
+    this.modes = []
+    this.commands = []
+    this.lastId = ''
+    this.entries.clear()
+    this.tools.clear()
+    this.cards.clear()
+    this.turnEl = undefined
+    this.costRow = undefined
+    if (keep) {
+      this.handoff = had ? this.host.handoff(this.turns) : undefined
+      if (had) {
+        this.note(`New session with ${agent.name} (${pool === 'api' ? 'API' : 'Account'}). The conversation so far goes along as a short summary with your next message.`)
+      }
+    } else {
+      // A new chat or a picked session replaces whatever was running: nothing of the old turn is left.
+      this.list.empty()
+      this.showEmpty()
+      this.turns = []
+      this.handoff = undefined
+      this.busy = false
+      this.pending = undefined
+      this.refused = undefined
+      this.last = undefined
+    }
+    this.say('')
+    // The chat is set before the listener is added: the events held back during start (the replay of a saved session) are handed over
+    // at once, and are history, not a turn running now.
+    this.replaying = true
+    this.off = chat.on(e => {
+      if (chat === this.chat) this.handle(e)
+    })
+    this.replaying = false
+    this.drawBusy()
+    this.drawMode()
+    this.drawCost()
+    this.suggest()
+  }
+
+  // The header's agent or pool changed: a new session, and the conversation so far goes along as a summary.
+  private async switchTo(o: Start): Promise<void> {
+    if (this.busy) {
+      this.say('Wait for the answer, or press Stop, before switching.')
+      this.syncHead()
+      return
+    }
+    try {
+      if (this.chat === undefined) {
+        // Nothing is running (a restored pane, or the agent exited): only the choice changes, and the next message starts the session.
+        const agent = this.agentFor(o.agentId)
+        this.agentId = agent.id
+        this.pool = this.poolFor(agent, o.pool ?? this.pool)
+      } else {
+        await this.begin(o, true)
+        this.input.focus()
+      }
+    } finally {
+      this.syncHead()
+    }
+  }
+
+  private async pick(p: Pool): Promise<void> {
+    if (p === this.pool) return
+    if (p === 'api') {
+      const a = this.host.apiAllowed(this.agentId)
+      if (!a.ok) {
+        this.say(a.why ?? 'API turns are not allowed right now.', true)
+        return
+      }
+    }
+    await this.switchTo({ pool: p })
+  }
+
+  private async ensure(): Promise<Chat | undefined> {
+    if (this.chat === undefined) await this.begin({}, true)
+    return this.chat
+  }
+
+  private async setMode(mode: string): Promise<void> {
+    if (this.chat === undefined) return
+    try {
+      await this.chat.setMode(mode)
+    } catch (error) {
+      this.drawMode()
+      throw error
+    }
+  }
+
+  private async stop(): Promise<void> {
+    if (this.chat === undefined || !this.busy) return
+    await this.chat.stop()
+    this.input.focus()
+  }
+
+  // ---- What the agent says
+
+  private handle(e: ChatEvent): void {
+    // A turn the pane did not start (the plugin may say the open note's path to the chat): it shows as working, and gets its own block.
+    if (e.kind === 'text' && e.role !== 'user' && e.child === undefined && !this.busy && !this.replaying) {
+      this.turnEl = undefined
+      this.setBusy(true)
+    }
+    switch (e.kind) {
+      case 'started':
+        this.sessionId = e.sessionId
+        this.drawCost()
+        break
+      case 'text':
+        this.text(e)
+        break
+      case 'tool':
+        this.tool(e)
+        break
+      case 'child':
+        this.child(e)
+        break
+      case 'ask':
+        this.askBox(e)
+        break
+      case 'commands':
+        this.commands = e.commands
+        this.suggest()
+        break
+      case 'mode':
+        this.mode = e.mode
+        this.modes = e.modes
+        this.drawMode()
+        break
+      case 'limits':
+        this.setLimits(e.limits)
+        break
+      case 'cost':
+        this.cost(e)
+        break
+      case 'done':
+        this.finish(e.stop)
+        break
+      case 'limit-hit':
+        this.limitHit(e.message)
+        break
+      case 'error':
+        this.ended()
+        this.note(e.message, true)
+        break
+      case 'exit':
+        this.exited(e)
+        break
+    }
+  }
+
+  private newTurn(): HTMLElement {
+    this.emptyEl.remove()
+    this.costRow = undefined
+    this.turnEl = this.list.createDiv({ cls: 'lgc-chat-turn' })
+    return this.turnEl
+  }
+
+  private turnBox(): HTMLElement {
+    return this.turnEl ?? this.newTurn()
+  }
+
+  private text(e: Ev<'text'>): void {
+    // A 'user' text is a message of the owner replayed from a saved session, or the prompt a subagent was given (a step of its card).
+    if (e.role === 'user' && e.child === undefined) {
+      this.userText(e)
+      return
+    }
+    // Chunks are pieces of one message when their id is the same: the id already names the role and the subagent.
+    let en = this.entries.get(e.id)
+    if (en === undefined) {
+      en = this.entry(e)
+      this.entries.set(e.id, en)
+    }
+    en.raw += e.text
+    if (en.md) this.schedule(en)
+    else en.el.setText(en.raw)
+    if (e.child !== undefined) this.card(e.child).last.setText(clip(oneLine(en.raw.trimEnd().split('\n').at(-1) ?? ''), 100))
+    else if (e.role === 'agent') {
+      const fresh = e.id !== this.lastId
+      this.lastId = e.id
+      this.remember(e.text, fresh)
+      this.answer += (fresh && this.answer !== '' ? '\n\n' : '') + e.text
+    }
+    this.pin()
+  }
+
+  private entry(e: Ev<'text'>): Entry {
+    const md = e.child === undefined && e.role === 'agent'
+    let el: HTMLElement
+    if (e.child !== undefined) el = this.card(e.child).steps.createDiv({ cls: e.role === 'thought' ? 'lgc-chat-step is-thought' : 'lgc-chat-step' })
+    else if (e.role === 'thought') {
+      const d = this.turnBox().createEl('details', { cls: 'lgc-chat-thought' })
+      d.createEl('summary', { text: 'Thinking' })
+      el = d.createDiv({ cls: 'lgc-chat-step is-thought' })
+    } else el = this.turnBox().createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
+    return { el, raw: '', md, comp: undefined, timer: undefined, working: false, dirty: false }
+  }
+
+  // The owner's own message is drawn when it is sent; this is only what a resumed session replays.
+  private userText(e: Ev<'text'>): void {
+    let en = this.entries.get(e.id)
+    if (en === undefined) {
+      en = { el: this.newTurn().createDiv({ cls: 'lgc-chat-user' }), raw: '', md: false, comp: undefined, timer: undefined, working: false, dirty: false }
+      this.entries.set(e.id, en)
+      this.turns.push({ role: 'user', text: '' })
+    }
+    en.raw += e.text
+    en.el.setText(en.raw)
+    const last = this.turns.at(-1)
+    if (last !== undefined) last.text += e.text
+    this.lastId = ''
+    this.pin()
+  }
+
+  private remember(text: string, fresh: boolean): void {
+    const last = this.turns.at(-1)
+    if (last?.role === 'agent') last.text += (fresh ? '\n\n' : '') + text
+    else this.turns.push({ role: 'agent', text })
+  }
+
+  // Markdown is drawn at most every PAINT_MS while text streams in, into a page that is not shown yet, then swapped in.
+  private schedule(en: Entry): void {
+    if (en.timer !== undefined) return
+    en.timer = window.setTimeout(() => {
+      en.timer = undefined
+      void this.paint(en)
+    }, PAINT_MS)
+  }
+
+  private async paint(en: Entry): Promise<void> {
+    if (en.working) {
+      en.dirty = true
+      return
+    }
+    en.working = true
+    try {
+      do {
+        en.dirty = false
+        if (this.closed) return
+        // One Component per drawing: the one it replaces is unloaded, so streaming never piles them up. All end with the view.
+        const comp = this.addChild(new Component())
+        const out = createDiv()
+        await MarkdownRenderer.render(this.app, defang(en.raw), out, '', comp)
+        en.el.replaceChildren(...Array.from(out.childNodes))
+        if (en.comp !== undefined) this.removeChild(en.comp)
+        en.comp = comp
+        this.pin()
+      } while (en.dirty)
+    } catch {
+      en.el.setText(en.raw)
+    } finally {
+      en.working = false
+    }
+  }
+
+  private flushAll(): void {
+    for (const en of this.entries.values()) {
+      if (en.timer === undefined) continue
+      window.clearTimeout(en.timer)
+      en.timer = undefined
+      void this.paint(en)
+    }
+  }
+
+  private tool(e: Ev<'tool'>): void {
+    const key = `${e.child ?? ''}|${e.id}`
+    let row = this.tools.get(key)
+    if (row === undefined) {
+      const wrap = (e.child === undefined ? this.turnBox() : this.card(e.child).steps).createDiv({ cls: 'lgc-chat-tool' })
+      const box = wrap.createEl('details')
+      const sum = box.createEl('summary')
+      row = {
+        id: e.id,
+        status: sum.createSpan({ cls: 'lgc-chat-status' }),
+        title: sum.createSpan({ cls: 'lgc-chat-tool-title' }),
+        detail: box.createEl('pre', { cls: 'lgc-chat-detail' }),
+        kids: wrap.createDiv({ cls: 'lgc-chat-kids' }),
+      }
+      this.tools.set(key, row)
+    }
+    const s = statusOf(e.status)
+    row.status.setText(s.word)
+    row.status.className = `lgc-chat-status ${s.cls}`
+    row.title.setText(clip(oneLine(e.title), 200))
+    if (e.detail !== undefined) row.detail.setText(clip(e.detail, MAX_DETAIL))
+    if (e.child !== undefined) this.card(e.child).last.setText(clip(oneLine(e.title), 100))
+    this.pin()
+  }
+
+  // A subagent's card. Its steps are the events that carry its id; it sits under the tool call that started it.
+  private card(id: string): Card {
+    const had = this.cards.get(id)
+    if (had !== undefined) return had
+    const el = this.turnBox().createDiv({ cls: 'lgc-chat-child' })
+    const head = el.createDiv({ cls: 'lgc-chat-child-head' })
+    const c: Card = {
+      el,
+      name: head.createSpan({ cls: 'lgc-chat-child-name', text: 'Subagent' }),
+      state: head.createSpan({ cls: 'lgc-chat-status' }),
+      last: el.createDiv({ cls: 'lean-gate-muted lgc-chat-child-last' }),
+      steps: createDiv({ cls: 'lgc-chat-steps' }),
+    }
+    const box = el.createEl('details')
+    box.createEl('summary', { text: 'Steps' })
+    box.appendChild(c.steps)
+    this.cards.set(id, c)
+    return c
+  }
+
+  private child(e: Ev<'child'>): void {
+    const c = this.card(e.id)
+    c.name.setText(clip(oneLine(e.name), 80))
+    const s = statusOf(e.state)
+    c.state.setText(s.word)
+    c.state.className = `lgc-chat-status ${s.cls}`
+    const parent = e.parentTool === undefined ? undefined : Array.from(this.tools.values()).find(t => t.id === e.parentTool)
+    // The card was made where it was first seen; once its parent tool is known it moves under it.
+    if (parent !== undefined) parent.kids.appendChild(c.el)
+    this.pin()
+  }
+
+  // The agent asks (a permission): its own options are the buttons. Focus is not taken: the owner may be typing.
+  private askBox(e: Ev<'ask'>): void {
+    const chat = this.chat
+    if (chat === undefined) return
+    const box = this.turnBox().createDiv({ cls: 'lgc-chat-ask', attr: { role: 'group', 'aria-label': 'The agent asks' } })
+    box.createDiv({ cls: 'lgc-chat-ask-title', text: e.title })
+    const actions = box.createDiv({ cls: 'lean-gate-actions' })
+    const settle = (said: string): void => {
+      this.openAsks.delete(settle)
+      actions.remove()
+      box.createDiv({ cls: 'lean-gate-muted', text: said })
+    }
+    this.openAsks.add(settle)
+    for (const o of e.options) {
+      const b = actions.createEl('button', { text: o.name })
+      if (o.kind.startsWith('reject')) b.addClass('mod-warning')
+      else if (o.kind === 'allow_once') b.addClass('mod-cta')
+      b.addEventListener('click', () => {
+        settle(`You chose: ${o.name}`)
+        chat.answer(e.id, o.id)
+        this.input.focus()
+      })
+    }
+    const no = actions.createEl('button', { text: 'Cancel' })
+    no.addEventListener('click', () => {
+      settle('Cancelled.')
+      chat.answer(e.id, undefined)
+      this.input.focus()
+    })
+    this.pin()
+  }
+
+  private closeAsks(said: string): void {
+    for (const settle of Array.from(this.openAsks)) settle(said)
+  }
+
+  private cost(e: Ev<'cost'>): void {
+    const line = costLine(this.pool, e)
+    if (line !== '') {
+      this.costRow ??= this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-cost' })
+      this.costRow.setText(line)
+    }
+    this.drawCost()
+    this.pin()
+  }
+
+  // Every way a turn ends: what is still being drawn is finished, open questions are withdrawn, and the next cost line is a new one.
+  private ended(): void {
+    this.flushAll()
+    this.closeAsks('Cancelled.')
+    this.costRow = undefined
+    this.setBusy(false)
+  }
+
+  private finish(stop: string): void {
+    this.ended()
+    const words = stopWords(stop)
+    if (words !== '') this.note(words)
+    if (stop === 'end_turn' && this.pending !== undefined && this.answer.trim() !== '') {
+      this.host.saveAnswer(this.pending.key, this.pending.path, this.answer.trim())
+    }
+    this.pending = undefined
+    if (this.saved !== undefined) {
+      this.saved.lastActivity = Date.now()
+      this.host.saveSession({ ...this.saved })
+    }
+  }
+
+  // The turn was refused for an account limit: nothing is lost. The owner picks where to go on, and the refused message is sent there.
+  private limitHit(message: string): void {
+    this.ended()
+    this.pending = undefined
+    this.turns.splice(this.turnStart)
+    this.refused = this.last
+    const box = this.turnBox().createDiv({ cls: 'lgc-chat-limit-hit', attr: { role: 'alert' } })
+    box.createDiv({ text: message })
+    const options = this.host.fallbacks(this.agentId, this.pool)
+    if (options.length === 0) {
+      box.createDiv({ cls: 'lean-gate-muted', text: 'No other chat agent or pool is free right now. Try again after the limit resets.' })
+      this.pin()
+      return
+    }
+    box.createDiv({ cls: 'lean-gate-muted', text: 'Continue with:' })
+    const actions = box.createDiv({ cls: 'lean-gate-actions' })
+    const all: HTMLButtonElement[] = []
+    for (const f of options) {
+      all.push(
+        this.btn(actions, `${f.label} (today ${money(f.todayUsd)})`, async () => {
+          for (const b of all) b.disabled = true
+          try {
+            await this.continueWith(f)
+            actions.remove()
+            box.createDiv({ cls: 'lean-gate-muted', text: `Went on with ${f.label}.` })
+          } catch (error) {
+            for (const b of all) b.disabled = false
+            throw error
+          }
+        }),
+      )
+    }
+    this.pin()
+  }
+
+  // The same agent resumes its session (the other pool pays); another agent gets a summary. Either way the refused message goes again.
+  private async continueWith(f: Fallback): Promise<void> {
+    const refused = this.refused
+    const same = f.agentId === this.agentId && this.chat?.caps.load === true
+    await this.begin(same ? { agentId: f.agentId, pool: f.pool, resume: this.sessionId } : { agentId: f.agentId, pool: f.pool }, !same)
+    this.refused = undefined
+    if (refused !== undefined) await this.deliver(refused, { composer: false, echo: same })
+  }
+
+  private exited(e: Ev<'exit'>): void {
+    const chat = this.chat
+    this.off?.()
+    this.off = undefined
+    this.chat = undefined
+    chat?.close()
+    this.ended()
+    const why = e.code === null ? 'it was stopped' : `exit code ${e.code}`
+    this.note(`The chat agent stopped (${why}). Send a message to start a new session; the conversation goes along as a short summary.`, true)
+    const tail = e.stderr.trim()
+    if (tail !== '') {
+      const d = this.list.createEl('details', { cls: 'lgc-chat-system' })
+      d.createEl('summary', { text: 'What it printed' })
+      d.createEl('pre', { cls: 'lgc-chat-detail', text: clip(tail, 1500) })
+    }
+  }
+
+  // ---- Sending
+
+  private async deliver(m: Msg, o: Send): Promise<void> {
+    if (this.busy || this.starting) {
+      this.say(BUSY_WORDS)
+      return
+    }
+    this.setBusy(true)
+    let held: string | undefined
+    let pushed = false
+    const draft = this.input.value
+    try {
+      const chat = await this.ensure()
+      if (chat === undefined) {
+        this.setBusy(false)
+        return
+      }
+      // Starting the session asked once about paying from the API; the cap is looked at again for every turn.
+      const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }
+      if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
+      if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
+      held = this.handoff
+      const prompt = held === undefined ? m.text : `${held}\n\n${m.text}`
+      this.handoff = undefined
+      this.last = m
+      this.answer = ''
+      this.pending = m.cache
+      this.turnStart = this.turns.length
+      this.turns.push({ role: 'user', text: m.shown })
+      pushed = true
+      if (o.composer) {
+        this.input.value = ''
+        this.images = []
+        this.drawThumbs()
+        this.suggest()
+      }
+      if (o.echo) this.userBubble(m)
+      this.save(chat, m)
+      if (m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
+      this.say('')
+      this.input.focus()
+      await chat.send(prompt, m.images.length > 0 ? m.images : undefined)
+    } catch (error) {
+      // The message did not go: what was typed comes back, and so does the hand-off summary.
+      if (held !== undefined && this.handoff === undefined) this.handoff = held
+      if (pushed) this.turns.splice(this.turnStart)
+      if (o.composer && this.input.value === '') {
+        this.input.value = draft
+        this.images = m.images
+        this.drawThumbs()
+      }
+      this.say(plain(error), true)
+      this.setBusy(false)
+    }
+  }
+
+  // A new session is saved with its title at the first message; every turn that ends moves its last activity. A session picked from
+  // the list keeps the title it has.
+  private save(chat: Chat, m: Msg): void {
+    if (this.saved !== undefined || this.resumed) return
+    const now = Date.now()
+    this.saved = { id: chat.sessionId, agent: this.agentId, title: sessionTitle(new Date(now), m.shown), cwd: this.cwd, created: now, lastActivity: now }
+    this.host.saveSession({ ...this.saved })
+  }
+
+  private userBubble(m: Msg): void {
+    const bubble = this.newTurn().createDiv({ cls: 'lgc-chat-user' })
+    bubble.createDiv({ text: m.shown })
+    if (m.note !== undefined) bubble.createDiv({ cls: 'lean-gate-muted', text: `About note: ${m.note}` })
+    if (m.images.length > 0) {
+      const row = bubble.createDiv({ cls: 'lgc-chat-thumbs' })
+      m.images.forEach((a, i) => row.createEl('img', { cls: 'lgc-chat-thumb', attr: { src: dataUrl(a), alt: `Attached image ${i + 1}` } }))
+    }
+    this.pin(true)
+  }
+
+  private agentName(): string {
+    return this.enabled().find(a => a.id === this.agentId)?.name ?? 'This chat agent'
+  }
+
+  private async submit(): Promise<void> {
+    if (this.aim !== undefined) {
+      await this.askNote()
+      return
+    }
+    const typed = this.input.value.trim()
+    if (typed === '' && this.images.length === 0) return
+    const text = typed === '' ? 'See the attached image.' : typed
+    await this.deliver({ text, shown: text, images: this.images.slice() }, { composer: true, echo: true })
+  }
+
+  // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
+  private async askNote(): Promise<void> {
+    if (this.busy || this.starting) {
+      this.say(BUSY_WORDS)
+      return
+    }
+    const aim = this.aim
+    const path = aim?.path ?? this.host.noteOpen()
+    if (path === undefined) {
+      this.say('Open a note first, then ask about it.')
+      return
+    }
+    const question = this.input.value.trim()
+    if (question === '') {
+      this.say('Type your question first, then press Ask about this note.')
+      this.input.focus()
+      return
+    }
+    let sel = aim === undefined ? this.selection(path) : aim.selection
+    if (sel.length > MAX_SELECTION) {
+      sel = sel.slice(0, MAX_SELECTION)
+      this.say(`Only the first ${num(MAX_SELECTION)} characters of the selection are sent.`)
+    }
+    const quoted = sel === '' ? [] : ['Selected text:', ...sel.split('\n').map(l => `> ${l}`)]
+    // The agent gets the note's place on disk, which it can open from any folder; the owner sees the path in the vault.
+    const msg: Msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, '', question].join('\n'), shown: question, images: this.images.slice(), note: path }
+    this.host.noteAsked(path)
+    // An answer is kept for the same question about the same note; with a selection the selection is part of the question.
+    if (msg.images.length === 0) {
+      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path }
+      const hit = this.host.cachedAnswer(msg.cache.key, path)
+      if (hit !== undefined) {
+        this.cached(msg, hit)
+        return
+      }
+    }
+    await this.deliver(msg, { composer: true, echo: true })
+  }
+
+  // A file of the vault as a path on disk.
+  private absolute(path: string): string {
+    const adapter = this.app.vault.adapter
+    return adapter instanceof FileSystemAdapter ? adapter.getFullPath(path) : path
+  }
+
+  // The selection in an open editor of that note, if any (the chat itself has the focus, so the active view is no help).
+  private selection(path: string): string {
+    let found = ''
+    this.app.workspace.iterateAllLeaves(leaf => {
+      const v = leaf.view
+      if (found === '' && v instanceof MarkdownView && v.file?.path === path && v.getMode() === 'source') found = v.editor.getSelection()
+    })
+    return found
+  }
+
+  private cached(m: Msg, answer: string): void {
+    this.userBubble(m)
+    this.turns.push({ role: 'user', text: m.shown }, { role: 'agent', text: answer })
+    const box = this.turnBox().createDiv({ cls: 'lgc-chat-cached' })
+    const head = box.createDiv({ cls: 'lgc-chat-cached-head' })
+    head.createSpan({ cls: 'lgc-chat-tag', text: 'cached answer' })
+    this.btn(head, 'Ask again', () => this.deliver(m, { composer: false, echo: true }))
+    const body = box.createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
+    void this.paint({ el: body, raw: answer, md: true, comp: undefined, timer: undefined, working: false, dirty: false })
+    this.input.value = ''
+    this.suggest()
+    this.input.focus()
+  }
+
+  // ---- The input: text, slash commands, pictures
+
+  private buildComposer(root: HTMLElement): void {
+    const box = root.createDiv({ cls: 'lgc-chat-compose' })
+    this.thumbsEl = box.createDiv({ cls: 'lgc-chat-thumbs' })
+    this.cmdEl = box.createDiv({ cls: 'lgc-chat-cmds', attr: { role: 'group', 'aria-label': 'Command suggestions' } })
+    this.cmdEl.addEventListener('keydown', e => this.cmdKey(e))
+    this.input = box.createEl('textarea', {
+      cls: 'lgc-chat-input',
+      placeholder: 'Message. Enter sends, Shift+Enter adds a line.',
+      attr: { rows: 3, 'aria-label': 'Message' },
+    })
+    this.input.addEventListener('keydown', e => this.key(e))
+    this.input.addEventListener('input', () => this.suggest())
+    this.input.addEventListener('paste', e => {
+      const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
+      if (files.length === 0) return
+      e.preventDefault()
+      this.run(() => this.attach(files))
+    })
+    const actions = box.createDiv({ cls: 'lean-gate-actions' })
+    this.sendBtn = this.btn(actions, 'Send', () => this.submit(), 'mod-cta')
+    this.btn(actions, 'Ask about this note', () => this.askNote())
+  }
+
+  private key(e: KeyboardEvent): void {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      this.run(() => this.submit())
+      return
+    }
+    const first = this.cmdEl.firstElementChild
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && first instanceof HTMLElement) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+
+  // Arrows move through the suggestions, Escape goes back to the input; Enter and Space press the focused one (they are buttons).
+  private cmdKey(e: KeyboardEvent): void {
+    const now = document.activeElement
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      this.input.focus()
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const next = e.key === 'ArrowDown' ? now?.nextElementSibling : now?.previousElementSibling
+      if (next instanceof HTMLElement) next.focus()
+      else if (e.key === 'ArrowUp') this.input.focus()
+    }
+  }
+
+  // Slash commands the agent offers, while the first word is being typed.
+  private suggest(): void {
+    this.cmdEl.empty()
+    const typing = /^\/(\S*)$/.exec(this.input.value)
+    if (typing === null) return
+    const word = (typing[1] ?? '').toLowerCase()
+    // The agent's command names have no slash: it is added here.
+    for (const c of this.commands.filter(x => x.name.toLowerCase().startsWith(word)).slice(0, 8)) {
+      const b = this.cmdEl.createEl('button', { cls: 'lgc-chat-cmd' })
+      b.createSpan({ cls: 'lgc-chat-cmd-name', text: `/${c.name}` })
+      b.createSpan({ cls: 'lean-gate-muted', text: [c.hint, c.description].filter(Boolean).join(' ') })
+      b.addEventListener('click', () => {
+        this.input.value = `/${c.name} `
+        this.suggest()
+        this.input.focus()
+      })
+    }
+  }
+
+  private async attach(files: File[]): Promise<void> {
+    const chat = await this.ensure()
+    if (chat === undefined) return
+    if (!chat.caps.images) {
+      this.say(`${this.agentName()} does not take images.`)
+      return
+    }
+    try {
+      for (const f of files) {
+        if (this.images.length >= MAX_IMAGES) {
+          this.say(`At most ${MAX_IMAGES} images go with one message.`)
+          break
+        }
+        this.images.push(await shrink(f))
+      }
+    } finally {
+      this.drawThumbs()
+    }
+  }
+
+  private drawThumbs(): void {
+    this.thumbsEl.empty()
+    this.images.forEach((a, i) => {
+      const box = this.thumbsEl.createDiv({ cls: 'lgc-chat-thumb-box' })
+      box.createEl('img', { cls: 'lgc-chat-thumb', attr: { src: dataUrl(a), alt: `Attached image ${i + 1}` } })
+      const x = box.createEl('button', { cls: 'lgc-chat-thumb-x', attr: { 'aria-label': `Remove image ${i + 1}` } })
+      setIcon(x, 'x')
+      x.addEventListener('click', () => {
+        this.images.splice(i, 1)
+        this.drawThumbs()
+        this.input.focus()
+      })
+    })
+  }
+
+  // Pictures from outside Obsidian are attached; a file dragged from Obsidian's file list goes in as its path only.
+  private wireDrops(root: HTMLElement): void {
+    const wants = (e: DragEvent): boolean => (e.dataTransfer?.types.includes('Files') ?? false) || this.dragged().length > 0
+    root.addEventListener('dragover', e => {
+      if (!wants(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      root.addClass('is-drop')
+    })
+    root.addEventListener('dragleave', e => {
+      if (!(e.relatedTarget instanceof Node) || !root.contains(e.relatedTarget)) root.removeClass('is-drop')
+    })
+    root.addEventListener('drop', e => {
+      root.removeClass('is-drop')
+      const outside = Array.from(e.dataTransfer?.files ?? [])
+      const pictures = outside.filter(f => f.type.startsWith('image/'))
+      const vault = this.dragged()
+      if (pictures.length === 0 && vault.length === 0 && outside.length === 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (pictures.length > 0) this.run(() => this.attach(pictures))
+      else if (vault.length > 0) this.insert(vault.map(f => this.absolute(f.path)).join('\n'))
+      else this.say('Only pictures can be attached. Drag a note from the file list to send its path.')
+    })
+  }
+
+  // What is being dragged from Obsidian's file list is kept inside the app and is not in the typings, so it is read with care.
+  private dragged(): TFile[] {
+    const held: unknown = (this.app as unknown as { dragManager?: { draggable?: unknown } }).dragManager?.draggable
+    if (typeof held !== 'object' || held === null) return []
+    const { type, file, files } = held as { type?: unknown; file?: unknown; files?: unknown }
+    const list: unknown[] = type === 'file' ? [file] : type === 'files' && Array.isArray(files) ? (files as unknown[]) : []
+    return list.filter((f): f is TFile => f instanceof TFile)
+  }
+
+  private insert(text: string): void {
+    this.input.setRangeText(text, this.input.selectionStart, this.input.selectionEnd, 'end')
+    this.input.focus()
+    this.suggest()
+  }
+
+  // ---- Small helpers
+
+  // A button that starts async work: a failure is shown on the status line, never lost.
+  private btn(parent: HTMLElement, label: string, click: Click, cls?: string): HTMLButtonElement {
+    const b = parent.createEl('button', { text: label })
+    if (cls !== undefined) b.addClass(cls)
+    b.addEventListener('click', () => this.run(click))
+    return b
+  }
+
+  private run(work: Click): void {
+    void (async () => {
+      try {
+        await work()
+      } catch (error) {
+        this.say(plain(error), true)
+      }
+    })()
+  }
+
+  // The line under the header: read out when it changes; an error is red and also says so in words.
+  private say(text: string, bad = false): void {
+    this.noteEl.setText(text)
+    this.noteEl.toggleClass('is-error', bad)
+  }
+
+  // A line in the conversation itself (a new session, a stop, an error), which stays.
+  private note(text: string, bad = false): void {
+    this.list.createDiv({ cls: bad ? 'lean-gate-muted lgc-chat-system is-error' : 'lean-gate-muted lgc-chat-system', text })
+    this.pin()
+  }
+
+  private showEmpty(): void {
+    this.emptyEl = this.list.createDiv({ cls: 'lean-gate-muted lgc-chat-empty', text: 'Ask anything. A new session starts with your first message.' })
+  }
+
+  // Follows the newest text, unless the owner has scrolled up to read.
+  private pin(force = false): void {
+    if (force) this.stick = true
+    if (this.pinning) return
+    this.pinning = true
+    window.requestAnimationFrame(() => {
+      this.pinning = false
+      if (this.stick) this.list.scrollTop = this.list.scrollHeight
+    })
+  }
+}
