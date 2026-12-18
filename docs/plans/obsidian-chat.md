@@ -1,6 +1,6 @@
 # Claude chat in Obsidian (any chat agent)
 
-Draft, 2026-12-18, second version. Owner's request: use Obsidian on the desktop in place of the Claude desktop app. The chat must be Claude Code itself (same login, skills, hooks, MCP servers, memory, lean-gate gate), work like the Agent Client plugin so the owner can switch chat agents, and add agent cards, a session list and the usage limits. The phone stays on the Claude app. Grilled with the owner 2026-12-18, rounds 1 to 3 (answers in "Open, with defaults").
+Built 2026-12-19 on `nick/obsidian-chat` (reviewed clean in 7 rounds); drafted 2026-12-18, second version. Owner's request: use Obsidian on the desktop in place of the Claude desktop app. The chat must be Claude Code itself (same login, skills, hooks, MCP servers, memory, lean-gate gate), work like the Agent Client plugin so the owner can switch chat agents, and add agent cards, a session list and the usage limits. The phone stays on the Claude app. Grilled with the owner 2026-12-18, rounds 1 to 3 (answers in "Open, with defaults").
 
 Written so a new session can build from it without the chat it came from. Facts it rests on are in "Facts checked 2026-12-18".
 
