@@ -1,7 +1,7 @@
 // lean-gate's Obsidian plugin (4.0 P5): the vault as the control room. It never changes lean-gate's own settings files. Everything it
 // does goes through the lean-gate command (an argument list, never a shell string) and shows what the command printed; the
 // choices that are the owner's stay buttons the owner presses. Desktop only.
-import { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, TFile, type App } from 'obsidian'
+import { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, type App } from 'obsidian'
 import { homedir } from 'os'
 import {
   DEFAULT_SETTINGS,
@@ -9,7 +9,9 @@ import {
   LIST_HELPERS,
   LIST_JOBS,
   LIST_MODELS,
+  LIST_PROJECTS,
   LIST_RUNS,
+  byLower,
   clip,
   filterMatchers,
   fixShown,
@@ -35,6 +37,7 @@ import {
   type Settings,
   type VaultIndex,
   type Verdict,
+  vaultProjects,
 } from './lean'
 import { parseBoardExport, parseHealth, parseJobList, parseRunnerList, parseScanStatus, type Helper, type HealthFinding, type HealthReport, type JobRow, type RunRow, type Tool } from './parse'
 import { isFile, probe, readHead, run, shown, type Result } from './run'
@@ -143,6 +146,17 @@ export default class LeanGatePlugin extends Plugin {
 
   async index(): Promise<VaultIndex> {
     return indexVault(this.app.vault.getMarkdownFiles().map(f => f.path), filterMatchers(await this.excludedFiles()))
+  }
+
+  // The Projects pane's folders: every registered project inside the vault (`lean-gate project list`) and every folder with an
+  // AGENTS.md. An older lean-gate without that command gives the AGENTS.md folders only.
+  async projects(): Promise<string[]> {
+    const matchers = filterMatchers(await this.excludedFiles())
+    const { projects } = indexVault(this.app.vault.getMarkdownFiles().map(f => f.path), matchers)
+    const r = await this.cli(LIST_PROJECTS, '')
+    const folders = this.app.vault.getAllLoadedFiles().flatMap(f => (f instanceof TFolder ? [f.path] : []))
+    const listed = r.ok ? vaultProjects(r.out, this.abs(''), folders) : undefined
+    return listed === undefined ? projects : byLower(new Set([...projects, ...listed.filter(p => !isExcluded(`${p}/`, matchers))]))
   }
 
   // The notes whose first line says the owner still has to fill them in (D45). Only the first bytes of each note are read: 64 to

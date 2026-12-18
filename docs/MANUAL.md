@@ -1162,7 +1162,7 @@ Each pane has a Refresh button and a line for messages that a screen reader anno
 
 | Pane | What it shows | What it runs |
 |---|---|---|
-| Projects | Each folder of the vault that holds an `AGENTS.md` note, up to two folders deep (a folder whose name starts with `_` or `.`, and the vault's Excluded files, are left out). For each: how careful lean-gate is there (Quick, Normal, Careful or Private for the presets `Lean`, `Balanced`, `Quality` and `Local`; a setting of your own keeps its name) and whether lean-gate knows the folder. A name opens its `AGENTS.md`. | `lean-gate project status --path <folder>`, four at a time, filling in as they answer. |
+| Projects | Each registered project (`lean-projects.json`) whose folder is in the open vault, and each folder of the vault that holds an `AGENTS.md` note, up to two folders deep (a folder whose name starts with `_` or `.` is not scanned for `AGENTS.md`; the vault's Excluded files are left out either way). The vault itself and projects outside it are not listed. With a lean-gate older than `lean-gate project list`, only the `AGENTS.md` folders are listed. For each: how careful lean-gate is there (Quick, Normal, Careful or Private for the presets `Lean`, `Balanced`, `Quality` and `Local`; a setting of your own keeps its name) and whether lean-gate knows the folder. A name opens its `AGENTS.md` when it has one. | `lean-gate project list` once, then `lean-gate project status --path <folder>`, four at a time, filling in as they answer. |
 | Now | Jobs waiting for your answer, each with Open, Accept, Fix and Redo; jobs that failed their check (Open only: mend them, then run them again from the Inspector); and the notes whose first line is `<!-- needs-input -->` (D45), each named by its first heading, else its file name. Fix and Redo ask why in a window, 8 characters or more, since the reason becomes a lesson. | `lean-gate job list` in each project that has `docs/jobs/`; `lean-gate job verdict <job> accepted\|fixed\|redone [why]`. |
 | Running | Jobs running now, and for each project with a `docs/BOARD.md` its recent delegated runs, newest first: card, helper, kind of work, brief, files read, tokens, and whether it was accepted, fixed or redone, or "Waiting for you". | `lean-gate job list`, `lean-gate board export`. |
 | Inspector | For the open note, when it is a job's `CONTEXT.md`: its state, kind of work, check line, last reason, the files its Inputs list names (a blank still written as `<exact path>` is flagged), a helper picker with the approved helpers, Run this job, and Accept, Fix and Redo while the job waits. It follows the open note and draws again when a note of the job is saved. | `lean-gate scan status` (the picker), `lean-gate job run <job> [helper]`, the accept, fix or redo command. |
@@ -1208,7 +1208,6 @@ In the command palette: Open Projects, Open Now, Open Running, Open Inspector, O
 - Agent Client in the chat pane and the typed commands `/job`, `/pass`, `/fail`, `/redo`, `/fresh` and `/health` (D6); sending permission requests into Now and the one-click approval of a Stop me action (D29, D30).
 - The Running tree of a Claude Code session with its subagents (D5), and the usage bar (D38). Running shows jobs and board runs only.
 - The Rules and Skills panes (D34, D35), the project card forms and Rename, Move and Retire (D23, D24), and writing the Excluded files list (D25).
-- A project list from lean-gate itself. No `lean-gate project list` exists, so the Projects pane lists the folders of the open vault that hold an `AGENTS.md` and asks `lean-gate project status` about each; it does not read `lean-projects.json`, so a copy of the workspace shows its own folders.
 - A project folder that sits inside a bigger git repository: `lean-gate` looks for `docs/jobs/` at the repository's top, not in the folder, so the panes may show other jobs than the ones in the folder (shortcut noted in the code of `jobs()`).
 
 ## Memory: three homes and layers
@@ -1567,6 +1566,7 @@ The `lean-gate-first` rule (Stop me by default) holds every edit, agent and dele
 | `lean-gate project check [--path <folder>]` | the two-read check (read-only; exit 1 when it fails) |
 | `lean-gate project questions [--path <folder>]` | writes or refreshes `setup/questions.md` |
 | `lean-gate project answer <id> <answer> [--path <folder>]` | ticks a question in `setup/questions.md` and records the answer |
+| `lean-gate project list` | the registered projects as one JSON list of `{ "name", "path" }`, paths with forward slashes (read-only; exit 1 when `lean-projects.json` is not a JSON list). The Obsidian Projects pane reads it |
 | `lean-gate project links [--path <folder>] [--apply]` | the skill set of the project's type linked in, and the guards shown (a dry run without `--apply`) |
 
 ## Project templates (4.0)

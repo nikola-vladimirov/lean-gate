@@ -50,6 +50,7 @@ export const LIST_HELPERS = ['runner', 'list']
 export const LIST_MODELS = ['scan', 'status']
 export const LIST_RUNS = ['board', 'export']
 export const LIST_HEALTH = ['health', '--json']
+export const LIST_PROJECTS = ['project', 'list']
 
 export function verdictArgs(job: string, word: string, why = ''): string[] {
   need(JOB_NAME.test(job), `${oneLine(job, 40)} is not a job folder name.`)
@@ -367,9 +368,34 @@ export function indexVault(paths: readonly string[], matchers: readonly Matcher[
       if (!dir.some(s => s.startsWith('_') || s.startsWith('.'))) projects.add(dir.join('/'))
     }
   }
-  // By lower-case text, not by locale: the same order on every machine.
-  const sorted = (s: Set<string>): string[] => [...s].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))
-  return { projects: sorted(projects), jobProjects: sorted(jobs), boardProjects: sorted(boards) }
+  return { projects: byLower(projects), jobProjects: byLower(jobs), boardProjects: byLower(boards) }
+}
+
+// By lower-case text, not by locale: the same order on every machine.
+export const byLower = (s: Iterable<string>): string[] => [...s].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))
+
+// What `lean-gate project list` printed, as folders of the vault: each registered path under base (the vault's full path) that is
+// one of the vault's folders, spelled as the vault spells it. The vault itself and paths outside it are left out. undefined when the
+// output is not the JSON list (a lean-gate older than the command), so the caller falls back to the AGENTS.md scan.
+export function vaultProjects(out: string, base: string, folders: readonly string[]): string[] | undefined {
+  let raw: unknown
+  try {
+    raw = JSON.parse(out)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(raw)) return undefined
+  const norm = (p: string): string => slash(p).toLowerCase().replace(/\/+$/, '')
+  const root = `${norm(base)}/`
+  const known = new Map(folders.map(f => [norm(f), f]))
+  const found = new Set<string>()
+  for (const e of raw.slice(0, 2000)) {
+    const path: unknown = typeof e === 'object' && e !== null ? (e as { path?: unknown }).path : undefined
+    if (typeof path !== 'string' || !norm(path).startsWith(root)) continue
+    const folder = known.get(norm(path).slice(root.length))
+    if (folder !== undefined && folder !== '') found.add(folder)
+  }
+  return byLower(found)
 }
 
 // D45: a note whose first line is this is a placeholder the owner still has to fill. head is the start of the file. The same rule as

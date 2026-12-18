@@ -221,7 +221,7 @@ abstract class Pane extends ItemView {
   }
 }
 
-// ---- Projects: each folder with an AGENTS.md note, and how careful lean-gate is there
+// ---- Projects: each registered project in the vault and each folder with an AGENTS.md note, and how careful lean-gate is there
 
 class ProjectsPane extends Pane {
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
@@ -233,16 +233,18 @@ class ProjectsPane extends Pane {
   }
 
   protected async draw(into: HTMLElement): Promise<void> {
-    const { projects } = await this.plugin.index()
+    const projects = await this.plugin.projects()
     if (projects.length === 0) {
-      muted(into, 'No project found. A project is a folder with an AGENTS.md note in it.')
+      muted(into, 'No project found. A project is a folder added to lean-gate, or a folder with an AGENTS.md note in it.')
       return
     }
     muted(into, 'How careful says how much lean-gate checks the work in a folder.')
     const items = list(into)
     const rows = projects.map(project => {
       const li = row(items)
-      link(li, project, () => this.plugin.openNote(`${project}/AGENTS.md`))
+      const agents = `${project}/AGENTS.md`
+      if (this.plugin.hasNote(agents)) link(li, project, () => this.plugin.openNote(agents))
+      else li.createDiv({ text: project })
       return { project, info: muted(li, 'Checking...') }
     })
     // The folders are asked four at a time and fill in as they answer, so the list shows at once.

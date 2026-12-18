@@ -51,6 +51,7 @@ const USAGE = [
   'lean-gate project questions [--path <folder>]',
   'lean-gate project answer <id> <answer> [--path <folder>]',
   'lean-gate project links [--path <folder>] [--apply]',
+  'lean-gate project list',
 ]
 function usage(message) {
   if (message !== undefined) console.error(message)
@@ -497,6 +498,7 @@ const OPTIONS = {
   questions: { path: { type: 'string' } },
   answer: { path: { type: 'string' } },
   links: { path: { type: 'string' }, apply: { type: 'boolean' } },
+  list: {},
 }
 
 export async function runProject(args = []) {
@@ -508,6 +510,13 @@ export async function runProject(args = []) {
     parsed = parseArgs({ args: rest, options: OPTIONS[command], allowPositionals: command === 'answer', strict: true })
   } catch (error) {
     return usage(error instanceof Error ? error.message : undefined)
+  }
+  // Read-only: the registered projects as JSON, one { name, path } each, for the Obsidian Projects pane.
+  if (command === 'list') {
+    const raw = read(claudePaths().registry)
+    if (P.registryList(raw) === undefined) return fail('list: lean-projects.json is not a JSON list; fix it by hand first')
+    console.log(JSON.stringify(P.registryEntries(raw)))
+    return
   }
   const opts = parsed.values
   const dir = slash(path.resolve(opts.path ?? process.cwd())).replace(/(.)\/+$/, '$1')
