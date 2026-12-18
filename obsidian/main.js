@@ -12702,6 +12702,8 @@ var ChatView = class extends import_obsidian.ItemView {
     this.sending = false;
     // A tool call of the running turn may have changed a file, so its answer is not kept in the answer cache.
     this.changed = false;
+    // How many turns have begun in this pane (busy true from the engine), so deliver can tell whether its prompt was taken.
+    this.begun = 0;
     this.starting = false;
     this.idle = false;
     this.resumed = false;
@@ -13116,6 +13118,7 @@ var ChatView = class extends import_obsidian.ItemView {
   // works for it at once. Text that comes with no turn running is drawn and never locks the composer.
   turnState(busy) {
     if (busy) {
+      this.begun++;
       if (!this.sending) this.turnEl = void 0;
       this.changed = false;
     }
@@ -13462,11 +13465,13 @@ var ChatView = class extends import_obsidian.ItemView {
     }
   }
   // ---- Sending
+  // True once the prompt was handed to the agent (its turn began), whatever happens to the turn after; false when it never went.
   async deliver(m, o) {
     if (this.busy || this.sending || this.starting) {
       this.say(BUSY_WORDS);
-      return;
+      return false;
     }
+    let handed = false;
     this.sending = true;
     this.drawBusy();
     let held;
@@ -13474,7 +13479,7 @@ var ChatView = class extends import_obsidian.ItemView {
     const draft = this.input.value;
     try {
       const chat = await this.ensure();
-      if (chat === void 0) return;
+      if (chat === void 0) return false;
       const api = this.pool === "api" ? this.host.apiAllowed(this.agentId) : { ok: true, why: void 0 };
       if (!api.ok) throw new Error(api.why ?? "API turns are not allowed right now.");
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`);
@@ -13500,7 +13505,10 @@ ${m.text}`;
       if (m.note !== void 0 && this.aim?.path === m.note) this.aim = void 0;
       this.say("");
       this.input.focus();
-      await chat.send(prompt, m.images.length > 0 ? m.images : void 0);
+      const begun = this.begun;
+      const sending = chat.send(prompt, m.images.length > 0 ? m.images : void 0);
+      handed = this.begun > begun;
+      await sending;
     } catch (error2) {
       if (held !== void 0 && this.handoff === void 0) this.handoff = held;
       if (pushed) this.turns.splice(this.turnStart);
@@ -13514,6 +13522,7 @@ ${m.text}`;
       this.sending = false;
       this.drawBusy();
     }
+    return handed;
   }
   // A new session is saved with its title at the first message; every turn that ends moves its last activity. A session picked from
   // the list keeps the title it has.
@@ -13616,8 +13625,8 @@ ${sel}`, path, mtime };
         this.handoff = void 0;
         this.turns.splice(-2, 2);
       }
-      await this.deliver(m, { composer: false, echo: true });
-      if (drop && this.turns.length === 0) {
+      const went = await this.deliver(m, { composer: false, echo: true });
+      if (drop && !went && box.isConnected) {
         this.turns.push(...pair);
         this.handoff ?? (this.handoff = context);
       }

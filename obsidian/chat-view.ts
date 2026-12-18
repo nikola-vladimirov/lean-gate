@@ -119,6 +119,8 @@ export class ChatView extends ItemView {
   private sending = false
   // A tool call of the running turn may have changed a file, so its answer is not kept in the answer cache.
   private changed = false
+  // How many turns have begun in this pane (busy true from the engine), so deliver can tell whether its prompt was taken.
+  private begun = 0
   private starting = false
   private idle = false
   private resumed = false
@@ -587,6 +589,7 @@ export class ChatView extends ItemView {
   // works for it at once. Text that comes with no turn running is drawn and never locks the composer.
   private turnState(busy: boolean): void {
     if (busy) {
+      this.begun++
       if (!this.sending) this.turnEl = undefined
       this.changed = false
     }
@@ -961,11 +964,13 @@ export class ChatView extends ItemView {
 
   // ---- Sending
 
-  private async deliver(m: Msg, o: Send): Promise<void> {
+  // True once the prompt was handed to the agent (its turn began), whatever happens to the turn after; false when it never went.
+  private async deliver(m: Msg, o: Send): Promise<boolean> {
     if (this.busy || this.sending || this.starting) {
       this.say(BUSY_WORDS)
-      return
+      return false
     }
+    let handed = false
     this.sending = true
     this.drawBusy()
     let held: string | undefined
@@ -973,7 +978,7 @@ export class ChatView extends ItemView {
     const draft = this.input.value
     try {
       const chat = await this.ensure()
-      if (chat === undefined) return
+      if (chat === undefined) return false
       // Starting the session asked once about paying from the API; the host's gate looks at the cap again for every turn. This early
       // look only keeps a refused message off the screen.
       const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }
@@ -1000,7 +1005,11 @@ export class ChatView extends ItemView {
       if (m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
       this.say('')
       this.input.focus()
-      await chat.send(prompt, m.images.length > 0 ? m.images : undefined)
+      // The engine says 'busy' at once (synchronously in send) when it takes the prompt; a refusal (the cap, a misuse) says nothing.
+      const begun = this.begun
+      const sending = chat.send(prompt, m.images.length > 0 ? m.images : undefined)
+      handed = this.begun > begun
+      await sending
     } catch (error) {
       // The message did not go: what was typed comes back, and so does the hand-off summary.
       if (held !== undefined && this.handoff === undefined) this.handoff = held
@@ -1015,6 +1024,7 @@ export class ChatView extends ItemView {
       this.sending = false
       this.drawBusy()
     }
+    return handed
   }
 
   // A new session is saved with its title at the first message; every turn that ends moves its last activity. A session picked from
@@ -1130,9 +1140,10 @@ export class ChatView extends ItemView {
         this.handoff = undefined
         this.turns.splice(-2, 2)
       }
-      await this.deliver(m, { composer: false, echo: true })
-      // The message did not go (no session, the cap said no, the send failed): the pair and its hand-off come back for the next message.
-      if (drop && this.turns.length === 0) {
+      const went = await this.deliver(m, { composer: false, echo: true })
+      // The message did not go (no session, the cap said no, the send failed) and the card is still on the page (no new chat since): the
+      // pair and its hand-off come back for the next message.
+      if (drop && !went && box.isConnected) {
         this.turns.push(...pair)
         this.handoff ??= context
       }
