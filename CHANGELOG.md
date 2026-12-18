@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Added:
+- `lean-gate project list`: the registered projects as JSON (read-only). The Obsidian Projects pane uses it to list every registered project inside the vault, not only the folders with an `AGENTS.md`.
+
 ## 4.1.0 (2026-12-19)
 
 Added:
@@ -14,6 +19,7 @@ Added:
 - "Ask about this note" (button, command and right-click menus); otherwise a note's path is sent only after it has been open 15 seconds (setting, or never).
 - `lean-gate setup rule-pointers <rules file> [--yes]`: points OpenCode, Codex and Gemini at the workspace rules, with a backup first.
 - Health warns when the Claude chat adapter (`claude-agent-acp`) is older than the tested version.
+
 
 Notes:
 - Agent replies are drawn as plain text by the plugin's own renderer (no images, HTML or embeds), so agent text cannot load anything remote.

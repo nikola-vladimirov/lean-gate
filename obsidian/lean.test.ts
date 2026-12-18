@@ -27,6 +27,7 @@ import {
   oneLine,
   placeholderTitle,
   plural,
+  vaultProjects,
   probeFor,
   projectStatusArgs,
   readSettings,
@@ -241,6 +242,25 @@ test('P5: one pass over the vault finds the projects, the projects with jobs and
     boardProjects: ['arthdecor'],
   })
   expect(indexVault([], [])).toEqual({ projects: [], jobProjects: [], boardProjects: [] })
+})
+
+test('project list: the registered folders inside the vault, as the vault spells them; the vault, outside and missing folders left out', () => {
+  const out = JSON.stringify([
+    { name: 'lean-project', path: 'E:/Claude Sessions/lean-project' },
+    { name: 'pro', path: 'e:\\claude sessions\\Nashenski\\nashenski-pro\\' },
+    { name: 'vault', path: 'E:/Claude Sessions' },
+    { name: 'wt', path: 'E:/Claude Worktrees/lean-project/x' },
+    { name: 'near', path: 'E:/Claude Sessions2/x' },
+    { name: 'gone', path: 'E:/Claude Sessions/gone' },
+    { name: 'arth', path: 'E:/Claude Sessions/arthdecor' },
+    'junk', { name: 'no path' },
+  ])
+  const folders = ['', 'lean-project', 'Nashenski', 'Nashenski/nashenski-pro', 'arthdecor', 'x']
+  expect(vaultProjects(out, 'E:\\Claude Sessions', folders)).toEqual(['arthdecor', 'lean-project', 'Nashenski/nashenski-pro'])
+  expect(vaultProjects('[]', 'E:/v', folders)).toEqual([])
+  // An older lean-gate prints usage, not JSON: the caller falls back to the AGENTS.md scan.
+  expect(vaultProjects('lean-gate project detect [--json]', 'E:/v', folders)).toBe(undefined)
+  expect(vaultProjects('{"path":"E:/v/a"}', 'E:/v', ['a'])).toBe(undefined)
 })
 
 test('D45: a note is a placeholder only when its first line is the needs-input mark; the plugin and core/placeholders.ts agree', () => {

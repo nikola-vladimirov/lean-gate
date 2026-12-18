@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { detect, questions, setupPlan, statusLines, withPacks, type Facts } from './project'
+import { detect, questions, registryEntries, setupPlan, statusLines, withPacks, type Facts } from './project'
 import { BLOCK_END, BLOCK_START, parseLayer } from './rules'
 
 const PACKS = ['public-repo', 'text', 'wordpress']
@@ -131,4 +131,11 @@ test('the marker is written once, and a rerun on the result changes nothing', ()
   const rerun = setupPlan(after, {}, '2026-12-03')
   expect(rerun.changes).toEqual([])
   expect(rerun.notes).toContain('.lean-project-setup kept: 2026-12-02 adopted')
+})
+
+test('project list: the registry entries with a name and a path, slashes forward, others skipped', () => {
+  const text = JSON.stringify([{ name: 'a', path: 'E:\\w\\a\\', aliases: ['x'] }, { name: '', path: 'E:/w/b' }, { name: 'c' }, 'junk', { name: 'd', path: 'E:/w/d' }])
+  expect(registryEntries(text)).toEqual([{ name: 'a', path: 'E:/w/a' }, { name: 'd', path: 'E:/w/d' }])
+  expect(registryEntries(undefined)).toEqual([])
+  expect(registryEntries('{"not":"a list"}')).toEqual([])
 })

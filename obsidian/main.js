@@ -11705,6 +11705,7 @@ var LIST_HELPERS = ["runner", "list"];
 var LIST_MODELS = ["scan", "status"];
 var LIST_RUNS = ["board", "export"];
 var LIST_HEALTH = ["health", "--json"];
+var LIST_PROJECTS = ["project", "list"];
 function verdictArgs(job, word, why = "") {
   need(JOB_NAME.test(job), `${oneLine(job, 40)} is not a job folder name.`);
   const bad = verdictProblem(word, why);
@@ -11901,8 +11902,28 @@ function indexVault(paths, matchers) {
       if (!dir.some((s) => s.startsWith("_") || s.startsWith("."))) projects.add(dir.join("/"));
     }
   }
-  const sorted = (s) => [...s].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
-  return { projects: sorted(projects), jobProjects: sorted(jobs), boardProjects: sorted(boards) };
+  return { projects: byLower(projects), jobProjects: byLower(jobs), boardProjects: byLower(boards) };
+}
+var byLower = (s) => [...s].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+function vaultProjects(out, base, folders) {
+  let raw;
+  try {
+    raw = JSON.parse(out);
+  } catch {
+    return void 0;
+  }
+  if (!Array.isArray(raw)) return void 0;
+  const norm = (p) => slash2(p).toLowerCase().replace(/\/+$/, "");
+  const root = `${norm(base)}/`;
+  const known = new Map(folders.map((f) => [norm(f), f]));
+  const found = /* @__PURE__ */ new Set();
+  for (const e of raw.slice(0, 2e3)) {
+    const path = typeof e === "object" && e !== null ? e.path : void 0;
+    if (typeof path !== "string" || !norm(path).startsWith(root)) continue;
+    const folder = known.get(norm(path).slice(root.length));
+    if (folder !== void 0 && folder !== "") found.add(folder);
+  }
+  return byLower(found);
 }
 var PLACEHOLDER = "<!-- needs-input -->";
 function isPlaceholder(head) {
@@ -15425,16 +15446,18 @@ var ProjectsPane = class extends Pane {
     return INFO.projects;
   }
   async draw(into) {
-    const { projects } = await this.plugin.index();
+    const projects = await this.plugin.projects();
     if (projects.length === 0) {
-      muted(into, "No project found. A project is a folder with an AGENTS.md note in it.");
+      muted(into, "No project found. A project is a folder added to lean-gate, or a folder with an AGENTS.md note in it.");
       return;
     }
     muted(into, "How careful says how much lean-gate checks the work in a folder.");
     const items = list2(into);
     const rows = projects.map((project) => {
       const li = row(items);
-      link(li, project, () => this.plugin.openNote(`${project}/AGENTS.md`));
+      const agents = `${project}/AGENTS.md`;
+      if (this.plugin.hasNote(agents)) link(li, project, () => this.plugin.openNote(agents));
+      else li.createDiv({ text: project });
       return { project, info: muted(li, "Checking...") };
     });
     void mapLimit(rows, 4, async ({ project, info }) => {
@@ -15924,6 +15947,16 @@ var LeanGatePlugin = class extends import_obsidian5.Plugin {
   }
   async index() {
     return indexVault(this.app.vault.getMarkdownFiles().map((f) => f.path), filterMatchers(await this.excludedFiles()));
+  }
+  // The Projects pane's folders: every registered project inside the vault (`lean-gate project list`) and every folder with an
+  // AGENTS.md. An older lean-gate without that command gives the AGENTS.md folders only.
+  async projects() {
+    const matchers = filterMatchers(await this.excludedFiles());
+    const { projects } = indexVault(this.app.vault.getMarkdownFiles().map((f) => f.path), matchers);
+    const r = await this.cli(LIST_PROJECTS, "");
+    const folders = this.app.vault.getAllLoadedFiles().flatMap((f) => f instanceof import_obsidian5.TFolder ? [f.path] : []);
+    const listed = r.ok ? vaultProjects(r.out, this.abs(""), folders) : void 0;
+    return listed === void 0 ? projects : byLower(/* @__PURE__ */ new Set([...projects, ...listed.filter((p) => !isExcluded(`${p}/`, matchers))]));
   }
   // The notes whose first line says the owner still has to fill them in (D45). Only the first bytes of each note are read: 64 to
   // see the mark, and 2 KB more of each note that has it, for its title.
