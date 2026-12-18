@@ -268,6 +268,10 @@ export function securityFindings(text, lang, rel) {
     if (/(update_option|add_option|update_post_meta|update_user_meta|update_term_meta)[ \t]*\(.*\$_(POST|GET|REQUEST)/.test(l) && !/sanitize_|absint|intval|wp_kses|esc_/.test(l)) at(i, 'request data stored without sanitize_*')
     if (/[^_]wp_redirect[ \t]*\(/.test(l) && /\$_(GET|POST|REQUEST)/.test(l)) at(i, 'redirect to request data: use wp_safe_redirect() and check the target')
     if (/__return_true/.test(l) && /register_rest_route/.test(all)) at(i, 'REST route open to everyone (__return_true): fine for public reads only')
+    // Meta Box CVE-2026-13355 (Patchstack, 2026-12-17): a registration form took the new user's role from the request.
+    if (/['"]role['"][ \t]*=>[ \t]*\$_(GET|POST|REQUEST)|set_role[ \t]*\([ \t]*\$_(GET|POST|REQUEST)/.test(l)) at(i, 'user role taken from request data: set it on the server from a fixed list')
+    // Popup Maker feed compromise (Wordfence, 2026-12-13): a custom wp_kses allowlist let <script> through.
+    if (/['"]script['"][ \t]*=>[ \t]*(array[ \t]*\(|\[|true)/.test(l)) at(i, 'HTML allowlist permits <script>: escaping no longer blocks scripts')
   })
   if (lang === 'php') {
     if (/wp_ajax_|admin_post_|register_rest_route/.test(all) && !/current_user_can|check_ajax_referer|check_admin_referer|wp_verify_nonce|permission_callback/.test(all)) out.push(`${rel}: AJAX, admin-post or REST handler with no capability or nonce check in this file`)

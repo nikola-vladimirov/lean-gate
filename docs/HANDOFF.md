@@ -11,29 +11,31 @@ Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch 
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 39-49: 2.0.0: trackers, removals, local fixes (2026-11-26)
-- 50-59: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
-- 60-63: 3.0.0: the plan (grilled 2026-12-02)
-- 64-72: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
-- 73-80: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
-- 81-89: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
-- 90-97: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
-- 98-106: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
-- 107-114: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
-- 115-125: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
-- 126-135: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
-- 136-146: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
-- 147-156: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
-- 157-165: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
-- 166-172: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
-- 173-180: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
-- 181-192: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, released: tag `v3.0.2` on `55aa7cb`, `main` and `hub` pushed, GitHub release, installed here)
-- 193-202: 3.0.3: gate friction fixes (2026-12-14, released: tag `v3.0.3` on `4a6bbcd`, `main` and `hub` pushed, GitHub release, installed here)
-- 203-207: 3.0.4: owner-only git (2026-12-14, released: tag `v3.0.4` on `d32272b`, `main` and `hub` pushed, GitHub release, installed here)
-- 208-217: Next
-- 218-221: Commands
-- 222-225: Last lean-gate memory state (migrated 2026-12-02)
-- 226-228: Latest lean-gate memory state
+- 41-51: 2.0.0: trackers, removals, local fixes (2026-11-26)
+- 52-61: 2.1.0: OpenCode Go and the S1 fix (2026-12-02, committed on `hub`, not released)
+- 62-65: 3.0.0: the plan (grilled 2026-12-02)
+- 66-74: 3.0.0-beta.1: build step 1, the rule core (2026-12-02, released as v3.0.0)
+- 75-82: 3.0.0-beta.2: build step 2, migration and tabs (2026-12-02, released as v3.0.0)
+- 83-91: 3.0.0-beta.3: build step 3, machine scan, allowlist, sandbox (2026-12-02, released as v3.0.0)
+- 92-99: 3.0.0-beta.4: build step 4, modes and the lead (2026-12-02, released as v3.0.0)
+- 100-108: 3.0.0-beta.5: build step 5, cards, verdicts, lessons (2026-12-02, released as v3.0.0)
+- 109-116: 3.0.0-beta.6: build step 6, memory homes and layers (2026-12-02, released as v3.0.0)
+- 117-127: 3.0.0-beta.7: build step 7, tokens (2026-12-02, released as v3.0.0)
+- 128-137: 3.0.0-beta.8: build step 8, text pack and end-of-turn rules (2026-12-02, released as v3.0.0)
+- 138-148: 3.0.0-beta.9: build step 9, releases (2026-12-02, released as v3.0.0)
+- 149-158: 3.0.0-beta.10: build step 10, settings repo, setup, views, adapters (2026-12-02, released as v3.0.0)
+- 159-167: 3.0.0-beta.11: build step 11, detect-first setup, mandatory gate, 4-tab panel (2026-12-02, released as v3.0.0)
+- 168-174: 3.0.0: build step 12, docs, full review (2026-12-02, released as v3.0.0)
+- 175-182: 3.0.1: the pill and owner buttons (2026-12-02, pushed to `main` and `hub` as `40682b5`, installed here; tag and release wait for Reviewed)
+- 183-194: 3.0.2: surfaces in the desktop app, folder-aware facts and workflow (2026-12-09, released: tag `v3.0.2` on `55aa7cb`, `main` and `hub` pushed, GitHub release, installed here)
+- 195-204: 3.0.3: gate friction fixes (2026-12-14, released: tag `v3.0.3` on `4a6bbcd`, `main` and `hub` pushed, GitHub release, installed here)
+- 205-209: 3.0.4: owner-only git (2026-12-14, released: tag `v3.0.4` on `d32272b`, `main` and `hub` pushed, GitHub release, installed here)
+- 210-570: 4.0 build (branch `claude/lean-4-0-bff8e5`, from 2026-12-17)
+- 571-577: WordPress standards update (branch `claude/wp-standards-2026-12-18-e54f00`, 2026-12-18, not merged)
+- 578-605: Next
+- 606-609: Commands
+- 610-613: Last lean-gate memory state (migrated 2026-12-02)
+- 614-616: Latest lean-gate memory state
 <!-- /toc -->
 
 ## 2.0.0: trackers, removals, local fixes (2026-11-26)
@@ -565,6 +567,13 @@ Phase gates, in order. Commands: `claude plugin test .`, `bash bin/lean-gate sel
     - A `cd` inside `( )` is followed as if it ran in the shell itself, so what comes after the subshell is judged in that folder: `(cd X/_lean && ls); cp a b` is refused (the safe side).
     - A workspace folder that is itself a git repo has no `_templates/` that counts (the same as for `_lean/`); the owner's real workspace and the TEST copy are not repos, and the real workspace has no `_lean/` or `_templates/` yet.
   - **Checks (2026-12-18):** `tsc -p tsconfig.json` in `core/` exit 0 (`core/dist/vault.js` rebuilt, and the selftest's fresh-build comparison passed); `tsc --noEmit -p .` exit 0; ESLint from `core/` on `jobs-cli.mjs`, `templates-cli.mjs`, `vault.ts` and `vault.test.ts` 0 errors (73 warnings of the usual kinds), and with that config on the hooks files `gate.ts` 13 errors, `register.tsx` 3 and `mod.test.tsx` 2 (all there before, none on a changed line) and `gate.test.ts` 0; `claude plugin test .` 587 pass, 0 fail in 40 files (581 before, 6 new); `selftest ok`, exit 0, 435 s, with no other builder running.
+
+## WordPress standards update (branch `claude/wp-standards-2026-12-18-e54f00`, 2026-12-18, not merged)
+
+- Job `docs/jobs/2026-12-18-wp-standards-2/` in the main checkout (git-ignored); the what-changed list is its `output/what-changed.md`. Sources read for 2026-11-11 to 2026-12-18: handbook pages modified in that window (found through the developer.wordpress.org REST API with `modified_after`), the three tools' GitHub releases, core dev notes, the WooCommerce developer blog, Patchstack, Wordfence, WPScan.
+- Changed: `skills/lean-gate/WORDPRESS.md` (WordPress 7.2 and PHP 8.6 notes, minimum tool versions, WooCommerce gateway and block-hook rules, five security rules, two fix rows, Plugin Check 2.2.0), `skills/lean-gate/reference/wp-plugin-handbook.md` (four changed pages, a new plugin-security section, two machine-checkable patterns), `skills/lean-gate/reference/README.md`, `core/audit-cli.mjs` (two `audit security` checks: role from request data, `script` in an HTML allowlist) and `bin/lib/selftest.sh` (their tests). The three copied reference files match upstream, which has not changed them.
+- Waiting on the owner: the merge, then `updated` and the tool versions (WPCS 3.4.1, Plugin Check 2.2.0, phpstan-wordpress 2.0.5) in `skills/lean-gate/reference/wp-standards.json`.
+- The worktree had to be registered first: `bash bin/lean-gate project setup --yes` from PowerShell printed `node not found ... skipped (fail open)`, so the folder stayed unregistered; `node core/cli.mjs project setup --yes` worked. `.lean-project-setup` is left uncommitted.
 
 ## Next
 
