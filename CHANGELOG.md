@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Added:
+- `lean-gate project list`: the registered projects as JSON (read-only). The Obsidian Projects pane uses it to list every registered project inside the vault, not only the folders with an `AGENTS.md`; with an older lean-gate it still lists the `AGENTS.md` folders.
+
 ## 4.0.0 (2026-12-18)
 
 Added:

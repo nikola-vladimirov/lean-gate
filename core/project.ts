@@ -74,6 +74,11 @@ export function registryList(text: string | undefined): unknown[] | undefined {
   return Array.isArray(v) ? v : undefined
 }
 
+// The registry's usable entries: a name and a path, both non-empty, the path with forward slashes. [] when it is not a list.
+export function registryEntries(text: string | undefined): { name: string; path: string }[] {
+  return (registryList(text) ?? []).map(obj).flatMap(o => (typeof o.name === 'string' && typeof o.path === 'string' && o.name !== '' && o.path !== '' ? [{ name: o.name, path: slash(o.path) }] : []))
+}
+
 export function detect(f: Facts): Detection {
   const dir = slash(f.dir)
   const has = (n: string) => f.names.includes(n)
@@ -151,7 +156,7 @@ export function detect(f: Facts): Detection {
   const trackers = Array.isArray(f.global.trackers) ? f.global.trackers.map(obj) : []
   const tracker = trackers.find(t => typeof t.name === 'string' && Array.isArray(t.paths) && t.paths.some(p => typeof p === 'string' && p.trim() !== '' && within(dir, p)))?.name as string | undefined
 
-  const entries = (registryList(f.registry) ?? []).map(obj).flatMap(o => (typeof o.name === 'string' && typeof o.path === 'string' && o.name !== '' && o.path !== '' ? [{ name: o.name, path: slash(o.path) }] : []))
+  const entries = registryEntries(f.registry)
   const holder = entries.filter(p => within(dir, p.path)).sort((a, b) => b.path.length - a.path.length)[0]
   const registered = holder !== undefined && key(holder.path) === key(dir) ? holder : undefined
   const inside = registered === undefined ? holder : undefined
