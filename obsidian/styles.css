@@ -96,7 +96,8 @@
 
 .lean-gate-link:focus-visible,
 .lean-gate-pane button:focus-visible,
-.lean-gate-pane select:focus-visible {
+.lean-gate-pane select:focus-visible,
+.lean-gate-command:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
 }
@@ -120,4 +121,32 @@
 .lean-gate-why {
   width: 100%;
   margin: 4px 0;
+}
+
+/* The answer of a Health Fix: what the command printed, and the command to copy when the Fix is the owner's. */
+.lean-gate-result {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.lean-gate-output,
+.lean-gate-command {
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  background: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lean-gate-command {
+  resize: vertical;
 }

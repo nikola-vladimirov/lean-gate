@@ -5,12 +5,15 @@ import { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting, TFile, ty
 import { homedir } from 'os'
 import {
   DEFAULT_SETTINGS,
+  LIST_HEALTH,
   LIST_HELPERS,
   LIST_JOBS,
   LIST_MODELS,
   LIST_RUNS,
   clip,
   filterMatchers,
+  fixShown,
+  healthFixArgs,
   indexVault,
   inFolder,
   isExcluded,
@@ -27,18 +30,21 @@ import {
   runArgs,
   slash,
   verdictArgs,
+  type FixShown,
   type Resolved,
   type Settings,
   type VaultIndex,
   type Verdict,
 } from './lean'
-import { parseBoardExport, parseJobList, parseRunnerList, parseScanStatus, type Helper, type JobRow, type RunRow, type Tool } from './parse'
+import { parseBoardExport, parseHealth, parseJobList, parseRunnerList, parseScanStatus, type Helper, type HealthFinding, type HealthReport, type JobRow, type RunRow, type Tool } from './parse'
 import { isFile, probe, readHead, run, shown, type Result } from './run'
-import { PANES, askWhy, NOW } from './views'
+import { PANES, askFix, askWhy, NOW } from './views'
 
 const CLI_MS = 60_000
-// A job can take a while: the helper has its own limits, and this is only the last stop.
+// A job can take a while: the helper has its own limits, and this is only the last stop. A Fix that zips a big folder is the same.
 const RUN_MS = 30 * 60_000
+// One Fix at a time, whichever finding it is for (lean-gate keeps a lock of its own as well).
+const FIX_KEY = 'health-fix'
 // At most this many notes are looked through for placeholders.
 const MAX_SCAN = 20_000
 const MAX_HITS = 200
@@ -53,11 +59,19 @@ export interface Placeholder {
   path: string
   title: string
 }
+// The last Fix pressed in the Health pane: which finding, how it ended and what it printed.
+export interface FixResult {
+  title: string
+  shown: FixShown
+  text: string
+}
 
 export default class LeanGatePlugin extends Plugin {
   options: Settings = { ...DEFAULT_SETTINGS }
   // The helper picked in the Inspector for the next run; empty is the usual order.
   model = ''
+  // The answer of the last Fix, kept here so the Health pane draws it again after it reads the list anew. The pane's Dismiss clears it.
+  fixed: FixResult | undefined
   private busy = new Set<string>()
   private listeners = new Set<() => void>()
   private later: number | undefined
@@ -200,6 +214,12 @@ export default class LeanGatePlugin extends Plugin {
     return parseScanStatus((await this.cli(LIST_MODELS, '')).out)
   }
 
+  // What Health found, from `health --json` run in the vault. The report is empty-handed when the command did not answer in that form.
+  async health(): Promise<{ report: HealthReport | undefined; result: Result }> {
+    const result = await this.cli(LIST_HEALTH, '')
+    return { report: result.ok ? parseHealth(result.out) : undefined, result }
+  }
+
   async helpers(): Promise<{ helpers: Helper[]; result: Result }> {
     const result = await this.cli(LIST_HELPERS, '')
     return { helpers: parseRunnerList(result.out), result }
@@ -268,6 +288,22 @@ export default class LeanGatePlugin extends Plugin {
       new Notice(`Running ${name} with ${this.model === '' ? 'the usual order of helpers' : this.model}. This can take a few minutes.`)
       const r = await this.cli(args, project, RUN_MS)
       new Notice(shown(r), 12000)
+    })
+  }
+
+  // The Fix button of the Health pane. A window says what the Fix will do and that a backup is made first; on yes `health fix <id>` runs
+  // once and its answer is kept for the pane. An exit 3 means the Fix is the owner's (or needs a choice): lean-gate printed the
+  // command, the pane shows it to copy, and nothing here runs it or tries again.
+  async fixFinding(finding: HealthFinding): Promise<void> {
+    if (this.isBusy(FIX_KEY)) {
+      new Notice('A Fix is already being worked on.')
+      return
+    }
+    if (!(await askFix(this.app, finding))) return
+    await this.working(FIX_KEY, 'A Fix', async () => {
+      this.fixed = undefined
+      const r = await this.cli(healthFixArgs(finding.id), '', RUN_MS)
+      this.fixed = { title: finding.title, shown: fixShown(r), text: shown(r) }
     })
   }
 

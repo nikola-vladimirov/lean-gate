@@ -3,11 +3,16 @@ import { expect, test } from 'claude-code/testing'
 import { isPlaceholder as coreIsPlaceholder, placeholderTitle as coreTitle } from '../core/placeholders'
 import {
   DEFAULT_SETTINGS,
+  FINDING_ID,
+  LIST_HEALTH,
   carefulWord,
   checkWord,
   describeHelper,
   filterMatchers,
   findBash,
+  fixPlan,
+  fixShown,
+  healthFixArgs,
   inFolder,
   indexVault,
   isExcluded,
@@ -32,6 +37,7 @@ import {
   verdictArgs,
   type Machine,
 } from './lean'
+import { parseHealth } from './parse'
 
 const JOB = '2026-12-17-fix-login'
 
@@ -278,4 +284,91 @@ test('P5: mapLimit keeps the order of the answers and never runs more than the l
   expect(most).toBe(3)
   expect(await mapLimit([], 4, async (n: number) => n)).toEqual([])
   expect(await mapLimit([1, 2], 8, async n => n + 1)).toEqual([2, 3])
+})
+
+const GOOD_IDS = ['duplicate-tools', 'skills-everywhere', 'path-local-bin', 'launcher-opencode', 'path-ollama', 'moved-lmstudio', 'old-plugin-versions', 'wp-standards-stale', 'launcher-', 'a', '0', 'x'.repeat(80)]
+const BAD_IDS = ['--help', '-rf', '--workspace', '-a', '../x', 'a/b', 'a b', 'a;rm', '$(x)', 'a`b`', 'Upper', 'a_b', 'a.b', '', ' ', '\n', 'a\nb', 'x'.repeat(81), 'aä']
+
+test('P7: a Health Fix is built only for an id of the kind health.ts makes, so an id can never become an option', () => {
+  expect(LIST_HEALTH).toEqual(['health', '--json'])
+  for (const id of GOOD_IDS) expect(healthFixArgs(id)).toEqual(['health', 'fix', id])
+  for (const bad of BAD_IDS) expect(() => healthFixArgs(bad)).toThrow('not a finding id')
+})
+
+test('P7: the id pattern here and the one the health list is read with agree on every id', () => {
+  const kept = (id: string): boolean => {
+    const text = JSON.stringify({ findings: [{ id, title: 'a finding', lines: [], fix: { kind: 'hand', steps: 'do it' } }] })
+    return parseHealth(text)?.findings.length === 1
+  }
+  for (const id of [...GOOD_IDS, ...BAD_IDS]) {
+    expect(FINDING_ID.test(id)).toBe(kept(id))
+    expect(kept(id)).toBe(GOOD_IDS.includes(id))
+  }
+})
+
+test('P7: the window before a Fix says what it does and that a backup is made first; for a Fix Health does not run it says nothing is changed', () => {
+  expect(fixPlan({ kind: 'run', does: 'Parks them in C:/Users/me/.claude/skills-off/. Nothing is deleted.' })).toEqual([
+    'Parks them in C:/Users/me/.claude/skills-off/. Nothing is deleted.',
+    'A backup is made first. When it is done it says what it did and how to undo it.',
+  ])
+  const owner = fixPlan({ kind: 'owner', command: 'lean-gate standards update', why: 'it starts the update' })
+  expect(owner[0]).toBe('This one is yours to run, because it starts the update.')
+  expect(owner[1]).toContain('Health does not run it')
+  expect(owner[1]).toContain('(lean-gate standards update)')
+  const hand = fixPlan({ kind: 'hand', steps: 'Move the hook entry.' })
+  expect(hand[0]).toBe('This one needs your choice. Move the hook entry.')
+  expect(hand[1]).toContain('Health does not run it')
+  // Nothing is run for these two, so the window does not say a backup is made for them; it says the rule for a Fix that is run.
+  for (const plan of [owner, hand]) {
+    expect(plan.join(' ')).toContain('Nothing is changed. (A Fix that Health does run makes a backup first.)')
+    expect(plan.join(' ')).not.toContain('A backup is made first')
+  }
+})
+
+// What `lean-gate health fix <id>` printed for a Fix that is not run (core/health-cli.mjs runFix, texts of core/health.ts).
+const OWNER_OUT = [
+  'Not run: WordPress standards last updated 40 days ago',
+  'This one is yours to run, because it starts the update: it only writes a brief, and the guide changes only after you approve the merge:',
+  '  lean-gate standards update',
+  '',
+].join('\n')
+const PATH_COMMAND = "$p = [string][Environment]::GetEnvironmentVariable('Path', 'User'); [IO.File]::WriteAllText('C:\\Users\\me\\.claude\\lean-gate\\backups\\health-2026-12-18\\user-path.txt', $p); [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + 'C:\\Users\\me\\.local\\bin'), 'User')"
+const PATH_OUT = ['Not run: C:/Users/me/.local/bin is not on the PATH, so a terminal cannot find what is in it', 'This one is yours to run, because it changes your user PATH, which is yours; the command saves the old value first:', `  ${PATH_COMMAND}`, ''].join('\n')
+const HAND_OUT = 'Not run: Code guards run on every edit in every project: laravel-guard.mjs\nThis one needs your choice. Move the hook entry into the .claude/settings.local.json of each project that needs it.\n'
+const NET_OUT = 'Not run: The scan found ollama\nIt would change C:/Users/me/.claude/lean-gate/machine.json, which is yours. Make the change yourself.\n'
+
+test('P7: the answer of a Fix by its exit code: 0 done, 1 refused, 2 unknown, 3 not run, with the command it printed', () => {
+  expect(fixShown({ code: 0, out: 'Parked 2 skills in C:/Users/me/.claude/skills-off/ (next session). Nothing was deleted.\n' })).toEqual({ how: 'done', headline: 'Done.' })
+  expect(fixShown({ code: 1, out: '' })).toEqual({ how: 'refused', headline: 'The Fix was refused or did not finish. lean-gate says:' })
+  expect(fixShown({ code: 2, out: '' })).toEqual({ how: 'unknown', headline: 'lean-gate does not list this finding now: it may be fixed already. It says:' })
+  // Exit 3 is the owner's: the command is shown, and it is the one the Fix printed.
+  expect(fixShown({ code: 3, out: OWNER_OUT })).toEqual({ how: 'yours', headline: 'Not run. Run this yourself in a terminal:', command: 'lean-gate standards update' })
+  expect(fixShown({ code: 3, out: OWNER_OUT.replace(/\n/g, '\r\n') }).command).toBe('lean-gate standards update')
+  expect(fixShown({ code: 3, out: PATH_OUT }).command).toBe(PATH_COMMAND)
+  // Exit 0 with nothing printed is lean-gate failing open (no node on the PATH): nothing was done, so it is not Done.
+  expect(fixShown({ code: 0, out: '' })).toEqual({ how: 'stopped', headline: 'The Fix printed nothing, so it did not run. It says:' })
+  expect(fixShown({ code: 0, out: ' \r\n' }).how).toBe('stopped')
+})
+
+test('P7: exit 3 without a command (a Fix that needs a choice, or one that would write the owner\'s file) shows no command to copy', () => {
+  const none = { how: 'yours', headline: 'Not run. Health does not do this one for you. It says:' }
+  expect(fixShown({ code: 3, out: HAND_OUT })).toEqual(none)
+  expect(fixShown({ code: 3, out: NET_OUT })).toEqual(none)
+  expect(fixShown({ code: 3, out: '' })).toEqual(none)
+  // Only the line under "This one is yours to run", two spaces in, is a command; nothing else in the text is taken for one.
+  expect(fixShown({ code: 3, out: 'This one is yours to run, because x:\nlean-gate scan\n  lean-gate scan\n' }).command).toBeUndefined()
+  expect(fixShown({ code: 3, out: 'This one is yours to run, because x:\n\n  lean-gate scan\n' }).command).toBeUndefined()
+  expect(fixShown({ code: 3, out: '  lean-gate scan\nNot run: x\n' }).command).toBeUndefined()
+  expect(fixShown({ code: 3, out: `This one is yours to run, because x:\n  ${'x'.repeat(2001)}\n` }).command).toBeUndefined()
+  expect(fixShown({ code: 3, out: `This one is yours to run, because x:\n  ${'x'.repeat(2000)}\n` }).command?.length).toBe(2000)
+  // The first command wins, and the other lines are not part of it.
+  expect(fixShown({ code: 3, out: 'This one is yours to run, because x:\n  lean-gate scan\n  rm -rf /\n' }).command).toBe('lean-gate scan')
+})
+
+test('P7: a Fix that could not run, was stopped or ended with another code is stopped, whatever else it printed', () => {
+  for (const r of [{ out: '', problem: 'C:/Program Files/Git/bin/bash.exe was not found.' }, { out: '', problem: 'It took longer than 30 minutes and was stopped.' }, { code: 3, out: OWNER_OUT, problem: 'x' }, { out: OWNER_OUT }]) {
+    expect(fixShown(r)).toEqual({ how: 'stopped', headline: 'The Fix could not run, or was stopped. It says:' })
+  }
+  expect(fixShown({ code: 127, out: '' })).toEqual({ how: 'stopped', headline: 'The Fix stopped with exit code 127. It says:' })
+  expect(fixShown({ code: 4, out: OWNER_OUT }).command).toBeUndefined()
 })

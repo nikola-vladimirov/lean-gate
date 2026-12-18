@@ -246,3 +246,70 @@ export function parseContract(text: string): ContractView {
 export function checkLine(text: string | undefined): string {
   return clip(noBom(text ?? '').split(/\r?\n/, 1)[0]?.trim() ?? '', 200)
 }
+
+// ---- lean-gate health --json: `{ date, backups, workspace, findings: [{ id, title, lines, fix }] }` (core/health-cli.mjs)
+
+// How a Fix is done (core/health.ts Fix): run by Health, the owner's to run, or the owner's to choose.
+export type HealthFix = { kind: 'run'; does: string } | { kind: 'owner'; command: string; why: string } | { kind: 'hand'; steps: string }
+export interface HealthFinding {
+  id: string
+  title: string
+  lines: string[]
+  fix: HealthFix
+}
+export interface HealthReport {
+  backups: string
+  findings: HealthFinding[]
+  // The findings left out because they did not fit: an id that health.ts never makes (it reaches a command line), or a Fix of a kind not known here.
+  skipped: number
+}
+// What health.ts makes ids of (a slug of lower-case letters, digits and dashes) and never one that starts with a dash. The same
+// pattern as FINDING_ID in lean.ts, which checks an id again before it reaches a command line; lean.test.ts checks the two agree.
+const FINDING_ID = /^[a-z0-9][a-z0-9-]{0,79}$/
+const MAX_LINES = 20
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const words = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? clip(v, max) : undefined)
+
+function healthFix(v: unknown): HealthFix | undefined {
+  if (!isObject(v)) return undefined
+  const { kind, does, command, why, steps } = v
+  if (kind === 'run') {
+    const d = words(does, 1200)
+    return d === undefined ? undefined : { kind, does: d }
+  }
+  if (kind === 'owner') {
+    // The command to copy is read from what the Fix prints (fixShown in lean.ts), never from here: this one is only for the window.
+    const c = words(command, 2000)
+    const w = words(why, 500)
+    return c === undefined || w === undefined ? undefined : { kind, command: c, why: w }
+  }
+  const s = kind === 'hand' ? words(steps, 1200) : undefined
+  return s === undefined ? undefined : { kind: 'hand', steps: s }
+}
+
+function healthFinding(v: unknown): HealthFinding | undefined {
+  if (!isObject(v)) return undefined
+  const { id, title, lines, fix } = v
+  const how = healthFix(fix)
+  if (typeof id !== 'string' || !FINDING_ID.test(id) || typeof title !== 'string' || title === '' || !Array.isArray(lines) || how === undefined) return undefined
+  return { id, title: clip(title, 300), lines: lines.filter((l): l is string => typeof l === 'string').slice(0, MAX_LINES).map(l => clip(l, 500)), fix: how }
+}
+
+// The findings of `health --json`, or undefined when the text is not that JSON (not read, never guessed at).
+export function parseHealth(text: string): HealthReport | undefined {
+  let json: unknown
+  try {
+    json = JSON.parse(noBom(text))
+  } catch {
+    return undefined
+  }
+  if (!isObject(json) || !Array.isArray(json.findings)) return undefined
+  const findings: HealthFinding[] = []
+  let skipped = 0
+  for (const item of json.findings) {
+    const one = healthFinding(item)
+    if (one === undefined || findings.length >= MAX_ROWS) skipped++
+    else findings.push(one)
+  }
+  return { backups: words(json.backups, 300) ?? '', findings, skipped }
+}

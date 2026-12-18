@@ -1,19 +1,25 @@
-// 4.0 P4 (D8, D9, D31, D48, D50): `lean-gate job new | list | stage | brief | set | verdict | check | archive`, jobs as folders. bin/lib/jobs.sh
-// runs the delegate around it; this does the file work and every check, with the pure rules in core/jobs.ts. A job is
+// 4.0 P4 (D8, D9, D31, D48, D50): `lean-gate job new | list | run | stage | brief | set | verdict | check | archive`, jobs as folders. This does
+// the file work and every check, with the pure rules in core/jobs.ts, and (4.0 P8 batch 5, from bin/lib/jobs.sh) runs the delegate and
+// the board around it: `run`, `stage` and `verdict` are the whole flows. A job is
 // <project>/docs/jobs/YYYY-MM-DD-short-name/ with CONTEXT.md (the contract), output/ and check.md. The project is the git top level,
 // else the current folder. A job is named on the command line by its folder name, or by its name after the date when only one job
-// has it. `stage <NN or name>` makes the job for one stage of the project (stages/NN_name/); `brief <job>` and
-// `set <job> key=value...` are for bin/lib/jobs.sh. Exit codes: 0 done, 1 refused, 2 usage, 3 a failed check stops the run (or the
-// stage), 4 the job waits for its verdict.
+// has it. `stage <NN or name>` makes the job for one stage of the project (stages/NN_name/) and runs it; `brief <job>` and
+// `set <job> key=value...` are the two steps `run` uses. Exit codes: 0 done, 1 refused, 2 usage, 3 a failed check stops the run (or the
+// stage), or no helper answered, 4 the job waits for its verdict.
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import * as B from './dist/board.js'
+import * as D from './dist/delegate.js'
 import * as J from './dist/jobs.js'
 import * as S from './dist/scan.js'
 import * as G from './dist/stages.js'
 import * as V from './dist/vault.js'
+import { boardAppend, boardFile } from './board-cmd.mjs'
 import { sharedFor, sharedReal } from './vault-cli.mjs'
+
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cli.mjs')
 
 const USAGE = [
   'lean-gate job new <short-name> [--kind read|code|review]',
@@ -540,9 +546,112 @@ function usage() {
   process.exitCode = 2
 }
 
-export function runJob(args) {
+// ---- run, stage and verdict: the delegate and the board around the steps above (from bin/lib/jobs.sh)
+
+// Runs one of this file's own synchronous steps and gives back the lines it printed on stdout and the exit code it set; what it says
+// on stderr goes out as it is said.
+function capture(step, args) {
+  const lines = []
+  const log = console.log
+  const saved = process.exitCode
+  process.exitCode = 0
+  console.log = (...parts) => lines.push(parts.join(' '))
+  try {
+    step(args)
+  } finally {
+    console.log = log
+  }
+  const code = Number(process.exitCode ?? 0)
+  process.exitCode = saved
+  return { code, lines }
+}
+
+// The empty file a failed run reserved goes; an output with text in it stays, and so does anything that is not a job's answer file.
+function removeReserved(out) {
+  const st = lstat(out)
+  if (!D.reservedOutput(out) || st?.isFile() !== true || st.size > 1_000_000 || D.hasAnswer(fs.readFileSync(out))) return
+  fs.rmSync(out, { force: true })
+}
+
+// job run <job> [model]: the check (brief), the delegate from the project root, then the job and its card put in agreement. Exit 3: the
+// check failed or no helper answered; 4: a verdict is owed first.
+async function jobRun(args) {
+  if (args.length < 1 || args.length > 2) return stop(1, 'job run: give <job> [model]')
+  const [id = '', model = ''] = args
+  if (model !== '' && !D.validPreferId(model)) return stop(1, `job run: ${model} is not a model id (runner/model, as ollama/qwen3:8b)`)
+  // A failed check exits 3 with its reason already printed, and nothing is sent.
+  const spec = capture(runBrief, [id])
+  if (spec.code !== 0) {
+    process.exitCode = spec.code
+    return
+  }
+  const [brief = '', out = '', kind = ''] = (spec.lines[0] ?? '').split('\t')
+  if (!(lstat(brief)?.isFile() === true && out !== '' && kind !== '')) return stop(1, 'job run: the check gave no brief')
+  // The job is named once, by the folder the check found, so a name another job takes meanwhile cannot move the later steps.
+  const job = path.basename(path.dirname(brief))
+  // The delegate runs in the project root, where @file paths are read from and the board is found.
+  const top = projectRoot()
+  const { consoleIo, delegateCommand } = await import('./delegate-cli.mjs')
+  const printed = []
+  const rc = await delegateCommand(['run', brief, out, kind, ...(model === '' ? [] : [model])], { ...consoleIo(top), out: line => printed.push(line) })
+  if (printed.length > 0) console.log(printed.join('\n'))
+  if (rc !== 0) {
+    removeReserved(out)
+    capture(runSet, [job, 'status=draft'])
+    process.exitCode = rc
+    return
+  }
+  const card = D.lastCard(printed)
+  if (capture(runSet, [job, 'status=waiting', ...(card === undefined ? [] : [`card=${card}`])]).code !== 0) return stop(1, `job run: the answer is in ${out}, but the job's status was not saved`)
+  // The card names its job, so the board reads as a list of jobs.
+  if (card !== undefined) {
+    try {
+      boardAppend('note', card, `job docs/jobs/${job}`, path.resolve(top, boardFile(top)))
+    } catch {
+      // the note is a courtesy: the card and the job already agree
+    }
+  }
+  console.log(`job ${job}: the answer is in ${out}; judge it with lean-gate job verdict ${job} accepted|fixed|redone [why]`)
+}
+
+// job stage <NN or name> [model]: the node side checks the stage and makes the job (exit 3 and nothing made when the stage cannot
+// run), then it runs like any job. The model is checked first, so a bad one leaves no job behind.
+async function jobStage(args) {
+  if (args.length < 1 || args.length > 2) return stop(1, 'job stage: give <NN or name> [model]')
+  const [stage = '', model = ''] = args
+  if (model !== '' && !D.validPreferId(model)) return stop(1, `job stage: ${model} is not a model id (runner/model, as ollama/qwen3:8b)`)
+  const made = capture(runStage, [stage])
+  if (made.code !== 0) {
+    process.exitCode = made.code
+    return
+  }
+  await jobRun([made.lines[0] ?? '', ...(model === '' ? [] : [model])])
+}
+
+// job verdict <job> accepted|fixed|redone [why]: the board first, since it can refuse (only the lead writes verdicts, the card must have
+// a run), and then the job stays as it was.
+function jobVerdict(args) {
+  if (args.length < 2) return stop(1, 'job verdict: give <job> accepted|fixed|redone [why]')
+  const [id = '', word = '', ...rest] = args
+  const why = rest.join(' ')
+  const given = why === '' ? [] : [why]
+  // The check prints the job's folder name and its card, tab-separated; the name is used from here on.
+  const found = capture(runVerdict, ['--check', id, word, ...given])
+  if (found.code !== 0) {
+    process.exitCode = found.code
+    return
+  }
+  const [job = '', card = ''] = (found.lines[0] ?? '').split('\t')
+  if (card !== '') {
+    const board = spawnSync(process.execPath, [CLI, 'board-cmd', 'verdict', card, word, ...given], { cwd: projectRoot(), stdio: 'inherit', shell: false, windowsHide: true, timeout: 300000 })
+    if (board.status !== 0) return stop(1, `job verdict: the board did not take it, so the job is unchanged (to judge it without the card: lean-gate job set ${job} card=)`)
+  }
+  runVerdict([job, word, ...given])
+}
+
+export async function runJob(args) {
   const [cmd = '', ...rest] = args
-  const table = { new: runNew, list: runList, stage: runStage, brief: runBrief, set: runSet, verdict: runVerdict, check: runCheck, archive: runArchive }
-  if (Object.hasOwn(table, cmd)) table[cmd](rest)
-  else usage()
+  const table = { new: runNew, list: runList, run: jobRun, stage: jobStage, brief: runBrief, set: runSet, verdict: jobVerdict, check: runCheck, archive: runArchive }
+  if (Object.hasOwn(table, cmd)) await table[cmd](rest)
+  else stop(1, "job: 'new <short-name> [--kind read|code|review]', 'list', 'run <job> [model]', 'stage <NN or name> [model]', 'verdict <job> accepted|fixed|redone [why]', 'check <job>' or 'archive [--days 30] [--apply]'")
 }

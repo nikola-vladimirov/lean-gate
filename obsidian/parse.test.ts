@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { checkLine, noBom, parseBoardExport, parseContract, parseJobList, parseProjectStatus, parseRunnerList, parseScanStatus } from './parse'
+import { checkLine, noBom, parseBoardExport, parseContract, parseHealth, parseJobList, parseProjectStatus, parseRunnerList, parseScanStatus } from './parse'
 
 test('P5: job list lines become rows; the empty message, junk and a name that is not a job folder are skipped', () => {
   const text = [
@@ -201,4 +201,87 @@ test('P5: the check line is the first line of check.md, or nothing', () => {
   expect(checkLine('')).toBe('')
   expect(checkLine('x'.repeat(500)).length).toBe(200)
   expect(noBom(`${String.fromCharCode(0xfeff)}pass`)).toBe('pass')
+})
+
+// What `lean-gate health --json` prints (core/health-cli.mjs): one finding of each kind of Fix, with the words of core/health.ts and
+// the paths made up. run.io.ts reads the real command's answer with the same parser.
+const FIXES = {
+  run: {
+    id: 'skills-everywhere',
+    title: '2 WordPress skills are listed at the start of every session, in every project',
+    lines: ['A session pays for each listed skill, in projects that never use it.'],
+    fix: { kind: 'run', does: 'Parks them in C:/Users/me/.claude/skills-off/ (the same as lean-gate pack off wp). lean-gate pack on <name> brings a set back; nothing is deleted.' },
+  },
+  hand: {
+    id: 'guards-everywhere',
+    title: 'Code guards run on every edit in every project: laravel-guard.mjs',
+    lines: ["They are hooks in C:/Users/me/.claude/settings.json. A guard for one kind of project belongs in that project's own .claude/settings.local.json, so other projects do not pay for it."],
+    fix: { kind: 'hand', steps: "Move the hook entry into the .claude/settings.local.json of each project that needs it, then take it out of C:/Users/me/.claude/settings.json. Health does not edit your hooks for you." },
+  },
+  owner: {
+    id: 'wp-standards-stale',
+    title: 'WordPress standards last updated 40 days ago',
+    lines: ['The guide and its checks were last brought up to date on 2026-11-08; lean-gate asks for an update after 30 days.', 'The update is read and written by the lead session, on a branch; nothing changes until you approve the merge.'],
+    fix: { kind: 'owner', command: 'lean-gate standards update', why: 'it starts the update: it only writes a brief, and the guide changes only after you approve the merge' },
+  },
+}
+const health = (findings: unknown[]): string => JSON.stringify({ date: '2026-12-18', backups: 'C:/Users/me/.claude/lean-gate/backups', workspace: null, findings }, null, 2)
+
+test('P7: the health list gives each finding with its Fix, the three kinds of Fix kept apart', () => {
+  const report = parseHealth(health([FIXES.run, FIXES.hand, FIXES.owner]))
+  expect(report?.backups).toBe('C:/Users/me/.claude/lean-gate/backups')
+  expect(report?.skipped).toBe(0)
+  expect(report?.findings).toEqual([FIXES.run, FIXES.hand, FIXES.owner])
+  // A byte order mark and Windows line ends do not matter.
+  expect(parseHealth(`${String.fromCharCode(0xfeff)}${health([FIXES.owner]).replace(/\n/g, '\r\n')}`)?.findings.map(f => f.id)).toEqual(['wp-standards-stale'])
+  // A finding with no lines (a loose backup has none) still has its Fix.
+  expect(parseHealth(health([{ ...FIXES.run, id: 'loose-backups', lines: [] }]))?.findings[0]?.lines).toEqual([])
+})
+
+test('P7: an empty list is an empty report; text that is not that JSON is not read at all', () => {
+  expect(parseHealth(health([]))).toEqual({ backups: 'C:/Users/me/.claude/lean-gate/backups', findings: [], skipped: 0 })
+  expect(parseHealth('{"findings": []}')).toEqual({ backups: '', findings: [], skipped: 0 })
+  // Broken JSON, the plain-words listing, an older lean-gate's help text and JSON of another shape: undefined, never an empty list.
+  for (const text of ['', '{"findings": [{"id": "a"', 'Health: nothing to fix.', 'lean-gate: health: something went wrong', 'lean-gate health [--workspace <folder>] [--json]', 'null', '[]', '"findings"', '{"date": "2026-12-18"}', '{"findings": "none"}', '{"findings": {"id": "a"}}']) {
+    expect(parseHealth(text)).toBeUndefined()
+  }
+})
+
+test('P7: an id that health.ts never makes is left out and counted, so it can never reach a command line; so is a finding that does not fit', () => {
+  const bad = ['--help', '-rf', '--workspace', '../x', 'a b', 'a;rm', '$(x)', 'Upper', 'a_b', 'a.b', '-a', '', ' ', 'x'.repeat(81), 'aä']
+  const items = [...bad.map(id => ({ ...FIXES.run, id })), { ...FIXES.run, id: 5 }, { ...FIXES.run, id: undefined }, FIXES.owner]
+  const report = parseHealth(health(items))
+  expect(report?.findings.map(f => f.id)).toEqual(['wp-standards-stale'])
+  expect(report?.skipped).toBe(items.length - 1)
+  // The longest and the shortest id that fit, with a dash and a digit inside.
+  expect(parseHealth(health([{ ...FIXES.run, id: 'x'.repeat(80) }, { ...FIXES.run, id: '0' }, { ...FIXES.run, id: 'path-a-1' }]))?.findings.length).toBe(3)
+  // Not a finding: no title, no lines list, a Fix of a kind that is not known, a Fix with a field missing, or not an object at all.
+  const odd = [
+    { ...FIXES.run, title: '' },
+    { ...FIXES.run, title: 7 },
+    { ...FIXES.run, lines: 'one line' },
+    { ...FIXES.run, fix: undefined },
+    { ...FIXES.run, fix: { kind: 'shell', command: 'rm -rf /' } },
+    { ...FIXES.run, fix: { kind: 'run' } },
+    { ...FIXES.run, fix: { kind: 'owner', command: 'lean-gate scan' } },
+    { ...FIXES.run, fix: { kind: 'owner', why: 'it is yours' } },
+    { ...FIXES.run, fix: { kind: 'hand' } },
+    { ...FIXES.run, fix: 'run' },
+    null,
+    'skills-everywhere',
+    [],
+  ]
+  expect(parseHealth(health([...odd, FIXES.hand]))).toMatchObject({ skipped: odd.length, findings: [{ id: 'guards-everywhere' }] })
+})
+
+test('P7: long words are cut, a finding has at most 20 lines, a line that is not text is dropped, and at most 500 findings are read', () => {
+  const long = parseHealth(health([{ ...FIXES.run, title: 't'.repeat(400), lines: [...Array.from({ length: 30 }, (_, i) => `line ${i}`), 5, null, 'x'.repeat(900)] }]))?.findings[0]
+  expect(long?.title.length).toBe(300)
+  expect(long?.lines.length).toBe(20)
+  expect(long?.lines[0]).toBe('line 0')
+  const lines = parseHealth(health([{ ...FIXES.run, lines: ['a', 5, null, { x: 1 }, 'x'.repeat(900), 'b'] }]))?.findings[0]?.lines
+  expect(lines?.map(l => l.length)).toEqual([1, 500, 1])
+  const many = parseHealth(health(Array.from({ length: 520 }, (_, i) => ({ ...FIXES.run, id: `f-${i}` }))))
+  expect(many?.findings.length).toBe(500)
+  expect(many?.skipped).toBe(20)
 })

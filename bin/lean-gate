@@ -51,40 +51,12 @@ for part in "$LIB"/*.sh; do . "$part"; done
 . "$LIB/../../scripts/gate-on.sh"
 
 die() { echo "lean-gate: $*" >&2; exit 1; }
-tok() { echo $(( $(wc -c < "$1") / 4 )); }
 
 # 4.0 P8 batch 3: map, toc, cost, ignore, sessions, review-scope, frontier, lesson and lessons run in Node (core/*-cli.mjs, the
 # shared helpers in core/shell-helpers.mjs). The functions below are the names the dispatch, the selftest and other bash code call.
 cmd_toc() { cmd_core toc "$@"; }
 
 cmd_map() { cmd_core map "$@"; }
-
-# Files Claude Code loads on its own for a session started in $1.
-auto_loaded() {
-  local d mem="" win slug f
-  d=$(cd "$1" && pwd)
-  { [ -f "$HOME/.claude/CLAUDE.md" ] && echo "$HOME/.claude/CLAUDE.md"
-    while :; do
-      for f in CLAUDE.md CLAUDE.local.md .claude/CLAUDE.md; do [ -f "$d/$f" ] && echo "$d/$f"; done
-      if [ -z "$mem" ]; then
-        win=$(cd "$d" && { pwd -W 2>/dev/null || pwd; })
-        slug=$(printf '%s' "$win" | sed 's/[^A-Za-z0-9]/-/g')
-        [ -f "$HOME/.claude/projects/$slug/memory/MEMORY.md" ] && mem="$HOME/.claude/projects/$slug/memory/MEMORY.md" && echo "$mem"
-      fi
-      [ "$d" = / ] || [ "$(dirname "$d")" = "$d" ] && break
-      d=$(dirname "$d")
-    done; } | while IFS= read -r f; do realpath "$f" 2>/dev/null || echo "$f"; done | awk '!seen[$0]++'
-}
-
-# Bytes the session-start hook prints in a folder: "<hook text> <skill block>", split at the skill marker line.
-# stdin is closed: the hook reads one line from it (up to 2 s) and would eat the caller's input.
-start_bytes() {
-  local root tdata
-  root=$(cd "$(dirname "$0")/.." && pwd); tdata=$(mktemp -d)
-  (cd "$1" && CLAUDE_PLUGIN_DATA="$tdata" CLAUDE_PLUGIN_ROOT="$root" bash "$root/scripts/session-start.sh" </dev/null 2>/dev/null) \
-    | LC_ALL=C awk '$0 == "[lean-gate skill loaded at session start]" { s = 1 } { b[s + 0] += length($0) + 1 } END { print b[0] + 0, b[1] + 0 }'
-  rm -rf "$tdata"
-}
 
 cmd_cost() { cmd_core cost "$@"; }
 cmd_ignore() { cmd_core ignore "$@"; }
@@ -177,97 +149,14 @@ cmd_audit_security() { cmd_core audit security "$@"; }
 # skills folder. Read-only.
 cmd_audit_perf() { cmd_core audit perf "$@"; }
 
-# Gain: one line per run (date, project, auto-loaded tokens, hook tokens) in gain.tsv, with the change since the project's last run.
-cmd_gain() {
-  local dir="${1:-.}" data log auto_t=0 f hook_b skill_b
-  [ -d "$dir" ] || die "gain: $dir is not a folder"
-  data=$(data_dir)
-  mkdir -p "$data"; log="$data/gain.tsv"
-  while IFS= read -r f; do [ -n "$f" ] || continue; auto_t=$((auto_t + $(tok "$f"))); done <<EOF
-$(auto_loaded "$dir")
-EOF
-  read -r hook_b skill_b < <(start_bytes "$dir")
-  printf '%s\t%s\t%s\t%s\n' "$(date +%F)" "$(cd "$dir" && basename "$(pwd)")" "$auto_t" "$((hook_b / 4))" >> "$log"
-  echo "GAIN (tokens; change is against the project's previous run; file: $log)"
-  [ "$skill_b" = 0 ] || echo "The hook column leaves out the lean-gate routing card printed at session start: about $((skill_b / 4)) tokens."
-  echo "date	project	auto_loaded	hook	change"
-  awk -F'\t' '{ d = ($2 in prev) ? $3 - prev[$2] : 0; prev[$2] = $3; printf "%s\t%s\t%s\t%s\t%+d\n", $1, $2, $3, $4, d }' "$log" | tail -n 10
-}
-
-# D28, D29: what session start costs (live, or as last printed with --line), what delegation kept out of Claude (the ledger in
-# the plugin data folder) and the MCP servers that load at start (D33).
-ponytail_chars() {
-  local root t; root=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d)
-  # A scratch home: the measurement never touches the real ponytail flag or settings.
-  HOME="$t" USERPROFILE="$t" CLAUDE_CONFIG_DIR="$t" CLAUDE_PLUGIN_ROOT="$root" bash "$root/scripts/run-vendor.sh" ponytail ponytail/hooks/ponytail-activate.js </dev/null 2>/dev/null | wc -c
-  rm -rf "$t"
-}
-# D37: a fresh chat under 10k tokens. Claude Code in this terminal with a short generated system prompt in place of the default
-# one, four built-in tools, no MCP servers, no skill listing, the default output style and no standalone ponytail plugin (its
-# rules go into the prompt in one line). Measured 2026-12-09 (first reply, lean-project): 13788 with six tools, 11771 with four,
-# 10554 also without the style and ponytail text, 4984 outside the workspace CLAUDE.md. --with adds a part back: agents (the
-# Agent tool), wp (skills), search (Grep and Glob).
-cmd_start() {
-  local with="" dry=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --with) [ $# -ge 2 ] || die "start: --with needs agents, wp or search"; with="$with $2"; shift 2 ;;
-      --dry-run) dry=1; shift ;;
-      *) die "start: lean-gate start [--with agents|wp|search]... [--dry-run]" ;;
-    esac
-  done
-  local bin=${LEAN_CLAUDE:-}
-  [ -n "$bin" ] || bin=$(command -v claude 2>/dev/null || true)
-  # The desktop app's own copy, when no claude is on the PATH.
-  [ -n "$bin" ] || bin=$(ls -t "${LOCALAPPDATA:-/nonexistent}"/Claude-Data/*/claude-code/*/*/claude.exe 2>/dev/null | head -n 1)
-  [ -n "$bin" ] || die "start: claude not found; put it on the PATH or set LEAN_CLAUDE to its path"
-  local top state="" f tools="Bash,Read,Edit,Write" slash_flag="--disable-slash-commands"
-  top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-  for f in docs/HANDOFF.md docs/STATE.md HANDOFF.md STATE.md "$(cd "$top" && ls ./*-HANDOFF.md 2>/dev/null | head -n 1)"; do
-    [ -n "$f" ] && [ -f "$top/$f" ] && { state="$top/${f#./}"; break; }
-  done
-  case " $with " in *" search "*) tools="$tools,Grep,Glob" ;; esac
-  case " $with " in *" agents "*) tools="$tools,Agent" ;; esac
-  case " $with " in *" wp "*) slash_flag="" ;; esac
-  local dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate/start" pf
-  mkdir -p "$dir"
-  pf="$dir/$(printf '%s' "$top" | sed 's/[^A-Za-z0-9]/-/g').md"
-  {
-    echo "You are Claude Code, a coding agent for the owner, working in $top. Tools: ${tools//,/, }."
-    if [ -n "$state" ]; then echo "Start by reading the Next section of $state, then only what the task needs."; else echo "This folder has no state file: ask what the task is."; fi
-    echo "Read with grep and line ranges, not whole files. Keep replies short and plain; no em dashes."
-    echo "Make the smallest complete change: reuse what exists, add nothing unasked, never cut validation, security or error handling."
-    echo "Before saying done, question it: re-check this turn's evidence (tests run, output read, diff seen) and say what was not checked."
-    echo "Ask before commit, push, delete, publish or any change outside this folder. No attribution lines in commits."
-  } > "$pf"
-  set -- --system-prompt-file "$pf" --strict-mcp-config ${slash_flag:+"$slash_flag"} --disallowedTools EndConversation \
-    --settings '{"outputStyle":"default","enabledPlugins":{"ponytail@ponytail":false}}' --tools "$tools"
-  if [ "$dry" = 1 ]; then
-    echo "prompt: $pf (about $(( $(wc -c < "$pf") / 4 )) tokens)"
-    printf '%q ' "$bin" "$@"; echo
-    return 0
-  fi
-  echo "lean-gate start: after the first reply, lean-gate tokens shows what this chat started at (target 10000)"
-  exec "$bin" "$@"
-}
-cmd_tokens() {
-  local sub="${1:-report}" d hook card pt
-  # Options alone (--days, --project) are the report's.
-  case "$sub" in --line|report|ledger) shift ;; -*) sub=report ;; *) [ $# -gt 0 ] && shift ;; esac
-  d=$(data_dir)
-  case "$sub" in
-    report)
-      read -r hook card < <(start_bytes .)
-      cmd_core tokens report --ledger "$d/ledger.tsv" --hook "$hook" --card "$card" --ponytail "$(ponytail_chars)" --cwd "$({ pwd -W 2>/dev/null || pwd; })" "$@" ;;
-    --line)
-      hook=$(tr -cd '0-9' 2>/dev/null < "$d/start-chars")
-      pt=$(ponytail_chars)
-      if [ -n "$hook" ]; then cmd_core tokens report --line --ledger "$d/ledger.tsv" --hook "$hook" --ponytail "$pt"
-      else cmd_core tokens report --line --ledger "$d/ledger.tsv"; fi ;;
-    ledger) cmd_core tokens ledger --ledger "$d/ledger.tsv" "$@" ;;
-    *) die "tokens: 'tokens [report] [--days n] [--project name]', 'tokens --line' or 'tokens ledger [--n n]'" ;;
-  esac
-}
+# 4.0 P8 batch 5: gain, start and tokens run in Node. gain: one line per run (date, project, auto-loaded tokens, hook tokens) in
+# gain.tsv with the change since the project's last run (core/gain-cli.mjs). start (D37): a fresh chat under 10k tokens, Claude Code
+# with a short generated system prompt, four tools, no MCP servers and no skill listing (core/start-cli.mjs). tokens (D28, D29,
+# D33): what session start costs, what delegation kept out of Claude and the MCP servers that load at start; it measures the
+# ponytail hook through scripts/run-vendor.mjs in a scratch home (core/tokens-cli.mjs, the pure parts in core/startcmd.ts).
+cmd_gain() { cmd_core gain "$@"; }
+cmd_start() { cmd_core start "$@"; }
+cmd_tokens() { cmd_core tokens-cmd "$@"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 # The host-neutral core (core/cli.mjs) runs the rule layers, the AGENTS.md block and the git hooks. Without node it fails open,

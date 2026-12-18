@@ -309,7 +309,8 @@ cmd_selftest() {
   mvr mode show | grep -q '^mode: Lean' || { echo "FAIL mode show changed after move-to-vault"; fail=1; }
   # D36: the memory notes are copied to _lean/notes/<project>/ and read from there inside the vault
   cmp -s "$mv/cfg/lean-gate/memory/proj/notes.md" "$mv/ws/_lean/notes/proj/notes.md" || { echo "FAIL move-to-vault did not copy the memory notes"; fail=1; }
-  [ "$(cd "$mv/ws/proj" && mem_root)" = "$mv/ws/_lean/notes" ] || { echo "FAIL memory inside the vault does not use _lean/notes: $(cd "$mv/ws/proj" && mem_root)"; fail=1; }
+  mvm=$(cd "$mv/ws/proj" && HOME="$mv/home" cmd_memory list --project proj 2>&1)
+  [ "$mvm" = "1  2026-12-17 [note] vault memory works" ] || { echo "FAIL memory inside the vault does not read _lean/notes: $mvm"; fail=1; }
   sed -i 's/^default_mode: Lean$/default_mode: Quality/' "$mv/ws/_lean/careful.md"
   mvr mode show | grep -q '^mode: Quality' || { echo "FAIL _lean/careful.md was not read before lean-gate.json"; fail=1; }
   mvr mode use Balanced --default | grep -q 'default_mode lives in' || { echo "FAIL a mode write of a key _lean holds was not refused"; fail=1; }
@@ -344,6 +345,21 @@ cmd_selftest() {
   printf '%s' "$out" | grep -q 'additionalContext":"lean-gate, last turn: state-file-fresh: \\"x\\""' || { echo "FAIL pending note was: $out"; fail=1; }
   [ -e "$pn/lean-gate/pending/s1.txt" ] && { echo "FAIL pending note was not removed"; fail=1; }
   [ -z "$(echo '{"session_id":"s1"}' | CLAUDE_CONFIG_DIR="$pn" node "$(dirname "$0")/../scripts/pending-note.mjs")" ] || { echo "FAIL pending note repeated"; fail=1; }
+  # 4.0 P8 batch 5: delegation and jobs run in Node (core/delegate-cli.mjs, core/jobs-cli.mjs). The checks below are the ones the shell had; where one
+  # called a shell function, the name now calls the same function of the Node module, from the folder and with the environment the check sets.
+  dgm="$(dirname "$self")/../core/delegate-cli.mjs"
+  go_model() { selftest_js "$dgm" 'process.stdout.write(m.goModel())'; }
+  tier_model() { selftest_js "$dgm" 'process.stdout.write(m.tierModel(process.argv[2]))' "$1"; }
+  runner_cli() { selftest_js "$dgm" 'process.stdout.write(m.runnerCli())'; }
+  runner_auto() { selftest_js "$dgm" 'process.exitCode = m.runnerAuto() ? 0 : 1'; }
+  delegate_on() { selftest_js "$dgm" 'process.exitCode = m.delegateOn() ? 0 : 1'; }
+  delegate_chain() { selftest_js "$dgm" 'console.log(m.delegateChain().join(" "))'; }
+  prefer_list() { selftest_js "$dgm" 'for (const id of m.preferList(process.argv[2])) console.log(id)' "$1"; }
+  run_on() { selftest_js "$dgm" 'process.exitCode = (await m.runOn(...process.argv.slice(2))) ? 0 : 1' "$@"; }
+  scan_cli() { cmd_core scan "$@"; }
+  job_node() { cmd_core job "$@"; }
+  DEFAULT_OPENCODE_MODEL=$(selftest_js "$dgm" 'process.stdout.write(m.DEFAULT_OPENCODE_MODEL)')
+  DEFAULT_OPENCODE_CLI=$(selftest_js "$dgm" 'process.stdout.write(m.defaultOpencodeCli())')
   # delegation: a runner removed in 2.0 is named once and skipped, so the chain falls back to opencode; it cannot be set again
   dl="$tmp/dl"; mkdir -p "$dl"; printf 'runner=llama\nfallback=llama,opencode\n' > "$dl/.lean-project"
   chain=$(cd "$dl" && delegate_chain 2> "$dl/err")
@@ -382,31 +398,29 @@ cmd_selftest() {
   (cd "$dl" && cmd_delegate set prefer.code 'ollama/qwen3:8b,bad id') > /dev/null 2>&1 && { echo "FAIL set prefer.code took a bad id"; fail=1; }
   (cd "$dl" && cmd_delegate set prefer.code 'ollama/qwen3:8b' > /dev/null) && grep -q '^prefer.code=ollama/qwen3:8b$' "$dl/.lean-project" || { echo "FAIL set prefer.code did not save"; fail=1; }
   printf 'delegate=off\n' > "$dl/.lean-project"
-  (cd "$dl" && LEAN_BOARD="$dl/none.md" cmd_delegate run "$dl/.lean-project" "$dl/out" code) > /dev/null 2> "$dl/err"; rc=$?
+  # (in a Claude folder of its own: were the guard gone, the run must still never reach the real machine scan and a real model)
+  (cd "$dl" && CLAUDE_CONFIG_DIR="$dl" CLAUDE_PLUGIN_DATA="$dl/data" LEAN_BOARD="$dl/none.md" cmd_delegate run "$dl/.lean-project" "$dl/out" code) > /dev/null 2> "$dl/err"; rc=$?
   [ "$rc" = 3 ] && grep -q 'delegation is off for this project' "$dl/err" || { echo "FAIL code run with delegate=off: $rc $(cat "$dl/err")"; fail=1; }
-  # 4.0 D53: OpenCode never runs unless the owner set opencode_unconfined (scan and runner stubbed: no machine file, no model)
-  rm -f "$dl/ran"; printf 'delegate=on\n' > "$dl/.lean-project"; echo '{}' > "$dl/lean-gate.json"
-  ( cd "$dl" && machine_file() { echo "$dl/lean-gate.json"; }; board_open() { :; }; run_on() { echo "$1" >> "$dl/ran"; return 1; }
-    scan_cli() { case "$1" in can-run) echo opencode ;; sandbox) mkdir -p "$4" && cp "$2" "$4/brief.md" ;; *) return 0 ;; esac; }
-    CLAUDE_CONFIG_DIR="$dl" cmd_delegate run "$dl/.lean-project" "$dl/out" free ) > /dev/null 2> "$dl/err"; rc=$?
-  [ "$rc" = 3 ] && grep -q 'OpenCode runs are suspended' "$dl/err" && [ ! -f "$dl/ran" ] || { echo "FAIL OpenCode ran or was not named as suspended: $rc $(cat "$dl/ran" 2>/dev/null) $(cat "$dl/err")"; fail=1; }
-  echo '{"opencode_unconfined": true}' > "$dl/lean-gate.json"
-  ( cd "$dl" && machine_file() { echo "$dl/lean-gate.json"; }; board_open() { :; }; run_on() { echo "$1" >> "$dl/ran"; return 1; }
-    scan_cli() { case "$1" in can-run) echo opencode ;; sandbox) mkdir -p "$4" && cp "$2" "$4/brief.md" ;; *) return 0 ;; esac; }
-    CLAUDE_CONFIG_DIR="$dl" cmd_delegate run "$dl/.lean-project" "$dl/out" free ) > /dev/null 2>&1
-  grep -q '^opencode$' "$dl/ran" 2>/dev/null || { echo "FAIL opencode_unconfined did not let OpenCode run"; fail=1; }
+  # 4.0 D53: OpenCode never runs unless the owner set opencode_unconfined. The one helper that starts is the stand-in named opencode (sw_world),
+  # in a fake Claude folder with a machine scan that lists one OpenCode model: no model is ever started.
+  sw_world "$dl/sw" opencode; swnode=$(node -p 'process.execPath'); swnode=${swnode//\\//}; printf 'delegate=on\n' > "$dl/.lean-project"; printf 'Do it.\n' > "$dl/brief.md"
+  printf '{"opencode_cli":"%s"}\n' "$swnode" > "$dl/sw/cfg/lean-gate.json"
+  ( cd "$dl" && sw_env "$dl/sw" && LEAN_BOARD="$dl/sw/BOARD.md" cmd_delegate run "$dl/brief.md" "$dl/out" free ) > /dev/null 2> "$dl/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'OpenCode runs are suspended' "$dl/err" && [ ! -s "$dl/sw/log" ] || { echo "FAIL OpenCode ran or was not named as suspended: $rc $(cat "$dl/sw/log" 2>/dev/null) $(cat "$dl/err")"; fail=1; }
+  printf '{"opencode_cli":"%s","opencode_unconfined":true}\n' "$swnode" > "$dl/sw/cfg/lean-gate.json"
+  ( cd "$dl" && sw_env "$dl/sw" && LEAN_BOARD="$dl/sw/BOARD.md" cmd_delegate run "$dl/brief.md" "$dl/out" free ) > /dev/null 2>&1
+  grep -q '^opencode opencode/deepseek-v4.1-flash-free ' "$dl/sw/log" 2>/dev/null || { echo "FAIL opencode_unconfined did not let OpenCode run"; fail=1; }
   # jobs (4.0 P4, D8, D9, D31): a job is a folder named for its day; a run sends the helper the contract and only the files its Inputs list names
   jb="$tmp/jobs"; mkdir -p "$jb/proj/docs" "$jb/_templates/brief" "$jb/cfg"; git init -q "$jb/proj"
   printf 'alpha\n' > "$jb/proj/docs/a.md"; printf 'beta\n' > "$jb/proj/docs/b.md"; printf 'private\n' > "$jb/proj/docs/unlisted.md"
   printf '%s\n' '---' 'brief: <NNN-short-name>' 'project: <Project>' 'status: draft' '---' '' '<!-- test template -->' '## Inputs' '- `<exact path>`' '' '## Process' 'x' '' '## Outputs' 'x' '' '## Check' 'x' > "$jb/_templates/brief/CONTEXT.md"
   jctx() { local d="$1"; shift; { printf '%s\n' '---' "brief: ${d##*/}" 'project: proj' 'kind: code' 'status: draft' '---' '' "# ${d##*/}: test" '' '## Inputs'; printf '%s\n' "$@"
     printf '%s\n' '' '## Process' '1. Read them.' '' '## Outputs' '- `answer.md` in `output/`' '' '## Check' 'A person.'; } > "$d/CONTEXT.md"; }
-  # a stand-in for a helper that answered: the answer file, the board card and the lines the real delegate prints
-  job_stub_delegate() {
-    local n; n=$(( $(cat "$jb/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$jb/n"; pwd > "$jb/stub-pwd"; printf '%s\n' "$*" > "$jb/stub-args"; printf 'the answer\n' > "$3"
-    board_append add "D$n" "$4 run: stub"; board_append move "D$n" "doing awaiting a verdict"; board_append run "D$n" "model m/x; kind $4; brief $2; output $3; files none; tokens 1"
-    echo "delegated to stub (m/x): 1 tokens in $3. Verify it before using it."; echo "card D$n: give the verdict with lean-gate board verdict D$n accepted|fixed|redone [why]"
-  }
+  # the helper that answers is a stand-in too (the delegate runs in Node, so a shell function cannot stand in for it): a script in a fake Claude
+  # folder (sw_world) whose machine scan lists one approved, trialled model. The real delegate runs: the scan, the sandbox, the card and the ledger.
+  sw_world "$jb/sw" jobs
+  # every job command below runs in a Claude folder of its own unless it says otherwise: were a guard gone, a run must never reach the real machine scan
+  mkdir -p "$jb/cfg0"; export CLAUDE_CONFIG_DIR="$jb/cfg0" CLAUDE_PLUGIN_DATA="$jb/data0"
   # a job folder is today's date and the name; the same name again that day gets -2
   j1=$(cd "$jb/proj" && cmd_job new fix-login); j2=$(cd "$jb/proj" && cmd_job new second --kind review); j1b=$(cd "$jb/proj" && cmd_job new fix-login); jday=$(date +%F)
   [ "${j1##*/}" = "$jday-fix-login" ] && [ "${j2##*/}" = "$jday-second" ] && [ "${j1b##*/}" = "$jday-fix-login-2" ] && [ -d "$j1/output" ] && grep -qx "brief: $jday-fix-login" "$j1/CONTEXT.md" \
@@ -435,10 +449,10 @@ cmd_selftest() {
   [ "$jrc" = 3 ] && sed -n 1p "$j2/check.md" | grep -q 'starts with @file' && [ ! -e "$j2/.brief.md" ] || { echo "FAIL job let an @file line outside the Inputs list through: rc $jrc"; fail=1; }
   # the whole run: the delegate starts in the project, gets the kind and the model, and the job waits with its card and its output
   j3=$(cd "$jb/proj" && cmd_job new flow); jctx "$j3" '- `docs/a.md`' '- `docs/b.md`'; export LEAN_BOARD="$jb/BOARD.md"
-  (cd "$jb/proj"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job run flow ollama/qwen3:8b) > "$jb/run.out" 2>&1; jrc=$?
+  (cd "$jb/proj"; sw_env "$jb/sw"; cmd_job run flow ollama/qwen3:8b) > "$jb/run.out" 2>&1; jrc=$?
   [ "$jrc" = 0 ] && grep -q "judge it with lean-gate job verdict ${j3##*/} " "$jb/run.out" && grep -qx 'status: waiting' "$j3/CONTEXT.md" && grep -qx 'card: D1' "$j3/CONTEXT.md" && [ "$(cat "$j3/output/answer.md")" = 'the answer' ] \
-    && [ "$(cat "$jb/stub-pwd")" = "$(cd "$jb/proj" && pwd)" ] && grep -q "^run .*/${j3##*/}/.brief.md .*/${j3##*/}/output/answer.md code ollama/qwen3:8b\$" "$jb/stub-args" \
-    && grep -q "| note | D1 | job docs/jobs/${j3##*/}\$" "$LEAN_BOARD" || { echo "FAIL job run: rc $jrc $(cat "$jb/run.out" "$jb/stub-args")"; fail=1; }
+    && grep -q '^ollama ollama/qwen3:8b files=brief.md,docs/a.md,docs/b.md piped=docs/a.md,docs/b.md ' "$jb/sw/log" && grep -q "| run | D1 | model ollama/qwen3:8b; kind code; brief .*/${j3##*/}/.brief.md; output .*/${j3##*/}/output/answer.md; files docs/a.md, docs/b.md; tokens " "$LEAN_BOARD" \
+    && grep -q "| note | D1 | job docs/jobs/${j3##*/}\$" "$LEAN_BOARD" || { echo "FAIL job run: rc $jrc $(cat "$jb/run.out" "$jb/sw/log")"; fail=1; }
   (cd "$jb/proj" && cmd_job run flow) > /dev/null 2>&1; jrc=$?
   [ "$jrc" = 4 ] && [ "$(ls "$j3/output")" = answer.md ] && grep -qx 'status: waiting' "$j3/CONTEXT.md" || { echo "FAIL job run while it waits for its verdict: rc $jrc"; fail=1; }
   # a verdict: fixed and redone need a why; accepted writes pass, the verdict line and the status, and the board card gets the same verdict
@@ -448,14 +462,14 @@ cmd_selftest() {
   [ "$jrc" = 0 ] && [ "$(sed -n 1p "$j3/check.md")" = pass ] && [ "$(sed -n 2p "$j3/check.md")" = "verdict: accepted $(date +%F)" ] && grep -qx 'status: accepted' "$j3/CONTEXT.md" \
     && grep -q '| verdict | D1 | accepted$' "$LEAN_BOARD" || { echo "FAIL verdict accepted: rc $jrc $(cat "$jb/v.out")"; fail=1; }
   # a new run starts with no check: the earlier one is kept beside it, the new output goes beside the first; redone says why on the board too
-  (cd "$jb/proj"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job run flow) > /dev/null 2>&1; jrc=$?
+  (cd "$jb/proj"; sw_env "$jb/sw"; cmd_job run flow) > /dev/null 2>&1; jrc=$?
   [ "$jrc" = 0 ] && [ -f "$j3/output/answer-2.md" ] && [ "$(sed -n 1p "$j3/check-1.md")" = pass ] && [ ! -e "$j3/check.md" ] && [ "$(cd "$jb/proj" && cmd_job check flow)" = none ] && grep -qx 'card: D2' "$j3/CONTEXT.md" \
     || { echo "FAIL job run again: rc $jrc"; fail=1; }
   (cd "$jb/proj" && LESSONS_FILE="$jb/LESSONS.md" CLAUDE_CONFIG_DIR="$jb/cfg" bash "$self" job verdict flow redone 'the answer used the wrong title') > "$jb/v2.out" 2>&1; jrc=$?
   [ "$jrc" = 0 ] && [ "$(sed -n 1p "$j3/check.md")" = 'fail: the answer used the wrong title' ] && grep -qx 'status: redone' "$j3/CONTEXT.md" && grep -qx 'why: the answer used the wrong title' "$j3/CONTEXT.md" \
     && grep -q '| verdict | D2 | redone: the answer used the wrong title$' "$LEAN_BOARD" && grep -q 'wrong title' "$jb/LESSONS.md" || { echo "FAIL verdict redone: rc $jrc $(cat "$jb/v2.out")"; fail=1; }
   # a run that gets no answer leaves the job a draft and leaves no empty output behind
-  (cd "$jb/proj"; cmd_delegate() { return 3; }; cmd_job run flow) > /dev/null 2>&1; jrc=$?
+  (cd "$jb/proj"; sw_env "$jb/sw"; export SW_SILENT=ollama/qwen3:8b; cmd_job run flow) > /dev/null 2>&1; jrc=$?
   [ "$jrc" = 3 ] && grep -qx 'status: draft' "$j3/CONTEXT.md" && [ "$(ls "$j3/output" | LC_ALL=C sort | tr '\n' ' ')" = 'answer-2.md answer.md ' ] || { echo "FAIL job run with no answer: rc $jrc $(ls "$j3/output")"; fail=1; }
   # a name that two jobs share is refused with both listed; the folder name reaches one; a part of a name reaches none; the -2 job has its own name
   mkdir -p "$jb/proj/docs/jobs/2026-01-01-second"
@@ -499,35 +513,50 @@ cmd_selftest() {
   [ "$jrc" = 3 ] && grep -q 'parent segment' "$jb/err" && [ "$(ls "$sp/docs/jobs" | wc -l)" = "$jn" ] || { echo "FAIL stage with a refused Read: rc $jrc $(cat "$jb/err")"; fail=1; }
   (cd "$sp" && bash "$self" job stage nope) > /dev/null 2> "$jb/err"; jrc=$?
   [ "$jrc" = 1 ] && grep -q 'no stage nope (the stages are 01_alpha, 02_beta, 03_gamma)' "$jb/err" || { echo "FAIL unknown stage: rc $jrc $(cat "$jb/err")"; fail=1; }
-  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage alpha) > "$jb/stage.out" 2>&1; jrc=$?; sj1="$sp/docs/jobs/$jday-stage-01-alpha"
+  (cd "$sp"; sw_env "$jb/sw"; cmd_job stage alpha) > "$jb/stage.out" 2>&1; jrc=$?; sj1="$sp/docs/jobs/$jday-stage-01-alpha"
   [ "$jrc" = 0 ] && [ "$(grep '^@file ' "$sj1/.brief.md" | tr '\n' ' ')" = '@file stages/01_alpha/CONTEXT.md @file docs/a.md ' ] && grep -qx 'stage: 01_alpha' "$sj1/CONTEXT.md" && grep -qx 'kind: read' "$sj1/CONTEXT.md" \
-    && grep -qx 'status: waiting' "$sj1/CONTEXT.md" && grep -q ' read$' "$jb/stub-args" || { echo "FAIL job stage: rc $jrc $(cat "$jb/stage.out")"; fail=1; }
+    && grep -qx 'status: waiting' "$sj1/CONTEXT.md" && grep -q "; kind read; brief .*/$jday-stage-01-alpha/.brief.md; " "$LEAN_BOARD" || { echo "FAIL job stage: rc $jrc $(cat "$jb/stage.out")"; fail=1; }
   r1="stages/01_alpha/outputs/$jday-01/answer.md"
   (cd "$sp" && bash "$self" job verdict stage-01-alpha accepted) > "$jb/v3.out" 2>&1; jrc=$?
   [ "$jrc" = 0 ] && grep -qx "handed on: $r1" "$jb/v3.out" && [ "$(cat "$sp/$r1")" = 'the answer' ] || { echo "FAIL accepted stage answer not handed on: rc $jrc $(cat "$jb/v3.out")"; fail=1; }
-  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage 2) > "$jb/stage2.out" 2>&1; jrc=$?; sj2="$sp/docs/jobs/$jday-stage-02-beta"
+  (cd "$sp"; sw_env "$jb/sw"; cmd_job stage 2) > "$jb/stage2.out" 2>&1; jrc=$?; sj2="$sp/docs/jobs/$jday-stage-02-beta"
   [ "$jrc" = 0 ] && [ "$(grep '^@file ' "$sj2/.brief.md" | tr '\n' ' ')" = "@file stages/02_beta/CONTEXT.md @file docs/b.md @file _lean/shared/alpha/prices.md @file $r1 " ] || { echo "FAIL stage 2 desk: rc $jrc $(grep '^@file ' "$sj2/.brief.md" | tr '\n' ' ') $(cat "$jb/stage2.out")"; fail=1; }
   (cd "$sp" && LESSONS_FILE="$jb/LESSONS2.md" CLAUDE_CONFIG_DIR="$jb/cfg" bash "$self" job verdict stage-02-beta fixed 'mended the title by hand') > "$jb/v4.out" 2>&1; jrc=$?
   [ "$jrc" = 0 ] && ! grep -q 'handed on' "$jb/v4.out" && [ ! -e "$sp/stages/02_beta/outputs" ] || { echo "FAIL a fixed stage answer was handed on: rc $jrc $(cat "$jb/v4.out")"; fail=1; }
   # a stage gone: the verdict is refused before the board hears of it; back in place, the answer becomes the stage's second run
-  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage alpha) > /dev/null 2>&1; sj1b="$sp/docs/jobs/$jday-stage-01-alpha-2"; jcard=$(sed -n 's/^card: //p' "$sj1b/CONTEXT.md")
+  (cd "$sp"; sw_env "$jb/sw"; cmd_job stage alpha) > /dev/null 2>&1; sj1b="$sp/docs/jobs/$jday-stage-01-alpha-2"; jcard=$(sed -n 's/^card: //p' "$sj1b/CONTEXT.md")
   mv "$sp/stages/01_alpha" "$sp/stages/01_alpha.away"
   (cd "$sp" && bash "$self" job verdict stage-01-alpha-2 accepted) > /dev/null 2> "$jb/err"; jrc=$?
   mv "$sp/stages/01_alpha.away" "$sp/stages/01_alpha"
   [ "$jrc" = 1 ] && grep -q 'stage 01_alpha is gone' "$jb/err" && grep -qx 'status: waiting' "$sj1b/CONTEXT.md" && ! grep -q "| verdict | $jcard |" "$LEAN_BOARD" || { echo "FAIL verdict with its stage gone: rc $jrc $(cat "$jb/err")"; fail=1; }
   (cd "$sp" && bash "$self" job verdict stage-01-alpha-2 accepted) > /dev/null 2>&1; jrc=$?
   [ "$jrc" = 0 ] && [ "$(ls "$sp/stages/01_alpha/outputs" | LC_ALL=C sort | tr '\n' ' ')" = "$jday-01 $jday-02 " ] && grep -q "| verdict | $jcard | accepted\$" "$LEAN_BOARD" || { echo "FAIL second run of a stage: rc $jrc $(ls "$sp/stages/01_alpha/outputs")"; fail=1; }
-  (cd "$sp"; cmd_delegate() { job_stub_delegate "$@"; }; cmd_job stage 2) > /dev/null 2>&1
+  (cd "$sp"; sw_env "$jb/sw"; cmd_job stage 2) > /dev/null 2>&1
   [ "$(grep '^@file ' "$sp/docs/jobs/$jday-stage-02-beta-2/.brief.md" | tail -n 1)" = "@file stages/01_alpha/outputs/$jday-02/answer.md" ] || { echo "FAIL the next stage did not read the newest run"; fail=1; }
-  unset LEAN_BOARD
-  # session-end draft: nothing under two user messages; one dated draft otherwise, never overwritten
-  hk="$(dirname "$0")/../scripts/session-end.sh"; mkdir -p "$tmp/hook"
+  unset LEAN_BOARD CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_DATA
+  # session-end hook (Node, scripts/session-end.mjs): no draft under two user messages (a tool's reply is none); one dated draft
+  # otherwise, never overwritten; a hostile session id stays a plain name; the project's decision notes are merged. The paths in
+  # the hook's JSON are in the form the platform writes (C:/...), which Node reads.
+  hk="$(dirname "$0")/../scripts/session-end.mjs"; mkdir -p "$tmp/hook/Proj/docs"; hkw=$(cd "$tmp" && { pwd -W 2>/dev/null || pwd; })
   printf '%s\n' '{"type":"user","message":"hi"}' > "$tmp/hook/one.jsonl"
   printf '%s\n' '{"type":"user","message":"hi"}' '{"type":"user","message":"again"}' > "$tmp/hook/two.jsonl"
-  echo "{\"session_id\":\"abc12345x\",\"transcript_path\":\"$tmp/hook/one.jsonl\",\"cwd\":\"$tmp\"}" | CLAUDE_PLUGIN_DATA="$tmp/hook/out1" bash "$hk"
+  printf '%s\n' '{"type":"user","message":"hi"}' '{"type":"user","message":[{"type":"tool_result"}]}' '{"type":"assistant"}' > "$tmp/hook/tools.jsonl"
+  printf '# Plan\n' > "$tmp/hook/Proj/docs/PLAN.md"; printf '# Handoff\n' > "$tmp/hook/Proj/docs/HANDOFF.md"
+  mkdir -p "$tmp/hook/mem/proj"; printf -- '- 2026-12-01 [decision] use sqlite\n' > "$tmp/hook/mem/proj/notes.md"
+  hkrun() { echo "{\"session_id\":\"$1\",\"transcript_path\":\"$hkw/hook/$2.jsonl\",\"cwd\":\"$hkw/hook/Proj\"}" | LEAN_MEMORY="$tmp/hook/mem" CLAUDE_PLUGIN_DATA="$tmp/hook/$3" node "$hk"; }
+  hkrun abc12345x one out1
   ls "$tmp/hook/out1/sessions" 2>/dev/null | grep -q . && { echo "FAIL session draft written under two user messages"; fail=1; }
-  echo "{\"session_id\":\"abc12345x\",\"transcript_path\":\"$tmp/hook/two.jsonl\",\"cwd\":\"$tmp\"}" | CLAUDE_PLUGIN_DATA="$tmp/hook/out2" bash "$hk"
+  hkrun abc12345x tools out1
+  ls "$tmp/hook/out1/sessions" 2>/dev/null | grep -q . && { echo "FAIL session draft counted a tool's reply as a user message"; fail=1; }
+  hkrun abc12345x two out2
   ls "$tmp/hook/out2/sessions" 2>/dev/null | grep -q . || { echo "FAIL no session draft for two user messages"; fail=1; }
+  hkd="$tmp/hook/out2/sessions/$(date +%F)-abc12345.md"
+  grep -qx 'Project: Proj' "$hkd" && grep -q '^HANDOFF DRAFT: ' "$hkd" || { echo "FAIL session draft text: $(cat "$hkd")"; fail=1; }
+  echo kept > "$hkd"; hkrun abc12345x two out2
+  [ "$(cat "$hkd")" = kept ] || { echo "FAIL session draft was written over"; fail=1; }
+  hkrun '../../x%$;id' two out3
+  [ "$(ls "$tmp/hook/out3/sessions")" = "$(date +%F)-xid.md" ] || { echo "FAIL session id was not made a plain name: $(ls "$tmp/hook/out3/sessions")"; fail=1; }
+  grep -q 'use sqlite' "$tmp/hook/Proj/docs/PLAN.md" && grep -q '(merged ' "$tmp/hook/mem/proj/notes-archive.md" || { echo "FAIL session end did not merge the memory notes"; fail=1; }
   # audit waste: dry run changes nothing; --apply archives the comment block and leaves a pointer
   git init -q "$tmp/w"
   { echo '<?php'; echo 'namespace X;'; i=1; while [ $i -le 9 ]; do echo "// note $i"; i=$((i + 1)); done
@@ -653,6 +682,8 @@ cmd_selftest() {
   echo "$out" | grep -q "last 7 days: 3 " && echo "$out" | grep -q '^ *2  lean-gate-first  (1 block, 1 warn)$' && echo "$out" | grep -q '^ *2  p1$' && ! echo "$out" | grep -q 'old-rule\|p3' || { echo "FAIL stats counts"; fail=1; }
   doc_coverage || fail=1
   selftest_p8b4 "$tmp" "$self" || fail=1
+  selftest_p8b5 "$tmp" "$self" || fail=1
+  selftest_p8b5mrt "$tmp" "$self" || fail=1
 
   # health (4.0 P7): a small fake Claude home with the issues of 2026-12-16. The listing finds each one and writes nothing; each Fix
   # leaves a backup and says what it did; an archive is zipped, counted against the originals and only then removed (a zip with a
@@ -834,6 +865,10 @@ selftest_standards() {
   [ "$(hl r3.json)" = 'Health: nothing to fix.' ] || { echo "FAIL health lists fresh standards"; fail=1; }
   out=$(sc "$st/home" r40.json health fix wp-standards-stale --workspace "$sw/ws"); rc=$?
   [ "$rc" = 3 ] && echo "$out" | grep -qx '  lean-gate standards update' || { echo "FAIL health ran or hid the standards update: rc $rc $out"; fail=1; }
+
+  # every file the brief names is in this repo: a guide or a check that was renamed would leave the brief pointing at nothing
+  out=$(selftest_js "$core/dist/standards.js" 'const fs = await import("node:fs"); for (const f of m.FILES) if (!fs.existsSync(`${process.argv[2]}/${f.path}`)) console.log(f.path)' "$root")
+  [ -z "$out" ] || { echo "FAIL the update brief names files that are not in the repo: $out"; fail=1; }
 
   # D16 update, in a scratch lean-gate repo: a job holding the brief and nothing else (no guide edit, no commit, nothing fetched)
   rp="$st/repo"; mkdir -p "$rp/.claude-plugin" "$rp/skills/lean-gate/reference"
@@ -1209,6 +1244,349 @@ SECURITY AUDIT: 2 finding(s) in 2 file(s). Heuristic: read each line, do not tru
   return $fail
 }
 
+# A fake Claude folder for the delegate (4.0 P8 batch 5): <dir>/cfg holds a machine scan with approved and trialled models and a runners.json whose helpers
+# are one stand-in script (standin.mjs) that only answers and logs what it was given to <dir>/log, so no model is ever started and the real Claude
+# and machine folders are never read or written; <dir>/data is the plugin data folder (the ledger) and <dir>/tmp the temp folder (the sandboxes).
+# variant: wide (six models), jobs (one), opencode (one OpenCode model), modes (the three output modes of a helper and its stdin input).
+sw_world() {
+  local d="$1"; mkdir -p "$d"
+  cat > "$d/world.mjs" <<'EOF'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const [dir, variant = 'wide'] = process.argv.slice(2)
+const slash = p => p.replace(/\\/g, '/')
+for (const sub of ['cfg/lean-gate', 'data', 'tmp']) mkdirSync(join(dir, sub), { recursive: true })
+writeFileSync(join(dir, 'standin.mjs'), `import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const [provider = '', model = '', mode = 'file', out = ''] = process.argv.slice(2)
+const walk = (dir, prefix = '') => readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(dir, e.name), prefix + e.name + '/') : [prefix + e.name])).sort()
+const piped = mode === 'file' ? '' : readFileSync(0, 'utf8')
+const brief = readFileSync('brief.md', 'utf8')
+const heads = [...piped.matchAll(/^--- file: (.*) ---$/gm)].map(m => m[1])
+if (process.env.SW_LOG) appendFileSync(process.env.SW_LOG, provider + ' ' + model + ' files=' + walk('.').join(',') + ' piped=' + heads.join(',') + ' outline=' + (/Output: start with a summary/.test(brief) ? 'yes' : 'no') + '\\n')
+const silent = (process.env.SW_SILENT ?? '').split(',').includes(model)
+const answer = /exactly one line of JSON/.test(brief) ? '{"sum":395,"word":"etag","list":[1,2,3]}\\n' : 'the answer\\n'
+if (silent) process.exit(0)
+if (provider === 'jsonr') process.stdout.write('{"type":"step_start"}\\n{"type":"text","part":{"text":"Hello "}}\\nnoise\\n{"type":"text","part":{"text":"world"}}\\n')
+else if (provider === 'filer') writeFileSync(out, 'the file answer\\n')
+else if (provider === 'stdinr') process.stdout.write('stdin: ' + piped.split('\\n')[0] + ' (' + piped.length + ' chars)\\n')
+else process.stdout.write(answer)
+`)
+const node = slash(process.execPath)
+const stub = `${slash(dir)}/standin.mjs`
+const helper = (provider, input, output, extra = []) => ({ command: node, run: [stub, provider, '{model}', input, ...extra], input, output })
+writeFileSync(join(dir, 'cfg/lean-gate/runners.json'), `${JSON.stringify({
+  ollama: helper('ollama', 'inline', 'text'),
+  opencode: helper('opencode', 'file', 'text'),
+  jsonr: helper('jsonr', 'file', 'opencode-json'),
+  filer: helper('filer', 'file', 'out-file', ['{out}']),
+  stdinr: helper('stdinr', 'stdin', 'text'),
+}, null, 2)}\n`)
+const model = (id, provider, tier, approved = true, trial = true) => ({ id, provider, tier, approved, trial })
+const lists = {
+  wide: [model('ollama/qwen3:8b', 'ollama', 'local'), model('ollama/other:1', 'ollama', 'local'), model('ollama/notrial:1', 'ollama', 'local', true, false),
+    model('ollama/unapproved:1', 'ollama', 'local', false, true), model('opencode/deepseek-v4.1-flash-free', 'opencode', 'free'), model('opencode/second-free', 'opencode', 'free')],
+  jobs: [model('ollama/qwen3:8b', 'ollama', 'local')],
+  opencode: [model('opencode/deepseek-v4.1-flash-free', 'opencode', 'free')],
+  modes: [model('jsonr/one', 'jsonr', 'local'), model('filer/one', 'filer', 'local'), model('stdinr/one', 'stdinr', 'local')],
+}
+const chosen = lists[variant] ?? lists.wide
+writeFileSync(join(dir, 'cfg/lean-gate/machine.json'), `${JSON.stringify({
+  scanned: '2026-12-18T00:00:00.000Z', signature: 'x', found: [],
+  models: chosen.map(m => ({ id: m.id, provider: m.provider, tier: m.tier, auth: 'local' })), proposal: {},
+  approved: chosen.filter(m => m.approved).map(m => m.id), prefer: {},
+  trials: Object.fromEntries(chosen.filter(m => m.trial).map(m => [m.id, { result: 'pass', date: '2026-12-18' }])),
+  confirmedTools: [], demoted: { read: [], code: [], review: [] },
+}, null, 2)}\n`)
+EOF
+  node "$d/world.mjs" "$d" "${2:-wide}"
+}
+# The environment for a command that runs in the fake Claude folder (call it inside a subshell): its config, plugin data, temp folder and stand-in log.
+sw_env() { export CLAUDE_CONFIG_DIR="$1/cfg" CLAUDE_PLUGIN_DATA="$1/data" TMPDIR="$1/tmp" SW_LOG="$1/log"; }
+
+# 4.0 P8 batch 5: the delegate and the jobs around it run in Node (core/delegate-cli.mjs, core/delegate.ts, core/jobs-cli.mjs). The helper is always the
+# stand-in of sw_world. Each guard of the port has a check here that fails when the guard is taken out: the open-card refusal, D53 (the older delegation
+# block has the OpenCode suspension), the allowlist and the scan, the sandbox, the folder mode, the exit codes, and the no-shell run. Returns 1 when a check fails.
+selftest_p8b5() {
+  local tmp="$1" self="$2" fail=0 p root w wm out rc x now all
+  root="$(cd "$(dirname "$self")/.." && pwd)"; p="$tmp/p8b5"; w="$p/w"; wm="$p/wm"; mkdir -p "$p"
+  sw_world "$w" wide; sw_world "$wm" modes
+  mkdir -p "$w/proj/docs/sub" "$w/_lean/shared/alpha" "$w/_lean/shared/beta" "$w/outdir" "$wm/proj"; git init -q "$w/proj"; git init -q "$wm/proj"
+  printf 'alpha\n' > "$w/proj/docs/a.md"; printf 'beta\n' > "$w/proj/docs/b.md"; printf 'gamma\n' > "$w/proj/docs/sub/c.md"; printf 'SECRET=1\n' > "$w/proj/docs/.env"; printf 'k\n' > "$w/proj/docs/secret.pem"
+  printf 'outside\n' > "$w/outside.md"; printf 'prices\n' > "$w/_lean/shared/alpha/prices.md"; printf 'costs\n' > "$w/_lean/shared/beta/costs.md"; printf 'leak\n' > "$w/outdir/leak.md"
+  printf '%s\n' '---' 'shared: [alpha]' '---' '# project' > "$w/proj/AGENTS.md"; printf 'delegate=on\n' > "$w/proj/.lean-project"
+  all='ollama/qwen3:8b,ollama/other:1,ollama/notrial:1,ollama/unapproved:1,opencode/deepseek-v4.1-flash-free,opencode/second-free'
+  # sr <command...>: a command in the project, in the fake Claude folder, on a board of its own; a variable set before it (SW_SILENT=model,...) reaches the stand-in
+  sr() { (cd "$w/proj" && sw_env "$w" && export LEAN_BOARD="$w/proj/BOARD.md" && "$@"); }
+  printf '%s\n' 'Do the task.' '@file docs/a.md' '@file docs/b.md' > "$w/proj/brief.md"
+
+  # an open run card holds the next run (exit 4): nothing starts and no sandbox is made. A judged card, or one older than a day, holds nothing.
+  now=$(date '+%Y-%m-%d %H:%M'); : > "$w/log"
+  printf '# Board\n\n- %s | lead | add | D5 | code run: x.md\n- %s | lead | run | D5 | model m/x; kind code; brief x.md; output o.md; files none; tokens 1\n' "$now" "$now" > "$w/proj/BOARD.md"
+  sr cmd_delegate run brief.md out.md code > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 4 ] && grep -q 'run card(s) without a verdict: D5 $' "$p/err" && [ ! -s "$w/log" ] && [ -z "$(ls "$w/tmp")" ] && [ ! -e "$w/proj/out.md" ] || { echo "FAIL an open run card did not hold the next run: rc $rc $(cat "$p/err")"; fail=1; }
+  sr cmd_delegate run brief.md out.md free > /dev/null 2>&1; [ "$?" = 4 ] && [ ! -s "$w/log" ] || { echo "FAIL an open run card did not hold a tier run"; fail=1; }
+  printf '# Board\n\n- 2026-01-01 10:00 | lead | add | D5 | code run: x.md\n- 2026-01-01 10:00 | lead | run | D5 | model m/x; kind code; brief x.md; output o.md; files none; tokens 1\n' > "$w/proj/BOARD.md"
+  sr cmd_delegate run brief.md out.md code > /dev/null 2>&1; rc=$?
+  [ "$rc" = 0 ] && [ -s "$w/log" ] || { echo "FAIL a run card older than a day held the next run: rc $rc"; fail=1; }
+  printf '# Board\n\n- %s | lead | add | D5 | code run: x.md\n- %s | lead | run | D5 | model m/x; kind code; brief x.md; output o.md; files none; tokens 1\n- %s | lead | verdict | D5 | accepted\n' "$now" "$now" "$now" > "$w/proj/BOARD.md"
+  sr cmd_delegate run brief.md out.md code > /dev/null 2>&1; [ "$?" = 0 ] || { echo "FAIL a judged run card held the next run"; fail=1; }
+
+  # the allowlist and the scan: a model must be found by the scan, approved and trialled; one that is not is skipped with its reason and never started, in the
+  # order named model, project's list, machine chain; with no machine scan a kind run stays with the caller
+  rm -f "$w/proj/BOARD.md"; : > "$w/log"
+  SW_SILENT="$all" sr cmd_delegate run brief.md out.md code ollama/notrial:1 > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'ollama/notrial:1 has not passed its trial' "$p/err" && grep -q 'ollama/notrial:1 cannot run, using the next model' "$p/err" && grep -q 'OpenCode runs are suspended' "$p/err" \
+    && [ "$(cut -d' ' -f1-2 "$w/log" | tr '\n' ';')" = 'ollama ollama/other:1;ollama ollama/qwen3:8b;' ] || { echo "FAIL a model without a trial was tried, or the order was wrong: rc $rc $(cat "$w/log")"; fail=1; }
+  for x in 'ollama/unapproved:1|is not approved on this machine' 'nosuch/x|was not found by the last scan'; do
+    : > "$w/log"; SW_SILENT="$all" sr cmd_delegate run brief.md out.md code "${x%%|*}" > /dev/null 2> "$p/err"
+    grep -q "${x%%|*} ${x#*|}" "$p/err" && ! grep -q "${x%%|*}" "$w/log" || { echo "FAIL ${x%%|*} was not refused for the allowlist: $(cat "$p/err")"; fail=1; }
+  done
+  printf 'delegate=on\nprefer.code=bad id,ollama/qwen3:8b,ollama/other:1\n' > "$w/proj/.lean-project"; : > "$w/log"
+  SW_SILENT="$all" sr cmd_delegate run brief.md out.md code > /dev/null 2> "$p/err"
+  [ "$(cut -d' ' -f1-2 "$w/log" | head -n 2 | tr '\n' ';')" = 'ollama ollama/qwen3:8b;ollama ollama/other:1;' ] && grep -q 'prefer.code in .lean-project: bad id is not a model id, skipped' "$p/err" \
+    || { echo "FAIL the project's prefer list was not tried first: $(cut -d' ' -f1-2 "$w/log" | tr '\n' ';')"; fail=1; }
+  printf 'delegate=on\n' > "$w/proj/.lean-project"
+  (cd "$w/proj" && sw_env "$w" && export CLAUDE_CONFIG_DIR="$p/nocfg" LEAN_BOARD="$w/proj/BOARD.md" && cmd_delegate run brief.md out.md code) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'no machine scan yet' "$p/err" || { echo "FAIL a kind run without a machine scan: rc $rc $(cat "$p/err")"; fail=1; }
+
+  # the sandbox: the helper sees only the files the brief names, as copies. Secrets, a path outside the project and a link that leads out get nothing; shared
+  # data (D50) comes only from a folder the project lists. Afterwards the folder is gone.
+  x=5; node -e "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "$w/outdir" "$w/proj/docs/out" 2> /dev/null || x=4
+  printf '%s\n' 'Do the task.' '@file docs/a.md' '@file docs/.env' '@file ../outside.md' '@file docs/secret.pem' '@file docs/sub/c.md' '@file docs/out/leak.md' '@file _lean/shared/alpha/prices.md' '@file _lean/shared/beta/costs.md' > "$w/proj/brief.md"
+  rm -f "$w/proj/BOARD.md"; : > "$w/log"
+  sr cmd_delegate run brief.md out.md read ollama/qwen3:8b > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 0 ] && [ "$(cat "$w/log")" = 'ollama ollama/qwen3:8b files=_lean/shared/alpha/prices.md,brief.md,docs/a.md,docs/sub/c.md piped=_lean/shared/alpha/prices.md,docs/a.md,docs/sub/c.md outline=yes' ] \
+    && [ "$(grep -c '^refused' "$p/err")" = "$x" ] && [ -z "$(ls "$w/tmp")" ] && [ "$(cat "$w/proj/out.md")" = 'the answer' ] || { echo "FAIL the sandbox held the wrong files ($x refusals wanted): rc $rc $(cat "$w/log") $(cat "$p/err")"; fail=1; }
+  grep -q '| run | D1 | model ollama/qwen3:8b; kind read; brief brief.md; output out.md; files docs/a.md, docs/.env, ../outside.md, docs/secret.pem, docs/sub/c.md, docs/out/leak.md, _lean/shared/alpha/prices.md, _lean/shared/beta/costs.md; tokens 2$' "$w/proj/BOARD.md" \
+    && [ "$(tail -n 1 "$w/data/ledger.tsv" | awk -F'\t' '{print $3, $4, $6}')" = 'read ollama/qwen3:8b 2' ] || { echo "FAIL a delegated run left the wrong card or ledger row: $(cat "$w/proj/BOARD.md" "$w/data/ledger.tsv" 2>&1)"; fail=1; }
+  printf '%s\n' 'Do the task.' '@file docs/a.md' > "$w/proj/brief.md"
+  # a sandbox folder a stopped run left is swept after an hour; a young one, and any other folder, stay
+  rm -f "$w/proj/BOARD.md"; mkdir -p "$w/tmp/lean-gate-run.OLDold" "$w/tmp/lean-gate-run.YOUNGy" "$w/tmp/other-old"; touch -d '2 hours ago' "$w/tmp/lean-gate-run.OLDold" "$w/tmp/other-old"
+  sr cmd_delegate run brief.md out.md read ollama/qwen3:8b > /dev/null 2>&1
+  [ ! -e "$w/tmp/lean-gate-run.OLDold" ] && [ -d "$w/tmp/lean-gate-run.YOUNGy" ] && [ -d "$w/tmp/other-old" ] || { echo "FAIL the sweep of old sandbox folders: $(ls "$w/tmp")"; fail=1; }
+  rm -rf "$w/tmp/lean-gate-run.YOUNGy" "$w/tmp/other-old"
+  # the clean-up removes only a folder lean-gate made in the temp folder: a wrong name, or the right name in another place, is left alone
+  mkdir -p "$w/tmp/lean-gate-run.abc" "$w/tmp/keep.me" "$w/tmp/lean-gate-run.Abc123" "$p/elsewhere/lean-gate-run.Zzz999"
+  (sw_env "$w" && selftest_js "$root/core/delegate-cli.mjs" 'for (const dir of process.argv.slice(2)) m.dropSandbox(dir)' "$w/tmp/lean-gate-run.abc" "$w/tmp/keep.me" "$w/tmp/lean-gate-run.Abc123" "$p/elsewhere/lean-gate-run.Zzz999")
+  [ -d "$w/tmp/lean-gate-run.abc" ] && [ -d "$w/tmp/keep.me" ] && [ ! -e "$w/tmp/lean-gate-run.Abc123" ] && [ -d "$p/elsewhere/lean-gate-run.Zzz999" ] || { echo "FAIL the sandbox clean-up removed a folder that is not a sandbox, or left one: $(ls "$w/tmp" "$p/elsewhere")"; fail=1; }
+  rm -rf "$w/tmp/lean-gate-run.abc" "$w/tmp/keep.me"
+
+  # the folder mode (D3): off refuses every run, read refuses code and review, local refuses the tiers and a model that is not local; exit 3 and nothing starts
+  : > "$w/log"
+  for x in 'Quality|code|outside delegation is off' 'Quality|free|outside delegation is off' 'Balanced|code|sends only reading outside' 'Balanced|review|sends only reading outside' 'Local|free|local models only, not the free tier' 'Local|go|local models only, not the go tier' 'Local||local models only, not the default tier'; do
+    printf '{"default_mode":"%s"}\n' "${x%%|*}" > "$w/cfg/lean-gate.json"; rm -f "$w/proj/BOARD.md"
+    sr cmd_delegate run brief.md out.md "$(x=${x#*|}; echo "${x%%|*}")" > /dev/null 2> "$p/err"; rc=$?
+    [ "$rc" = 3 ] && grep -q "${x##*|}" "$p/err" || { echo "FAIL folder mode ${x%%|*} did not refuse: rc $rc $(cat "$p/err")"; fail=1; }
+  done
+  [ ! -s "$w/log" ] || { echo "FAIL a helper started under a folder mode that refuses: $(cat "$w/log")"; fail=1; }
+  printf '{"default_mode":"Balanced"}\n' > "$w/cfg/lean-gate.json"; rm -f "$w/proj/BOARD.md"
+  sr cmd_delegate run brief.md out.md read ollama/qwen3:8b > /dev/null 2>&1; [ "$?" = 0 ] || { echo "FAIL folder mode read refused a read run"; fail=1; }
+  printf '{"default_mode":"Local"}\n' > "$w/cfg/lean-gate.json"; rm -f "$w/proj/BOARD.md"; : > "$w/log"
+  SW_SILENT="$all" sr cmd_delegate run brief.md out.md code opencode/second-free > /dev/null 2> "$p/err"
+  grep -q 'opencode/second-free is not a local model and this folder.s mode allows local only' "$p/err" && ! grep -q 'second-free' "$w/log" || { echo "FAIL local mode took a model that is not local: $(cat "$p/err")"; fail=1; }
+  rm -f "$w/cfg/lean-gate.json"
+
+  # a tier run is under the allowlist too: the project's own free model that the scan does not list is skipped and nothing starts for it, while the listed default runs
+  x=$(node -p 'process.execPath'); x=${x//\\//}; printf '{"opencode_cli":"%s","opencode_unconfined":true}\n' "$x" > "$w/cfg/lean-gate.json"
+  printf 'delegate=on\nopencode_model=opencode/unlisted-free\n' > "$w/proj/.lean-project"; rm -f "$w/proj/BOARD.md"; : > "$w/log"
+  sr cmd_delegate run brief.md out.md free > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'opencode/unlisted-free was not found by the last scan' "$p/err" && [ ! -s "$w/log" ] || { echo "FAIL a tier run took a model the scan does not list: rc $rc $(cat "$w/log" "$p/err")"; fail=1; }
+  printf 'delegate=on\n' > "$w/proj/.lean-project"; rm -f "$w/proj/BOARD.md"
+  sr cmd_delegate run brief.md out.md free > /dev/null 2>&1; rc=$?
+  [ "$rc" = 0 ] && grep -q '^opencode opencode/deepseek-v4.1-flash-free ' "$w/log" || { echo "FAIL a tier run with a listed model: rc $rc $(cat "$w/log")"; fail=1; }
+  rm -f "$w/cfg/lean-gate.json" "$w/proj/BOARD.md"
+
+  # a helper's output goes where its adapter says (text, OpenCode's events, a file it writes itself), and its stdin as its adapter says (a file, a pipe)
+  printf '%s\n' 'Do the task.' '@file a.md' > "$wm/proj/brief.md"; printf 'x\n' > "$wm/proj/a.md"
+  for x in 'jsonr/one|^Hello world$' 'filer/one|^the file answer$' 'stdinr/one|^stdin: Do the task\. ('; do
+    rm -f "$wm/proj/o.md"; (cd "$wm/proj" && sw_env "$wm" && LEAN_BOARD="$wm/proj/BOARD.md" cmd_delegate run brief.md "o.md" read "${x%%|*}") > /dev/null 2>&1; rc=$?; rm -f "$wm/proj/BOARD.md"
+    [ "$rc" = 0 ] && grep -q "${x#*|}" "$wm/proj/o.md" || { echo "FAIL the output of ${x%%|*} was: rc $rc $(cat "$wm/proj/o.md" 2>&1)"; fail=1; }
+  done
+  (cd "$wm/proj" && sw_env "$wm" && LEAN_BOARD="$wm/proj/BOARD.md" cmd_delegate run brief.md "nodir/o.md" read jsonr/one) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'cannot write .*nodir/o.md' "$p/err" || { echo "FAIL an answer file that cannot be written was not named: rc $rc $(cat "$p/err")"; fail=1; }
+
+  # delegate set: a value with a line break is refused, a line is added on a line of its own, other lines keep their line ends; a .lean-project that is a folder counts as off
+  mkdir -p "$p/set"; printf 'runner=opencode\r\nprefer.code=ollama/a:1,ollama/b:2' > "$p/set/.lean-project"
+  [ "$(cd "$p/set" && cmd_delegate config 2> /dev/null | grep '^prefer.code: ')" = 'prefer.code: ollama/a:1,ollama/b:2' ] || { echo "FAIL the last entry of a prefer list with no line end after it was lost"; fail=1; }
+  (cd "$p/set" && cmd_delegate set delegate off) > /dev/null && [ "$(cat "$p/set/.lean-project")" = "$(printf 'runner=opencode\r\nprefer.code=ollama/a:1,ollama/b:2\ndelegate=off')" ] || { echo "FAIL delegate set did not keep the lines as they were: $(cat -A "$p/set/.lean-project")"; fail=1; }
+  (cd "$p/set" && cmd_delegate set prefer.code "$(printf 'ollama/a:1\ndelegate=on')") > /dev/null 2>&1 && { echo "FAIL delegate set took a value with a line break"; fail=1; }
+  (cd "$p/set" && cmd_delegate set opencode_model "$(printf 'opencode/a-free\nrunner=x-free')") > /dev/null 2>&1 && { echo "FAIL delegate set took an opencode_model with a line break"; fail=1; }
+  grep -qx 'delegate=off' "$p/set/.lean-project" && ! grep -q 'x-free\|delegate=on' "$p/set/.lean-project" || { echo "FAIL a refused delegate set left a line: $(cat "$p/set/.lean-project")"; fail=1; }
+  mkdir -p "$p/lp/.lean-project"; printf 'Do it.\n' > "$p/lp/brief.md"; : > "$w/log"
+  (cd "$p/lp" && sw_env "$w" && LEAN_BOARD="$p/lp/BOARD.md" cmd_delegate run brief.md out.md code) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'a link, a folder or too large' "$p/err" && grep -q 'delegation is off for this project' "$p/err" && [ ! -s "$w/log" ] || { echo "FAIL a .lean-project that is a folder did not keep delegation off: rc $rc $(cat "$p/err")"; fail=1; }
+
+  # a trial: an approved model gets the one-line JSON brief and passes or fails on what it answers; it is recorded in the machine scan; a model not approved is refused
+  trialof() { node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).trials[process.argv[2]].result" "$w/cfg/lean-gate/machine.json" "$1"; }
+  (cd "$w/proj" && sw_env "$w" && export SW_SILENT=ollama/qwen3:8b && cmd_delegate trial ollama/qwen3:8b) > "$p/out" 2> "$p/err"; rc=$?
+  [ "$rc" = 5 ] && grep -q '^trial fail: ollama/qwen3:8b$' "$p/out" && grep -q 'ollama/qwen3:8b gave no answer' "$p/err" && [ "$(trialof ollama/qwen3:8b)" = fail ] || { echo "FAIL a trial that should fail: rc $rc $(cat "$p/out" "$p/err")"; fail=1; }
+  (cd "$w/proj" && sw_env "$w" && cmd_delegate trial ollama/qwen3:8b) > "$p/out" 2> /dev/null; rc=$?
+  [ "$rc" = 0 ] && grep -q '^trial pass: ollama/qwen3:8b$' "$p/out" && [ "$(trialof ollama/qwen3:8b)" = pass ] || { echo "FAIL a trial that should pass: rc $rc $(cat "$p/out")"; fail=1; }
+  (cd "$w/proj" && sw_env "$w" && cmd_delegate trial ollama/unapproved:1) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'ollama/unapproved:1 is not approved' "$p/err" && [ -z "$(ls "$w/tmp")" ] || { echo "FAIL a trial of a model that is not approved: rc $rc $(cat "$p/err")"; fail=1; }
+
+  # a claude helper is read-only (HP3): Read, Grep and Glob and nothing that writes, runs a command or starts an agent, whatever the kind; `runner spec` hands it the kind
+  x=$(selftest_js "$root/core/dist/runners.js" 'const r = m.claudeRunFor(m.BUILTIN_RUNNERS["claude@ollama"], "claude@ollama/qwen3", process.argv[2], {}); const at = f => r.args[r.args.indexOf(f) + 1]; process.stdout.write([at("--tools"), at("--allowedTools"), at("--permission-mode"), at("--disallowedTools")].join(" "))' code)
+  [ "$x" = 'Read,Grep,Glob Read,Grep,Glob default Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task' ] || { echo "FAIL a claude helper is not read-only: $x"; fail=1; }
+  mkdir -p "$p/nocfg"; x=$(CLAUDE_CONFIG_DIR="$p/nocfg" node "$root/core/cli.mjs" runner spec claude@ollama claude@ollama/qwen3 "$p/o.md" "" "" code | tr '\n' ' ')
+  case "$x" in "stdin text "*" runner claude claude@ollama claude@ollama/qwen3 code ") ;; *) echo "FAIL the spec of a claude helper was: $x"; fail=1 ;; esac
+  # and OpenCode, when it is let in, runs in plan mode
+  x=$(CLAUDE_CONFIG_DIR="$p/nocfg" node "$root/core/cli.mjs" runner spec opencode opencode/x-free "$p/o.md" /x/oc 0 code | tr '\n' ' ')
+  case "$x" in *" run --agent plan --model opencode/x-free "*) ;; *) echo "FAIL OpenCode does not run in plan mode: $x"; fail=1 ;; esac
+
+  # no shell: the whole run, and a job, with no bash, sed, awk, sort or find on the PATH (the one tool beside node is git)
+  nobash="$(dirname "$(command -v node)"):$(dirname "$(command -v git)")"
+  if [ -z "$(PATH="$nobash" command -v bash sed awk sort find mktemp 2> /dev/null)" ]; then
+    printf '%s\n' 'Do the task.' '@file docs/a.md' > "$w/proj/brief.md"; rm -f "$w/proj/BOARD.md" "$w/proj/out.md"
+    (cd "$w/proj" && sw_env "$w" && export LEAN_BOARD="$w/proj/BOARD.md" && PATH="$nobash" node "$root/core/cli.mjs" delegate run brief.md out.md code) > "$p/out" 2> "$p/err"; rc=$?
+    [ "$rc" = 0 ] && grep -q '^delegated to ollama (ollama/other:1): ' "$p/out" && [ "$(cat "$w/proj/out.md")" = 'the answer' ] && grep -q '| run | D1 | model ollama/other:1; kind code; ' "$w/proj/BOARD.md" || { echo "FAIL a delegated run with no shell tools on the PATH: rc $rc $(cat "$p/out" "$p/err")"; fail=1; }
+  else echo "note: bash, sed, awk, sort or find is next to node or git here; the no-shell check of the delegate was skipped"; fi
+
+  # jobs on the same Node code: a run held by an open card stays a draft with exit 4 (the delegate's code, passed on) and leaves no empty answer file; a whole job
+  # (made, run on the stand-in, judged) works with no shell tools on the PATH; an unknown subcommand lists the subcommands and exits 1
+  mkdir -p "$p/jp/docs"; git init -q "$p/jp"; printf 'alpha\n' > "$p/jp/docs/a.md"
+  jctxs() { { printf '%s\n' '---' "brief: ${1##*/}" 'project: jp' 'kind: read' 'status: draft' '---' '' "# ${1##*/}: test" '' '## Inputs' '- `docs/a.md`' '' '## Process' '1. Read it.' '' '## Outputs' '- `answer.md` in `output/`' '' '## Check' 'A person.'; } > "$1/CONTEXT.md"; }
+  jn() { (cd "$p/jp" && sw_env "$w" && export LEAN_BOARD="$p/jp/BOARD.md" && "$@"); }
+  jn cmd_job new held --kind read > /dev/null; x=$(ls -d "$p/jp/docs/jobs"/*-held | head -n 1); jctxs "$x"; now=$(date '+%Y-%m-%d %H:%M'); n=$(wc -l < "$w/log")
+  printf -- '# Board\n\n- %s | lead | add | D7 | read run: x.md\n- %s | lead | run | D7 | model m/x; kind read; brief x.md; output o.md; files none; tokens 1\n' "$now" "$now" > "$p/jp/BOARD.md"
+  jn cmd_job run held ollama/qwen3:8b > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 4 ] && grep -qx 'status: draft' "$x/CONTEXT.md" && [ -z "$(ls -A "$x/output")" ] && grep -q 'run card(s) without a verdict: D7 ' "$p/err" && [ "$(wc -l < "$w/log")" = "$n" ] || { echo "FAIL a job run held by an open card: rc $rc $(cat "$p/err")"; fail=1; }
+  rm -f "$p/jp/BOARD.md"
+  if [ -z "$(PATH="$nobash" command -v bash sed awk sort find mktemp 2> /dev/null)" ]; then
+    nb() { (cd "$p/jp" && sw_env "$w" && export LEAN_BOARD="$p/jp/BOARD.md" && PATH="$nobash" node "$root/core/cli.mjs" "$@"); }
+    nb job new nobash --kind read > /dev/null; x=$(ls -d "$p/jp/docs/jobs"/*-nobash | head -n 1); jctxs "$x"
+    nb job run nobash ollama/qwen3:8b > "$p/out" 2> "$p/err"; rc=$?
+    [ "$rc" = 0 ] && grep -qx 'status: waiting' "$x/CONTEXT.md" && [ "$(cat "$x/output/answer.md")" = 'the answer' ] && grep -q 'judge it with lean-gate job verdict' "$p/out" || { echo "FAIL a job run with no shell tools on the PATH: rc $rc $(cat "$p/out" "$p/err")"; fail=1; }
+    nb job verdict nobash accepted > "$p/out" 2>&1; rc=$?
+    [ "$rc" = 0 ] && grep -qx 'status: accepted' "$x/CONTEXT.md" && grep -q '| verdict | D1 | accepted$' "$p/jp/BOARD.md" || { echo "FAIL a job verdict with no shell tools on the PATH: rc $rc $(cat "$p/out")"; fail=1; }
+  fi
+  (cd "$p/jp" && cmd_job frob) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 1 ] && grep -q "^lean-gate: job: 'new <short-name>" "$p/err" || { echo "FAIL an unknown job subcommand: rc $rc $(cat "$p/err")"; fail=1; }
+
+  # no node: the work stays with the caller (exit 3), as it did when the scan could not run; a job says what is missing
+  (PATH=/nonexistent; cmd_delegate run brief.md out.md code) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q 'node not found' "$p/err" || { echo "FAIL a delegate run with no node: rc $rc $(cat "$p/err")"; fail=1; }
+  (PATH=/nonexistent; cmd_job run x) > /dev/null 2> "$p/err"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'node and the built core are needed' "$p/err" || { echo "FAIL a job run with no node: rc $rc $(cat "$p/err")"; fail=1; }
+  return $fail
+}
+
+# 4.0 P8 batch 5 (memory, release, tokens, start, gain): they run in Node (core/memory-cli.mjs, release-cli.mjs, tokens-cli.mjs,
+# start-cli.mjs, gain-cli.mjs; the pure parts in core/memcmd.ts, relwalk.ts and startcmd.ts), and the SessionEnd hook is
+# scripts/session-end.mjs (its lines are in the main run). Scratch folders only. The release walk is given a local bare repo for a
+# remote and a stand-in for the GitHub CLI, so no step reaches a real remote. Returns 1 when a check fails.
+selftest_p8b5mrt() {
+  local tmp="$1" self="$2" fail=0 p root out rc x mm rl rlw tk gn
+  p="$tmp/p8b5mrt"; root="$(cd "$(dirname "$self")/.." && pwd)"; mkdir -p "$p"
+  lg() { bash "$self" "$@"; }
+
+  # memory: a key is made per byte (from the checksum when no ASCII letter is left); a note goes on a line of its own; a text that
+  # starts with a slash is kept; a links line that is no project key is never followed; forget keeps the other lines byte for byte;
+  # recall exits 0; a note added inside a vault goes to its _lean/notes/ (D36, D28: lean-gate's own write, here in a scratch vault)
+  mm="$p/mem"; mkdir -p "$mm"
+  mem() { LEAN_MEMORY="$mm" lg memory "$@"; }
+  mem add one --project "$(printf 'Caf\303\251 Shop')" > /dev/null; mem add one --project "$(printf '\320\237\321\200\320\276\320\265\320\272\321\202')" > /dev/null
+  x=$(printf '\320\237\321\200\320\276\320\265\320\272\321\202' | cksum | cut -d' ' -f1)
+  [ -f "$mm/caf---shop/notes.md" ] && [ -f "$mm/p-$x/notes.md" ] || { echo "FAIL memory project keys: $(ls "$mm" | tr '\n' ' ')"; fail=1; }
+  mkdir -p "$mm/nolf"; printf -- '- 2026-12-01 [note] first' > "$mm/nolf/notes.md"; mem add second --project nolf > /dev/null
+  [ "$(wc -l < "$mm/nolf/notes.md" | tr -d ' ')" = 2 ] || { echo "FAIL memory add glued a note to a line with no end: $(cat "$mm/nolf/notes.md")"; fail=1; }
+  mem add "/etc is a path" --project slash > /dev/null
+  grep -qF '[note] /etc is a path' "$mm/slash/notes.md" || { echo "FAIL memory changed a text that starts with a slash: $(cat "$mm/slash/notes.md")"; fail=1; }
+  mem recall --project slash > /dev/null || { echo "FAIL memory recall exited with an error"; fail=1; }
+  mkdir -p "$mm/evil" "$p/outside"; printf -- '- 2026-12-01 [note] secret\n' > "$p/outside/notes.md"; printf '../outside\n' > "$mm/evil/links"; printf -- '- 2026-12-01 [note] n\n' > "$mm/evil/notes.md"
+  mem recall --project evil | grep -q secret && { echo "FAIL memory recall followed a links line that is no project key"; fail=1; }
+  mkdir -p "$mm/bin"; printf -- '- 2026-12-01 [note] a\n- 2026-12-02 [note] b \351 bytes\n- 2026-12-03 [note] c\n' > "$mm/bin/notes.md"; mem forget 1 --project bin > /dev/null
+  printf -- '- 2026-12-02 [note] b \351 bytes\n- 2026-12-03 [note] c\n' | cmp -s - "$mm/bin/notes.md" && [ "$(cat "$mm/bin/notes-archive.md")" = '- 2026-12-01 [note] a' ] || { echo "FAIL memory forget changed the other notes"; fail=1; }
+  mkdir -p "$p/vault/_lean/notes" "$p/vault/app/sub" "$p/home"; (cd "$p/vault/app/sub" && HOME="$p/home" lg memory add "in the vault" --project vp > /dev/null)
+  [ -f "$p/vault/_lean/notes/vp/notes.md" ] && [ ! -e "$p/home/.claude/lean-gate/memory/vp" ] || { echo "FAIL memory add from a vault did not use _lean/notes"; fail=1; }
+  # two writers at once never lose or cut a note (each note is one append)
+  ca() { local i; for i in 1 2 3 4 5 6; do (cd "$p" && LEAN_MEMORY="$mm" node "$root/core/cli.mjs" memory-cmd add "note $i from $1" --project conc > /dev/null); done; }
+  ca A & x=$!; ca B & rc=$!; wait "$x"; wait "$rc"
+  [ "$(grep -c -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2} \[note\] note [1-6] from [AB]$' "$mm/conc/notes.md")" = 12 ] || { echo "FAIL two memory writers lost or cut a note: $(wc -l < "$mm/conc/notes.md") lines"; fail=1; }
+
+  # session end: the user messages of a transcript are counted the same whatever block size it is read in (a marker may be cut by the
+  # end of a block), and counting stops at the number asked for
+  printf '%s\n' '{"type":"user","a":1}' '{"type":"user","x":"tool_result"}' '{"type":"assistant"}' '{"pad":"x","type":"user"}' > "$p/tr.jsonl"
+  out=$(selftest_js "$root/scripts/transcript.mjs" 'console.log([1, 2, 3, 5, 13, 1000].map(b => m.userMessages(process.argv[2], 9, b)).join(" "), m.userMessages(process.argv[2], 1, 3))' "$p/tr.jsonl")
+  [ "$out" = "2 2 2 2 2 2 1" ] || { echo "FAIL session-end transcript count: $out"; fail=1; }
+
+  # tokens: the report measures session start (the hook, and the ponytail hook in a scratch home), the ledger prints, a word that is no form is refused
+  tk="$p/tk"; mkdir -p "$tk/data" "$tk/proj" "$tk/home"; printf '%s\tproj\tread\tm/a\t100\t20\n' "$(date +%F) 10:00" > "$tk/data/ledger.tsv"
+  tkr() { (cd "$tk/proj" && HOME="$tk/home" USERPROFILE="$tk/home" CLAUDE_CONFIG_DIR="$tk/cfg" CLAUDE_PLUGIN_DATA="$tk/data" lg tokens "$@" 2>&1); }
+  out=$(tkr)
+  echo "$out" | grep -q "^  lean-gate's own part: session start: about [0-9]* tokens (budget 1500): hook [0-9]*, routing card [0-9]*, ponytail [1-9][0-9]*\$" \
+    && echo "$out" | grep -q 'm/a read: 1 run(s), about 100 tokens in and 20 out kept out of Claude' || { echo "FAIL tokens report: $out"; fail=1; }
+  [ "$(tkr ledger --n 1 | wc -l | tr -d ' ')" = 1 ] && tkr --line | grep -q '^tokens: fresh chat not measured yet; delegated 1 run(s) in 30 days' || { echo "FAIL tokens ledger or --line"; fail=1; }
+  tkr bogus | grep -q "^lean-gate: tokens: 'tokens \[report\]" || { echo "FAIL tokens took a word that is no form"; fail=1; }
+
+  # start: the prompt names the state file; the program is run with the flags and its exit code is ours (node stands in for claude and
+  # refuses the flags with 9); --with needs a value
+  mkdir -p "$p/st/docs"; printf '# s\n' > "$p/st/docs/HANDOFF.md"; (cd "$p/st" && git init -q)
+  (cd "$p/st" && CLAUDE_CONFIG_DIR="$p/stcfg" LEAN_CLAUDE=claudestandin lg start --dry-run) > /dev/null
+  grep -q 'Start by reading the Next section of .*/st/docs/HANDOFF.md, then only what the task needs' "$p/stcfg/lean-gate/start/"*.md || { echo "FAIL start prompt does not name the state file"; fail=1; }
+  out=$(cd "$p/st" && CLAUDE_CONFIG_DIR="$p/stcfg" LEAN_CLAUDE="$(node -p 'process.execPath')" lg start 2>&1); rc=$?
+  [ "$rc" = 9 ] && echo "$out" | grep -q '^lean-gate start: after the first reply' || { echo "FAIL start did not run the program: rc $rc $out"; fail=1; }
+  (cd "$p/st" && LEAN_CLAUDE=claudestandin lg start --with) > /dev/null 2>&1 && { echo "FAIL start took --with with no value"; fail=1; }
+
+  # gain: a log with no line end on its last line still gets the new line on a line of its own; a folder that is not there is refused
+  gn="$p/gn"; mkdir -p "$gn/proj" "$gn/data"; : > "$gn/proj/CLAUDE.md"; printf '2026-01-01\tproj\t5\t1' > "$gn/data/gain.tsv"
+  (cd "$gn/proj" && HOME="$gn" CLAUDE_PLUGIN_DATA="$gn/data" lg gain) > /dev/null 2>&1
+  [ "$(wc -l < "$gn/data/gain.tsv" | tr -d ' ')" = 2 ] || { echo "FAIL gain glued its line to a log with no line end"; fail=1; }
+  (cd "$gn/proj" && HOME="$gn" CLAUDE_PLUGIN_DATA="$gn/data" lg gain nosuch) > /dev/null 2>&1 && { echo "FAIL gain took a folder that is not there"; fail=1; }
+
+  # release: the walk never runs an outward step on its own. A --go for a later step lets nothing run; a --go for a step runs that step
+  # and stops before the next; a step that ran is not asked about again; an audit that finds something stops the walk until --ack;
+  # a custom step (release_commands in a scratch global file) runs through bash with LG_VERSION and LG_TARGET, and only after a --go
+  rl="$p/rel"; mkdir -p "$rl/proj" "$rl/home" "$rl/cfg" "$rl/data"; rlw=$(cd "$rl" && { pwd -W 2>/dev/null || pwd; })
+  git init -q --bare -b main "$rl/remote.git"
+  (cd "$rl/proj" && git init -q -b main && printf '<?php\n/**\n * Plugin Name: P\n * Version: 1.0.0\n */\n' > p.php && printf '# C\n\n## 1.0.0\n\n- first\n' > CHANGELOG.md \
+    && git add -A && git -c user.email=t@t -c user.name=t commit -qm one && git -c user.email=t@t -c user.name=t tag -a v1.0.0 -m v1.0.0 \
+    && printf '<?php\n/**\n * Plugin Name: P\n * Version: 1.1.0\n */\necho $_GET["x"];\n' > p.php && printf '# C\n\n## 1.1.0\n\n- second\n\n## 1.0.0\n\n- first\n' > CHANGELOG.md \
+    && printf -- '- lean-gate packs: wordpress\n\n## Release\n\ntarget a: bump, changelog, tag, push, github-release\ntarget c: bump, tag, deploy\ntarget d: bump, audit-security\n' > AGENTS.md \
+    && git add -A && git -c user.email=t@t -c user.name=t commit -qm two && git remote add origin "$rlw/remote.git") > /dev/null 2>&1
+  cat > "$rl/gh-stub.cjs" <<'EOF'
+const word = require('node:path').basename(process.argv[1] || '')
+if (word === 'repo' || word === 'release') {
+  const fs = require('node:fs')
+  const args = [word, ...process.argv.slice(2)]
+  const at = args.indexOf('--notes-file')
+  fs.appendFileSync(process.env.STUB_LOG, `gh ${args.map((a, i) => (i === at + 1 ? '<f>' : a)).join(' ')}\n${at >= 0 ? fs.readFileSync(args[at + 1], 'utf8') + '---\n' : ''}`)
+  if (args[0] === 'repo') console.log('true')
+  process.exit(0)
+}
+EOF
+  rw() { (cd "$rl/proj" && CLAUDE_CONFIG_DIR="$rl/cfg" CLAUDE_PLUGIN_DATA="$rl/data" HOME="$rl/home" STUB_LOG="$rl/gh.log" LEAN_GH="$(node -p 'process.execPath')" \
+    NODE_OPTIONS="--require \"$rlw/gh-stub.cjs\"" GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t lg release "$@" 2>&1); }
+  out=$(rw a --version 1.1.0 --go github-release)
+  echo "$out" | grep -q '^release: stopped before step 4/5, push (production, outward): it will git push origin HEAD, then git push origin v1.1.0\.$' && echo "$out" | grep -q '^Ask the owner. On a yes: lean-gate release a --version 1.1.0 --go push$' \
+    && [ ! -s "$rl/gh.log" ] && ! git -C "$rl/remote.git" rev-parse -q --verify refs/tags/v1.1.0 > /dev/null && git -C "$rl/proj" rev-parse -q --verify refs/tags/v1.1.0 > /dev/null \
+    || { echo "FAIL release walk with a --go for a later step: $out"; fail=1; }
+  out=$(rw a --version 1.1.0 --go push)
+  echo "$out" | grep -q '^== step 4/5: push$' && echo "$out" | grep -q '^release: stopped before step 5/5, github-release (production, outward)' && [ ! -s "$rl/gh.log" ] \
+    && git -C "$rl/remote.git" rev-parse -q --verify refs/tags/v1.1.0 > /dev/null || { echo "FAIL release --go push: $out"; fail=1; }
+  out=$(rw a --version 1.1.0 --go github-release)
+  echo "$out" | grep -q "^== step 4/5: push (done in an earlier walk after the owner's yes, skipped)\$" && echo "$out" | grep -q '^== step 5/5: github-release$' && echo "$out" | grep -q '^release: a 1.1.0 done$' \
+    && grep -q '^gh release create v1.1.0 --title v1.1.0 --notes-file <f>$' "$rl/gh.log" && grep -qx -- '- second' "$rl/gh.log" && ! grep -q -- '--prerelease' "$rl/gh.log" \
+    || { echo "FAIL release --go github-release: $out $(cat "$rl/gh.log")"; fail=1; }
+  out=$(rw a --version 1.1.0); [ "$(echo "$out" | grep -c 'done in an earlier walk')" = 2 ] && echo "$out" | grep -q '^release: a 1.1.0 done$' || { echo "FAIL release rerun after the yes: $out"; fail=1; }
+  printf 'el.innerHTML = x;\n' > "$rl/proj/$(printf '\303\251').js"   # an untracked file with a letter beyond ASCII in its name is in the changed list too
+  out=$(rw d --version 1.1.0); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q '^audit-security: 2 finding(s): record each in the findings file (fixed with its failing test, or skipped with a reason), then rerun with --ack audit-security$' \
+    && echo "$out" | grep -q '^release: stopped at audit-security$' || { echo "FAIL release audit with a finding: rc $rc $out"; fail=1; }
+  out=$(rw d --version 1.1.0 --ack audit-security); echo "$out" | grep -q '^release: d 1.1.0 done$' || { echo "FAIL release audit with --ack: $out"; fail=1; }
+  cat > "$rl/cfg/lean-gate.json" <<EOF
+{"release_commands":{"deploy":"echo \$LG_VERSION \$LG_TARGET > '$rlw/deployed.txt'"}}
+EOF
+  out=$(rw c --version 1.1.0)
+  echo "$out" | grep -q "^release: stopped before step 3/3, deploy (production, outward): it will run release_commands.deploy: echo \\\$LG_VERSION \\\$LG_TARGET > '" && [ ! -e "$rl/deployed.txt" ] || { echo "FAIL release ran a custom step with no --go: $out"; fail=1; }
+  out=$(rw c --version 1.1.0 --go deploy)
+  [ "$(cat "$rl/deployed.txt" 2>/dev/null)" = "1.1.0 c" ] && echo "$out" | grep -q '^release: c 1.1.0 done$' || { echo "FAIL release custom step with --go: $out"; fail=1; }
+  rw a --bogus | grep -qx 'lean-gate: release: unknown option --bogus' && rw a --version ../x | grep -qx 'lean-gate: release: ../x is not a release version (like 1.2.3 or 1.2.3-beta.1)' \
+    && rw a --version | grep -qx 'lean-gate: release: --version needs a value' || { echo "FAIL release refused arguments"; fail=1; }
+  return $fail
+}
+
 # The manual (docs/MANUAL.md) names every rule, config key, CLI command and panel button, and every panel button has an
 # Explain line in hooks/text.ts. A new feature or fix that adds one of these fails here until the manual says what it does.
 doc_coverage() {
@@ -1229,7 +1607,7 @@ doc_coverage() {
     words=$(node "$root/core/words-check.mjs" 2>&1) || { echo "FAIL old terms in the text lean-gate shows:"; echo "$words"; fail=1; }
   fi
   # The compiled core (core/dist/*.js, run by the CLI and git hooks) has every function its source exports: a stale copy fails.
-  for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project jobs health; do
+  for m in rules migrate tabs scan modes board memory tokens prose release sync setup settings project jobs health delegate; do
     miss=""
     for x in $(grep -Eo '^export (async )?function [A-Za-z]+' "$root/core/$m.ts" | awk '{print $NF}'); do
       grep -Eq "^export (async )?function $x[(<]" "$root/core/dist/$m.js" 2>/dev/null || miss="$miss $x"

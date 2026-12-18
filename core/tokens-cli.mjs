@@ -1,8 +1,11 @@
 import { Buffer } from 'node:buffer'
+import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
+import { tokensForm } from './dist/startcmd.js'
 import * as T from './dist/tokens.js'
+import { dataDir, die, pluginRoot, startBytes } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -140,6 +143,8 @@ function report(options) {
     : `fresh chat: about ${fresh} tokens, median of the last ${chats.length} session(s) here (${Math.min(...chats)} to ${Math.max(...chats)}; target ${T.FRESH_TARGET})`)
   if (start !== undefined) {
     for (const line of start.lines) console.log(`  lean-gate's own part: ${line}`)
+  } else if (options.unmeasured) {
+    console.log("  lean-gate's own part: not measured (the session-start hook is a shell script and no bash was found to run it)")
   }
   if (by.length === 0) {
     console.log(`delegated in the last ${days} days: no runs`)
@@ -216,4 +221,50 @@ export async function runTokens(args) {
   } else {
     showLedger(parsed.options)
   }
+}
+
+// What the ponytail hook prints at session start, in characters: the vendored hook runs through scripts/run-vendor.mjs in a scratch
+// home, so the measurement never touches the real ponytail flag or settings.
+function ponytailChars() {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-gate-ponytail-'))
+  try {
+    const run = spawnSync(process.execPath, [`${pluginRoot}/scripts/run-vendor.mjs`, 'ponytail', 'ponytail/hooks/ponytail-activate.js'], {
+      env: { ...process.env, HOME: scratch, USERPROFILE: scratch, CLAUDE_CONFIG_DIR: scratch, CLAUDE_PLUGIN_ROOT: pluginRoot },
+      stdio: ['ignore', 'pipe', 'ignore'],
+      shell: false,
+      windowsHide: true,
+      timeout: 20000,
+      maxBuffer: 16 * 1024 * 1024,
+    })
+    return run.error ? 0 : run.stdout.length
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+// 4.0 P8, from bin/lean-gate (cmd_tokens): the command as a person types it. The ledger is the plugin data folder's, the start sizes
+// are measured here, and the rest of the arguments are the report's own (a --ledger or --cwd among them wins, as it did).
+export async function runTokensCmd(args) {
+  const { form, rest } = tokensForm(args)
+  const ledger = `${dataDir()}/ledger.tsv`
+  if (form === 'bad') die("tokens: 'tokens [report] [--days n] [--project name]', 'tokens --line' or 'tokens ledger [--n n]'")
+  if (form === 'ledger') return runTokens(['ledger', '--ledger', ledger, ...rest])
+  if (form === 'line') return runTokens(['report', '--line', '--ledger', ledger])
+  const parsed = parseArgs(['report', '--ledger', ledger, ...rest])
+  if (parsed === undefined) {
+    console.error('usage: lean-gate tokens [report|ledger]')
+    process.exitCode = 2
+    return
+  }
+  const { options } = parsed
+  if (options.hook === undefined || options.card === undefined) {
+    const sized = startBytes(process.cwd())
+    if (sized === undefined) options.unmeasured = true
+    else {
+      options.hook ??= sized[0]
+      options.card ??= sized[1]
+    }
+  }
+  if (options.ponytail === undefined && !options.unmeasured) options.ponytail = ponytailChars()
+  report(options)
 }

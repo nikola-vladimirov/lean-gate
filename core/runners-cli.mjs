@@ -11,6 +11,7 @@ import * as os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import * as R from './dist/runners.js'
+import { findProgram } from './delegate-cli.mjs'
 
 const read = p => {
   try {
@@ -45,8 +46,14 @@ async function claudeAnswer(r, model, kind, prompt) {
     console.error(`lean-gate: ${e instanceof Error ? e.message : 'no key'}, so Claude Code cannot run on it`)
     return false
   }
-  // shortcut: Windows uses claude.exe (the native installer's); an npm install's claude.cmd would need a shell, so it is not found
-  const program = process.platform === 'win32' ? 'claude.exe' : 'claude'
+  // shortcut: Windows uses claude.exe (the native installer's); an npm install's claude.cmd would need a shell, so it is not found.
+  // The full path from the PATH folders only: the run's folder is the sandbox, which holds the brief's files, and a Windows
+  // lookup that tried the current folder first would start a claude.exe copied in there (Node 24 does not, older ones did).
+  const program = findProgram('claude')
+  if (program === undefined) {
+    console.error('lean-gate: cannot run claude (not found on the PATH)')
+    return false
+  }
   const child = spawn(program, run.args, { cwd: process.cwd(), env: run.env, shell: false, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   const result = await new Promise(resolve => {
     let out = ''

@@ -1,6 +1,6 @@
 // What the lean-gate panes know without Obsidian or the disk: names that go on a command line, how the command is started, plain
 // words, and which notes to look at. No obsidian and no node imports, so `claude plugin test .` runs it.
-import { noBom, type Helper } from './parse'
+import { noBom, type Helper, type HealthFix } from './parse'
 
 export type Env = Record<string, string | undefined>
 
@@ -10,6 +10,9 @@ export type Env = Record<string, string | undefined>
 export const JOB_NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,43}$/
 const TOOL_NAME = /^[a-z][a-z0-9-]{0,30}$/
 const MODEL_NAME = /^[A-Za-z0-9_.:@/-]{1,120}$/
+// A Health finding, as core/health.ts makes its id (a slug: lower-case letters, digits and dashes), never one that starts with a dash.
+// parse.ts holds the same pattern for the list it reads; the tests check that the two agree.
+export const FINDING_ID = /^[a-z0-9][a-z0-9-]{0,79}$/
 
 // A helper and its model, as bin/lib/delegate.sh PREFER_ID writes it: tool/model or tool@profile/model.
 export function isModelId(id: string): boolean {
@@ -46,6 +49,7 @@ export const LIST_JOBS = ['job', 'list']
 export const LIST_HELPERS = ['runner', 'list']
 export const LIST_MODELS = ['scan', 'status']
 export const LIST_RUNS = ['board', 'export']
+export const LIST_HEALTH = ['health', '--json']
 
 export function verdictArgs(job: string, word: string, why = ''): string[] {
   need(JOB_NAME.test(job), `${oneLine(job, 40)} is not a job folder name.`)
@@ -64,6 +68,11 @@ export function runArgs(job: string, model = ''): string[] {
 export function projectStatusArgs(dir: string): string[] {
   need(/^(?:[A-Za-z]:[\\/]|\/)/.test(dir), `${oneLine(dir, 60)} is not a full folder path.`)
   return ['project', 'status', '--path', dir]
+}
+
+export function healthFixArgs(id: string): string[] {
+  need(FINDING_ID.test(id), `${oneLine(id, 40)} is not a finding id.`)
+  return ['health', 'fix', id]
 }
 
 // ---- Starting the lean-gate command. It is a bash script, so on Windows it runs through Git Bash, as the lean-gate.cmd shim does.
@@ -239,6 +248,52 @@ export function probeFor(h: Helper): Probe {
   if (h.url === undefined) return { program: 'claude' }
   if (!isLocalUrl(h.url)) return { skip: 'Not checked: the server is not on this PC.' }
   return { url: h.kind === 'http' ? `${h.url.replace(/\/+$/, '')}/models` : h.url }
+}
+
+// ---- Health: what the window says before a Fix, and what the pane says after it
+
+// What the window before a Fix says it will do. Only a Fix of kind run changes files, and it makes a backup first; the owner's Fix
+// and the one that needs a choice are never run by Health, only shown, so they change nothing.
+export function fixPlan(fix: HealthFix): string[] {
+  const rule = '(A Fix that Health does run makes a backup first.)'
+  if (fix.kind === 'run') return [fix.does, 'A backup is made first. When it is done it says what it did and how to undo it.']
+  if (fix.kind === 'owner') return [`This one is yours to run, because ${fix.why}.`, `Health does not run it: it shows you the command (${fix.command}) to run in a terminal. Nothing is changed. ${rule}`]
+  return [`This one needs your choice. ${fix.steps}`, `Health does not run it: it shows you the steps. Nothing is changed. ${rule}`]
+}
+
+export interface FixShown {
+  how: 'done' | 'refused' | 'unknown' | 'yours' | 'stopped'
+  // One sentence for the top of the answer; what the command printed goes under it.
+  headline: string
+  // Exit 3 when the Fix is the owner's: the command to run in a terminal, as the Fix printed it.
+  command?: string
+}
+
+const MAX_COMMAND = 2000
+
+// core/health-cli.mjs runFix prints an owner's Fix as `Not run: <title>`, `This one is yours to run, because <why>:` and the command
+// on a line of its own, two spaces in. The command is read from there and nowhere else: it is shown and copied, never run.
+function printedCommand(out: string): string | undefined {
+  const rows = out.replace(/\r/g, '').split('\n')
+  const at = rows.findIndex(l => l.startsWith('This one is yours to run'))
+  const next = at < 0 ? '' : rows[at + 1] ?? ''
+  const command = /^ {2}\S/.test(next) ? next.trim() : ''
+  return command === '' || command.length > MAX_COMMAND ? undefined : command
+}
+
+// What `lean-gate health fix <id>` ended with: exit 0 done, 1 refused or failed, 2 no such finding, 3 not run because the Fix is the
+// owner's or needs a choice. A command that could not start, was stopped, or ended any other way is `stopped`. Every Fix that is done
+// prints what it did, so an exit 0 that printed nothing did not run: bin/lean-gate exits 0 when it finds no node, with a note on stderr.
+export function fixShown(r: { code?: number; out: string; problem?: string }): FixShown {
+  if (r.problem !== undefined || r.code === undefined) return { how: 'stopped', headline: 'The Fix could not run, or was stopped. It says:' }
+  if (r.code === 0) return r.out.trim() === '' ? { how: 'stopped', headline: 'The Fix printed nothing, so it did not run. It says:' } : { how: 'done', headline: 'Done.' }
+  if (r.code === 1) return { how: 'refused', headline: 'The Fix was refused or did not finish. lean-gate says:' }
+  if (r.code === 2) return { how: 'unknown', headline: 'lean-gate does not list this finding now: it may be fixed already. It says:' }
+  if (r.code === 3) {
+    const command = printedCommand(r.out)
+    return command === undefined ? { how: 'yours', headline: 'Not run. Health does not do this one for you. It says:' } : { how: 'yours', headline: 'Not run. Run this yourself in a terminal:', command }
+  }
+  return { how: 'stopped', headline: `The Fix stopped with exit code ${r.code}. It says:` }
 }
 
 // ---- Which notes to look at. Paths are vault paths; the filters are Obsidian's "Excluded files".

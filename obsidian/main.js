@@ -185,11 +185,55 @@ function parseContract(text) {
 function checkLine(text) {
   return clip(noBom(text ?? "").split(/\r?\n/, 1)[0]?.trim() ?? "", 200);
 }
+var FINDING_ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
+var MAX_LINES = 20;
+var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var words = (v, max) => typeof v === "string" ? clip(v, max) : void 0;
+function healthFix(v) {
+  if (!isObject(v)) return void 0;
+  const { kind, does, command, why, steps } = v;
+  if (kind === "run") {
+    const d = words(does, 1200);
+    return d === void 0 ? void 0 : { kind, does: d };
+  }
+  if (kind === "owner") {
+    const c = words(command, 2e3);
+    const w = words(why, 500);
+    return c === void 0 || w === void 0 ? void 0 : { kind, command: c, why: w };
+  }
+  const s = kind === "hand" ? words(steps, 1200) : void 0;
+  return s === void 0 ? void 0 : { kind: "hand", steps: s };
+}
+function healthFinding(v) {
+  if (!isObject(v)) return void 0;
+  const { id, title, lines: lines2, fix } = v;
+  const how = healthFix(fix);
+  if (typeof id !== "string" || !FINDING_ID.test(id) || typeof title !== "string" || title === "" || !Array.isArray(lines2) || how === void 0) return void 0;
+  return { id, title: clip(title, 300), lines: lines2.filter((l) => typeof l === "string").slice(0, MAX_LINES).map((l) => clip(l, 500)), fix: how };
+}
+function parseHealth(text) {
+  let json;
+  try {
+    json = JSON.parse(noBom(text));
+  } catch {
+    return void 0;
+  }
+  if (!isObject(json) || !Array.isArray(json.findings)) return void 0;
+  const findings = [];
+  let skipped = 0;
+  for (const item of json.findings) {
+    const one = healthFinding(item);
+    if (one === void 0 || findings.length >= MAX_ROWS) skipped++;
+    else findings.push(one);
+  }
+  return { backups: words(json.backups, 300) ?? "", findings, skipped };
+}
 
 // lean.ts
 var JOB_NAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,43}$/;
 var TOOL_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 var MODEL_NAME = /^[A-Za-z0-9_.:@/-]{1,120}$/;
+var FINDING_ID2 = /^[a-z0-9][a-z0-9-]{0,79}$/;
 function isModelId(id) {
   const slashAt = id.indexOf("/");
   if (slashAt < 1) return false;
@@ -215,6 +259,7 @@ var LIST_JOBS = ["job", "list"];
 var LIST_HELPERS = ["runner", "list"];
 var LIST_MODELS = ["scan", "status"];
 var LIST_RUNS = ["board", "export"];
+var LIST_HEALTH = ["health", "--json"];
 function verdictArgs(job, word, why = "") {
   need(JOB_NAME.test(job), `${oneLine(job, 40)} is not a job folder name.`);
   const bad = verdictProblem(word, why);
@@ -230,6 +275,10 @@ function runArgs(job, model = "") {
 function projectStatusArgs(dir) {
   need(/^(?:[A-Za-z]:[\\/]|\/)/.test(dir), `${oneLine(dir, 60)} is not a full folder path.`);
   return ["project", "status", "--path", dir];
+}
+function healthFixArgs(id) {
+  need(FINDING_ID2.test(id), `${oneLine(id, 40)} is not a finding id.`);
+  return ["health", "fix", id];
 }
 var DEFAULT_SETTINGS = { leanGate: "", bash: "" };
 function readSettings(data) {
@@ -336,6 +385,31 @@ function probeFor(h) {
   if (!isLocalUrl(h.url)) return { skip: "Not checked: the server is not on this PC." };
   return { url: h.kind === "http" ? `${h.url.replace(/\/+$/, "")}/models` : h.url };
 }
+function fixPlan(fix) {
+  const rule = "(A Fix that Health does run makes a backup first.)";
+  if (fix.kind === "run") return [fix.does, "A backup is made first. When it is done it says what it did and how to undo it."];
+  if (fix.kind === "owner") return [`This one is yours to run, because ${fix.why}.`, `Health does not run it: it shows you the command (${fix.command}) to run in a terminal. Nothing is changed. ${rule}`];
+  return [`This one needs your choice. ${fix.steps}`, `Health does not run it: it shows you the steps. Nothing is changed. ${rule}`];
+}
+var MAX_COMMAND = 2e3;
+function printedCommand(out) {
+  const rows = out.replace(/\r/g, "").split("\n");
+  const at = rows.findIndex((l) => l.startsWith("This one is yours to run"));
+  const next = at < 0 ? "" : rows[at + 1] ?? "";
+  const command = /^ {2}\S/.test(next) ? next.trim() : "";
+  return command === "" || command.length > MAX_COMMAND ? void 0 : command;
+}
+function fixShown(r) {
+  if (r.problem !== void 0 || r.code === void 0) return { how: "stopped", headline: "The Fix could not run, or was stopped. It says:" };
+  if (r.code === 0) return r.out.trim() === "" ? { how: "stopped", headline: "The Fix printed nothing, so it did not run. It says:" } : { how: "done", headline: "Done." };
+  if (r.code === 1) return { how: "refused", headline: "The Fix was refused or did not finish. lean-gate says:" };
+  if (r.code === 2) return { how: "unknown", headline: "lean-gate does not list this finding now: it may be fixed already. It says:" };
+  if (r.code === 3) {
+    const command = printedCommand(r.out);
+    return command === void 0 ? { how: "yours", headline: "Not run. Health does not do this one for you. It says:" } : { how: "yours", headline: "Not run. Run this yourself in a terminal:", command };
+  }
+  return { how: "stopped", headline: `The Fix stopped with exit code ${r.code}. It says:` };
+}
 function filterMatchers(filters) {
   const out = [];
   for (const raw of filters.slice(0, 200)) {
@@ -427,7 +501,7 @@ function run(launch, cwd, timeoutMs) {
   return new Promise((resolve) => {
     try {
       const child = (0, import_child_process.execFile)(launch.file, launch.args, { cwd, timeout: timeoutMs, maxBuffer: MAX_OUT, windowsHide: true, encoding: "utf8" }, (error, out, err) => {
-        resolve(error === null ? { ok: true, out, err } : { ok: false, out, err, problem: problemOf(error, launch.file, timeoutMs) });
+        resolve(error === null ? { ok: true, code: 0, out, err } : { ok: false, ...typeof error.code === "number" ? { code: error.code } : {}, out, err, problem: problemOf(error, launch.file, timeoutMs) });
       });
       child.stdin?.end();
     } catch {
@@ -484,7 +558,8 @@ var INFO = {
   now: { id: "now", name: "Now", type: "lean-gate-now", icon: "inbox" },
   running: { id: "running", name: "Running", type: "lean-gate-running", icon: "play" },
   inspector: { id: "inspector", name: "Inspector", type: "lean-gate-inspector", icon: "search" },
-  providers: { id: "providers", name: "Providers", type: "lean-gate-providers", icon: "plug" }
+  providers: { id: "providers", name: "Providers", type: "lean-gate-providers", icon: "plug" },
+  health: { id: "health", name: "Health", type: "lean-gate-health", icon: "heart-pulse" }
 };
 var NOW = INFO.now.type;
 var plain = (error) => error instanceof Error ? error.message : "Something went wrong.";
@@ -519,7 +594,7 @@ var folderName = (project) => project === "" ? "this vault" : project;
 async function copy(text) {
   try {
     await navigator.clipboard.writeText(text);
-    new import_obsidian.Notice(`Copied: ${text}`);
+    new import_obsidian.Notice(`Copied: ${clip2(text, 80)}`);
   } catch {
     new import_obsidian.Notice("Could not copy. Select the command and copy it by hand.");
   }
@@ -561,6 +636,32 @@ var WhyModal = class extends import_obsidian.Modal {
   }
 };
 var askWhy = (app, question) => new Promise((resolve) => new WhyModal(app, question, resolve).open());
+var FixModal = class extends import_obsidian.Modal {
+  constructor(app, finding, done) {
+    super(app);
+    this.finding = finding;
+    this.done = done;
+    this.answered = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h3", { text: "Run this Fix?" });
+    contentEl.createEl("p", { cls: "lean-gate-title", text: this.finding.title });
+    for (const line of fixPlan(this.finding.fix)) contentEl.createEl("p", { text: line });
+    const actions = contentEl.createDiv({ cls: "lean-gate-actions" });
+    button(actions, "Yes, run it", () => {
+      this.answered = true;
+      this.done(true);
+      this.close();
+    }, true);
+    button(actions, "Cancel", () => this.close()).focus();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.answered) this.done(false);
+  }
+};
+var askFix = (app, finding) => new Promise((resolve) => new FixModal(app, finding, resolve).open());
 var Pane = class extends import_obsidian.ItemView {
   constructor(leaf, plugin, info) {
     super(leaf);
@@ -875,17 +976,62 @@ var ProvidersPane = class extends Pane {
     });
   }
 };
+function fixResult(plugin, parent, last) {
+  const { command, headline, how } = last.shown;
+  const box = parent.createDiv({ cls: "lean-gate-result", attr: { role: how === "done" || how === "yours" ? "status" : "alert" } });
+  box.createDiv({ cls: "lean-gate-title", text: last.title });
+  box.createDiv({ text: headline });
+  if (command !== void 0) {
+    const field = box.createEl("textarea", { cls: "lean-gate-command", text: command, attr: { "aria-label": "The command to run in a terminal", rows: Math.min(8, Math.ceil(command.length / 40)) } });
+    field.readOnly = true;
+  }
+  box.createEl("pre", { cls: "lean-gate-output", text: last.text });
+  const actions = box.createDiv({ cls: "lean-gate-actions" });
+  if (command !== void 0) button(actions, "Copy", () => copy(command), true, "the command");
+  button(actions, "Dismiss", () => {
+    plugin.fixed = void 0;
+    box.remove();
+  });
+}
+var HealthPane = class extends Pane {
+  constructor(leaf, plugin) {
+    super(leaf, plugin, INFO.health);
+  }
+  async draw(into) {
+    if (this.plugin.fixed !== void 0) fixResult(this.plugin, into, this.plugin.fixed);
+    const { report, result } = await this.plugin.health();
+    if (report === void 0) {
+      into.createEl("p", { text: result.ok ? `lean-gate answered, but not in a form this plugin reads. Is lean-gate up to date? ${clip2(oneLine(shown(result)), 200)}` : shown(result) });
+      return;
+    }
+    if (report.findings.length === 0 && report.skipped === 0) muted(into, "Nothing to fix.");
+    if (report.findings.length > 0) {
+      muted(into, "What lean-gate found in your Claude folder. A Fix makes a backup first, then says what it did and how to undo it. A Fix that is yours to run shows you the command to run in a terminal.");
+      const items = list(into);
+      for (const finding of report.findings) {
+        const li = row(items);
+        li.createDiv({ cls: "lean-gate-title", text: finding.title });
+        for (const line of finding.lines) muted(li, line);
+        button(li.createDiv({ cls: "lean-gate-actions" }), "Fix", () => this.plugin.fixFinding(finding), false, clip2(finding.title, 80));
+      }
+      if (report.backups !== "") muted(into, `Backups and zips go to ${report.backups}.`);
+    }
+    if (report.skipped > 0) muted(into, `${plural(report.skipped, "finding")} left out: lean-gate described ${report.skipped === 1 ? "it" : "them"} in a way this plugin does not read. In a terminal: lean-gate health.`);
+  }
+};
 var PANES = [
   { ...INFO.projects, make: (leaf, plugin) => new ProjectsPane(leaf, plugin) },
   { ...INFO.now, make: (leaf, plugin) => new NowPane(leaf, plugin) },
   { ...INFO.running, make: (leaf, plugin) => new RunningPane(leaf, plugin) },
   { ...INFO.inspector, make: (leaf, plugin) => new InspectorPane(leaf, plugin) },
-  { ...INFO.providers, make: (leaf, plugin) => new ProvidersPane(leaf, plugin) }
+  { ...INFO.providers, make: (leaf, plugin) => new ProvidersPane(leaf, plugin) },
+  { ...INFO.health, make: (leaf, plugin) => new HealthPane(leaf, plugin) }
 ];
 
 // main.ts
 var CLI_MS = 6e4;
 var RUN_MS = 30 * 6e4;
+var FIX_KEY = "health-fix";
 var MAX_SCAN = 2e4;
 var MAX_HITS = 200;
 var HEAD_BYTES = 64;
@@ -1016,6 +1162,11 @@ var LeanGatePlugin = class extends import_obsidian2.Plugin {
   async scan() {
     return parseScanStatus((await this.cli(LIST_MODELS, "")).out);
   }
+  // What Health found, from `health --json` run in the vault. The report is empty-handed when the command did not answer in that form.
+  async health() {
+    const result = await this.cli(LIST_HEALTH, "");
+    return { report: result.ok ? parseHealth(result.out) : void 0, result };
+  }
   async helpers() {
     const result = await this.cli(LIST_HELPERS, "");
     return { helpers: parseRunnerList(result.out), result };
@@ -1076,6 +1227,21 @@ var LeanGatePlugin = class extends import_obsidian2.Plugin {
       new import_obsidian2.Notice(`Running ${name} with ${this.model === "" ? "the usual order of helpers" : this.model}. This can take a few minutes.`);
       const r = await this.cli(args, project, RUN_MS);
       new import_obsidian2.Notice(shown(r), 12e3);
+    });
+  }
+  // The Fix button of the Health pane. A window says what the Fix will do and that a backup is made first; on yes `health fix <id>` runs
+  // once and its answer is kept for the pane. An exit 3 means the Fix is the owner's (or needs a choice): lean-gate printed the
+  // command, the pane shows it to copy, and nothing here runs it or tries again.
+  async fixFinding(finding) {
+    if (this.isBusy(FIX_KEY)) {
+      new import_obsidian2.Notice("A Fix is already being worked on.");
+      return;
+    }
+    if (!await askFix(this.app, finding)) return;
+    await this.working(FIX_KEY, "A Fix", async () => {
+      this.fixed = void 0;
+      const r = await this.cli(healthFixArgs(finding.id), "", RUN_MS);
+      this.fixed = { title: finding.title, shown: fixShown(r), text: shown(r) };
     });
   }
   // The command "Run this job": the job whose CONTEXT.md is open.

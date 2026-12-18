@@ -4,5 +4,8 @@ core/node_modules/
 obsidian/node_modules/
 docs/BOARD.md
 docs/BOARD-ARCHIVE.md
+# 4.0 D22: lean files never go in a code repo, and this one is public; jobs (lean-gate standards update writes one) stay local.
+docs/jobs/
+archive/jobs/
 !core/tsconfig.json
 !obsidian/tsconfig.json

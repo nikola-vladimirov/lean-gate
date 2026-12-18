@@ -1,9 +1,11 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import * as Rel from './dist/release.js'
+import * as Walk from './dist/relwalk.js'
 import { parseLayer } from './dist/rules.js'
+import { appendLines, byteCompare, dataDir, die, findBash, git, pluginRoot } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -385,6 +387,307 @@ function releaseReviewPlan(context, options) {
   for (const line of Rel.reviewPlan(mode, files, commaList(options.outside))) console.log(`- ${line}`)
 }
 
+// ---- The walk (4.0 P8, from bin/lib/release.sh): lean-gate release [<target>] [--version <v>] [--go <step>] [--with a,b] [--ack <step>]
+// It prints the plan, checks the requirements and the version, then runs each step in order. Local and staging steps run; it stops
+// before every production outward step and says what it will do (D22): run it again with --go <step> after the owner's yes. A step
+// that asks the owner runs only when --go names exactly that step, and the walk never runs an outward step on its own. Every step is
+// a check or is safe to repeat, so a rerun walks the done steps again quickly. The pure rules are core/relwalk.ts.
+
+const cliFile = `${pluginRoot}/core/cli.mjs`
+const LONG = 30 * 60 * 1000
+
+const exitOf = run => (run.error ? 1 : (run.status ?? 1))
+
+// This CLI in a process of its own, as bash ran `node core/cli.mjs`: its output goes straight through, or comes back (what it says on
+// stderr still goes straight through, unless quiet drops it, as 2>/dev/null did).
+function viaCli(args, capture, quiet = false) {
+  const run = spawnSync(process.execPath, [cliFile, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', capture ? 'pipe' : 'inherit', quiet ? 'ignore' : 'inherit'],
+    shell: false,
+    windowsHide: true,
+    timeout: LONG,
+    maxBuffer: 256 * 1024 * 1024,
+  })
+  return { status: exitOf(run), stdout: run.stdout ?? '' }
+}
+
+// The same with stdout and stderr in one stream, in the order they were written (2>&1).
+function viaCliMerged(args) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-gate-merged-'))
+  const file = path.join(folder, 'out')
+  const fd = fs.openSync(file, 'w', 0o600)
+  try {
+    const run = spawnSync(process.execPath, [cliFile, ...args], { stdio: ['ignore', fd, fd], shell: false, windowsHide: true, timeout: LONG })
+    fs.closeSync(fd)
+    return { status: exitOf(run), text: fs.readFileSync(file, 'utf8') }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+// A program with its output on ours (git, gh, the owner's own commands). No timeout shorter than a release: a push waits for a network.
+const runInherit = (program, args, extra = {}) =>
+  exitOf(spawnSync(program, args, { stdio: 'inherit', shell: false, windowsHide: true, timeout: LONG, ...extra }))
+
+const gitText = (args, cwd) => {
+  const run = git(args, cwd)
+  return run.status === 0 ? run.stdout.replace(/\n+$/, '') : undefined
+}
+
+// The release's base: the newest tag that is not this release's own (a rerun after the tag step must not review nothing).
+const lastTag = (version, cwd) => gitText(['describe', '--tags', '--abbrev=0', '--exclude', `v${version}`, 'HEAD'], cwd) ?? ''
+// That tag as a commit id: a cloned repo's tag named like an option (--output=<path>) must never reach git diff as one.
+const baseCommit = (version, cwd) => {
+  const tag = lastTag(version, cwd)
+  return tag === '' ? undefined : gitText(['rev-parse', '--verify', '-q', `refs/tags/${tag}^{commit}`], cwd)
+}
+
+// The files changed since the base (the review-scope list), without the findings files; none before a tag. NUL-separated, so a name
+// with a letter beyond ASCII or a space comes through as it is.
+function changedSince(version, root) {
+  const base = baseCommit(version, root)
+  if (base === undefined || base === '') return []
+  const names = [
+    ...git(['diff', '--name-only', '-z', base, '--'], root).stdout.split('\0'),
+    ...git(['ls-files', '--others', '--exclude-standard', '-z'], root).stdout.split('\0'),
+  ]
+  return [...new Set(names)]
+    .filter(name => name !== '' && !name.startsWith('docs/reviews/') && isFile(join(root, name)))
+    .sort(byteCompare)
+}
+
+// The GitHub CLI. LEAN_GH names another program, as LEAN_CLAUDE does for `start`: the environment is the person's, never a repo's.
+const ghProgram = () => process.env.LEAN_GH || 'gh'
+
+// Public or private decides where the findings file lives (D61): no remote counts as private, an unknown answer as public.
+function publicFlag(root) {
+  if ((gitText(['remote'], root) ?? '') === '') return '0'
+  const run = spawnSync(ghProgram(), ['repo', 'view', '--json', 'isPrivate', '-q', '.isPrivate'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true, timeout: 60000 })
+  return !run.error && (run.stdout ?? '').replace(/\n+$/, '') === 'true' ? '0' : '1'
+}
+
+// A custom step's command from the global file (D20); empty when none.
+function customCommand(claudeDir, step) {
+  try {
+    const commands = JSON.parse(read(join(claudeDir, 'lean-gate.json')) ?? '').release_commands
+    if (commands !== null && typeof commands === 'object' && Object.hasOwn(commands, step) && typeof commands[step] === 'string') return commands[step]
+  } catch {
+    // no global file, or one that is not JSON: no custom command
+  }
+  return ''
+}
+
+// Outward steps that ran, one "folder, target, version, step" line each (D22): a rerun with --go for a later step walks past them
+// instead of stopping before them again. A record an earlier walk wrote in Git Bash's spelling of the folder still counts.
+const doneFile = () => `${dataDir()}/release-steps.tsv`
+function isDone(folder, target, version, step) {
+  const lines = new Set((read(doneFile()) ?? '').split('\n'))
+  return [folder, Walk.msysForm(folder)].some(key => lines.has(Walk.doneLine(key, target, version, step)))
+}
+
+// The audit of the changed files, in batches of a command line's length as xargs made them; what each printed, errors in its place.
+function auditOutput(kind, files) {
+  let text = ''
+  for (let start = 0; start < files.length; ) {
+    let end = start
+    let size = 0
+    while (end < files.length && (end === start || size + files[end].length + 1 <= 24000)) size += files[end++].length + 1
+    text += viaCliMerged(['audit', kind, ...files.slice(start, end)]).text
+    start = end
+  }
+  return text.replace(/\n+$/, '')
+}
+
+// Runs one step; non-zero stops the walk.
+async function releaseStep(step, version, target, ack, root, claudeDir) {
+  if (step === 'bump') {
+    if (viaCli(['release', 'version', '--want', version], false).status !== 0) {
+      console.log(`bump: every version file must name ${version}`)
+      return 1
+    }
+    // The base leaves out this release's own tag, so a rerun after the tag step compares with the previous release.
+    const last = lastTag(version, root)
+    if (last !== '' && !(Rel.compareVersions(version, last.replace(/^v/, '')) > 0)) {
+      console.log(`bump: ${version} is not newer than the last tag ${last}`)
+      return 1
+    }
+    return 0
+  }
+  if (step === 'changelog') return viaCli(['release', 'changelog', version], false).status
+  if (step === 'checks') {
+    const files = changedSince(version, root)
+    if (files.length === 0) {
+      console.log('checks: no files changed since the last tag')
+      return 0
+    }
+    process.exitCode = 0
+    await runChecks(['deep', ...files])
+    const code = process.exitCode ?? 0
+    process.exitCode = 0
+    return code
+  }
+  if (step === 'review') {
+    const head = Walk.firstLine(viaCli(['review-scope'], true, true).stdout)
+    if (head !== '') process.stdout.write(head)
+    const changed = changedSince(version, root)
+    console.log(`Changed since ${lastTag(version, root)}: ${changed.length} file(s)`)
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-gate-review-'))
+    try {
+      const list = path.join(folder, 'files')
+      fs.writeFileSync(list, changed.map(name => `${name}\n`).join(''))
+      const chain = viaCli(['scan', 'chain', 'review'], true, true).stdout
+      viaCli(['release', 'review-plan', '--files', slash(list), '--outside', Walk.outsideList(chain)], false)
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
+    const pub = publicFlag(root)
+    const found = viaCliMerged(['release', 'findings', version, '--public', pub])
+    if (/^findings: no file/m.test(found.text)) {
+      viaCli(['release', 'findings', version, '--init', '--public', pub], false)
+      console.log('review: review the changed files as planned above, record each finding in that file (fixed with its failing test, or skipped with a reason), then run the release again')
+      return 1
+    }
+    process.stdout.write(`${found.text.replace(/\n+$/, '')}\n`)
+    return found.status
+  }
+  if (step === 'audit-security' || step === 'audit-perf') {
+    if (!Walk.packsOf(read(join(root, 'AGENTS.md')) ?? '').includes('wordpress')) {
+      console.log(`${step}: skipped, no matching pack (D48: this scan is the wordpress pack's)`)
+      return 0
+    }
+    const files = changedSince(version, root).filter(name => /\.(php|js)$/.test(name))
+    if (files.length === 0) {
+      console.log(`${step}: no PHP or JS changed since the last tag`)
+      return 0
+    }
+    const out = auditOutput(step.slice('audit-'.length), files)
+    process.stdout.write(Walk.lastLines(out, 30))
+    const count = Walk.findingCount(out)
+    if (count > 0 && ack !== step) {
+      console.log(`${step}: ${count} finding(s): record each in the findings file (fixed with its failing test, or skipped with a reason), then rerun with --ack ${step}`)
+      return 1
+    }
+    return 0
+  }
+  if (step === 'audit-deps') return viaCli(['release', 'deps'], false).status
+  if (step === 'audit-wporg') return viaCli(['audit', 'wporg', '.'], false).status
+  if (step === 'tag') {
+    if (gitText(['rev-parse', '-q', '--verify', `refs/tags/v${version}`], root) !== undefined) {
+      if (gitText(['rev-parse', `v${version}^{commit}`], root) !== gitText(['rev-parse', 'HEAD'], root)) {
+        console.log(`tag: v${version} exists on another commit`)
+        return 1
+      }
+      console.log(`tag: v${version} already on HEAD`)
+      return 0
+    }
+    const made = runInherit('git', ['tag', '-a', `v${version}`, '-m', `v${version}`], { cwd: root })
+    if (made === 0) console.log(`tag: v${version} made`)
+    return made
+  }
+  if (step === 'push') {
+    const branch = runInherit('git', ['push', 'origin', 'HEAD'], { cwd: root })
+    return branch === 0 ? runInherit('git', ['push', 'origin', `v${version}`], { cwd: root }) : branch
+  }
+  if (step === 'github-release') {
+    const notes = viaCli(['release', 'changelog', version, '--notes'], true)
+    if (notes.status !== 0) return 1
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-gate-notes-'))
+    try {
+      const file = path.join(folder, 'notes.md')
+      fs.writeFileSync(file, notes.stdout, { mode: 0o600 })
+      return runInherit(ghProgram(), ['release', 'create', `v${version}`, '--title', `v${version}`, '--notes-file', file, ...(version.includes('-') ? ['--prerelease'] : [])], { cwd: root })
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
+  }
+  const command = customCommand(claudeDir, step)
+  if (command === '') {
+    console.log(`${step}: no command: add release_commands.${step} to ~/.claude/lean-gate.json`)
+    return 1
+  }
+  const bash = findBash()
+  if (bash === undefined) {
+    console.log(`${step}: release_commands.${step} is a shell command and no bash was found (Git for Windows brings one)`)
+    return 1
+  }
+  return runInherit(bash, ['-c', command], { cwd: root, env: { ...process.env, LG_VERSION: version, LG_TARGET: target } })
+}
+
+// The walk: 0 when it finished or stopped to ask the owner, 1 when it stopped on a problem.
+async function walk(args) {
+  let target = ''
+  let version = ''
+  let go = ''
+  let withList = ''
+  let ack = ''
+  const valueAfter = i => {
+    if (i + 1 >= args.length) die(`release: ${args[i]} needs a value`)
+    return args[i + 1]
+  }
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--version') version = valueAfter(i++).replace(/^v/, '')
+    else if (arg === '--go') go = valueAfter(i++)
+    else if (arg === '--with') withList = valueAfter(i++)
+    else if (arg === '--ack') ack = valueAfter(i++)
+    else if (arg.startsWith('-')) die(`release: unknown option ${arg}`)
+    else target = arg
+  }
+  const printed = gitText(['rev-parse', '--show-toplevel'], process.cwd())
+  try {
+    process.chdir(printed === undefined || printed === '' ? process.cwd() : printed)
+  } catch {
+    return 1
+  }
+  const root = slash(process.cwd())
+  const extra = withList === '' ? [] : ['--with', withList]
+  if (viaCli(['release', 'plan', ...(target === '' ? [] : [target]), ...extra], false).status !== 0) return 1
+  if (target === '') target = viaCli(['release', 'targets'], true).stdout.split('\n')[0] ?? ''
+  const plan = viaCli(['release', 'plan', target, '--tsv', ...extra], true)
+  if (plan.status !== 0) return 1
+  if (viaCli(['release', 'requires', target], false).status !== 0) {
+    console.log('release: stopped, a required project version is not met (D21)')
+    return 1
+  }
+  // The release version: --version, else the one every version file names (the bump step checks they agree).
+  if (version === '') {
+    const found = viaCli(['release', 'version'], true)
+    version = found.status === 0 ? ((found.stdout.split('\n')[0] ?? '').trim().split(/\s+/).at(-1) ?? '') : ''
+  }
+  if (version === '') die('release: no version (give --version <v>)')
+  const problem = Walk.versionProblem(version)
+  if (problem !== undefined) die(problem)
+  const rows = plan.stdout.replace(/\n+$/, '').split('\n')
+  const total = rows.filter(row => row !== '').length
+  const claudeDir = releaseContext(root).claudeDir
+  let number = 0
+  for (const line of rows) {
+    const row = Walk.planRow(line)
+    if (row.step === '') continue
+    number++
+    const action = Walk.walkAction(row.asks, go, row.step, isDone(root, target, version, row.step))
+    if (action === 'skip') {
+      console.log(`== step ${number}/${total}: ${row.step} (done in an earlier walk after the owner's yes, skipped)`)
+      continue
+    }
+    if (action === 'stop') {
+      console.log(`release: stopped before step ${number}/${total}, ${row.step} (production, outward): it will ${Walk.describeStep(row.step, version, customCommand(claudeDir, row.step))}.`)
+      console.log(`Ask the owner. On a yes: lean-gate release ${target} --version ${version} --go ${row.step}`)
+      return 0
+    }
+    console.log(`== step ${number}/${total}: ${row.step}${row.staging ? ' (staging)' : ''}`)
+    if ((await releaseStep(row.step, version, target, ack, root, claudeDir)) !== 0) {
+      console.log(`release: stopped at ${row.step}`)
+      return 1
+    }
+    if (row.asks) appendLines(doneFile(), [Walk.doneLine(root, target, version, row.step)])
+    if (go === row.step) go = ''
+  }
+  console.log(`release: ${target} ${version} done`)
+  return 0
+}
+
 export async function runRelease(args) {
   const command = args[0]
   const specifications = {
@@ -397,11 +700,12 @@ export async function runRelease(args) {
     deps: { values: ['--root'], flags: [], positions: [0, 0] },
     'review-plan': { values: ['--root', '--files', '--outside', '--mode'], flags: [], positions: [0, 0] },
   }
-  const specification = specifications[command]
-  if (specification === undefined) {
-    usage(RELEASE_USAGE)
+  // Anything else is the walk: a target, or an option of it.
+  if (command === undefined || !Object.hasOwn(specifications, command)) {
+    process.exitCode = await walk(args)
     return
   }
+  const specification = specifications[command]
   const parsed = parseOptions(args.slice(1), specification.values, specification.flags)
   if (parsed === undefined || parsed.positional.length < specification.positions[0] || parsed.positional.length > specification.positions[1]) {
     usage(RELEASE_USAGE)

@@ -1,10 +1,10 @@
-// The five panes and the one question window. Thin on purpose: what a name may be, which command a button runs and what a line of its
+// The six panes and the two question windows. Thin on purpose: what a name may be, which command a button runs and what a line of its
 // answer means are in lean.ts and parse.ts, which the tests cover. Text from a note or from the command is always set as text, never
 // as HTML.
 import { ItemView, Modal, Notice, type App, type WorkspaceLeaf } from 'obsidian'
-import type { default as LeanGatePlugin, JobItem } from './main'
-import { MIN_WHY, carefulWord, checkWord, describeHelper, inFolder, jobOf, kindWord, mapLimit, oneLine, plural, projectStatusArgs, signInFor, statusWord, verdictProblem } from './lean'
-import { checkLine, parseContract, parseProjectStatus, type Model } from './parse'
+import type { default as LeanGatePlugin, FixResult, JobItem } from './main'
+import { MIN_WHY, carefulWord, checkWord, clip, describeHelper, fixPlan, inFolder, jobOf, kindWord, mapLimit, oneLine, plural, projectStatusArgs, signInFor, statusWord, verdictProblem } from './lean'
+import { checkLine, parseContract, parseProjectStatus, type HealthFinding, type Model } from './parse'
 import { shown } from './run'
 
 interface PaneInfo {
@@ -19,6 +19,7 @@ const INFO = {
   running: { id: 'running', name: 'Running', type: 'lean-gate-running', icon: 'play' },
   inspector: { id: 'inspector', name: 'Inspector', type: 'lean-gate-inspector', icon: 'search' },
   providers: { id: 'providers', name: 'Providers', type: 'lean-gate-providers', icon: 'plug' },
+  health: { id: 'health', name: 'Health', type: 'lean-gate-health', icon: 'heart-pulse' },
 } satisfies Record<string, PaneInfo>
 export const NOW = INFO.now.type
 
@@ -64,7 +65,7 @@ const folderName = (project: string): string => (project === '' ? 'this vault' :
 async function copy(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
-    new Notice(`Copied: ${text}`)
+    new Notice(`Copied: ${clip(text, 80)}`)
   } catch {
     new Notice('Could not copy. Select the command and copy it by hand.')
   }
@@ -112,6 +113,39 @@ class WhyModal extends Modal {
 
 // The reason typed, or nothing when the owner cancelled.
 export const askWhy = (app: App, question: string): Promise<string | undefined> => new Promise(resolve => new WhyModal(app, question, resolve).open())
+
+// ---- Asking before a Fix (one can move files and take them out of the Claude folder, so the owner says yes first)
+
+class FixModal extends Modal {
+  private answered = false
+
+  constructor(app: App, private readonly finding: HealthFinding, private readonly done: (yes: boolean) => void) {
+    super(app)
+  }
+
+  override onOpen(): void {
+    const { contentEl } = this
+    contentEl.createEl('h3', { text: 'Run this Fix?' })
+    contentEl.createEl('p', { cls: 'lean-gate-title', text: this.finding.title })
+    for (const line of fixPlan(this.finding.fix)) contentEl.createEl('p', { text: line })
+    const actions = contentEl.createDiv({ cls: 'lean-gate-actions' })
+    button(actions, 'Yes, run it', () => {
+      this.answered = true
+      this.done(true)
+      this.close()
+    }, true)
+    // The way out has the focus: a stray Enter never starts a Fix.
+    button(actions, 'Cancel', () => this.close()).focus()
+  }
+
+  override onClose(): void {
+    this.contentEl.empty()
+    if (!this.answered) this.done(false)
+  }
+}
+
+// Whether the owner said yes to the Fix. Closing the window or pressing Cancel is no.
+export const askFix = (app: App, finding: HealthFinding): Promise<boolean> => new Promise(resolve => new FixModal(app, finding, resolve).open())
 
 // ---- A pane: a title, a Refresh button, a line for messages and the body, drawn again whenever something changed
 
@@ -476,10 +510,61 @@ class ProvidersPane extends Pane {
   }
 }
 
+// ---- Health: what lean-gate found in the Claude folder, each with a Fix button
+
+// What the last Fix said. The command, when the Fix is the owner's, is in a box that can be selected and has a Copy button; it is never run
+// from here. The printed words are under it, as text.
+function fixResult(plugin: LeanGatePlugin, parent: HTMLElement, last: FixResult): void {
+  const { command, headline, how } = last.shown
+  const box = parent.createDiv({ cls: 'lean-gate-result', attr: { role: how === 'done' || how === 'yours' ? 'status' : 'alert' } })
+  box.createDiv({ cls: 'lean-gate-title', text: last.title })
+  box.createDiv({ text: headline })
+  if (command !== undefined) {
+    const field = box.createEl('textarea', { cls: 'lean-gate-command', text: command, attr: { 'aria-label': 'The command to run in a terminal', rows: Math.min(8, Math.ceil(command.length / 40)) } })
+    field.readOnly = true
+  }
+  box.createEl('pre', { cls: 'lean-gate-output', text: last.text })
+  const actions = box.createDiv({ cls: 'lean-gate-actions' })
+  if (command !== undefined) button(actions, 'Copy', () => copy(command), true, 'the command')
+  button(actions, 'Dismiss', () => {
+    plugin.fixed = undefined
+    box.remove()
+  })
+}
+
+class HealthPane extends Pane {
+  constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
+    super(leaf, plugin, INFO.health)
+  }
+
+  protected async draw(into: HTMLElement): Promise<void> {
+    if (this.plugin.fixed !== undefined) fixResult(this.plugin, into, this.plugin.fixed)
+    const { report, result } = await this.plugin.health()
+    if (report === undefined) {
+      into.createEl('p', { text: result.ok ? `lean-gate answered, but not in a form this plugin reads. Is lean-gate up to date? ${clip(oneLine(shown(result)), 200)}` : shown(result) })
+      return
+    }
+    if (report.findings.length === 0 && report.skipped === 0) muted(into, 'Nothing to fix.')
+    if (report.findings.length > 0) {
+      muted(into, 'What lean-gate found in your Claude folder. A Fix makes a backup first, then says what it did and how to undo it. A Fix that is yours to run shows you the command to run in a terminal.')
+      const items = list(into)
+      for (const finding of report.findings) {
+        const li = row(items)
+        li.createDiv({ cls: 'lean-gate-title', text: finding.title })
+        for (const line of finding.lines) muted(li, line)
+        button(li.createDiv({ cls: 'lean-gate-actions' }), 'Fix', () => this.plugin.fixFinding(finding), false, clip(finding.title, 80))
+      }
+      if (report.backups !== '') muted(into, `Backups and zips go to ${report.backups}.`)
+    }
+    if (report.skipped > 0) muted(into, `${plural(report.skipped, 'finding')} left out: lean-gate described ${report.skipped === 1 ? 'it' : 'them'} in a way this plugin does not read. In a terminal: lean-gate health.`)
+  }
+}
+
 export const PANES = [
   { ...INFO.projects, make: (leaf: WorkspaceLeaf, plugin: LeanGatePlugin): ItemView => new ProjectsPane(leaf, plugin) },
   { ...INFO.now, make: (leaf: WorkspaceLeaf, plugin: LeanGatePlugin): ItemView => new NowPane(leaf, plugin) },
   { ...INFO.running, make: (leaf: WorkspaceLeaf, plugin: LeanGatePlugin): ItemView => new RunningPane(leaf, plugin) },
   { ...INFO.inspector, make: (leaf: WorkspaceLeaf, plugin: LeanGatePlugin): ItemView => new InspectorPane(leaf, plugin) },
   { ...INFO.providers, make: (leaf: WorkspaceLeaf, plugin: LeanGatePlugin): ItemView => new ProvidersPane(leaf, plugin) },
+  { ...INFO.health, make: (leaf: WorkspaceLeaf, plugin: LeanGatePlugin): ItemView => new HealthPane(leaf, plugin) },
 ]

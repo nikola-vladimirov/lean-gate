@@ -1,10 +1,13 @@
+import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import * as Cmd from './dist/memcmd.js'
 import * as Mem from './dist/memory.js'
 import * as Mig from './dist/migrate.js'
 import { loadLayers } from './dist/rules.js'
+import { createIfMissing, die, editFile, git, homeDir, printLines, sessionsDir } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -270,7 +273,10 @@ function done(ref, drafts, claude) {
 
 const pluginRoot = () => slash(path.dirname(path.dirname(fileURLToPath(import.meta.url))))
 
-async function layers(dir, claudeDir) {
+const claudeHome = () => slash(process.env.CLAUDE_CONFIG_DIR || path.join(slash(os.homedir()), '.claude'))
+
+// The memory layers of a folder (D27), as the rule layers name them; none when the layers cannot be read.
+async function layerList(dir, claudeDir) {
   const io = {
     read: file => read(file),
     list: folder => {
@@ -282,7 +288,11 @@ async function layers(dir, claudeDir) {
     },
   }
   const { layers: found } = await loadLayers(io, { project: dir, claudeDir, pluginRoot: pluginRoot() })
-  for (const layer of Mem.memoryLayers(found)) {
+  return Mem.memoryLayers(found)
+}
+
+async function layers(dir, claudeDir) {
+  for (const layer of await layerList(dir, claudeDir)) {
     console.log(`${layer.key}\t${layer.kind}\t${layer.name}`)
   }
 }
@@ -295,8 +305,7 @@ export async function runMemory(args) {
     return
   }
   const { command, options, ref } = parsed
-  const home = slash(os.homedir())
-  const claudeDir = slash(process.env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'))
+  const claudeDir = claudeHome()
   const cwd = slash(process.cwd())
   const claude = options.claude === undefined
     ? join(claudeDir, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), 'memory')
@@ -313,5 +322,180 @@ export async function runMemory(args) {
     done(ref, drafts, claude)
   } else {
     await layers(dir, claudeDir)
+  }
+}
+
+// ---- The whole command (4.0 P8, from bin/lib/memory.sh): add, list, recall, forget, link, unlink, index and projects here; merge,
+// inbox, done and layers through runMemory above. The pure parts are core/memcmd.ts.
+
+const isDir = file => {
+  try {
+    return fs.statSync(file).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// D36: $LEAN_MEMORY, else the nearest _lean/notes above this folder (the vault), else ~/.claude/lean-gate/memory.
+function memoryRoot() {
+  if (process.env.LEAN_MEMORY) return slash(process.env.LEAN_MEMORY)
+  for (let dir = slash(process.cwd()); ; ) {
+    if (isDir(`${dir}/_lean/notes`)) return `${dir}/_lean/notes`
+    const parent = slash(path.dirname(dir))
+    if (parent === dir) break
+    dir = parent
+  }
+  return `${homeDir()}/.claude/lean-gate/memory`
+}
+
+// A line at the end of a file: after a line end when the file has none (the bash append glued it on), made if the file is not there.
+function appendText(file, text, encoding) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  let prefix = ''
+  try {
+    const size = fs.statSync(file).size
+    const fd = size > 0 ? fs.openSync(file, 'r') : undefined
+    if (fd !== undefined) {
+      try {
+        const last = Buffer.alloc(1)
+        fs.readSync(fd, last, 0, 1, size - 1)
+        if (last[0] !== 10) prefix = '\n'
+      } finally {
+        fs.closeSync(fd)
+      }
+    }
+  } catch {
+    // no file yet
+  }
+  fs.appendFileSync(file, Buffer.from(prefix + text, encoding))
+}
+
+const countIn = folder => Cmd.countNotes(read(`${folder}/notes.md`) ?? '')
+
+const namesOf = folder => {
+  try {
+    return fs.readdirSync(folder)
+  } catch {
+    return []
+  }
+}
+
+const namesIn = folder => namesOf(folder).filter(name => isFile(`${folder}/${name}`))
+
+export async function runMemoryCmd(args) {
+  const sub = args[0] ?? ''
+  const given = Cmd.memArgs(args.slice(1))
+  const cwd = slash(process.cwd())
+  const found = git(['rev-parse', '--show-toplevel'], cwd)
+  const printed = found.status === 0 ? found.stdout.replace(/\n+$/, '') : ''
+  const top = printed === '' ? cwd : slash(printed)
+  const folder = top.slice(top.lastIndexOf('/') + 1)
+  const keyOf = name => Cmd.memKey(name === '' ? folder : name)
+  const root = memoryRoot()
+  const key = keyOf(given.project)
+  const dir = `${root}/${key}`
+  if (key === '') die('memory: no project name (use --project)')
+
+  if (sub === 'add') {
+    const text = Cmd.noteText(given.words)
+    if (!Cmd.TAGS.includes(given.tag)) die('memory add: tag is decision, state, link or note')
+    if (text === '') die('memory add: give the note text')
+    const line = Cmd.noteLine(localDate(Date.now()), given.tag, text)
+    if (given.layer !== '') {
+      // D27: a fact for every project under a group folder, or using a pack, lives at that layer.
+      const picked = Cmd.pickLayer(await layerList(top, claudeHome()), given.layer)
+      if (picked.layer === undefined) {
+        console.error(picked.error)
+        die('memory add --layer: see above')
+      }
+      const home = `${root}/_layers/${picked.layer.key}`
+      appendText(`${home}/notes.md`, line, 'utf8')
+      console.log(`memory: noted for ${picked.layer.kind} ${picked.layer.name} (${countIn(home)} notes)`)
+      return
+    }
+    appendText(`${dir}/notes.md`, line, 'utf8')
+    console.log(`memory: noted for ${key} (${countIn(dir)} notes)`)
+    // A decision belongs in the repo's PLAN decision log too: memory is a pointer, the repo is the record.
+    if (given.tag === 'decision') {
+      const plan = Cmd.planFile(isFile(`${top}/docs/PLAN.md`), namesIn(`${top}/docs`), namesIn(top))
+      if (plan !== '') console.log(`Also record it in ${plan}'s decision log: the repo is the source of truth.`)
+    }
+  } else if (sub === 'list') {
+    const text = read(`${dir}/notes.md`)
+    if (text === undefined) console.log(`memory: nothing for ${key}`)
+    else printLines(Cmd.listLines(text))
+  } else if (sub === 'recall') {
+    const notes = read(`${dir}/notes.md`)
+    const links = read(`${dir}/links`)
+    const withNotes = (await layerList(top, claudeHome())).filter(layer => isFile(`${root}/_layers/${layer.key}/notes.md`))
+    if (notes === undefined && links === undefined && withNotes.length === 0) {
+      console.log(`memory: nothing for ${key}`)
+      return
+    }
+    console.log(`# ${key}`)
+    if (notes !== undefined) process.stdout.write(Cmd.tailLines(notes, 20))
+    for (const layer of withNotes) {
+      console.log(`# ${layer.kind}: ${layer.name}`)
+      process.stdout.write(Cmd.tailLines(read(`${root}/_layers/${layer.key}/notes.md`) ?? '', 3))
+    }
+    for (const name of Cmd.linkNames(links ?? '')) {
+      const linked = read(`${root}/${name}/notes.md`)
+      if (linked === undefined) continue
+      console.log(`# linked: ${name}`)
+      process.stdout.write(Cmd.tailLines(linked, 3))
+    }
+  } else if (sub === 'forget') {
+    const n = Cmd.firstWord(given.words)
+    if (!/^[0-9]+$/.test(n)) die('memory forget: give the note number (memory list)')
+    const file = `${dir}/notes.md`
+    // The bytes as they are (latin1 one character each), so a note that is not UTF-8 comes back unchanged.
+    let text
+    try {
+      text = fs.readFileSync(file, 'latin1')
+    } catch {
+      text = undefined
+    }
+    if (text === undefined || BigInt(n) < 1n || BigInt(n) > BigInt(text.split('\n').length - 1)) die(`memory forget: no note ${n} for ${key}`)
+    const at = Number(n)
+    appendText(`${dir}/notes-archive.md`, `${text.split('\n')[at - 1]}\n`, 'latin1')
+    editFile(file, current => {
+      const parts = current.split('\n')
+      parts.splice(at - 1, 1)
+      return parts.join('\n')
+    }, true)
+    console.log(`memory: note ${n} moved to notes-archive.md`)
+  } else if (sub === 'link' || sub === 'unlink') {
+    console.error('lean-gate: layers replace links (D27): lean-gate memory add "<text>" --layer group|group:<name>|pack:<name>')
+    const other = keyOf(Cmd.firstWord(given.words))
+    if (other === '' || other === key) die(`memory ${sub}: give another project's name`)
+    // A link needs both projects to exist (a mistyped name must not create a folder).
+    if (sub === 'link' && !isDir(`${root}/${other}`)) die(`memory link: no memory for ${other} (lean-gate memory projects)`)
+    fs.mkdirSync(dir, { recursive: true })
+    for (const [from, to] of [[key, other], [other, key]]) {
+      if (!isDir(`${root}/${from}`)) continue
+      const links = `${root}/${from}/links`
+      createIfMissing(links, '')
+      editFile(links, text => Cmd.relink(text, to, sub === 'link'), true)
+    }
+    console.log(`memory: ${key} ${sub}ed ${other}`)
+  } else if (sub === 'index') {
+    let layerText = ''
+    if (isDir(`${root}/_layers`)) {
+      const withNotes = (await layerList(top, claudeHome())).filter(layer => isFile(`${root}/_layers/${layer.key}/notes.md`))
+      layerText = withNotes.map(layer => `${layer.name} (${countIn(`${root}/_layers/${layer.key}`)})`).join(', ')
+    }
+    const line = Cmd.indexLine(key, read(`${dir}/notes.md`) ?? '', layerText, read(`${dir}/links`) ?? '')
+    if (line !== undefined) console.log(line)
+  } else if (sub === 'projects') {
+    const names = namesOf(root)
+    const rows = names.filter(name => !name.startsWith('.') && name !== '_layers' && isDir(`${root}/${name}`)).map(name => ({ name, count: countIn(`${root}/${name}`) }))
+    printLines(Cmd.projectRows(rows))
+  } else if (['merge', 'inbox', 'done', 'layers'].includes(sub)) {
+    // D26, D27: merge the inbox into the three homes, list or archive what waits, show the layers. Any failure is exit 1.
+    process.exitCode = 0
+    await runMemory([sub, ...Cmd.restOf(given.words), '--root', root, '--key', key, '--dir', top, '--drafts', sessionsDir()])
+    if (process.exitCode) process.exitCode = 1
+  } else {
+    die('memory: add, list, recall, forget, link, unlink, index, projects, merge, inbox, done or layers')
   }
 }

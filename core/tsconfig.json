@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "files": ["rules.ts", "migrate.ts", "tabs.ts", "scan.ts", "modes.ts", "board.ts", "memory.ts", "tokens.ts", "prose.ts", "release.ts", "sync.ts", "setup.ts", "settings.ts", "project.ts", "vault.ts", "runners.ts", "jobs.ts", "stages.ts", "placeholders.ts", "tworead.ts", "templates.ts", "health.ts", "projectfiles.ts", "shellbits.ts", "outline.ts", "toc.ts", "frontier.ts", "lessons.ts", "reviewscope.ts", "sessions.ts", "ignore.ts", "costs.ts", "standards.ts"]
+  "files": ["rules.ts", "migrate.ts", "tabs.ts", "scan.ts", "modes.ts", "board.ts", "memory.ts", "tokens.ts", "prose.ts", "release.ts", "sync.ts", "setup.ts", "settings.ts", "project.ts", "vault.ts", "runners.ts", "jobs.ts", "stages.ts", "placeholders.ts", "tworead.ts", "templates.ts", "health.ts", "projectfiles.ts", "shellbits.ts", "outline.ts", "toc.ts", "frontier.ts", "lessons.ts", "reviewscope.ts", "sessions.ts", "ignore.ts", "costs.ts", "standards.ts", "memcmd.ts", "delegate.ts", "startcmd.ts", "relwalk.ts"]
 }

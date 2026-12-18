@@ -11,6 +11,8 @@ import { clip, isLocalUrl, type Launch } from './lean'
 export interface Result {
   // The command ran and said yes (exit 0).
   ok: boolean
+  // The exit code, when the command ran and ended on its own; none when it could not start or was stopped.
+  code?: number
   out: string
   err: string
   // Why it could not run at all, in plain words: not found, timed out, too much output. Empty when it ran and said no.
@@ -33,7 +35,7 @@ export function run(launch: Launch, cwd: string, timeoutMs: number): Promise<Res
     try {
       // security-ok: a program and an argument array, no shell; the arguments are checked in lean.ts before they get here
       const child = execFile(launch.file, launch.args, { cwd, timeout: timeoutMs, maxBuffer: MAX_OUT, windowsHide: true, encoding: 'utf8' }, (error, out, err) => {
-        resolve(error === null ? { ok: true, out, err } : { ok: false, out, err, problem: problemOf(error, launch.file, timeoutMs) })
+        resolve(error === null ? { ok: true, code: 0, out, err } : { ok: false, ...(typeof error.code === 'number' ? { code: error.code } : {}), out, err, problem: problemOf(error, launch.file, timeoutMs) })
       })
       // Nothing is typed into it: a command that asks a question ends, it does not wait.
       child.stdin?.end()
