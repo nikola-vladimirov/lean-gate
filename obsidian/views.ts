@@ -155,9 +155,12 @@ abstract class Pane extends ItemView {
   private turn = 0
   private stop: (() => void) | undefined
 
-  constructor(leaf: WorkspaceLeaf, protected readonly plugin: LeanGatePlugin, private readonly info: PaneInfo) {
+  constructor(leaf: WorkspaceLeaf, protected readonly plugin: LeanGatePlugin) {
     super(leaf)
   }
+
+  // A getter on each pane class, not a field: Obsidian calls getViewType() inside ItemView's constructor, before fields are set.
+  protected abstract get info(): PaneInfo
 
   protected abstract draw(into: HTMLElement): Promise<void>
 
@@ -222,7 +225,11 @@ abstract class Pane extends ItemView {
 
 class ProjectsPane extends Pane {
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
-    super(leaf, plugin, INFO.projects)
+    super(leaf, plugin)
+  }
+
+  protected get info(): PaneInfo {
+    return INFO.projects
   }
 
   protected async draw(into: HTMLElement): Promise<void> {
@@ -278,7 +285,11 @@ function jobRow(plugin: LeanGatePlugin, parent: HTMLElement, item: JobItem, judg
 
 class NowPane extends Pane {
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
-    super(leaf, plugin, INFO.now)
+    super(leaf, plugin)
+  }
+
+  protected get info(): PaneInfo {
+    return INFO.now
   }
 
   protected async draw(into: HTMLElement): Promise<void> {
@@ -326,7 +337,11 @@ class NowPane extends Pane {
 
 class RunningPane extends Pane {
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
-    super(leaf, plugin, INFO.running)
+    super(leaf, plugin)
+  }
+
+  protected get info(): PaneInfo {
+    return INFO.running
   }
 
   protected async draw(into: HTMLElement): Promise<void> {
@@ -366,7 +381,11 @@ class InspectorPane extends Pane {
   private timer: number | undefined
 
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
-    super(leaf, plugin, INFO.inspector)
+    super(leaf, plugin)
+  }
+
+  protected get info(): PaneInfo {
+    return INFO.inspector
   }
 
   // Follows the open note, and draws again when a note of the job is saved.
@@ -469,7 +488,11 @@ function modelLabel(m: Model): string {
 
 class ProvidersPane extends Pane {
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
-    super(leaf, plugin, INFO.providers)
+    super(leaf, plugin)
+  }
+
+  protected get info(): PaneInfo {
+    return INFO.providers
   }
 
   protected async draw(into: HTMLElement): Promise<void> {
@@ -534,7 +557,11 @@ function fixResult(plugin: LeanGatePlugin, parent: HTMLElement, last: FixResult)
 
 class HealthPane extends Pane {
   constructor(leaf: WorkspaceLeaf, plugin: LeanGatePlugin) {
-    super(leaf, plugin, INFO.health)
+    super(leaf, plugin)
+  }
+
+  protected get info(): PaneInfo {
+    return INFO.health
   }
 
   protected async draw(into: HTMLElement): Promise<void> {

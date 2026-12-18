@@ -663,10 +663,9 @@ var FixModal = class extends import_obsidian.Modal {
 };
 var askFix = (app, finding) => new Promise((resolve) => new FixModal(app, finding, resolve).open());
 var Pane = class extends import_obsidian.ItemView {
-  constructor(leaf, plugin, info) {
+  constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
-    this.info = info;
     this.note = createDiv();
     this.body = createDiv();
     this.turn = 0;
@@ -723,7 +722,10 @@ var Pane = class extends import_obsidian.ItemView {
 };
 var ProjectsPane = class extends Pane {
   constructor(leaf, plugin) {
-    super(leaf, plugin, INFO.projects);
+    super(leaf, plugin);
+  }
+  get info() {
+    return INFO.projects;
   }
   async draw(into) {
     const { projects } = await this.plugin.index();
@@ -773,7 +775,10 @@ function jobRow(plugin, parent, item, judging) {
 }
 var NowPane = class extends Pane {
   constructor(leaf, plugin) {
-    super(leaf, plugin, INFO.now);
+    super(leaf, plugin);
+  }
+  get info() {
+    return INFO.now;
   }
   async draw(into) {
     const [jobs, holes] = await Promise.all([this.plugin.jobs(), this.plugin.placeholders()]);
@@ -813,7 +818,10 @@ var NowPane = class extends Pane {
 };
 var RunningPane = class extends Pane {
   constructor(leaf, plugin) {
-    super(leaf, plugin, INFO.running);
+    super(leaf, plugin);
+  }
+  get info() {
+    return INFO.running;
   }
   async draw(into) {
     const [jobs, boards] = await Promise.all([this.plugin.jobs(), this.plugin.runs()]);
@@ -842,10 +850,13 @@ var RunningPane = class extends Pane {
 };
 var InspectorPane = class extends Pane {
   constructor(leaf, plugin) {
-    super(leaf, plugin, INFO.inspector);
+    super(leaf, plugin);
     // The note the pane drew for, and the job folder (with its slash) whose files are watched; empty when no job is open.
     this.shown = "";
     this.watched = "";
+  }
+  get info() {
+    return INFO.inspector;
   }
   // Follows the open note, and draws again when a note of the job is saved.
   listen() {
@@ -937,7 +948,10 @@ function modelLabel(m) {
 }
 var ProvidersPane = class extends Pane {
   constructor(leaf, plugin) {
-    super(leaf, plugin, INFO.providers);
+    super(leaf, plugin);
+  }
+  get info() {
+    return INFO.providers;
   }
   async draw(into) {
     const { helpers, result } = await this.plugin.helpers();
@@ -995,7 +1009,10 @@ function fixResult(plugin, parent, last) {
 }
 var HealthPane = class extends Pane {
   constructor(leaf, plugin) {
-    super(leaf, plugin, INFO.health);
+    super(leaf, plugin);
+  }
+  get info() {
+    return INFO.health;
   }
   async draw(into) {
     if (this.plugin.fixed !== void 0) fixResult(this.plugin, into, this.plugin.fixed);
