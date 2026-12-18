@@ -11096,11 +11096,10 @@ function usage(s, u, sid) {
   const root = s.root === "" || sid === "" || sid === s.root;
   const before = root ? c.base : c.kids.get(sid);
   const spent = spentSince(before, total);
-  const base = Math.max(before ?? 0, total);
   if (root) {
-    c.base = base;
+    c.base = total;
     c.last = total;
-  } else remember(c.kids, sid, base);
+  } else remember(c.kids, sid, total);
   if (s.replay) return [];
   if (s.turn) {
     c.turn = micro((c.turn ?? 0) + spent);
@@ -11311,11 +11310,19 @@ function insideRoot(root, target, win) {
   const f = fold(t);
   return f === r || f.startsWith(`${r}/`) ? t : void 0;
 }
+var shortOf = (part, head) => {
+  const m = /^\.?([^~]{1,9})~\d+$/.exec(part);
+  const stem = m?.[1] ?? "";
+  return stem.startsWith(head) && stem.length - head.length <= 4;
+};
 var folded = (p) => slash(p).split("/").map((part) => part.replace(/[. ]+$/, "").toLowerCase()).filter((part) => part !== "");
 function writeBlocked(target, noWrite, win) {
   const parts = folded(target);
   if (parts.includes(".obsidian")) return true;
-  if (win && slash(target).split("/").some((part) => /~\d/.test(part))) return true;
+  if (win) {
+    const barred = [".obsidian", ...noWrite.map((d) => folded(d).at(-1) ?? "")].map((n) => n.replace(/^[. ]+/, "").slice(0, 5)).filter((n) => n !== "");
+    if (parts.some((p) => barred.some((b) => shortOf(p, b)))) return true;
+  }
   return noWrite.some((dir) => {
     const d = folded(dir);
     return d.length > 0 && d.length <= parts.length && d.every((x, i) => x === parts.at(i));
@@ -12340,10 +12347,11 @@ function until(resetsAt, now) {
   const h = Math.floor(min / 60);
   return h < 24 ? `resets in ${h} h ${min % 60} min` : `resets in ${Math.floor(h / 24)} d ${h % 24} h`;
 }
-function costLine(pool, c) {
+function costLine(pool, c, maybeHigh = false) {
   const parts = [];
   if (c.turnUsd !== void 0) parts.push(pool === "api" ? `${money(c.turnUsd)} from credits` : `on plan (API price ${money(c.turnUsd)})`);
   else if (c.tokens !== void 0) parts.push(`${num2(c.tokens.input)} tokens in, ${num2(c.tokens.output)} out`);
+  if (c.turnUsd !== void 0 && maybeHigh) parts.push("may over-count after a resume");
   if (c.tokens !== void 0 && c.tokens.cacheRead > 0) parts.push(`cache saved ${num2(c.tokens.cacheRead)} tokens`);
   return parts.join(", ");
 }
@@ -12384,6 +12392,12 @@ function statusOf(status) {
 function cacheable(o) {
   return o.stop === "end_turn" && o.answer.trim() !== "" && !o.changed && o.nowMtime === o.askedMtime;
 }
+function sentEntry(o) {
+  return o.cache !== void 0 && o.earlierTurns === 0 && !o.summary && !o.resumed ? { ...o.cache, agent: o.agentId } : void 0;
+}
+var cachedHandoff = (question, answer, max = 6e3) => clip3(`Earlier in this conversation, answered from a saved answer (you have not seen it):
+User: ${question.trim()}
+Agent: ${answer.trim()}`, max);
 var LOOKS = /* @__PURE__ */ new Set(["read", "search", "think", "fetch"]);
 var mayChange = (toolKind) => toolKind === void 0 || !LOOKS.has(toolKind);
 function safeUrl(url2) {
@@ -12505,10 +12519,13 @@ function finishedUpTo(md, from) {
   let blank = false;
   let cut = from;
   let at = from;
+  let cr = -2;
   while (at < md.length) {
-    const nl = md.indexOf("\n", at);
+    const lf = md.indexOf("\n", at);
+    if (cr !== -1 && cr < at) cr = md.indexOf("\r", at);
+    const nl = cr >= 0 && (lf < 0 || cr < lf) && cr + 1 < md.length ? cr : lf;
     if (nl < 0) break;
-    const line2 = md.slice(at, nl).replace(/\r$/, "");
+    const line2 = md.slice(at, nl);
     if (fence !== "") {
       if (fenceCloses(line2, fence)) fence = "";
     } else {
@@ -12516,7 +12533,7 @@ function finishedUpTo(md, from) {
       fence = fenceOpen(line2)?.mark ?? "";
     }
     blank = fence === "" && line2.trim() === "";
-    at = nl + 1;
+    at = md.charAt(nl) === "\r" && md.charAt(nl + 1) === "\n" ? nl + 2 : nl + 1;
   }
   return cut;
 }
@@ -12687,6 +12704,8 @@ var ChatView = class extends import_obsidian.ItemView {
     this.starting = false;
     this.idle = false;
     this.resumed = false;
+    // A price came in this program (the first one after a resume may over-count, costLine).
+    this.priced = false;
     this.turns = [];
     this.turnStart = 0;
     this.answer = "";
@@ -12954,6 +12973,7 @@ var ChatView = class extends import_obsidian.ItemView {
     this.cwd = cwd;
     this.sessionId = chat.sessionId;
     this.resumed = resumed;
+    this.priced = false;
     this.saved = void 0;
     if (!keep) this.aim = void 0;
     this.mode = "";
@@ -13352,7 +13372,8 @@ var ChatView = class extends import_obsidian.ItemView {
     for (const settle2 of Array.from(this.openAsks)) settle2(said);
   }
   cost(e) {
-    const line2 = costLine(this.pool, e);
+    const line2 = costLine(this.pool, e, this.resumed && !this.priced && this.agentId !== "claude-code");
+    if (e.turnUsd !== void 0) this.priced = true;
     if (line2 !== "") {
       this.costRow ?? (this.costRow = this.turnBox().createDiv({ cls: "lean-gate-muted lgc-chat-cost" }));
       this.costRow.setText(line2);
@@ -13463,7 +13484,7 @@ ${m.text}`;
       this.handoff = void 0;
       this.last = m;
       this.answer = "";
-      this.pending = m.cache;
+      this.pending = sentEntry({ cache: m.cache, earlierTurns: this.turns.length, summary: held !== void 0, resumed: this.resumed, agentId: this.agentId });
       this.turnStart = this.turns.length;
       this.turns.push({ role: "user", text: m.shown });
       pushed = true;
@@ -13555,7 +13576,7 @@ ${m.text}`;
     if (first && msg.images.length === 0 && mtime !== void 0) {
       msg.cache = { key: sel === "" ? question : `${question}
 [selected text]
-${sel}`, path, mtime, agent: this.agentId };
+${sel}`, path, mtime };
       const hit = this.host.cachedAnswer(msg.cache.key, path, mtime, this.agentId);
       if (hit !== void 0) {
         this.cached(msg, hit);
@@ -13582,10 +13603,15 @@ ${sel}`, path, mtime, agent: this.agentId };
     if (m.note !== void 0 && this.aim?.path === m.note) this.aim = void 0;
     this.userBubble(m);
     this.turns.push({ role: "user", text: m.shown }, { role: "agent", text: answer });
+    const context = cachedHandoff(m.text, answer);
+    this.handoff = context;
     const box = this.turnBox().createDiv({ cls: "lgc-chat-cached" });
     const head = box.createDiv({ cls: "lgc-chat-cached-head" });
     head.createSpan({ cls: "lgc-chat-tag", text: "cached answer" });
-    this.btn(head, "Ask again", () => this.deliver(m, { composer: false, echo: true }));
+    this.btn(head, "Ask again", () => {
+      if (this.handoff === context) this.handoff = void 0;
+      return this.deliver(m, { composer: false, echo: true });
+    });
     const body = box.createDiv({ cls: "lgc-chat-agent markdown-rendered" });
     this.paint({ el: body, raw: answer, md: true, timer: void 0, upTo: 0, tail: [] });
     this.input.value = "";
@@ -14255,7 +14281,8 @@ var Host = class {
       env,
       cwd: o.cwd,
       resume: o.resume,
-      noWrite: vault === void 0 ? [] : [(0, import_path3.join)(vault, this.b.app.vault.configDir)]
+      // The config folder holds every plugin; this plugin's own folder is named too, so its short 8.3 name is refused as well.
+      noWrite: vault === void 0 ? [] : [(0, import_path3.join)(vault, this.b.app.vault.configDir), (0, import_path3.join)(vault, this.b.app.vault.configDir, "plugins", "lean-gate")]
     });
     const chat = o.pool === "api" ? gated(raw, () => this.mustAllowApi(agent.id)) : raw;
     this.track(chat, agent, o.pool);

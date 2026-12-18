@@ -27,11 +27,13 @@ export function until(resetsAt: number, now: number): string {
 }
 
 // The cost line of one turn: account turns are labelled as plan use with the API price, API turns as credits; tokens only when
-// there is no price; the cache saving whenever it is known.
-export function costLine(pool: Pool, c: Ev<'cost'>): string {
+// there is no price; the cache saving whenever it is known. maybeHigh: the first price after a resume of an agent whose running total
+// was not measured (only Claude Code's is known to start again with each program), which may hold the cost of earlier programs too.
+export function costLine(pool: Pool, c: Ev<'cost'>, maybeHigh = false): string {
   const parts: string[] = []
   if (c.turnUsd !== undefined) parts.push(pool === 'api' ? `${money(c.turnUsd)} from credits` : `on plan (API price ${money(c.turnUsd)})`)
   else if (c.tokens !== undefined) parts.push(`${num(c.tokens.input)} tokens in, ${num(c.tokens.output)} out`)
+  if (c.turnUsd !== undefined && maybeHigh) parts.push('may over-count after a resume')
   if (c.tokens !== undefined && c.tokens.cacheRead > 0) parts.push(`cache saved ${num(c.tokens.cacheRead)} tokens`)
   return parts.join(', ')
 }
@@ -79,6 +81,16 @@ export function statusOf(status: string): { word: string; cls: string } {
 export function cacheable(o: { stop: string; answer: string; askedMtime: number; nowMtime: number | undefined; changed: boolean }): boolean {
   return o.stop === 'end_turn' && o.answer.trim() !== '' && !o.changed && o.nowMtime === o.askedMtime
 }
+
+// The answer cache entry of a message, decided when it is sent: only for the first question the session hears (no earlier turn, no
+// summary along, not a reopened session), and under the agent that answers it, which after a fallback is not the one first asked.
+export function sentEntry<T extends object>(o: { cache: T | undefined; earlierTurns: number; summary: boolean; resumed: boolean; agentId: string }): (T & { agent: string }) | undefined {
+  return o.cache !== undefined && o.earlierTurns === 0 && !o.summary && !o.resumed ? { ...o.cache, agent: o.agentId } : undefined
+}
+
+// What goes in front of the next message after an answer came from the cache: the agent never saw that question or that answer.
+export const cachedHandoff = (question: string, answer: string, max = 6000): string =>
+  clip(`Earlier in this conversation, answered from a saved answer (you have not seen it):\nUser: ${question.trim()}\nAgent: ${answer.trim()}`, max)
 
 // Tool kinds of ACP that only look: anything else (edit, delete, move, execute, other, or none given) may have changed a file.
 const LOOKS = new Set(['read', 'search', 'think', 'fetch'])
@@ -253,10 +265,15 @@ export function finishedUpTo(md: string, from: number): number {
   let blank = false
   let cut = from
   let at = from
+  let cr = -2
   while (at < md.length) {
-    const nl = md.indexOf('\n', at)
+    // A line ends at \n, \r\n or a lone \r, as parseMd reads it; a \r at the very end may still become \r\n, so it is not an end yet.
+    const lf = md.indexOf('\n', at)
+    // the next \r is kept while it is still ahead, so a text with none is not read again for every line
+    if (cr !== -1 && cr < at) cr = md.indexOf('\r', at)
+    const nl = cr >= 0 && (lf < 0 || cr < lf) && cr + 1 < md.length ? cr : lf
     if (nl < 0) break
-    const line = md.slice(at, nl).replace(/\r$/, '')
+    const line = md.slice(at, nl)
     if (fence !== '') {
       if (fenceCloses(line, fence)) fence = ''
     } else {
@@ -264,7 +281,7 @@ export function finishedUpTo(md: string, from: number): number {
       fence = fenceOpen(line)?.mark ?? ''
     }
     blank = fence === '' && line.trim() === ''
-    at = nl + 1
+    at = md.charAt(nl) === '\r' && md.charAt(nl + 1) === '\n' ? nl + 2 : nl + 1
   }
   return cut
 }

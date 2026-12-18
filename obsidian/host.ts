@@ -278,7 +278,8 @@ export class Host implements ChatHost {
       env,
       cwd: o.cwd,
       resume: o.resume,
-      noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir)],
+      // The config folder holds every plugin; this plugin's own folder is named too, so its short 8.3 name is refused as well.
+      noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir), join(vault, this.b.app.vault.configDir, 'plugins', 'lean-gate')],
     })
     // Every turn of an API chat passes the cap, whoever sends it: the pane, the note timer or a fallback.
     const chat = o.pool === 'api' ? gated(raw, () => this.mustAllowApi(agent.id)) : raw

@@ -68,10 +68,12 @@ export interface MapState {
   turn: boolean
   // True while an agent replays a saved session: the cost it reports then is history, not spending.
   replay: boolean
-  // base: the highest running total the root session reported in this program; kids: the same for each subagent session, so each
+  // base: the running total the root session reported last in this program; kids: the same for each subagent session, so each
   // counter is compared only with itself. last: the root's newest total. turn: spent in the running turn. moved: a total arrived in the
   // turn. claude-agent-acp's running total starts again at 0 in each program, a resumed session too (checked by the resume case of
   // chat.io.ts: 0.148 USD after the first program, 0.0088 after the first turn of the next), so every program starts from no base.
+  // Measured for claude-agent-acp only; another agent whose total carries on across a resume is counted too high for its first turn
+  // after one (the safe side for a spending cap).
   cost: { base?: number; kids: Map<string, number>; last?: number; turn?: number; moved: boolean }
 }
 
@@ -247,12 +249,11 @@ function usage(s: MapState, u: Rec, sid: string): ChatEvent[] {
   const root = s.root === '' || sid === '' || sid === s.root
   const before = root ? c.base : c.kids.get(sid)
   const spent = spentSince(before, total)
-  // A smaller total never replaces a larger one as the base of the turns after it.
-  const base = Math.max(before ?? 0, total)
+  // A smaller total is a new counter: counted in full, and the base of the reports after it.
   if (root) {
-    c.base = base
+    c.base = total
     c.last = total
-  } else remember(c.kids, sid, base)
+  } else remember(c.kids, sid, total)
   if (s.replay) return []
   if (s.turn) {
     // The turn's price waits for the turn's end, to go out with its tokens.
@@ -522,6 +523,13 @@ export function insideRoot(root: string, target: string, win: boolean): string |
   return f === r || f.startsWith(`${r}/`) ? t : undefined
 }
 
+// Whether a part (already folded) can be a short 8.3 name of a folder whose long name starts with `head` (lower case, no leading dot).
+const shortOf = (part: string, head: string): boolean => {
+  const m = /^\.?([^~]{1,9})~\d+$/.exec(part)
+  const stem = m?.[1] ?? ''
+  return stem.startsWith(head) && stem.length - head.length <= 4
+}
+
 // A path as Windows reads it, part by part: without case, and without the dots and spaces it drops from the end of a name.
 const folded = (p: string): string[] =>
   slash(p)
@@ -532,11 +540,15 @@ const folded = (p: string): string[] =>
 // A write the agent asks for that must be refused although it is under the chat's folder: anything in a `.obsidian` folder, or under one
 // of the folders given (the vault's config folder, where Obsidian keeps every plugin's code and settings). The caller checks the path
 // as written and its real path (links followed). Parts are compared without case and without trailing dots and spaces, on every system
-// (refusing too much is the safe side); on Windows a short 8.3 name (a ~ and a digit) could name any folder, so it is refused.
+// (refusing too much is the safe side). On Windows a part that can be the short 8.3 name of a barred folder (OBSIDI~1 for .obsidian:
+// its first letters, up to four more, a ~ and a number) is refused; other names with a ~ and a digit are ordinary names.
 export function writeBlocked(target: string, noWrite: readonly string[], win: boolean): boolean {
   const parts = folded(target)
   if (parts.includes('.obsidian')) return true
-  if (win && slash(target).split('/').some(part => /~\d/.test(part))) return true
+  if (win) {
+    const barred = ['.obsidian', ...noWrite.map(d => folded(d).at(-1) ?? '')].map(n => n.replace(/^[. ]+/, '').slice(0, 5)).filter(n => n !== '')
+    if (parts.some(p => barred.some(b => shortOf(p, b)))) return true
+  }
   return noWrite.some(dir => {
     const d = folded(dir)
     return d.length > 0 && d.length <= parts.length && d.every((x, i) => x === parts.at(i))

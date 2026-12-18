@@ -196,3 +196,10 @@ What the fixes of `.lean-gate-briefs/chat/review-2.md` changed; where it differs
 - **PATH** entries are used only as `X:/...` or `//server/share/...`; one that starts with a single slash is relative to a drive and skipped.
 - **Parser.** Link brackets and parentheses are matched in one pass (at most 2000 characters apart), each mark is looked for about once, a backtick run over 16 is text, and `<https://...>` is read with a sticky pattern. While an answer streams in, `finishedUpTo` says where the finished blocks end; the pane draws those once and parses and draws only the rest again. A fence line always ends a list or a table, so every fence line opens a fence.
 - **Answer cache.** `cacheKey(question, notePath, noteMtime, agentId)`; only the first question of a conversation (no earlier turn, no summary to hand on) is looked up or kept. Answers up to 20000 characters; `fitCache` keeps at most 200 entries and 1 MB of JSON, the oldest going first.
+
+## Review round 3 (2026-12-19)
+
+- **Cost.** The per-program counter is measured for claude-agent-acp only; for other agents it is assumed, and their first price after a resume says "may over-count after a resume" (`costLine(pool, c, maybeHigh)`). A total below the base is a new counter: counted in full, and it becomes the base (round 2's "a smaller total never becomes the base" is withdrawn).
+- **Answer cache.** The entry is decided when the message is sent (`sentEntry`): no earlier turn, no summary along, not a reopened session, under the agent that answers it. After a cached hit the next message carries `cachedHandoff(question, answer)` in front.
+- **Writes.** On Windows only a part that can be the 8.3 short name of a barred folder is refused (`.obsidian`, the last part of each `noWrite` folder; the host now also names the plugin's own folder): its first five letters, up to four more, `~` and a number. Other `~digit` names are allowed.
+- **Streaming.** `finishedUpTo` ends a line at `\n`, `\r\n` or a lone `\r`, as `parseMd` does; a `\r` at the very end is not an end yet.

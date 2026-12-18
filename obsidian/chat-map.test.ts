@@ -317,19 +317,24 @@ test('S1: each program counts from its own start: a replayed history is not spen
   expect(recorded).toEqual([0.3, 0.32])
 })
 
-test('S1: within one program a smaller total never becomes the base, so the turns after it are not undercounted', () => {
+test('S1: within one program a smaller total is a new counter: counted in full, and the base of the reports after it', () => {
   const s = fresh()
   turnStart(s)
   mapUpdate(s, cost(1.0))
   expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 1.0, sessionUsd: 1.0 })
-  // the counter went back: the whole small total is counted, and the base stays at 1.00
+  // the counter went back: the whole small total is counted, and the new counter is the base from here
   turnStart(s)
   mapUpdate(s, cost(0.2))
   expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 0.2, sessionUsd: 0.2 })
-  expect(s.cost.base).toBe(1.0)
+  expect(s.cost.base).toBe(0.2)
   turnStart(s)
   mapUpdate(s, cost(1.1))
-  expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 0.1, sessionUsd: 1.1 })
+  expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 0.9, sessionUsd: 1.1 })
+  // review 3's case: after a restart, 0.10, 0.20, 0.30 is 0.30 spent, not 0.60
+  const r = fresh()
+  mapUpdate(r, cost(1.0))
+  const spent = [0.1, 0.2, 0.3].map(t => mapUpdate(r, cost(t)).find(e => e.kind === 'cost'))
+  expect(spent.map(e => (e?.kind === 'cost' ? e.turnUsd : -1))).toEqual([0.1, 0.1, 0.1])
 })
 
 test('S1: what a running total spent: the difference, or the whole total with no total before or after a restart', () => {
@@ -659,7 +664,17 @@ test('S1: an agent may not write in a .obsidian folder or under a folder it is b
   expect(writeBlocked('E:/Vault/.obsidian . /a', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/.config../a', [vaultConfig], true)).toBe(true)
   expect(writeBlocked('E:/Vault/OBSIDI~1/a.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/obsidi~12/a.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/notes/a~b.md', [], true)).toBe(false)
+  // only a short name a barred folder can have is refused: a vault, a folder or a file with a ~ and a digit is an ordinary name
+  for (const ok of ['D:/Notes~2024/a.md', 'E:/Work/client~2/x.md', 'E:/Vault/notes/draft~1.md', 'E:/Vault/obsidian-notes~1/a.md', 'E:/Vault/PROGRA~1/a.md']) {
+    expect(writeBlocked(ok, [vaultConfig], true)).toBe(false)
+  }
+  // the short names of the barred folders themselves: the config folder and the plugin's own folder
+  const plugin = 'E:/Vault/.config/plugins/lean-gate'
+  expect(writeBlocked('E:/Vault/CONFIG~1/app.json', [vaultConfig, plugin], true)).toBe(true)
+  expect(writeBlocked('E:/Other/LEAN-G~1/main.js', [vaultConfig, plugin], true)).toBe(true)
+  expect(writeBlocked('E:/Other/LEAN-G~1/main.js', [vaultConfig, plugin], false)).toBe(false)
   // elsewhere too, case and trailing dots are refused (too much is the safe side); a ~ with a digit is an ordinary name there
   expect(writeBlocked('/vault/.Obsidian./a', [], false)).toBe(true)
   expect(writeBlocked('/vault/notes/v~1.md', [], false)).toBe(false)

@@ -5,7 +5,7 @@ import { FileSystemAdapter, ItemView, MarkdownView, TFile, setIcon, type Workspa
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, Limit, Limits, Pool, Turn } from './chat-types'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
-import { cacheable, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 import { folderName, sessionTitle } from './sessions'
 
 export const CHAT_VIEW = 'lean-gate-chat'
@@ -27,7 +27,7 @@ interface Msg {
   shown: string
   images: Attachment[]
   note?: string
-  cache?: { key: string; path: string; mtime: number; agent: string }
+  cache?: { key: string; path: string; mtime: number }
 }
 interface Send {
   composer: boolean
@@ -122,6 +122,8 @@ export class ChatView extends ItemView {
   private starting = false
   private idle = false
   private resumed = false
+  // A price came in this program (the first one after a resume may over-count, costLine).
+  private priced = false
   // The note (and the text selected in it) the plugin's command or menu asked about: they go with the next question typed.
   private aim: { path: string; selection: string } | undefined
   private turns: Turn[] = []
@@ -131,7 +133,8 @@ export class ChatView extends ItemView {
   private last: Msg | undefined
   private refused: Msg | undefined
   private answer = ''
-  private pending: Msg['cache']
+  // The answer cache entry of the running turn, decided when it was sent: the agent that answers it, and only for a first question.
+  private pending: (NonNullable<Msg['cache']> & { agent: string }) | undefined
   private lastId = ''
   private commands: Cmd[] = []
   private mode = ''
@@ -430,6 +433,7 @@ export class ChatView extends ItemView {
     this.cwd = cwd
     this.sessionId = chat.sessionId
     this.resumed = resumed
+    this.priced = false
     this.saved = undefined
     if (!keep) this.aim = undefined
     this.mode = ''
@@ -861,7 +865,8 @@ export class ChatView extends ItemView {
   }
 
   private cost(e: Ev<'cost'>): void {
-    const line = costLine(this.pool, e)
+    const line = costLine(this.pool, e, this.resumed && !this.priced && this.agentId !== 'claude-code')
+    if (e.turnUsd !== undefined) this.priced = true
     if (line !== '') {
       this.costRow ??= this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-cost' })
       this.costRow.setText(line)
@@ -979,7 +984,8 @@ export class ChatView extends ItemView {
       this.handoff = undefined
       this.last = m
       this.answer = ''
-      this.pending = m.cache
+      // A fallback to another agent, or an Ask again later in the conversation, is never kept (sentEntry).
+      this.pending = sentEntry({ cache: m.cache, earlierTurns: this.turns.length, summary: held !== undefined, resumed: this.resumed, agentId: this.agentId })
       this.turnStart = this.turns.length
       this.turns.push({ role: 'user', text: m.shown })
       pushed = true
@@ -1079,7 +1085,7 @@ export class ChatView extends ItemView {
     const mtime = this.host.noteMtime(path)
     const first = this.turns.length === 0 && this.handoff === undefined
     if (first && msg.images.length === 0 && mtime !== undefined) {
-      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path, mtime, agent: this.agentId }
+      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path, mtime }
       const hit = this.host.cachedAnswer(msg.cache.key, path, mtime, this.agentId)
       if (hit !== undefined) {
         this.cached(msg, hit)
@@ -1109,10 +1115,17 @@ export class ChatView extends ItemView {
     if (m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
     this.userBubble(m)
     this.turns.push({ role: 'user', text: m.shown }, { role: 'agent', text: answer })
+    // The agent never saw this question or its answer: the next message takes them along.
+    const context = cachedHandoff(m.text, answer)
+    this.handoff = context
     const box = this.turnBox().createDiv({ cls: 'lgc-chat-cached' })
     const head = box.createDiv({ cls: 'lgc-chat-cached-head' })
     head.createSpan({ cls: 'lgc-chat-tag', text: 'cached answer' })
-    this.btn(head, 'Ask again', () => this.deliver(m, { composer: false, echo: true }))
+    this.btn(head, 'Ask again', () => {
+      // Asking the same question again needs no copy of it in front.
+      if (this.handoff === context) this.handoff = undefined
+      return this.deliver(m, { composer: false, echo: true })
+    })
     const body = box.createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
     this.paint({ el: body, raw: answer, md: true, timer: undefined, upTo: 0, tail: [] })
     this.input.value = ''

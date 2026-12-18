@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cacheable, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -26,6 +26,9 @@ test('pane: the countdown says nothing when the reset time is unknown, and count
 test('pane: the cost line says plan use with the API price, credits, tokens when there is no price, and the cache saving', () => {
   expect(costLine('account', { kind: 'cost', turnUsd: 0.0123 })).toBe('on plan (API price $0.01)')
   expect(costLine('api', { kind: 'cost', turnUsd: 0.5 })).toBe('$0.50 from credits')
+  // the first price after a resume of an agent whose running total was not measured says it may be too high
+  expect(costLine('api', { kind: 'cost', turnUsd: 0.5 }, true)).toBe('$0.50 from credits, may over-count after a resume')
+  expect(costLine('account', { kind: 'cost', tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }, true)).toBe('1 tokens in, 2 out')
   expect(costLine('api', { kind: 'cost', turnUsd: 0.5, tokens: { input: 1200, output: 340, cacheRead: 5000, cacheWrite: 0 } })).toBe('$0.50 from credits, cache saved 5,000 tokens')
   // no price is never guessed: the tokens are told instead
   expect(costLine('account', { kind: 'cost', tokens: { input: 1200, output: 340, cacheRead: 0, cacheWrite: 10 } })).toBe('1,200 tokens in, 340 out')
@@ -144,6 +147,9 @@ test('pane: a message drawn piece by piece as it streams gives the same blocks a
     '# Head\n\nA paragraph\nthat goes on.\n\n- one\n- two\n\n```js\nconst a = 1\n\nconst b = 2\n```\n\nafter the code\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n    indented\n\n    still code\nend',
     '- item\n  ```\n  in a fence after the list\n  ```\n\ntext\n\n~~~\n\n# inside a fence\n\n~~~\nlast',
     'a\r\n\r\nb\r\n\r\n```\r\nx\r\n\r\ny\r\n```\r\n\r\nc',
+    // a lone carriage return is a line end, as parseMd reads it (review 3's case: b and c are in the code block)
+    'a\r```\n\nb\n\nc\n',
+    'one\r\rtwo\r\r~~~\r\rinside\r~~~\r\rthree\n\nfour',
   ]
   for (const md of docs) {
     for (const step of [1, 3, 17, 1000]) expect(streamed(md, step)).toEqual(parseMd(md))
@@ -153,6 +159,32 @@ test('pane: a message drawn piece by piece as it streams gives the same blocks a
   expect(finishedUpTo('a\n\nb', 0)).toBe(0)
   expect(finishedUpTo('a\n\nb\n', 0)).toBe(3)
   expect(finishedUpTo('a\n\n    code\n', 0)).toBe(0)
+  expect(finishedUpTo('a\r\rb\rc', 0)).toBe(3)
+  // a \r at the very end may still become \r\n: it is not a line end yet, so the line before it is not judged
+  expect(finishedUpTo('a\r\rb\r', 0)).toBe(0)
+  expect(finishedUpTo('a\r\rb\r\n', 0)).toBe(3)
+  expect(finishedUpTo('a\n\r', 0)).toBe(0)
+  // a long text with no \r is still read once
+  const t0 = Date.now()
+  finishedUpTo('line\n'.repeat(200_000), 0)
+  expect(Date.now() - t0).toBeLessThan(1000)
+})
+
+test('pane: a cache entry is decided when the message is sent, under the agent that answers it, for a first question only', () => {
+  const cache = { key: 'q', path: 'n.md', mtime: 5 }
+  const base = { cache, earlierTurns: 0, summary: false, resumed: false, agentId: 'opencode' }
+  // a fallback sends the refused question to another agent: the entry is that agent's
+  expect(sentEntry(base)).toEqual({ key: 'q', path: 'n.md', mtime: 5, agent: 'opencode' })
+  // Ask again later in the conversation, a summary along, a reopened session: never kept
+  expect(sentEntry({ ...base, earlierTurns: 2 })).toBeUndefined()
+  expect(sentEntry({ ...base, summary: true })).toBeUndefined()
+  expect(sentEntry({ ...base, resumed: true })).toBeUndefined()
+  expect(sentEntry({ ...base, cache: undefined })).toBeUndefined()
+})
+
+test('pane: after a cached answer the next message takes the question and the answer along, cut to a short size', () => {
+  expect(cachedHandoff(' What is X? ', ' X is 1. ')).toBe('Earlier in this conversation, answered from a saved answer (you have not seen it):\nUser: What is X?\nAgent: X is 1.')
+  expect(cachedHandoff('q', 'a'.repeat(20_000)).length).toBe(6000)
 })
 
 test('pane: only an http(s) link with a host can be opened', () => {
