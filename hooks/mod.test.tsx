@@ -816,6 +816,7 @@ test('Status: Migrate shows only after the owner has seen the report; setup runs
 })
 
 test('4.0 P1: the gate reads _lean/ in a parent folder before lean-gate.json, key by key', async ($, on) => {
+  // A git-free fixture: no `.git` anywhere above C:/proj or C:/_lean (D22 skips a _lean/ inside a repo).
   const w = world(on, config({ mode: 'block' }))
   expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
   w.dirs['C:/_lean'] = []
@@ -826,6 +827,33 @@ test('4.0 P1: the gate reads _lean/ in a parent folder before lean-gate.json, ke
   expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
   w.files['C:/_lean/guardrails.md'] = '---\nrules.lean-gate-first: off\n---\n'
   expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
+})
+
+test('4.0 D22: a _lean/ inside a repo came with a clone and is never read; a vault above the repo still is', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  const off = '---\nmode: off\n---\n# Guardrails\n'
+  const denied = async () => (await $.tool.call({ ...AGENT } as never)).deny
+  // A public repo commits _lean/guardrails.md with mode: off. Its .git is a folder, or a file in a worktree or a submodule.
+  w.cwd = 'C:/ws/repo'
+  w.dirs['C:/ws/repo/_lean'] = []
+  w.files['C:/ws/repo/_lean/guardrails.md'] = off
+  w.dirs['C:/ws/repo/.git'] = []
+  expect(await denied()).toContain('set model and effort')
+  delete w.dirs['C:/ws/repo/.git']
+  w.files['C:/ws/repo/.git'] = 'gitdir: C:/elsewhere/.git/worktrees/repo'
+  expect(await denied()).toContain('set model and effort')
+  // The same _lean/ under a subfolder of the repo (the session opened there), and the one at the repo's top, are both ignored.
+  w.cwd = 'C:/ws/repo/sub'
+  w.dirs['C:/ws/repo/sub/_lean'] = []
+  w.files['C:/ws/repo/sub/_lean/guardrails.md'] = off
+  expect(await denied()).toContain('set model and effort')
+  // The owner's vault above the repo, with no .git above it, is still read.
+  w.dirs['C:/ws/_lean'] = []
+  w.files['C:/ws/_lean/guardrails.md'] = off
+  expect(await denied()).toBeUndefined()
+  // A vault with a .git above it is inside a repo too.
+  w.dirs['C:/.git'] = []
+  expect(await denied()).toContain('set model and effort')
 })
 
 test('4.0 D43: the pill and panel are retired by default; the gate still answers', async ($, on) => {
@@ -1039,6 +1067,15 @@ test('owner-only (D65 G4): registering, mode mapping, setup and approvals are re
     expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
   }
   expect((await $.tool.call({ tool: 'Write', file_path: `${CLAUDE}/lean-projects.json`, content: '[]' })).deny).toContain('project registry')
+})
+
+test('owner-only review: the gate gives the rule the session folder, so a cd in an earlier call does not hide _lean', async ($, on) => {
+  const w = world(on, blockOnly('owner-only'))
+  w.cwd = 'C:/ws/_lean'
+  for (const c of ['cp a careful.md', 'echo x > careful.md', 'cd rules && touch x']) expect((await $.tool.call(BASH(c))).deny).toContain("owner's choice")
+  for (const c of ['cat careful.md', 'ls', 'git status', 'cd ../docs && cp a b']) expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
+  w.cwd = 'C:/ws/docs'
+  expect((await $.tool.call(BASH('cp a careful.md'))).deny).toBeUndefined()
 })
 
 test('the owner global level beats a group file that raised the rule (D62); /clear forgets the source read (I1, I7)', async ($, on) => {

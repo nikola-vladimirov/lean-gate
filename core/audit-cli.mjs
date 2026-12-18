@@ -160,6 +160,18 @@ function gitOk(cwd, args) {
   }
 }
 
+// The files git lists under `cwd` (staged ones too), as paths relative to it; undefined when git cannot say. A change to any other file
+// cannot be reverted by git. shortcut: names are compared as spelled, so a file whose case differs from git's (Windows) counts as untracked,
+// is named and left alone; compare without case there if that ever matters.
+function trackedFiles(cwd) {
+  try {
+    const list = execFileSync('git', ['-C', cwd, 'ls-files', '-z'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000, maxBuffer: 256 * 1024 * 1024, windowsHide: true })
+    return new Set(list.split('\0').filter(Boolean))
+  } catch {
+    return undefined
+  }
+}
+
 function waste(args) {
   let dir = '.'
   let apply = false
@@ -173,36 +185,49 @@ function waste(args) {
   const arch = join(root, 'docs', 'ARCHIVE.md')
   // The archive is written inside the project: a link at docs or at the file (a cloned repo can hold one) would lead the text anywhere.
   if (apply && (isLink(join(root, 'docs')) || isLink(arch))) return die('audit waste --apply: docs or docs/ARCHIVE.md is a link, and nothing is written through a link')
+  // Only a file git lists is rewritten: the message says git reverts the change, and for any other file it cannot.
+  const tracked = apply ? trackedFiles(root) : undefined
+  if (apply && tracked === undefined) return die('audit waste --apply: git could not list its files, so nothing was changed')
   const out = [apply ? `WASTE in ${slash(root)} (applying: comment blocks move to docs/ARCHIVE.md)` : `WASTE in ${slash(root)} (dry run)`]
   const files = walk(root, n => /\.(php|js|ts|mjs|py|sh)$/.test(n)).sort(byBytes)
   let blocks = 0
   let logs = 0
   let hooks = 0
+  const skipped = []
   for (const rel of files) {
     const file = join(root, rel)
-    const text = read(file)
-    if (text === undefined) continue
+    let bytes
+    try {
+      bytes = readFileSync(file)
+    } catch {
+      continue
+    }
+    const text = bytes.toString('utf8')
     const mark = /\.(sh|py)$/.test(rel) ? '#' : '//'
     let lines = records(text)
     const runs = commentRuns(lines, mark)
     if (runs.length > 0) {
       for (const [s, e, n] of runs) out.push(`  ${rel}:${s}-${e}  comment block, ${n} lines`)
       blocks += runs.length
-      if (apply) {
+      if (apply && !tracked?.has(rel)) skipped.push(rel)
+      else if (apply) {
         if (!existsSync(arch)) {
           mkdirSync(dirname(arch), { recursive: true })
           writeFileSync(arch, '# Archive\n\n')
         }
         appendFileSync(arch, `\n## waste ${today()}: ${rel}\n\n`)
+        // The file is worked on as its bytes, one character each (latin1), so what is not moved comes back as it was, also where it is not UTF-8
+        // (the line numbers are the same as in the text above: a line end is one byte in every encoding). The pointer line is UTF-8, like the name in it.
         // Last block first, so the line numbers of the earlier ones still hold.
-        let parts = text.match(/[^\n]*\n|[^\n]+$/g) ?? []
+        let parts = bytes.toString('latin1').match(/[^\n]*\n|[^\n]+$/g) ?? []
         for (const [s, e] of [...runs].sort((a, b) => b[0] - a[0])) {
-          appendFileSync(arch, `\`\`\`\`\n${parts.slice(s - 1, e).map(p => (p.endsWith('\n') ? p : `${p}\n`)).join('')}\`\`\`\`\n\n`)
-          parts = [...parts.slice(0, s - 1), `${mark} archived to docs/ARCHIVE.md (${rel}, lines ${s}-${e})\n`, ...parts.slice(e)]
+          appendFileSync(arch, Buffer.from(`\`\`\`\`\n${parts.slice(s - 1, e).map(p => (p.endsWith('\n') ? p : `${p}\n`)).join('')}\`\`\`\`\n\n`, 'latin1'))
+          parts = [...parts.slice(0, s - 1), Buffer.from(`${mark} archived to docs/ARCHIVE.md (${rel}, lines ${s}-${e})\n`).toString('latin1'), ...parts.slice(e)]
         }
-        replaceFile(file, parts.join(''))
+        const next = Buffer.from(parts.join(''), 'latin1')
+        replaceFile(file, next)
         // What follows is read from the file as it is now, as the shell version read it.
-        lines = records(parts.join(''))
+        lines = records(next.toString('utf8'))
       }
     }
     if (rel.endsWith('.php')) {
@@ -215,6 +240,7 @@ function waste(args) {
     }
   }
   out.push(`TOTAL: ${blocks} comment block(s), ${logs} debug log line(s), ${hooks} repeated hook(s)`)
+  if (skipped.length > 0) out.push(`Not moved, git does not track these files so it could not revert them: ${skipped.join(', ')}`)
   if (!apply && blocks > 0) out.push('Dry run: nothing changed. Run with --apply to move the comment blocks (git reverts them). Debug logs and repeated hooks are never removed: removing them changes behaviour.')
   console.log(out.join('\n'))
 }

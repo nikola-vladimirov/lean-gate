@@ -5,13 +5,14 @@
 // 1 refused or misused, 3 the work stays with the caller (refused, or no helper answered), 4 a run card still waits for its verdict.
 /* eslint-disable security/detect-non-literal-fs-filename -- paths come from the project folder, the Claude folder, a sandbox folder lean-gate made or an answer path the caller named; only a sandbox folder is ever removed, and only after its name and place are checked */
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, accessSync, closeSync, constants, createWriteStream, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, accessSync, closeSync, constants, createWriteStream, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { Buffer } from 'node:buffer'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { clearTimeout, setTimeout } from 'node:timers'
+import { setTimeout as delay } from 'node:timers/promises'
 import * as B from './dist/board.js'
 import * as D from './dist/delegate.js'
 import { boardAppend, boardFile, Refusal } from './board-cmd.mjs'
@@ -240,19 +241,66 @@ function boardOpen(cwd) {
   return B.splitOpenRuns(B.parseBoard(readText(boardPath(cwd)) ?? ''), Date.now()).open
 }
 
-// A card for a run that answered (D24): add, move doing, and the run line with model, kind, brief, output, files and tokens.
-function cardRun(kind, brief, out, model, tokens, io) {
-  const file = boardPath(io.cwd)
-  const id = B.nextRunId(B.parseBoard(readText(file) ?? ''))
-  const text = B.runText({ model, kind, brief, output: out, files: D.cardFiles(readText(resolve(io.cwd, brief)) ?? ''), tokens: String(tokens) })
-  try {
-    boardAppend('add', id, `${kind} run: ${basename(brief)}`, file)
-    boardAppend('move', id, 'doing awaiting a verdict', file)
-    boardAppend('run', id, text, file)
-  } catch (error) {
-    if (!(error instanceof Refusal)) throw error
-    io.err(`lean-gate: ${error.message}`)
+// A lock a run left when it died is taken over after this long; a run holds it for a few milliseconds.
+const LOCK_STALE_MS = MINUTE
+
+// 4.0 review fix 8: two runs that end together read the same board and would take the same card id, so the id is taken, and the card's
+// three lines are written, while holding a lock file beside the board (an exclusive open: the second run waits for it). A lock that
+// cannot be made at all (a folder that takes no new file), or is still not free after two minutes, does not stop the card: it is
+// written as it was before, without one, and a line says so.
+// shortcut: a stale lock is removed without a second look, so two runs that find the same dead lock in the same moment can both take
+// the board; a lock a minute old is rare, and the clash it risks is the one this lock exists to prevent, so nothing more is done.
+async function withBoardLock(file, work, io) {
+  const lock = `${file}.lock`
+  const until = Date.now() + 2 * LOCK_STALE_MS
+  let held = false
+  while (!held) {
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      closeSync(openSync(lock, 'wx'))
+      held = true
+    } catch (error) {
+      // EEXIST: another writer holds it. EPERM, EACCES and EBUSY come too while Windows is still deleting a lock, so they are tried again.
+      if (Date.now() > until || (error.code !== 'EEXIST' && !['EPERM', 'EACCES', 'EBUSY'].includes(error.code))) {
+        io.err(`lean-gate: no board lock could be made (${error.code ?? 'error'}): the card is written without one`)
+        break
+      }
+      const old = lstat(lock)
+      if (old !== undefined && Date.now() - old.mtimeMs > LOCK_STALE_MS) removeQuietly(lock)
+      await delay(40 + Math.floor(Math.random() * 40))
+    }
   }
+  try {
+    return work()
+  } finally {
+    if (held) removeQuietly(lock)
+  }
+}
+// A lock that cannot be removed now stays until a later run finds it stale.
+function removeQuietly(file) {
+  try {
+    rmSync(file, { force: true })
+  } catch {
+    // taken over as stale by a later run
+  }
+}
+
+// A card for a run that answered (D24): add, move doing, and the run line with model, kind, brief, output, files and tokens.
+async function cardRun(kind, brief, out, model, tokens, io) {
+  const file = boardPath(io.cwd)
+  const files = D.cardFiles(readText(resolve(io.cwd, brief)) ?? '')
+  const id = await withBoardLock(file, () => {
+    const next = B.nextRunId(B.parseBoard(readText(file) ?? ''))
+    try {
+      boardAppend('add', next, `${kind} run: ${basename(brief)}`, file)
+      boardAppend('move', next, 'doing awaiting a verdict', file)
+      boardAppend('run', next, B.runText({ model, kind, brief, output: out, files, tokens: String(tokens) }), file)
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      io.err(`lean-gate: ${error.message}`)
+    }
+    return next
+  }, io)
   io.out(`card ${id}: give the verdict with lean-gate board verdict ${id} accepted|fixed|redone [why]`)
 }
 
@@ -496,7 +544,7 @@ async function run(args, io) {
   if (pairs.length > 0) {
     const dir = makeSandbox(brief, io.cwd)
     if (dir === undefined) {
-      io.err('lean-gate: no sandbox (node and the built core are needed): do the work here')
+      io.err('lean-gate: no sandbox (the brief was refused or is missing, or node and the built core are not there): do the work here')
       return 3
     }
     try {
@@ -515,7 +563,7 @@ async function run(args, io) {
           const used = tok(out)
           io.out(`delegated to ${provider} (${model}): ${used} tokens in ${outArg}. Verify it before using it.`)
           ledgerAdd(io.cwd, third || 'default', model, inTokens, used)
-          cardRun(third || 'default', brief, outArg, model, used, io)
+          await cardRun(third || 'default', brief, outArg, model, used, io)
           return 0
         }
         io.err(`lean-gate: ${provider} (${model}) gave no answer, trying the next one`)

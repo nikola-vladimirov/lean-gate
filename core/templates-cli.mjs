@@ -116,10 +116,11 @@ const listOf = root => dir => {
   }
 }
 
-// The vault's _templates/ for work at `from`: next to the _lean/ above it, else the nearest _templates/ above it.
+// The vault's _templates/ for work at `from`: next to the _lean/ above it, else the nearest _templates/ above it. D22: only a folder
+// outside every repo counts (V.outsideRepos, the rule findVault follows), so a _templates/ that came with a clone is never offered.
 function vaultTemplates(from) {
   const vault = findVault(from)
-  return (vault === undefined ? V.vaultCandidates(from) : [vault]).map(c => `${c}/_templates`).find(isFolder)
+  return (vault === undefined ? V.outsideRepos(from, fs.existsSync) : [vault]).map(c => `${c}/_templates`).find(isFolder)
 }
 
 // The folders that hold templates for work at each of `froms`: the vault's _templates/ of each, then the plugin's own. A folder

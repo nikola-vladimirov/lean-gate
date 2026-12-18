@@ -81,7 +81,7 @@ import { isLevel, layerPhrases, LEVEL_WORD, loadLayers, maxLevel, resolveLevels 
 import type { Layer } from '../core/rules'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
-import { LEAN_DIR, LEAN_FILES, leanSettings, vaultCandidates, withLean } from '../core/vault'
+import { LEAN_DIR, LEAN_FILES, leanSettings, ownerVault, vaultCandidates, withLean } from '../core/vault'
 import { findBoard, parseBoard, splitOpenRuns, STALE_RUN_HOURS } from '../core/board'
 import { textHash } from '../core/tokens'
 import { insecureLine, manifestsWithoutLock } from '../core/release'
@@ -354,11 +354,20 @@ const readText = async ($: EngineInterface, path: string) => {
   return r.kind === 'ok' ? r.text : undefined
 }
 
-// 4.0 P1: the nearest folder holding `_lean/` for the session's folder (one exists check per parent, not cached, so an owner's
-// new `_lean/` counts at once).
+// 4.0 P1, D22: the nearest folder holding the owner's `_lean/` for the session's folder. A `_lean/` inside a repo came with a clone,
+// so core/vault.ts ownerVault skips it. That rule is sync: the engine is asked about every path it may look at, all at once, then the
+// rule runs on the answers. Not cached, so an owner's new `_lean/` counts at once.
 async function vaultOf($: EngineInterface): Promise<string | undefined> {
-  for (const c of vaultCandidates(norm(await $.session.cwd()))) if (await $.fs.exists(`${c}/${LEAN_DIR}`).catch(() => false)) return c
-  return undefined
+  const dir = norm(await $.session.cwd())
+  const found = new Set<string>()
+  await Promise.all(
+    vaultCandidates(dir)
+      .flatMap(c => [`${c}/${LEAN_DIR}`, `${c}/.git`])
+      .map(async p => {
+        if (await $.fs.exists(p).catch(() => false)) found.add(p)
+      })
+  )
+  return ownerVault(dir, p => found.has(p))
 }
 
 // The global settings (`_lean/` first, then lean-gate.json) and the session project's file as JSON objects; a missing or bad
@@ -996,7 +1005,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   }
 
   // D65 G4: registering folders, mapping modes, the machine setup and model approvals are the owner's, whoever calls.
-  const owner = ownerOnly(tool, rec)
+  const owner = ownerOnly(tool, rec, cmdText === undefined ? '' : norm(await $.session.cwd()))
   if (owner !== undefined) {
     const deny = await trip($, mem, cfg, 'owner-only', `${owner} by Claude`, `lean-gate: ${owner} is the owner's choice: show the dry run and ask; the owner presses its button in the lean-gate panel (Status tab) or runs the command in a terminal`)
     if (deny !== undefined) return deny

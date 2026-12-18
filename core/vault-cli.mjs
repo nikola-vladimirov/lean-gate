@@ -35,9 +35,10 @@ const parseObject = text => {
 const pad = n => String(n).padStart(2, '0')
 const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
 
-// The folder that holds `_lean/` for `dir` (the nearest one up), or undefined.
+// The folder that holds the owner's `_lean/` for `dir` (the nearest one up), or undefined. D22: a `_lean/` inside a repo came with a
+// clone and is skipped (V.ownerVault). `_lean` must be a folder; `.git` may be a folder or a file (a worktree, a submodule).
 export function findVault(dir) {
-  return V.vaultCandidates(slash(path.resolve(dir))).find(c => isDir(`${c}/${V.LEAN_DIR}`))
+  return V.ownerVault(slash(path.resolve(dir)), p => (p.endsWith('/.git') ? fs.existsSync(p) : isDir(p)))
 }
 
 // The settings `_lean/` holds for `dir`, and where it is.
@@ -55,18 +56,25 @@ export function leanFor(dir) {
 // lean-gate.json as lean-gate reads it for `dir`: `_lean/` first, the file for the rest.
 export const globalWithLean = (global, dir) => V.withLean(global, leanFor(dir).lean)
 
+import { gateNorm, registeredProjects } from './shell-helpers.mjs'
+
 // 4.0 D50: the vault's shared data (_lean/shared/<name>/). A project may read only the folders its AGENTS.md lists under `shared:`;
-// without an AGENTS.md (or a link or a huge file at its name) nothing is listed.
+// without an AGENTS.md (or a link or a huge file at its name) nothing is listed. 4.0 review fix 6: a cloned repo carries its own
+// AGENTS.md and could list the owner's folders, so the list counts only for a registered project, one whose folder is an exact entry
+// of lean-projects.json (compared as the gate compares it). `listed` is what counts (empty for an unregistered project); `asked` is
+// what AGENTS.md names, for the project card and for saying why a path was refused.
 export function sharedFor(project) {
-  const file = `${slash(path.resolve(project))}/AGENTS.md`
+  const dir = slash(path.resolve(project))
   let text = ''
   try {
-    const st = fs.lstatSync(file)
-    if (st.isFile() && st.size <= 200000) text = fs.readFileSync(file, 'utf8')
+    const st = fs.lstatSync(`${dir}/AGENTS.md`)
+    if (st.isFile() && st.size <= 200000) text = fs.readFileSync(`${dir}/AGENTS.md`, 'utf8')
   } catch {
     // no AGENTS.md
   }
-  return { vault: findVault(project), listed: G.sharedListed(text) }
+  const asked = G.sharedListed(text)
+  const registered = registeredProjects().includes(gateNorm(dir))
+  return { vault: findVault(project), listed: registered ? asked : [], asked, registered }
 }
 
 // A file in the vault's shared data, by its real place: `_lean/shared/<folder>/...` with the folder the file really lies in, when

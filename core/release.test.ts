@@ -5,6 +5,7 @@ import {
   changelogSection,
   checksFor,
   compareVersions,
+  COMPOSER_AUDIT,
   composerAuditCounts,
   findingProblems,
   findingsPath,
@@ -12,7 +13,9 @@ import {
   insecureLine,
   isSecuritySensitive,
   isStagingTarget,
+  launch,
   manifestsWithoutLock,
+  NPM_AUDIT,
   npmAuditCounts,
   parseFindings,
   parseRecipes,
@@ -373,6 +376,30 @@ test('npmAuditCounts and composerAuditCounts read both audit formats', () => {
     other: 0,
   })
   expect(composerAuditCounts('{bad json')).toBeUndefined()
+})
+
+test('review fix 4: the Composer audit never loads the repo\'s plugins or scripts, and the npm audit is the plain one', () => {
+  // Composer reads global options before the command name; a repo's own plugin or script would run with any other form.
+  expect(COMPOSER_AUDIT).toEqual(['--no-plugins', '--no-scripts', 'audit', '--format=json', '--locked'])
+  expect(NPM_AUDIT).toEqual(['audit', '--json'])
+})
+
+test('review fix 4: launch starts a .cmd or .bat through cmd.exe on Windows, quoted once more and verbatim, and anything else as it is', () => {
+  const npm = 'C:\\Program Files\\nodejs\\npm.cmd'
+  const comspec = 'C:\\WINDOWS\\system32\\cmd.exe'
+  expect(launch(npm, NPM_AUDIT, true, comspec)).toEqual({
+    command: comspec,
+    args: ['/d', '/s', '/c', '""C:\\Program Files\\nodejs\\npm.cmd" "audit" "--json""'],
+    verbatim: true,
+  })
+  // upper case and .bat count too; with no ComSpec the program is cmd.exe
+  expect(launch('D:\\t\\NPM.BAT', ['x'], true, undefined)).toEqual({ command: 'cmd.exe', args: ['/d', '/s', '/c', '""D:\\t\\NPM.BAT" "x""'], verbatim: true })
+  expect(launch('D:\\t\\npm.cmd', ['x'], true, '')).toMatchObject({ command: 'cmd.exe' })
+  // a quote inside a value is dropped, so a value cannot close the quoting and add a command
+  expect(launch('D:\\t\\a.cmd', ['p" & calc & "q'], true, comspec).args[3]).toBe('""D:\\t\\a.cmd" "p & calc & q""')
+  // an .exe on Windows, and every program elsewhere (even one named .cmd), is started as it is
+  expect(launch('C:\\php\\php.exe', ['a b', 'c'], true, comspec)).toEqual({ command: 'C:\\php\\php.exe', args: ['a b', 'c'], verbatim: false })
+  expect(launch('/usr/bin/npm.cmd', ['audit'], false, comspec)).toEqual({ command: '/usr/bin/npm.cmd', args: ['audit'], verbatim: false })
 })
 
 test('manifestsWithoutLock pairs staged manifests with repository lockfiles', () => {

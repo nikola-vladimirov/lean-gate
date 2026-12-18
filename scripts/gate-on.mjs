@@ -3,6 +3,10 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 
+// 4.0 review: the hooks run lean-gate commands in the session's folder, which may be a cloned repo; on Windows a bare program
+// name (git) would be looked for there first. Every hook imports this module, so this runs before any child starts.
+if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1'
+
 const MAX_STDIN = 1024 * 1024
 
 // The last `"key": true|false|"word"` in the file, as gate_val's greedy sed gives it; '' when absent or unreadable.

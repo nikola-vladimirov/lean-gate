@@ -27,6 +27,7 @@ hook(() => {
   }
   if (!st.isFile() || st.size === 0) return
   // head -c 2000, then control bytes dropped (tr -d '\000-\037').
+  // eslint-disable-next-line no-control-regex -- the control bytes are what this removes
   const msg = readFileSync(file).subarray(0, 2000).toString('utf8').replace(/[\x00-\x1f]/g, '')
   rmSync(file, { force: true })
   process.stdout.write(`{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"${esc(msg)}"}}\n`)

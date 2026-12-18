@@ -11,7 +11,7 @@ import { gateOn, hook } from './gate-on.mjs'
 hook(() => {
   const [helper = '', rel = ''] = process.argv.slice(2)
   if (!/^[a-z0-9-]+$/.test(helper) || rel === '' || !gateOn(helper)) return
-  let settings = ''
+  let settings
   try {
     settings = readFileSync(`${process.env.HOME || homedir()}/.claude/settings.json`, 'utf8').replace(/\n/g, '')
   } catch {

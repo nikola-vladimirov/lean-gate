@@ -5,6 +5,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import * as Rel from './dist/release.js'
 import * as Walk from './dist/relwalk.js'
 import { parseLayer } from './dist/rules.js'
+import { findProgram } from './delegate-cli.mjs'
+import { findExecutable, searchPath } from './phpcs-cli.mjs'
 import { appendLines, byteCompare, dataDir, die, findBash, git, pluginRoot } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
@@ -25,6 +27,11 @@ const isFile = file => {
 }
 const output = value => value === undefined || value === null ? '' : String(value)
 const commaList = value => (value ?? '').split(',').map(item => item.trim()).filter(Boolean)
+
+// git by its full path, found in the PATH folders only, for the commands that run without asking (the helpers and checks): on Windows a bare name is
+// looked for in the current folder first, and a clone may hold its own git.exe. Empty when git is not there, so each call fails as a missing git does.
+// shortcut: the walk's own git and gh calls (a release action the owner approves) still use bare names; fix them in shell-helpers.git() and ghProgram().
+const GIT = findProgram('git') ?? ''
 
 const RELEASE_USAGE = 'usage: lean-gate release plan [<target>] [--with a,b] [--tsv] | targets | requires <target> | version [--want <v>] | changelog <version> [--notes] | findings <version> [--init] [--public 1|0] [--data <dir>] [--project <name>] | deps | review-plan [--files <file>] [--outside a,b] [--mode <mode>]'
 const CHECKS_USAGE = 'usage: lean-gate checks fast|deep [--root <dir>] [--packs a,b] [files...]'
@@ -56,7 +63,7 @@ function parseOptions(args, values = [], flags = []) {
 function projectRoot(option) {
   if (option !== undefined) return slash(option)
   try {
-    const found = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    const found = execFileSync(GIT, ['rev-parse', '--show-toplevel'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
@@ -219,7 +226,7 @@ function releaseRequires(context, targetName) {
     let have = versionsIn(folder)[0]?.version
     if (have === undefined) {
       try {
-        const tag = execFileSync('git', ['-C', folder, 'describe', '--tags', '--abbrev=0'], {
+        const tag = execFileSync(GIT, ['-C', folder, 'describe', '--tags', '--abbrev=0'], {
           encoding: 'utf8',
           stdio: ['ignore', 'pipe', 'ignore'],
         }).trim().replace(/^v/i, '')
@@ -316,39 +323,64 @@ function releaseFindings(context, version, options) {
   console.log(`findings: ${rows.length} row(s) in ${findingsPath}, nothing blocks`)
 }
 
-function runAudit(root, tool) {
-  const npm = tool === 'npm'
-  const command = npm && process.platform === 'win32' ? 'cmd' : tool
-  const args = npm
-    ? process.platform === 'win32' ? ['/c', 'npm', 'audit', '--json'] : ['audit', '--json']
-    : ['audit', '--format=json', '--locked']
+// The dependency audits run in a folder that may be a clone, and without asking. So npm and Composer are found in the PATH folders only (cmd.exe
+// looks in the current folder first, and a repo's own npm.cmd, npm.bat or php.exe would run), Composer loads no plugin and runs no script of
+// the repo, and an audit that runs over two minutes is stopped.
+const AUDIT_MS = 120000
+
+// A PATH with its relative entries left out: the current folder is never a place to look.
+const absoluteOnly = pathEnv => pathEnv.split(path.delimiter).map(folder => folder.replace(/^"(.*)"$/, '$1')).filter(folder => path.isAbsolute(folder)).join(path.delimiter)
+
+// How to start one audit (a Launch), or { missing } with the reason. On Windows Composer's launcher is a .bat, so the composer.phar beside it
+// runs through php, as the wporg audit does (core/wporg-cli.mjs). shortcut: a Composer launcher with no composer.phar beside it (a scoop
+// shim) is reported, not run through cmd.exe as npm.cmd is; do that if it ever matters.
+function auditCall(tool) {
+  const win = process.platform === 'win32'
+  if (tool === 'npm') {
+    const folders = absoluteOnly(process.env.PATH ?? '')
+    const npm = (win ? ['npm.cmd', 'npm.exe'] : ['npm']).map(name => findExecutable(name, folders)).find(found => found !== undefined)
+    return npm === undefined ? { missing: 'npm not found in the PATH' } : Rel.launch(npm, Rel.NPM_AUDIT, win, process.env.ComSpec)
+  }
+  const folders = absoluteOnly(searchPath())
+  const composer = findExecutable('composer', folders)
+  if (composer === undefined) return { missing: 'composer not found in the PATH' }
+  if (!win || /\.exe$/i.test(composer)) return Rel.launch(composer, Rel.COMPOSER_AUDIT, win, process.env.ComSpec)
+  const phar = join(path.dirname(composer), 'composer.phar')
+  const php = findExecutable('php', folders)
+  if (php === undefined || !isFile(phar)) return { missing: 'composer found, but not php or composer.phar beside it' }
+  return Rel.launch(php, [phar, ...Rel.COMPOSER_AUDIT], win, process.env.ComSpec)
+}
+
+// One audit in `root`: { text } with what it printed, { timedOut }, or { missing } with why it did not run.
+// shortcut: on Windows the timeout stops cmd.exe and not what it started, so a hung npm keeps running until it ends on its own; kill the whole tree (taskkill /T) if that ever matters.
+export function runAudit(root, tool, timeout = AUDIT_MS) {
+  const call = auditCall(tool)
+  if (call.missing !== undefined) return call
   try {
     return {
-      started: true,
-      text: execFileSync(command, args, {
+      text: execFileSync(call.command, call.args, {
         cwd: root,
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'pipe'],
+        timeout,
+        windowsHide: true,
+        windowsVerbatimArguments: call.verbatim,
+        // What cmd.exe or a launcher starts by a bare name is looked for in the PATH only, never in the repo.
+        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
       }),
     }
   } catch (error) {
-    // A tool that is not installed never started: name it, do not read its (empty) output.
-    if (error?.code === 'ENOENT') return { started: false }
-    const stdout = output(error?.stdout)
-    const stderr = output(error?.stderr)
-    if (npm && process.platform === 'win32' && /not recognized|command not found|not found/i.test(`${stdout}\n${stderr}`)) {
-      return { started: false }
-    }
-    if (error?.status !== undefined || error?.stdout !== undefined || error?.stderr !== undefined) {
-      // Audit tools report vulnerabilities through both JSON and a nonzero status.
-      return { started: true, text: stdout }
-    }
-    return { started: false }
+    if (error?.code === 'ETIMEDOUT') return { timedOut: true }
+    // A program that could not start never ran: say so, do not read its (empty) output.
+    if (error?.code === 'ENOENT') return { missing: `${tool} could not be started` }
+    // Audit tools report vulnerabilities through both JSON and a nonzero status.
+    if (error?.status !== undefined || error?.stdout !== undefined || error?.stderr !== undefined) return { text: output(error?.stdout) }
+    return { missing: `${tool} could not be started` }
   }
 }
 
-function releaseDeps(context) {
+export function releaseDeps(context, timeout = AUDIT_MS) {
   const audits = [
     { manifest: 'package.json', tool: 'npm', counts: Rel.npmAuditCounts },
     { manifest: 'composer.json', tool: 'composer', counts: Rel.composerAuditCounts },
@@ -359,9 +391,14 @@ function releaseDeps(context) {
   }
   let bad = false
   for (const audit of audits) {
-    const result = runAudit(context.root, audit.tool)
-    if (!result.started) {
-      console.log(`deps: ${audit.tool} not found, its audit did not run`)
+    const result = runAudit(context.root, audit.tool, timeout)
+    if (result.missing !== undefined) {
+      console.log(`deps: ${result.missing}, its audit did not run`)
+      continue
+    }
+    if (result.timedOut) {
+      console.log(`deps: the ${audit.tool} audit ran longer than ${timeout / 1000} seconds and was stopped`)
+      bad = true
       continue
     }
     const counts = audit.counts(result.text)
@@ -742,7 +779,7 @@ function changedFiles(root) {
   const files = []
   for (const args of [['diff', '--name-only', 'HEAD'], ['ls-files', '--others', '--exclude-standard']]) {
     try {
-      const text = execFileSync('git', args, {
+      const text = execFileSync(GIT, args, {
         cwd: root,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
@@ -790,25 +827,15 @@ function findTool(root, tool) {
 }
 
 function executeCheck(root, found, argv) {
-  let command = found
-  let args = argv.slice(1)
-  let verbatim = false
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(found)) {
-    // cmd.exe /s strips one outer pair of quotes, so the whole line is quoted once more and passed verbatim (as scan-cli does);
-    // without verbatim node escapes the quotes and cmd cannot find the tool.
-    const quote = value => `"${String(value).replace(/"/g, '')}"`
-    command = 'cmd.exe'
-    args = ['/d', '/s', '/c', `"${[found, ...args].map(quote).join(' ')}"`]
-    verbatim = true
-  }
+  const start = Rel.launch(found, argv.slice(1), process.platform === 'win32', process.env.ComSpec)
   try {
-    execFileSync(command, args, {
+    execFileSync(start.command, start.args, {
       cwd: root,
       encoding: 'utf8',
       timeout: 120000,
       maxBuffer: 16 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
-      windowsVerbatimArguments: verbatim,
+      windowsVerbatimArguments: start.verbatim,
     })
     return { ok: true }
   } catch (error) {

@@ -97,6 +97,17 @@ export function argvFor(r, v) {
     const fill = (s) => s.replace(/\{model\}/g, v.model).replace(/\{model_bare\}/g, bare).replace(/\{out\}/g, v.out).replace(/\{opencode_cli\}/g, v.opencodeCli);
     return { program: fill(r.command), args: r.run.flatMap(a => (a === '{auto}' ? (v.auto ? ['--auto'] : []) : [fill(a)])) };
 }
+// HP2: the GET <url>/models the scan sends an http helper, as the node program that makes it. The helper's key reaches that process in its
+// environment (LEAN_GATE_HTTP_KEY, empty for a server that needs none, so a variable of the same name in the owner's environment is never
+// sent), never in its arguments: a command line shows in every process list. undefined when the helper names a key variable (key_env)
+// that is not set, so the helper is skipped.
+const MODELS_SCRIPT = 'fetch(process.argv[1] + "/models", { headers: process.env.LEAN_GATE_HTTP_KEY ? { authorization: "Bearer " + process.env.LEAN_GATE_HTTP_KEY } : {}, signal: AbortSignal.timeout(4000) }).then(r => r.json()).then(j => console.log((j.data || []).map(m => m.id).join("\\n"))).catch(() => {})';
+export function modelsCall(r, env) {
+    const key = r.key_env === undefined ? undefined : env[r.key_env];
+    if (r.key_env !== undefined && (key === undefined || key === ''))
+        return undefined;
+    return { args: ['-e', MODELS_SCRIPT, r.url.replace(/\/+$/, '')], env: { LEAN_GATE_HTTP_KEY: key ?? '' } };
+}
 // Settings Claude Code reads that would point a run at another server or model: a plain `claude` run drops them, so a parent
 // session on another backend never redirects it.
 const BACKEND_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'];
@@ -104,14 +115,16 @@ const BACKEND_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MO
 // agents): seen 2026-12-17, acceptEdits let a headless run edit a file outside its folder, and the job folder is thrown away
 // anyway, so code comes back as text like every helper's. `kind` stays in the signature for the job contract (P4). lean-gate's
 // own hooks and ponytail are off inside it. A profile adds --bare (no hooks, plugins or CLAUDE.md; Claude Code then offers Read
-// and Edit only, so Read is all that is left) and points every model alias at the one model.
+// and Edit only, so Read is all that is left) and points every model alias at the one model. Reads stay inside the run's folder:
+// nothing is passed to --allowedTools (a bare `Read` there pre-approves every path, which removes Claude Code's own working-folder
+// limit, and a Grep or Glob rule with a path matches nothing), so a read inside the folder needs no approval and one outside is
+// refused, and blockReadsOutsideWorkingDirectories keeps it refused whatever the owner's own permission rules allow.
 export function claudeRunFor(r, model, _kind, env) {
     const m = bareModel(model);
-    const tools = 'Read,Grep,Glob';
-    const args = ['-p', ...(r.base_url === undefined ? [] : ['--bare']), '--model', m, '--tools', tools, '--allowedTools', tools,
+    const args = ['-p', ...(r.base_url === undefined ? [] : ['--bare']), '--model', m, '--tools', 'Read,Grep,Glob',
         '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task',
         '--permission-mode', 'default', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
-        '--settings', JSON.stringify({ enabledPlugins: { 'lean-gate@lean-gate': false, 'ponytail@ponytail': false } })];
+        '--settings', JSON.stringify({ enabledPlugins: { 'lean-gate@lean-gate': false, 'ponytail@ponytail': false }, permissions: { blockReadsOutsideWorkingDirectories: true } })];
     const clean = {};
     for (const [k, v] of Object.entries(env))
         if (v !== undefined && !BACKEND_ENV.includes(k))

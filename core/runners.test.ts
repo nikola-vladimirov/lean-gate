@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { argvFor, BUILTIN_RUNNERS, claudeRunFor, isLocal, modelIsLocal, runnersFrom, type ClaudeRunner, type CliRunner } from './runners'
+import { argvFor, BUILTIN_RUNNERS, claudeRunFor, isLocal, modelIsLocal, modelsCall, runnersFrom, type ClaudeRunner, type CliRunner, type HttpRunner } from './runners'
 
 test('HP3: claude helpers: built-ins, profiles in runners.json, and which models are local', () => {
   expect(BUILTIN_RUNNERS['claude@ollama']).toEqual({ type: 'claude', base_url: 'http://localhost:11434', token: 'ollama', local: true })
@@ -30,7 +30,7 @@ test('HP3: a claude run: tools by kind, never Agent or Bash (D52), lean-gate off
   const code = claudeRunFor(login, 'claude/opus', 'code', {})
   for (const r of [read, code]) {
     const at = (flag: string) => r.args[r.args.indexOf(flag) + 1]
-    expect([at('--tools'), at('--allowedTools'), at('--permission-mode')]).toEqual(['Read,Grep,Glob', 'Read,Grep,Glob', 'default'])
+    expect([at('--tools'), at('--permission-mode')]).toEqual(['Read,Grep,Glob', 'default'])
     expect(at('--disallowedTools')).toBe('Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task')
   }
   const omni = BUILTIN_RUNNERS['claude@omniroute'] as ClaudeRunner
@@ -39,6 +39,38 @@ test('HP3: a claude run: tools by kind, never Agent or Bash (D52), lean-gate off
   expect(p.env).toMatchObject({ ANTHROPIC_BASE_URL: 'http://localhost:20128', ANTHROPIC_API_KEY: 'k', ANTHROPIC_MODEL: 'gpt-oss', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'gpt-oss', CLAUDE_CODE_SUBAGENT_MODEL: 'gpt-oss' })
   expect(p.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
   expect(() => claudeRunFor(omni, 'claude@omniroute/gpt-oss', 'read', {})).toThrow('OMNIROUTE_API_KEY')
+})
+
+test('review fix 2: a claude run pre-approves no read anywhere: no --allowedTools, and the settings refuse reads outside the run folder', () => {
+  // A bare `--allowedTools Read` lets Claude Code read any path, which removes its own working-folder limit, and a Grep or Glob rule with a
+  // path matches nothing. So nothing is pre-approved: a read inside the run's folder needs no approval, one outside is refused (no prompt can
+  // be answered headless), and the settings key keeps that refusal whatever the owner's own permission rules allow.
+  const settings = '{"enabledPlugins":{"lean-gate@lean-gate":false,"ponytail@ponytail":false},"permissions":{"blockReadsOutsideWorkingDirectories":true}}'
+  const rest = ['--tools', 'Read,Grep,Glob', '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task', '--permission-mode', 'default', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--settings', settings]
+  const login = BUILTIN_RUNNERS.claude as ClaudeRunner
+  expect(claudeRunFor(login, 'claude/sonnet', 'read', {}).args).toEqual(['-p', '--model', 'sonnet', ...rest])
+  const omni = BUILTIN_RUNNERS['claude@omniroute'] as ClaudeRunner
+  expect(claudeRunFor(omni, 'claude@omniroute/gpt-oss', 'code', { OMNIROUTE_API_KEY: 'k' }).args).toEqual(['-p', '--bare', '--model', 'gpt-oss', ...rest])
+  for (const kind of ['read', 'code', 'review']) expect(claudeRunFor(login, 'claude/opus', kind, {}).args).not.toContain('--allowedTools')
+})
+
+test('review fix 12: the scan gives an http helper its key in the environment, never in the arguments of the process it starts', () => {
+  const key = 'sk-test-0123456789abcdef'
+  const helper: HttpRunner = { type: 'http', url: 'http://localhost:20128/v1/', key_env: 'MY_KEY', local: false }
+  const call = modelsCall(helper, { MY_KEY: key, OTHER: 'x' })
+  expect(call?.args.some(a => a.includes(key))).toBe(false)
+  expect(call?.args[0]).toBe('-e')
+  expect(call?.args[1]).toContain('process.env.LEAN_GATE_HTTP_KEY')
+  expect(call?.args[2]).toBe('http://localhost:20128/v1')
+  expect(call?.args.length).toBe(3)
+  expect(call?.env).toEqual({ LEAN_GATE_HTTP_KEY: key })
+  // a key variable that is not set, or empty, means the helper is skipped, as before
+  expect(modelsCall(helper, {})).toBeUndefined()
+  expect(modelsCall(helper, { MY_KEY: '' })).toBeUndefined()
+  // a server that needs no key gets none, whatever else is in the environment (even a variable of the same name)
+  const open: HttpRunner = { type: 'http', url: 'http://localhost:1234/v1', local: true }
+  expect(modelsCall(open, { MY_KEY: key, LEAN_GATE_HTTP_KEY: key })?.env).toEqual({ LEAN_GATE_HTTP_KEY: '' })
+  expect(modelsCall(open, {})?.args[2]).toBe('http://localhost:1234/v1')
 })
 
 test('HP2: http helpers: LM Studio is local, omniroute is not; a local flag on a remote URL never counts; bad entries are skipped', () => {

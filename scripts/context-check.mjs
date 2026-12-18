@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer'
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename } from 'node:path'
-import { gateOn, globalFile, hook, projectFile, readInput, sessionOf, str } from './gate-on.mjs'
+import { esc, gateOn, globalFile, hook, projectFile, readInput, sessionOf, str } from './gate-on.mjs'
 
 const WEEK = 7 * 24 * 3600 * 1000
 const TAIL_BYTES = 4 * 1024 * 1024
@@ -52,7 +52,7 @@ hook(() => {
     if (name.startsWith('nudge-') && Date.now() - statSync(`${state}/${name}`).mtimeMs > WEEK) rmSync(`${state}/${name}`, { force: true })
   }
   const bucket = Math.floor((ctx - Number(limit)) / Number(step))
-  let last = -1
+  let last
   try {
     last = Number(readFileSync(`${state}/nudge-${session}`, 'utf8').trim())
   } catch {
@@ -63,5 +63,5 @@ hook(() => {
   const k = Math.floor(ctx / 1000)
   // Claude opens the dialog with start_session (offer card); the brief stays short so the fresh session reads only the
   // index and state file, not the whole project again.
-  process.stdout.write(`{"systemMessage":"lean-gate: this conversation is about ${k}k tokens, and every turn re-sends all of it. Finish the current step, update the state file, then offer a new session.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"lean-gate: context is about ${k}k tokens (limit ${limit}). Finish the step in hand and update the project state file (Now, In progress, Next) so a fresh session can resume from it alone. Then call mcp__ccd_session__start_session with initiation own_initiative, context fresh, title Resume ${basename(cwd)}, and a brief of at most 120 words that names only: the project index file, the state file, the next step from the state file, and the rule that the new session reads those two files first, uses lean-gate map for any code and does not reread files they do not name. Do not begin a new large task in this session."}}\n`)
+  process.stdout.write(`{"systemMessage":"lean-gate: this conversation is about ${k}k tokens, and every turn re-sends all of it. Finish the current step, update the state file, then offer a new session.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"lean-gate: context is about ${k}k tokens (limit ${limit}). Finish the step in hand and update the project state file (Now, In progress, Next) so a fresh session can resume from it alone. Then call mcp__ccd_session__start_session with initiation own_initiative, context fresh, title Resume ${esc(basename(cwd))}, and a brief of at most 120 words that names only: the project index file, the state file, the next step from the state file, and the rule that the new session reads those two files first, uses lean-gate map for any code and does not reread files they do not name. Do not begin a new large task in this session."}}\n`)
 })

@@ -515,6 +515,34 @@ test('4.0 D28: the _lean settings folder is owner-only; reading it and a folder 
   expect(ownerOnly('Write', { file_path: 'E:/ws/not_lean/x.md' })).toBeUndefined()
 })
 
+test('owner-only review: the NTFS names of the _lean folder are the same folder (::$INDEX_ALLOCATION, trailing dots and spaces, a stream suffix)', () => {
+  for (const p of [
+    'C:/ws/_lean::$INDEX_ALLOCATION/careful.md',
+    'C:\\ws\\_lean::$INDEX_ALLOCATION\\careful.md',
+    'C:/ws/_lean:$I30:$INDEX_ALLOCATION/careful.md',
+    'C:/ws/_lean./careful.md',
+    'C:/ws/_lean /careful.md',
+    'C:/ws/_lean. ./careful.md',
+    'C:/ws/_LEAN :x/careful.md',
+    'C:/ws/_lean.::$INDEX_ALLOCATION',
+    'C:/ws/_lean::$INDEX_ALLOCATION',
+    // The drive-relative spelling reaches _lean/ in the drive's current folder.
+    'C:_lean/careful.md',
+  ]) expect(ownerOnly('Write', { file_path: p, content: '' })).toContain('_lean')
+  expect(ownerOnly('Edit', { file_path: 'C:/ws/_lean::$INDEX_ALLOCATION/careful.md', old_string: 'a', new_string: 'b' })).toContain('_lean')
+  for (const command of [
+    'cp a.md "C:/ws/_lean::$INDEX_ALLOCATION/careful.md"',
+    "mv a.md 'C:\\ws\\_lean::$INDEX_ALLOCATION\\careful.md'",
+    'echo x > C:/ws/_lean::$INDEX_ALLOCATION/careful.md',
+    'echo x >> "C:/ws/_lean. /careful.md"',
+    'sed -i s/a/b/ _lean.::$INDEX_ALLOCATION/guardrails.md',
+  ]) expect(ownerOnly('Bash', { command })).toBeDefined()
+  expect(ownerOnly('PowerShell', { command: 'Set-Content -Path "C:\\ws\\_lean::$INDEX_ALLOCATION\\careful.md" -Value x' })).toBeDefined()
+  // A name that merely starts with _lean, or holds it, is another folder; reading the folder still passes.
+  for (const p of ['C:/ws/_leaner/x.md', 'C:/ws/_lean.md', 'C:/ws/_lean_x/y.md', 'C:/ws/my_lean/x.md', 'C:/ws/x_lean:s/y.md']) expect(ownerOnly('Write', { file_path: p, content: '' })).toBeUndefined()
+  for (const command of ['cat "C:/ws/_lean::$INDEX_ALLOCATION/careful.md"', 'ls my_lean/x', 'echo x > C:/ws/_leaner/x.md']) expect(ownerOnly('Bash', { command })).toBeUndefined()
+})
+
 test('owner-only (D65 G4) reads the command, not its text: every spelling of lean-gate counts, quoted mentions do not', () => {
   const B = (command: string) => ownerOnly('Bash', { command })
   for (const c of [
@@ -555,6 +583,34 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
     expect(ownerOnly('Write', { file_path: p, content: '' })).toBeDefined()
   }
   expect(ownerOnly('Write', { file_path: 'C:/proj/.lean-gate.json', content: '' })).toBeUndefined()
+})
+
+test('owner-only review: options before the script do not hide lean-gate (node --stack-size 2000 core/cli.mjs, bash -o pipefail bin/lean-gate)', () => {
+  const B = (command: string) => ownerOnly('Bash', { command })
+  for (const c of [
+    'node --stack-size 2000 core/cli.mjs scan approve x',
+    'node -r ./a.js core/cli.mjs scan approve x',
+    'node --require ./a.js "C:\\p\\core\\cli.mjs" mode use Lean',
+    'node --import ./hook.mjs core/cli.mjs settings set mode off',
+    'node --no-warnings --max-old-space-size=512 ../core/cli.mjs health fix old-transcripts',
+    'node -- core/cli.mjs setup --yes',
+    'cd core && node --trace-warnings cli.mjs migrate --apply',
+    'NODE_OPTIONS=--no-warnings node ./cli.mjs project setup --yes',
+    'bash -o pipefail bin/lean-gate scan approve x',
+    'bash --rcfile ~/.bashrc "C:\\p\\bin\\lean-gate" setup --yes',
+    'sh -x ./lean-gate mode use Lean',
+    'zsh -x bin/lean-gate mode use Lean',
+    'dash -e bin/lean-gate setup --yes',
+  ]) expect(B(c)).toBeDefined()
+  // The read-only forms, another program's cli.mjs and a script that only mentions the words still pass.
+  for (const c of [
+    'node --stack-size 2000 core/cli.mjs scan status',
+    'node -r ./a.js core/cli.mjs mode show',
+    'node --import ./hook.mjs core/cli.mjs scan approve --help',
+    'node tools/cli.mjs setup --yes',
+    'node build.js scan approve x',
+    'bash -o pipefail build.sh mode use Lean',
+  ]) expect(B(c)).toBeUndefined()
 })
 
 test('owner-only: read-only sed, findstr and Select-String pass; sed that writes is refused', () => {
@@ -649,6 +705,122 @@ test('owner-only review: git readers that run commands, pathspec magic, --attr-s
   ]) expect(ownerOnly('Bash', { command })).toBeUndefined()
 })
 
+// The commands of a list that ownerOnly lets through (a list that must be refused expects none) or stops (a list that must pass expects none).
+const slipped = (cs: string[], run: (c: string) => string | undefined) => cs.filter(c => run(c) === undefined)
+const stopped = (cs: string[], run: (c: string) => string | undefined) => cs.filter(c => run(c) !== undefined)
+
+test('owner-only review: after a cd into _lean the relative names that follow are the owner\'s; readers, git reads and other folders pass', () => {
+  const B = (command: string) => ownerOnly('Bash', { command })
+  const P = (command: string) => ownerOnly('PowerShell', { command })
+  // A bare name after the cd names no _lean/ by itself: the folder the cd set is where it points.
+  expect(slipped([
+    'cd X/_lean && cp a b',
+    'cd X/_lean; echo x > careful.md',
+    'pushd X/_lean && cp a b',
+    'cd X/_lean && touch careful.md',
+    'cd X/_lean && mv a b',
+    'cd X/_lean && rm careful.md',
+    'cd X/_lean && echo x | tee careful.md',
+    'cd X/_lean && git checkout careful.md',
+    'cd X/_lean && sed -i s/a/b/ careful.md',
+    // No argument names a target: the folder is the target.
+    'cd X/_lean && unzip ../a.zip',
+    'cd X/_lean && git stash',
+    "cd X/_lean && sed -n 'w careful.md' in.txt",
+    'cd X/_lean && git diff --output=careful.md',
+    // A reader still writes through a redirect, even one that starts the segment and is named like a reader.
+    'cd X/_lean && cat a > careful.md',
+    'cd X/_lean && cat a >careful.md',
+    'cd X/_lean && grep x a 1>> careful.md',
+    'cd X/_lean && head a &> careful.md',
+    'cd X/_lean && >careful.md',
+    'cd X/_lean && >./cat grep x y',
+    // However the folder is reached and spelled.
+    'cd X && cd _lean && cp a b',
+    'cd X/_lean/rules && cp a b',
+    'cd X/_lean/rules && cd .. && cp a b',
+    'cd X/_lean || exit 1; cp a b',
+    'cd X/_lean && bash -c "cp a b"',
+    'bash -c "cd X/_lean && cp a b"',
+    "sh -c 'cd X/_lean; touch careful.md'",
+    'if cd X/_lean; then cp a b; fi',
+    'cd "C:/ws/_lean::$INDEX_ALLOCATION" && cp a b',
+    'cd "C:\\ws\\_LEAN. " && cp a b',
+    'cd /d C:\\ws\\_lean && copy a b',
+    'cmd /c "cd /d C:\\ws\\_lean && copy a b"',
+    'builtin cd X/_lean && cp a b',
+    'pushd X/_lean >/dev/null && cp a b',
+    'cd -- X/_lean 2>/dev/null && cp a b',
+    // Another program that sets the folder for one command keeps it in what the wrapper strips.
+    'env -C X/_lean cp a b',
+    'env --chdir=X/_lean cp a b',
+  ], B)).toEqual([])
+  expect(slipped([
+    'Set-Location X\\_lean; Copy-Item a b',
+    'cd X\\_lean; Set-Content careful.md x',
+    'Push-Location X/_lean; New-Item careful.md',
+    'sl X\\_lean; Remove-Item careful.md',
+    'Set-Location -LiteralPath "C:\\ws\\_lean"; Out-File careful.md',
+    'Set-Location X/_lean; Get-Content a > careful.md',
+  ], P)).toEqual([])
+  // Reads pass, a redirect that lands outside the folder passes, and so does any other folder or a cd that left it.
+  expect(stopped([
+    'cd X/_lean && cat careful.md',
+    'cd X/_lean && grep -rn mode . && ls -la | wc -l',
+    'cd X/_lean && git status && git log --oneline -3 -- careful.md',
+    'cd X/_lean && cat careful.md > ../copy.md',
+    'cd X/_lean && cat a 2>&1 | head -5',
+    'cd X/docs && cp a b',
+    'cd X/docs && echo x > notes.md',
+    'cd X/_leaner && cp a b',
+    'cd X/my_lean && cp a b',
+    'cd X/_lean && cd .. && cp a b',
+    'cd X/_lean && cd ../docs && cp a b',
+    'cp a b && cd X/_lean && cat careful.md',
+    'builtin cd X/docs && cp a b',
+    'env -C X/docs cp a b',
+    'env --chdir=X/docs cp a b',
+  ], B)).toEqual([])
+  expect(stopped(['Set-Location X\\_lean; Get-Content careful.md | Select-String mode'], P)).toEqual([])
+  // The owner files are known by name wherever the cd led (this part held before).
+  expect(slipped(['cd ~/.claude && echo {} > lean-gate.json', 'cd ~/.claude/lean-gate && rm machine.json', 'cd ~/.claude && cp x lean-projects.json', 'cd C:\\Users\\me\\.claude && sed -i s/a/b/ lean-gate.json'], B)).toEqual([])
+})
+
+test('owner-only review: the session folder is where a relative name points, so a cd in an earlier call does not hide _lean', () => {
+  const at = (cwd: string) => (command: string) => ownerOnly('Bash', { command }, cwd)
+  expect(slipped(['cp a careful.md', 'echo x > careful.md', 'cat a > careful.md', 'git checkout careful.md', 'sed -i s/a/b/ careful.md'], at('C:/ws/_lean'))).toEqual([])
+  expect(slipped(['echo x > careful.md', 'cd .. && cp a b', 'cd ../.. && cd _lean && touch careful.md'], at('C:\\ws\\_lean\\rules'))).toEqual([])
+  expect(stopped(['cat careful.md', 'ls && git log --oneline', 'cd ../docs && cp a b'], at('C:/ws/_lean'))).toEqual([])
+  expect(stopped(['cp a b', 'cp a careful.md', 'cd ../_lean && cat careful.md'], at('C:/ws/docs'))).toEqual([])
+  expect(stopped(['echo x > careful.md'], at('C:/ws/_leaner'))).toEqual([])
+  expect(stopped(['cp a b'], at(''))).toEqual([])
+  // A Write or an Edit names its file in full, so the session folder changes nothing for it.
+  expect(ownerOnly('Write', { file_path: 'C:/ws/docs/a.md', content: '' }, 'C:/ws/_lean')).toBeUndefined()
+})
+
+test('owner-only review: a reader redirected with an fd number, &>, >& or >| writes into _lean or an owner file', () => {
+  const B = (command: string) => ownerOnly('Bash', { command })
+  expect(slipped([
+    'cat a 1> _lean/careful.md',
+    'cat a 1>> _lean/careful.md',
+    'cat a 2> _lean/careful.md',
+    'cat a &> _lean/careful.md',
+    'cat a &>> _lean/careful.md',
+    'cat a >& _lean/careful.md',
+    'cat a >| _lean/careful.md',
+    'echo x >| _lean/careful.md',
+    'cat a 1> ~/.claude/lean-gate.json',
+    'head a &>~/.claude/lean-projects.json',
+  ], B)).toEqual([])
+  // A file descriptor copy names no file, and a redirect to any other file is no concern of this rule.
+  expect(stopped(['cat a 2>&1', 'cat a >&2', 'cat a 2>/dev/null', 'cat a 1> out.txt', 'cat a &> out.txt', 'cat a >| out.txt', 'cat a 2>&1 | grep x', 'cat a >&-'], B)).toEqual([])
+})
+
+test('release review: cmd cd /d names the folder after the switch', () => {
+  expect(releaseAction('cd /d C:\\repo && git tag v1', 'C:/other')?.dir).toBe('C:/repo')
+  expect(gitCalls('cmd /c "cd /D D:\\work\\x && git commit -m y"', 'C:/p')[0]?.dir).toBe('D:/work/x')
+})
+
 test('readsPrivateInstructions: CLAUDE.md, AGENTS.md, lean-gate rules and memory notes are private; code and docs are not', () => {
   const cases: [string, Record<string, unknown>, boolean][] = [
     ['Read', { file_path: 'C:\\Users\\x\\.claude\\CLAUDE.md' }, true],
@@ -679,6 +851,10 @@ test('the walk is a release action; its helpers are not. Delegation and outward 
   // 4.0 P4: a job run or stage run is a delegation; listing jobs or giving a verdict is not.
   for (const c of ['lean-gate job run fix-login', 'bash bin/lean-gate job stage 02 ollama/x']) expect(isDelegation(c)).toBe(true)
   for (const c of ['lean-gate job list', 'lean-gate job verdict fix-login accepted', 'lean-gate job new x']) expect(isDelegation(c)).toBe(false)
+  // Options before the script (node --stack-size 2000 core/cli.mjs) do not hide the call.
+  for (const c of ['node --stack-size 2000 core/cli.mjs delegate run b o', 'node -r ./a.js core/cli.mjs job run fix-login', 'bash -o pipefail bin/lean-gate job stage 02']) expect(isDelegation(c)).toBe(true)
+  expect(releaseActions('node --no-warnings core/cli.mjs release prod --go push', 'C:/p').map(r => r.what)).toEqual(['lean-gate release'])
+  expect(releaseActions('node --no-warnings core/cli.mjs release plan prod', 'C:/p')).toEqual([])
   for (const t of ['mcp__slack__send_message', 'mcp__github__create_issue', 'mcp__x__add_comment']) expect(isOutwardTool(t)).toBe(true)
   for (const t of ['mcp__wordpress__get_posts', 'mcp__browser__read_console_messages', 'mcp__slack__list_messages']) expect(isOutwardTool(t)).toBe(false)
   expect(isLeanSkill('lean-gate:ponytail')).toBe(false)

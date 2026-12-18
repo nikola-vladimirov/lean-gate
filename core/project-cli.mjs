@@ -320,8 +320,10 @@ function cardLines(dir, paths, facts, detection) {
   const tpl = templateLine(dir, facts.files['AGENTS.md'])
   if (tpl !== undefined) out.push(tpl)
   out.push(skillsLine(skillState(dir, paths, detection)))
-  const { vault, listed } = sharedFor(dir)
-  out.push(...F.sharedLines(listed, vault, n => lstat(`${vault}/_lean/shared/${n}`)?.isDirectory() === true))
+  const { vault, asked, registered } = sharedFor(dir)
+  out.push(...F.sharedLines(asked, vault, n => lstat(`${vault}/_lean/shared/${n}`)?.isDirectory() === true))
+  // 4.0 review fix 6: what AGENTS.md lists counts only for a registered project
+  if (asked.length > 0 && !registered) out.push('  not used: shared data needs a registered project (lean-gate project setup)')
   const q = readQuestions(dir).text
   if (q !== undefined) {
     const items = F.parseQuestions(q)

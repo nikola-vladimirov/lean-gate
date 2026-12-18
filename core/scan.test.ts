@@ -4,6 +4,7 @@ import type { Found, Model, SkillRow } from './scan'
 import {
   MIN_SCORE,
   briefFiles,
+  briefPlace,
   canRun,
   chain,
   compareVersions,
@@ -15,6 +16,7 @@ import {
   propose,
   rank,
   requiredVersions,
+  scratchBelow,
   signature,
   skillScore,
   tierOf,
@@ -335,6 +337,43 @@ test('denied and briefFiles enforce sandbox file selection', () => {
     '@file',
   ].join('\n')
   expect(briefFiles(brief)).toEqual(['docs/PLAN.md', 'src/env.ts'])
+})
+
+test('review fix 3: scratchBelow gives what lies below the Claude scratchpad root, on any drive, in any case and with either slash, and nothing else', () => {
+  expect(scratchBelow('E:/Claude Sessions/.claude-tmp/claude/s/1/scratchpad/brief.md')).toBe('claude/s/1/scratchpad/brief.md')
+  expect(scratchBelow('d:\\claude sessions\\.CLAUDE-TMP\\x\\b.md')).toBe('x/b.md')
+  // a secret below the root is still a secret: the caller runs the deny list on this part
+  expect(denied(scratchBelow('E:/Claude Sessions/.claude-tmp/claude/s/1/scratchpad/.env') ?? '')).toBe(true)
+  expect(denied(scratchBelow('E:/Claude Sessions/.claude-tmp/claude/s/1/scratchpad/brief.md') ?? '')).toBe(false)
+  for (const other of ['E:/Claude Sessions/brief.md', 'E:/Claude Sessions/.claude-tmp', 'E:/Claude Sessions/.claude-tmp/', 'E:/Claude Sessions/.claude-tmp-x/b.md', 'E:/x/Claude Sessions/.claude-tmp/b.md',
+    '/Claude Sessions/.claude-tmp/b.md', '//host/share/Claude Sessions/.claude-tmp/b.md', 'EE:/Claude Sessions/.claude-tmp/b.md', 'C:/Users/me/.ssh/id_rsa', '']) {
+    expect(scratchBelow(other)).toBeUndefined()
+  }
+})
+
+test('review fix 3: briefPlace takes a brief only from the project, a temp folder or the Claude scratchpad root, by its real place', () => {
+  const project = 'E:/Work/proj'
+  const temps = ['C:/Users/me/AppData/Local/Temp']
+  // inside the project (a job's .brief.md is): the path below it, and the flag that says the project holds it; a drive compares without case
+  expect(briefPlace('E:/Work/proj/docs/jobs/2026-12-18-x/.brief.md', project, temps)).toEqual({ place: 'docs/jobs/2026-12-18-x/.brief.md', inProject: true })
+  expect(briefPlace('e:/work/PROJ/brief.md', project, temps)).toEqual({ place: 'brief.md', inProject: true })
+  // outside the project, in a temp folder or below the scratchpad root: accepted, and not flagged as the project's
+  expect(briefPlace('C:/Users/me/AppData/Local/Temp/x/brief.md', project, temps)).toEqual({ place: 'x/brief.md', inProject: false })
+  expect(briefPlace('E:/Claude Sessions/.claude-tmp/claude/s/1/scratchpad/brief.md', project, [])).toEqual({ place: 'claude/s/1/scratchpad/brief.md', inProject: false })
+  // any other place is not: another project, a home folder, a sibling that only starts like the project's name, the folders themselves
+  for (const other of ['E:/Work/other/brief.md', 'E:/Work/proj-2/brief.md', 'E:/Work/proj', 'E:/Work/proj/', 'C:/Users/me/.ssh/id_rsa', 'C:/Users/me/notes.md', 'C:/Users/me/AppData/Local/Temp',
+    'C:/Users/me/AppData/Local/Temp2/b.md', 'E:/Claude Sessions/brief.md', '/etc/passwd', '']) {
+    expect(briefPlace(other, project, temps)).toBeUndefined()
+  }
+  // a path with no drive compares with case, and the project wins when it lies inside a temp folder
+  expect(briefPlace('/home/me/Proj/b.md', '/home/me/proj', [])).toBeUndefined()
+  expect(briefPlace('/tmp/x/b.md', '/home/me/proj', ['/tmp'])).toEqual({ place: 'x/b.md', inProject: false })
+  expect(briefPlace('C:/Users/me/AppData/Local/Temp/p/b.md', 'C:/Users/me/AppData/Local/Temp/p', temps)).toEqual({ place: 'b.md', inProject: true })
+  expect(briefPlace('/anything', '/', ['/'])).toBeUndefined()
+  // a secret is found in what lies below the folder, by the deny list, wherever the folder is
+  expect(denied(briefPlace('C:/Users/me/AppData/Local/Temp/x/.env', project, temps)?.place ?? '')).toBe(true)
+  expect(denied(briefPlace('E:/Work/proj/.ssh/id_rsa', project, temps)?.place ?? '')).toBe(true)
+  expect(denied(briefPlace('E:/Work/proj/docs/jobs/2026-12-18-x/.brief.md', project, temps)?.place ?? '')).toBe(false)
 })
 
 test('trialPassed accepts only the exact trial answer', () => {

@@ -78,7 +78,8 @@ function dirNames(folder) {
   }
 }
 
-function run(command, args, timeoutMs) {
+// `extra` is added to the environment of the child (a key goes there, never on the command line, which every process list shows).
+function run(command, args, timeoutMs, extra) {
   try {
     let file = command;
     let argv = args;
@@ -96,6 +97,7 @@ function run(command, args, timeoutMs) {
       windowsHide: true,
       windowsVerbatimArguments: verbatim,
       timeout: timeoutMs,
+      ...(extra === undefined ? {} : { env: { ...process.env, ...extra } }),
     });
   } catch {
     return undefined;
@@ -368,10 +370,9 @@ function findModels(found, home, claudeDir) {
   const { runners } = R.runnersFrom(readText(path.join(claudeDir, 'lean-gate', 'runners.json')));
   for (const [name, r] of Object.entries(runners)) {
     if (r.type !== 'http' || providers.has(name)) continue;
-    const key = r.key_env ? process.env[r.key_env] : undefined;
-    if (r.key_env && !key) continue;
-    const script = 'fetch(process.argv[1] + "/models", { headers: process.argv[2] ? { authorization: "Bearer " + process.argv[2] } : {}, signal: AbortSignal.timeout(4000) }).then(r => r.json()).then(j => console.log((j.data || []).map(m => m.id).join("\\n"))).catch(() => {})';
-    const output = run(process.execPath, ['-e', script, r.url.replace(/\/+$/, ''), key ?? ''], 6000);
+    const call = R.modelsCall(r, process.env);
+    if (call === undefined) continue;
+    const output = run(process.execPath, call.args, 6000, call.env);
     for (const id of (output ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(s => /^[\w.:/@-]{1,120}$/.test(s))) {
       const local = R.isLocal(r);
       models.push({ id: `${name}/${id}`, provider: name, tier: local ? 'local' : 'pay', auth: local ? 'local' : 'remote' });
@@ -470,17 +471,41 @@ function localDate() {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+// The temp folders a scratch brief may lie in (TMPDIR and the system's), as real paths; one that is not there is left out.
+function tempRoots() {
+  const roots = [];
+  for (const dir of [process.env.TMPDIR, os.tmpdir()]) {
+    try {
+      if (dir) roots.push(slash(fs.realpathSync.native(path.resolve(dir))));
+    } catch {
+      // not a folder that holds a brief
+    }
+  }
+  return roots;
+}
+
+// 4.0 review fix 3: the brief is copied into the sandbox and sent to the helper, so it is judged as an @file path is, by its real place
+// (briefPlace in core/scan.ts): inside the project, or a scratch brief in a temp folder or below the Claude scratchpad root, where the
+// lead writes the briefs it sends out; never a secret (the name as given too: Windows spellings of one), nor shared data the project
+// does not list. Gives the real file to read; empty when there is no such file; refused when it may not go.
+function briefSource(briefFile, realProject, listed) {
+  const named = path.resolve(briefFile);
+  let real;
+  try {
+    real = slash(fs.realpathSync.native(named));
+  } catch {
+    return {};
+  }
+  const found = S.briefPlace(real, slash(realProject), tempRoots());
+  if (found === undefined || S.denied(found.place) || S.denied(path.basename(named)) || (found.inProject && !G.sharedAllowed(found.place, listed))) return { refused: true };
+  return { real };
+}
+
 function makeSandbox(briefFile, projectDir, sandboxDir) {
   const project = path.resolve(projectDir);
   const sandbox = path.resolve(sandboxDir);
   fs.mkdirSync(sandbox, { recursive: true });
 
-  const brief = readText(briefFile);
-  if (brief === undefined) {
-    err(`no brief at ${slash(briefFile)}`);
-    return exit(1);
-  }
-  fs.writeFileSync(path.join(sandbox, 'brief.md'), brief, 'utf8');
   // The native realpath gives Windows' long names (WP-CON~1.PHP is wp-config.php), so the deny list sees the real name.
   const realPath = fs.realpathSync.native;
   let realProject;
@@ -492,9 +517,21 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
   }
 
   // 4.0 D50: the vault's shared data (_lean/shared/<name>/) is the one thing a brief may name from outside the project, and only a
-  // folder the project's AGENTS.md lists under `shared:`. Every check below stays as it was; shared data adds its own, and a path
-  // that reaches shared data another way (a .. in it, a link) must pass the same list.
-  const { vault, listed } = sharedFor(project);
+  // folder the project's AGENTS.md lists under `shared:`, and only for a registered project. Every check below stays as it was;
+  // shared data adds its own, and a path that reaches shared data another way (a .. in it, a link) must pass the same list.
+  const { vault, listed, registered } = sharedFor(project);
+
+  const source = briefSource(briefFile, realProject, listed);
+  if (source.refused) {
+    err(`refused (the brief is a secret file, or lies outside the project and the temp folders): ${slash(briefFile)}`);
+    return exit(1);
+  }
+  const brief = source.real === undefined ? undefined : readText(source.real);
+  if (brief === undefined) {
+    err(`no brief at ${slash(briefFile)}`);
+    return exit(1);
+  }
+  fs.writeFileSync(path.join(sandbox, 'brief.md'), brief, 'utf8');
 
   let copied = 0;
   for (const name of S.briefFiles(brief ?? '')) {
@@ -507,7 +544,7 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
     if (/^(\.\/)?_lean\/shared\//i.test(slash(name))) {
       const shared = vault === undefined || !G.sharedAllowed(slash(name), listed) ? undefined : path.resolve(vault, slash(name).replace(/^\.\//, ''));
       if (shared === undefined) {
-        err(`refused (shared data this project does not list, or no _lean folder above it): ${display}`);
+        err(registered ? `refused (shared data this project does not list, or no _lean folder above it): ${display}` : `refused (shared data needs a registered project): ${display}`);
         continue;
       }
       if (!isFile(shared)) {

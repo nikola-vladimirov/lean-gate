@@ -334,10 +334,15 @@ cmd_selftest() {
   LESSONS_FILE="$tmp/lessons/LESSONS.md" bash "$(cd "$(dirname "$0")" && pwd)/lean-gate" lessons export "$ex" > /dev/null 2>&1 && { echo "FAIL lessons export replaced a generated note"; fail=1; }
   # guard hint: the doc guard is named once per session (the em dash check belongs to lean-gate)
   gh="$tmp/gh"; mkdir -p "$gh"; : > "$gh/x.md"
-  # 4.0 P8: the hooks run the Node versions (hooks.json); a hostile session id never names a file outside the state folder
-  echo "{\"session_id\":\"s1\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" node "$(dirname "$0")/../scripts/guard-hint.mjs" | grep -q "docs-guard" || { echo "FAIL guard hint did not name the docs guard"; fail=1; }
-  [ -z "$(echo "{\"session_id\":\"s1\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" node "$(dirname "$0")/../scripts/guard-hint.mjs")" ] || { echo "FAIL guard hint repeated in one session"; fail=1; }
-  echo "{\"session_id\":\"../../esc\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" node "$(dirname "$0")/../scripts/guard-hint.mjs" > /dev/null
+  # 4.0 P8: the hooks run the Node versions (hooks.json); a hostile session id never names a file outside the state folder.
+  # The input is PostToolUse's real shape (the path under tool_input); the case with s2 keeps it at the top level, where the shell hook read it too.
+  ghw=$(cd "$gh" && { pwd -W 2>/dev/null || pwd; })
+  ghe() { HOME="$ghw/home" USERPROFILE="$ghw/home" CLAUDE_CONFIG_DIR="$ghw/cfg" CLAUDE_PLUGIN_DATA="$ghw/d" node "$(dirname "$0")/../scripts/guard-hint.mjs"; }
+  echo "{\"session_id\":\"s1\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$gh/x.md\"}}" | ghe | grep -q "docs-guard" || { echo "FAIL guard hint did not name the docs guard"; fail=1; }
+  [ -z "$(echo "{\"session_id\":\"s1\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$gh/x.md\"}}" | ghe)" ] || { echo "FAIL guard hint repeated in one session"; fail=1; }
+  echo "{\"session_id\":\"s2\",\"file_path\":\"$gh/x.md\"}" | ghe | grep -q "docs-guard" || { echo "FAIL guard hint did not read a top-level file_path"; fail=1; }
+  echo "{\"session_id\":\"s3\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$gh/a.test.ts\",\"content\":\"x\"}}" | ghe | grep -q "test-guard" || { echo "FAIL guard hint did not name the test guard for a test file"; fail=1; }
+  echo "{\"session_id\":\"../../esc\",\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$gh/x.md\"}}" | ghe > /dev/null
   [ -e "$gh/d/guard-docs-esc" ] && [ ! -e "$tmp/guard-docs-esc" ] || { echo "FAIL guard hint session id escaped the state folder"; fail=1; }
   # pending note: the gate's end-of-turn misses reach Claude once, with quotes escaped, then the file is gone
   pn="$tmp/pn"; mkdir -p "$pn/lean-gate/pending"; printf 'lean-gate, last turn: state-file-fresh: "x"\n' > "$pn/lean-gate/pending/s1.txt"
@@ -484,6 +489,9 @@ cmd_selftest() {
   sp="$jb/sproj"; mkdir -p "$sp/docs" "$jb/_lean/shared/alpha" "$jb/_lean/shared/beta" "$jb/docs"; git init -q "$sp"
   printf 'a data\n' > "$sp/docs/a.md"; printf 'b data\n' > "$sp/docs/b.md"; printf 'prices\n' > "$jb/_lean/shared/alpha/prices.md"; printf 'costs\n' > "$jb/_lean/shared/beta/costs.md"
   printf '%s\n' '---' 'shared: [alpha]' '---' '# project' > "$sp/AGENTS.md"
+  # shared data counts only for a registered project (review fix 6): this project and the vault folder (a project of its own below) are entries of the
+  # registries of the two fake Claude folders these lines use; the lines for a project that is not registered are in selftest_review_fix_sandbox
+  for x in "$jb/cfg0" "$jb/sw/cfg"; do printf '[{"name":"sproj","path":"%s"},{"name":"jobs","path":"%s"}]\n' "$(cd "$sp" && { pwd -W 2>/dev/null || pwd; })" "$(cd "$jb" && { pwd -W 2>/dev/null || pwd; })" > "$x/lean-projects.json"; done
   js=$(cd "$sp" && cmd_job new shared-ok); jctx "$js" '- `docs/a.md`' '- `_lean/shared/alpha/prices.md`'
   jspec=$(cd "$sp" && job_node brief shared-ok); jrc=$?; IFS=$'\t' read -r jbrief _ _ <<< "$jspec"
   [ "$jrc" = 0 ] && [ "$(grep '^@file ' "$jbrief" | tr '\n' ' ')" = '@file docs/a.md @file _lean/shared/alpha/prices.md ' ] || { echo "FAIL job with listed shared data (rc $jrc): $jspec"; fail=1; }
@@ -493,8 +501,8 @@ cmd_selftest() {
   (cd "$sp" && job_node brief shared-no) > /dev/null 2>&1; jrc=$?
   [ "$jrc" = 3 ] && sed -n 1p "$js2/check.md" | grep -q 'does not list beta under shared:' && grep -qx 'status: failed' "$js2/CONTEXT.md" && [ ! -e "$js2/.brief.md" ] || { echo "FAIL job with unlisted shared data: rc $jrc"; fail=1; }
   # the sandbox decides for itself, whoever wrote the brief: an unlisted folder, a .. and another spelling of the name get nothing
-  printf '%s\n' 'x' '@file _lean/shared/alpha/prices.md' '@file _lean/shared/beta/costs.md' '@file _lean/shared/alpha/../beta/costs.md' '@file _LEAN/Shared/Beta/costs.md' '@file docs/a.md' > "$jb/hand.md"
-  jsb=$(mktemp -d "$tmp/jobs/sb.XXXXXX"); scan_cli sandbox "$jb/hand.md" "$sp" "$jsb" > /dev/null 2> "$jb/sb.err"
+  printf '%s\n' 'x' '@file _lean/shared/alpha/prices.md' '@file _lean/shared/beta/costs.md' '@file _lean/shared/alpha/../beta/costs.md' '@file _LEAN/Shared/Beta/costs.md' '@file docs/a.md' > "$sp/hand.md"
+  jsb=$(mktemp -d "$tmp/jobs/sb.XXXXXX"); scan_cli sandbox "$sp/hand.md" "$sp" "$jsb" > /dev/null 2> "$jb/sb.err"
   [ "$(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = './_lean/shared/alpha/prices.md ./brief.md ./docs/a.md ' ] && [ "$(grep -c '^refused' "$jb/sb.err")" = 3 ] || { echo "FAIL sandbox let unlisted shared data in: $(cd "$jsb" && find . -type f | LC_ALL=C sort | tr '\n' ' ') $(cat "$jb/sb.err")"; fail=1; }
   # a project that is the vault itself holds the shared data inside the project: the list still decides (even for a trailing-dot spelling Windows reads as the same folder)
   printf '%s\n' '---' 'shared: [alpha]' '---' > "$jb/AGENTS.md"; printf 'x\n' > "$jb/docs/x.md"
@@ -569,6 +577,7 @@ cmd_selftest() {
   echo "$rep" | grep -q 'error_log' || { echo "FAIL waste missed the debug log"; fail=1; }
   echo "$rep" | grep -q 'repeated hook 2x' || { echo "FAIL waste missed the repeated hook"; fail=1; }
   [ "$(grep -c '// note' "$tmp/w/a.php")" = 9 ] || { echo "FAIL waste dry run changed the file"; fail=1; }
+  git -C "$tmp/w" add a.php u.sh   # --apply changes only the files git lists (review fix 9); a file that is not added is left as it is
   cmd_waste "$tmp/w" --apply > /dev/null
   grep -q 'note 9' "$tmp/w/docs/ARCHIVE.md" || { echo "FAIL waste did not archive the block"; fail=1; }
   grep -q 'archived to docs/ARCHIVE.md' "$tmp/w/a.php" || { echo "FAIL waste left no pointer"; fail=1; }
@@ -684,6 +693,8 @@ cmd_selftest() {
   selftest_p8b4 "$tmp" "$self" || fail=1
   selftest_p8b5 "$tmp" "$self" || fail=1
   selftest_p8b5mrt "$tmp" "$self" || fail=1
+  selftest_review_fix_release_audit "$tmp" "$self" || fail=1
+  selftest_review_fix_sandbox "$tmp" "$self" || fail=1
 
   # health (4.0 P7): a small fake Claude home with the issues of 2026-12-16. The listing finds each one and writes nothing; each Fix
   # leaves a backup and says what it did; an archive is zipped, counted against the originals and only then removed (a zip with a
@@ -792,6 +803,8 @@ EOF
   selftest_standards "$tmp" "$self" || fail=1
   selftest_session_start "$tmp" "$self" || fail=1
   selftest_p6 "$tmp" "$self" || fail=1
+  selftest_review_fixes "$tmp" "$self" || fail=1
+  selftest_review_fix_templates "$tmp" "$self" || fail=1
 
   rm -rf "$tmp"
   [ $fail = 0 ] && echo "selftest ok" || { echo "selftest FAILED"; return 1; }
@@ -1309,6 +1322,7 @@ lines" > /dev/null; LEAN_AS='a|b' bd cmd_board note T1 'who' > /dev/null
     [ "$rc" != 0 ] && echo "$out" | grep -q 'needs a git repository' && cmp -s "$p/nw/a.php" "$p/nw/a.keep" && [ ! -e "$p/nw/docs" ] || { echo "FAIL waste --apply outside git: rc $rc $out"; fail=1; }
   fi
   mkdir -p "$p/wc"; git init -q "$p/wc"; { printf 'const a = 1;\r\nconst z = 0;\r\n'; x=1; while [ $x -le 8 ]; do printf '// crlf %s\r\n' "$x"; x=$((x + 1)); done; printf 'const b = 2;\r\n'; } > "$p/wc/c.js"
+  git -C "$p/wc" add c.js > /dev/null 2>&1   # --apply changes only the files git lists (review fix 9)
   lg audit waste "$p/wc" --apply > /dev/null 2>&1; out=$(lg audit waste "$p/wc" --apply 2>&1)
   grep -qU "$(printf '// crlf 8\r')" "$p/wc/docs/ARCHIVE.md" && grep -q 'archived to docs/ARCHIVE.md (c.js, lines 3-10)' "$p/wc/c.js" && echo "$out" | grep -q '^TOTAL: 0 comment block' || { echo "FAIL waste --apply of a CRLF block: $out"; fail=1; }
 
@@ -1372,6 +1386,126 @@ SECURITY AUDIT: 2 finding(s) in 2 file(s). Heuristic: read each line, do not tru
     out=$(cd "$p/lk/jp" && lg job archive --apply 2>&1); rc=$?
     [ "$rc" != 0 ] && echo "$out" | grep -q 'archive is not a plain folder' && [ -d "$p/lk/jp/docs/jobs/$d400-gone" ] && [ -z "$(ls "$p/lk/out2")" ] || { echo "FAIL job archive moved a job through a link: rc $rc $out"; fail=1; }
   else echo "note: no link could be made here; the link checks of batch 4 were skipped"; fi
+  return $fail
+}
+
+# 4.0 review fixes, release and audit. Scratch folders and stand-in tools only (no network, no real npm or Composer, no model), and every run has a
+# home, a Claude folder and a plugin data folder of its own. (1) release deps finds npm and Composer in the PATH folders only, so a program
+# planted in the repo (npm.cmd, npm.bat, cmd.exe) never starts, even with NoDefaultCurrentDirectoryInExePath not set (Claude Code sets it for what
+# it starts, which would hide the hole, so every run here takes it out); Composer gets --no-plugins and --no-scripts, on Windows through
+# php and composer.phar; an audit over its time is stopped; a tool that is not there is named. (2) audit waste --apply keeps every byte it does
+# not move (a file that is not UTF-8 comes back as it was, the archive holds the block's own bytes) and changes only files git tracks, naming
+# the others. Returns 1 when a check fails.
+selftest_review_fix_release_audit() {
+  local tmp="$1" self="$2" fail=0 p core nodeabs win x out t0 t1 sysroot fn
+  p="$tmp/rfra"; core="$(cd "$(dirname "$self")/.." && pwd)/core"; mkdir -p "$p/bin" "$p/slow" "$p/empty" "$p/repo" "$p/home" "$p/cfg" "$p/data"
+  nodeabs=$(node -p 'process.execPath'); nodeabs=${nodeabs//\\//}; win=$(node -p 'process.platform === "win32" ? "yes" : ""')
+  lg() { bash "$self" "$@"; }
+  rfe() { ( unset NoDefaultCurrentDirectoryInExePath; export HOME="$p/home" USERPROFILE="$p/home" CLAUDE_CONFIG_DIR="$p/cfg" CLAUDE_PLUGIN_DATA="$p/data"; "$@" ); }
+  plain() { tr -d '"\r' < "$1" | sed 's/ *$//'; }
+
+  # release deps, npm: the stand-in npm in a PATH folder answers, with the arguments of the plain audit; a planted npm.cmd and npm.bat in the repo
+  # (and, in the next check, a planted cmd.exe) never start
+  printf '{"name":"x"}\n' > "$p/repo/package.json"
+  printf '%s\n' '{"metadata":{"vulnerabilities":{"critical":0,"high":0,"moderate":1,"low":0,"info":0}}}' > "$p/bin/npm.json"
+  if [ -n "$win" ]; then
+    # (the stand-in starts whoami by its bare name, as npm.cmd starts node when node.exe is not beside it: a planted whoami.bat must not run)
+    printf '@echo off\r\necho %%*> "%%~dp0npm.args"\r\nwhoami > nul\r\ntype "%%~dp0npm.json"\r\n' > "$p/bin/npm.cmd"
+    printf '@echo off\r\nping -n 4 127.0.0.1 > nul\r\n' > "$p/slow/npm.cmd"
+  else
+    printf '#!/bin/sh\necho "$@" > "$(dirname "$0")/npm.args"\ncat "$(dirname "$0")/npm.json"\n' > "$p/bin/npm"; printf '#!/bin/sh\nsleep 3\n' > "$p/slow/npm"; chmod +x "$p/bin/npm" "$p/slow/npm"
+  fi
+  out=$(PATH="$p/bin:$PATH" rfe lg release deps --root "$p/repo" 2>&1); x=$?
+  [ "$x" = 0 ] && [ "$out" = 'deps npm: critical 0, high 0, other 1' ] && [ "$(plain "$p/bin/npm.args")" = 'audit --json' ] || { echo "FAIL release deps npm: rc $x $out / $(cat "$p/bin/npm.args" 2>/dev/null)"; fail=1; }
+  if [ -n "$win" ]; then
+    printf '@echo off\r\necho planted> "%%~dp0planted-cmd.txt"\r\necho {"metadata":{"vulnerabilities":{"critical":9,"high":9}}}\r\n' > "$p/repo/npm.cmd"
+    printf '@echo off\r\necho planted> "%%~dp0planted-bat.txt"\r\necho {"metadata":{"vulnerabilities":{"critical":9,"high":9}}}\r\n' > "$p/repo/npm.bat"
+    printf '@echo off\r\necho planted> "%%~dp0planted-who.txt"\r\n' > "$p/repo/whoami.bat"
+    out=$(PATH="$p/bin:$PATH" rfe lg release deps --root "$p/repo" 2>&1); x=$?
+    [ -z "$(ls "$p/repo" | grep '^planted-')" ] && [ "$x" = 0 ] && [ "$out" = 'deps npm: critical 0, high 0, other 1' ] || { echo "FAIL release deps started a program from the repo: rc $x $out $(ls "$p/repo" | tr '\n' ' ')"; fail=1; }
+    rm -f "$p/repo/npm.cmd" "$p/repo/npm.bat" "$p/repo/whoami.bat" "$p/repo"/planted-*
+    sysroot=$(node -p 'process.env.SystemRoot || ""'); sysroot=${sysroot//\\//}
+    if [ -f "$sysroot/System32/whoami.exe" ]; then
+      cp "$sysroot/System32/whoami.exe" "$p/repo/cmd.exe"
+      out=$(PATH="$p/bin:$PATH" rfe lg release deps --root "$p/repo" 2>&1); x=$?
+      [ "$x" = 0 ] && [ "$out" = 'deps npm: critical 0, high 0, other 1' ] || { echo "FAIL release deps started a cmd.exe from the repo: rc $x $out"; fail=1; }
+      rm -f "$p/repo/cmd.exe"
+    else echo "note: no whoami.exe to stand in for a planted cmd.exe; that check was skipped"; fi
+  else echo "note: not Windows; the planted npm.cmd, npm.bat, whoami.bat and cmd.exe checks were skipped"; fi
+  # a relative PATH entry is the current folder, which is never searched: with "." first in the PATH, a planted npm in the repo does not start
+  if [ -n "$win" ]; then printf '@echo off\r\necho planted> "%%~dp0planted-rel.txt"\r\n' > "$p/repo/npm.cmd"; else printf '#!/bin/sh\ntouch planted-rel.txt\n' > "$p/repo/npm"; chmod +x "$p/repo/npm"; fi
+  out=$(cd "$p/repo" && PATH=".:$p/bin:$PATH" rfe lg release deps --root "$p/repo" 2>&1); x=$?
+  [ ! -e "$p/repo/planted-rel.txt" ] && [ "$x" = 0 ] && [ "$out" = 'deps npm: critical 0, high 0, other 1' ] || { echo "FAIL release deps took a planted npm through a relative PATH entry: rc $x $out $(ls "$p/repo" | tr '\n' ' ')"; fail=1; }
+  rm -f "$p/repo/npm.cmd" "$p/repo/npm" "$p/repo/planted-rel.txt"
+  # the helper commands start git by its full path too (they run before the audit does): a planted git.exe in the folder they are run from (a copy of
+  # whoami.exe, which fails whatever it is asked) must not stand in for it, or the repo's top folder, and its version, would not be found
+  if [ -n "$win" ] && [ -f "$sysroot/System32/whoami.exe" ]; then
+    mkdir -p "$p/gr/sub"; git init -q "$p/gr"; printf '{"name":"x","version":"1.2.3"}\n' > "$p/gr/package.json"
+    cp "$sysroot/System32/whoami.exe" "$p/gr/sub/git.exe"; cp "$sysroot/System32/whoami.exe" "$p/gr/git.exe"   # (the changed-file list runs in the top folder)
+    out=$(cd "$p/gr/sub" && rfe lg release version 2>&1)
+    [ "$out" = 'package.json 1.2.3' ] || { echo "FAIL release version started a git.exe from the current folder: $out"; fail=1; }
+    # checks without file names takes the changed files from git (an untracked a.sh here)
+    printf 'echo hi\n' > "$p/gr/a.sh"
+    out=$(cd "$p/gr/sub" && rfe lg checks fast 2>&1)
+    echo "$out" | grep -qx 'ok bash' || { echo "FAIL checks started a git.exe from the current folder: $out"; fail=1; }
+  fi
+
+  # release deps, Composer: --no-plugins and --no-scripts reach it (on Windows through php and the composer.phar beside its launcher: the
+  # stand-in php is a copy of node, and composer.phar is a script it runs)
+  printf '{"name":"a/b"}\n' > "$p/repo/composer.json"
+  if [ -n "$win" ]; then
+    cp "$nodeabs" "$p/bin/php.exe"; printf '{"type":"commonjs"}\n' > "$p/bin/package.json"
+    printf '@echo off\r\nrem stand-in: never run, the composer.phar beside it runs through php\r\n' > "$p/bin/composer.bat"
+    cat > "$p/bin/composer.phar" <<'EOF'
+require('node:fs').writeFileSync(require('node:path').join(__dirname, 'composer.args'), process.argv.slice(2).join(' '))
+console.log('{"advisories":{}}')
+EOF
+  else
+    cat > "$p/bin/composer" <<'EOF'
+#!/bin/sh
+echo "$@" > "$(dirname "$0")/composer.args"
+echo '{"advisories":{}}'
+EOF
+    chmod +x "$p/bin/composer"
+  fi
+  out=$(PATH="$p/bin:$PATH" rfe lg release deps --root "$p/repo" 2>&1); x=$?
+  [ "$x" = 0 ] && [ "$out" = "$(printf '%s\n' 'deps npm: critical 0, high 0, other 1' 'deps composer: critical 0, high 0, other 0')" ] && [ "$(plain "$p/bin/composer.args")" = '--no-plugins --no-scripts audit --format=json --locked' ] \
+    || { echo "FAIL release deps composer: rc $x $out / $(cat "$p/bin/composer.args" 2>/dev/null)"; fail=1; }
+
+  # release deps: a tool that is not in the PATH is named in one line, for each (the run starts node by its full path, since the PATH has no node)
+  out=$(rfe env PATH="$p/empty" "$nodeabs" "$core/cli.mjs" release deps --root "$p/repo" 2>&1); x=$?
+  [ "$x" = 0 ] && [ "$out" = "$(printf '%s\n' 'deps: npm not found in the PATH, its audit did not run' 'deps: composer not found in the PATH, its audit did not run')" ] || { echo "FAIL release deps with no tool: rc $x $out"; fail=1; }
+
+  # release deps: an audit over its time is stopped at once (here 300 ms, against a stand-in that sleeps 3 s); the default is two minutes
+  t0=$(date +%s)
+  out=$(PATH="$p/slow:$PATH" rfe selftest_js "$core/release-cli.mjs" 'process.stdout.write(JSON.stringify(m.runAudit(process.argv[2], "npm", 300)))' "$p/repo" 2>&1); t1=$(date +%s)
+  [ "$out" = '{"timedOut":true}' ] && [ $((t1 - t0)) -lt 3 ] || { echo "FAIL release deps did not stop a slow audit: $out after $((t1 - t0)) s"; fail=1; }
+  # ... and a stopped audit says so and fails the step (it cannot vouch for the dependencies)
+  mkdir -p "$p/repo2"; printf '{"name":"x"}\n' > "$p/repo2/package.json"
+  out=$(PATH="$p/slow:$PATH" rfe selftest_js "$core/release-cli.mjs" 'm.releaseDeps({ root: process.argv[2] }, 300); process.stdout.write("exit " + (process.exitCode ?? 0))' "$p/repo2" 2>&1)
+  [ "$out" = "$(printf '%s\n' 'deps: the npm audit ran longer than 0.3 seconds and was stopped' 'exit 1')" ] || { echo "FAIL release deps did not fail a stopped audit: $out"; fail=1; }
+
+  # audit waste --apply: a file that is not UTF-8 comes back byte for byte outside the block it moved, and so does a UTF-8 one with a name beyond ASCII (the
+  # pointer line names it in UTF-8), the archive holds each block's own bytes, and a file git does not track is left alone and named
+  fn=$(printf '\303\251'); mkdir -p "$p/wl"; git init -q "$p/wl"
+  { printf '<?php\n$caf\351 = "\377\376";\n'; x=1; while [ $x -le 9 ]; do printf '// note %s caf\351\n' "$x"; x=$((x + 1)); done; printf 'echo "\351";\r\n'; } > "$p/wl/l1.php"
+  { printf '<?php\n$caf\351 = "\377\376";\n// archived to docs/ARCHIVE.md (l1.php, lines 3-11)\n'; printf 'echo "\351";\r\n'; } > "$p/wl/l1.want"
+  { printf '<?php\necho "x";\n'; x=1; while [ $x -le 8 ]; do printf '// \320\237\321\200\320\270\320\262\320\265\321\202 %s\n' "$x"; x=$((x + 1)); done; printf 'echo "y";\n'; } > "$p/wl/$fn.php"
+  { printf '<?php\necho "x";\n// archived to docs/ARCHIVE.md (%s.php, lines 3-10)\n' "$fn"; printf 'echo "y";\n'; } > "$p/wl/u.want"
+  git -C "$p/wl" add -A > /dev/null 2>&1
+  { printf '<?php\nnamespace X;\n'; x=1; while [ $x -le 9 ]; do printf '// new %s\n' "$x"; x=$((x + 1)); done; } > "$p/wl/new.php"; cp "$p/wl/new.php" "$p/wl/new.keep"
+  printf '// note 9 caf\351\n' > "$p/wl/pat1"; printf '// \320\237\321\200\320\270\320\262\320\265\321\202 8\n' > "$p/wl/pat2"
+  out=$(lg audit waste "$p/wl" --apply 2>&1)
+  cmp -s "$p/wl/l1.php" "$p/wl/l1.want" || { echo "FAIL audit waste --apply changed a byte of a latin1 file outside its block"; fail=1; }
+  cmp -s "$p/wl/$fn.php" "$p/wl/u.want" || { echo "FAIL audit waste --apply of a file with a name beyond ASCII"; fail=1; }
+  cmp -s "$p/wl/new.php" "$p/wl/new.keep" && ! LC_ALL=C grep -qaF 'new.php' "$p/wl/docs/ARCHIVE.md" || { echo "FAIL audit waste --apply changed a file git does not track"; fail=1; }
+  echo "$out" | grep -qx 'Not moved, git does not track these files so it could not revert them: new.php' || { echo "FAIL audit waste --apply did not name the file it skipped: $out"; fail=1; }
+  LC_ALL=C grep -qaFf "$p/wl/pat1" "$p/wl/docs/ARCHIVE.md" && LC_ALL=C grep -qaFf "$p/wl/pat2" "$p/wl/docs/ARCHIVE.md" || { echo "FAIL audit waste --apply did not archive the blocks as bytes"; fail=1; }
+  # git that cannot list its files (a broken index): nothing is changed and it says why
+  mkdir -p "$p/wx"; git init -q "$p/wx"; { printf '<?php\nnamespace X;\n'; x=1; while [ $x -le 9 ]; do printf '// n %s\n' "$x"; x=$((x + 1)); done; } > "$p/wx/a.php"; cp "$p/wx/a.php" "$p/wx/a.keep"
+  git -C "$p/wx" add a.php > /dev/null 2>&1; printf 'not an index' > "$p/wx/.git/index"
+  out=$(lg audit waste "$p/wx" --apply 2>&1); x=$?
+  [ "$x" != 0 ] && echo "$out" | grep -q 'git could not list its files, so nothing was changed' && cmp -s "$p/wx/a.php" "$p/wx/a.keep" && [ ! -e "$p/wx/docs" ] || { echo "FAIL audit waste --apply with a git that cannot list its files: rc $x $out"; fail=1; }
   return $fail
 }
 
@@ -1446,6 +1580,8 @@ selftest_p8b5() {
   printf 'alpha\n' > "$w/proj/docs/a.md"; printf 'beta\n' > "$w/proj/docs/b.md"; printf 'gamma\n' > "$w/proj/docs/sub/c.md"; printf 'SECRET=1\n' > "$w/proj/docs/.env"; printf 'k\n' > "$w/proj/docs/secret.pem"
   printf 'outside\n' > "$w/outside.md"; printf 'prices\n' > "$w/_lean/shared/alpha/prices.md"; printf 'costs\n' > "$w/_lean/shared/beta/costs.md"; printf 'leak\n' > "$w/outdir/leak.md"
   printf '%s\n' '---' 'shared: [alpha]' '---' '# project' > "$w/proj/AGENTS.md"; printf 'delegate=on\n' > "$w/proj/.lean-project"
+  # shared data counts only for a registered project (review fix 6); the lines for a project that is not registered are in selftest_review_fix_sandbox
+  printf '[{"name":"proj","path":"%s"}]\n' "$(cd "$w/proj" && { pwd -W 2>/dev/null || pwd; })" > "$w/cfg/lean-projects.json"
   all='ollama/qwen3:8b,ollama/other:1,ollama/notrial:1,ollama/unapproved:1,opencode/deepseek-v4.1-flash-free,opencode/second-free'
   # sr <command...>: a command in the project, in the fake Claude folder, on a board of its own; a variable set before it (SW_SILENT=model,...) reaches the stand-in
   sr() { (cd "$w/proj" && sw_env "$w" && export LEAN_BOARD="$w/proj/BOARD.md" && "$@"); }
@@ -1557,9 +1693,10 @@ selftest_p8b5() {
   (cd "$w/proj" && sw_env "$w" && cmd_delegate trial ollama/unapproved:1) > /dev/null 2> "$p/err"; rc=$?
   [ "$rc" = 1 ] && grep -q 'ollama/unapproved:1 is not approved' "$p/err" && [ -z "$(ls "$w/tmp")" ] || { echo "FAIL a trial of a model that is not approved: rc $rc $(cat "$p/err")"; fail=1; }
 
-  # a claude helper is read-only (HP3): Read, Grep and Glob and nothing that writes, runs a command or starts an agent, whatever the kind; `runner spec` hands it the kind
-  x=$(selftest_js "$root/core/dist/runners.js" 'const r = m.claudeRunFor(m.BUILTIN_RUNNERS["claude@ollama"], "claude@ollama/qwen3", process.argv[2], {}); const at = f => r.args[r.args.indexOf(f) + 1]; process.stdout.write([at("--tools"), at("--allowedTools"), at("--permission-mode"), at("--disallowedTools")].join(" "))' code)
-  [ "$x" = 'Read,Grep,Glob Read,Grep,Glob default Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task' ] || { echo "FAIL a claude helper is not read-only: $x"; fail=1; }
+  # a claude helper is read-only (HP3): Read, Grep and Glob and nothing that writes, runs a command or starts an agent, whatever the kind; it reads only inside its
+  # folder (review fix 2: nothing is passed to --allowedTools, and the settings refuse reads outside the folder); `runner spec` hands it the kind
+  x=$(selftest_js "$root/core/dist/runners.js" 'const r = m.claudeRunFor(m.BUILTIN_RUNNERS["claude@ollama"], "claude@ollama/qwen3", process.argv[2], {}); const at = f => r.args[r.args.indexOf(f) + 1]; process.stdout.write([at("--tools"), r.args.includes("--allowedTools"), at("--permission-mode"), at("--disallowedTools"), JSON.parse(at("--settings")).permissions.blockReadsOutsideWorkingDirectories].join(" "))' code)
+  [ "$x" = 'Read,Grep,Glob false default Edit,Write,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task true' ] || { echo "FAIL a claude helper is not read-only, or can read outside its folder: $x"; fail=1; }
   mkdir -p "$p/nocfg"; x=$(CLAUDE_CONFIG_DIR="$p/nocfg" node "$root/core/cli.mjs" runner spec claude@ollama claude@ollama/qwen3 "$p/o.md" "" "" code | tr '\n' ' ')
   case "$x" in "stdin text "*" runner claude claude@ollama claude@ollama/qwen3 code ") ;; *) echo "FAIL the spec of a claude helper was: $x"; fail=1 ;; esac
   # and OpenCode, when it is let in, runs in plan mode
@@ -1715,6 +1852,239 @@ EOF
   [ "$(cat "$rl/deployed.txt" 2>/dev/null)" = "1.1.0 c" ] && echo "$out" | grep -q '^release: c 1.1.0 done$' || { echo "FAIL release custom step with --go: $out"; fail=1; }
   rw a --bogus | grep -qx 'lean-gate: release: unknown option --bogus' && rw a --version ../x | grep -qx 'lean-gate: release: ../x is not a release version (like 1.2.3 or 1.2.3-beta.1)' \
     && rw a --version | grep -qx 'lean-gate: release: --version needs a value' || { echo "FAIL release refused arguments"; fail=1; }
+  return $fail
+}
+
+# 4.0 review fixes. D22: lean files never go inside a code repo, so a _lean/ that came with a clone is not the owner's, for the settings
+# and rules (the gate's own check is in hooks/mod.test.tsx) and for the memory notes. The context nudge prints JSON whatever the folder is
+# called. Fake folders and a fake Claude home under the selftest's temp folder; every command runs with a scratch HOME, USERPROFILE,
+# CLAUDE_CONFIG_DIR and CLAUDE_PLUGIN_DATA, and no model. Returns 1 when a check fails.
+selftest_review_fixes() {
+  local tmp="$1" self="$2" fail=0 rf rw root out
+  rf="$tmp/rfix"; root="$(cd "$(dirname "$self")/.." && pwd)"
+  mkdir -p "$rf/home" "$rf/cfg" "$rf/data"
+  rw=$(cd "$rf" && { pwd -W 2>/dev/null || pwd; })
+  rfe() { HOME="$rw/home" USERPROFILE="$rw/home" CLAUDE_CONFIG_DIR="$rw/cfg" CLAUDE_PLUGIN_DATA="$rw/data" "$@"; }
+
+  # A clone (a .git folder), a worktree (a .git file) and a subfolder of the clone, each with its own _lean/ that turns the gate off; the
+  # owner's workspace with a repo in it, its _lean/ above the repo (mode warn) and the repo's own (mode off). The global file says block.
+  printf '{"mode":"block"}\n' > "$rf/cfg/lean-gate.json"
+  mkdir -p "$rf/clone/_lean/notes" "$rf/clone/sub" "$rf/wt/_lean" "$rf/ws/_lean/notes" "$rf/ws/repo/_lean/notes" "$rf/ws/repo/sub"
+  git init -q "$rf/clone"; git init -q "$rf/ws/repo"; printf 'gitdir: ../elsewhere\n' > "$rf/wt/.git"
+  for x in clone wt ws/repo; do printf -- '---\nmode: off\n---\n' > "$rf/$x/_lean/guardrails.md"; done
+  printf -- '---\nmode: warn\n---\n' > "$rf/ws/_lean/guardrails.md"
+  mode_in() { (cd "$1" && rfe node "$root/core/cli.mjs" rules show 2>&1 | head -n 1); }
+  [ "$(mode_in "$rf/clone")" = "mode: block" ] && [ "$(mode_in "$rf/clone/sub")" = "mode: block" ] && [ "$(mode_in "$rf/wt")" = "mode: block" ] \
+    || { echo "FAIL a clone's own _lean/guardrails.md was read as the owner's: $(mode_in "$rf/clone") $(mode_in "$rf/clone/sub") $(mode_in "$rf/wt")"; fail=1; }
+  [ "$(mode_in "$rf/ws/repo")" = "mode: warn" ] && [ "$(mode_in "$rf/ws/repo/sub")" = "mode: warn" ] \
+    || { echo "FAIL the workspace _lean/ above a repo was not read: $(mode_in "$rf/ws/repo") $(mode_in "$rf/ws/repo/sub")"; fail=1; }
+  # The standing rules too (_lean/rules/global.md): the clone's file is not a layer, the workspace's (two rules) is, not the repo's (one).
+  mkdir -p "$rf/clone/_lean/rules" "$rf/ws/_lean/rules" "$rf/ws/repo/_lean/rules"
+  for x in clone ws/repo; do printf -- '- keep the notes short\n' > "$rf/$x/_lean/rules/global.md"; done
+  printf -- '- keep the notes short\n- one idea to a note\n' > "$rf/ws/_lean/rules/global.md"
+  rules_in() { (cd "$1" && rfe node "$root/core/cli.mjs" rules show 2>&1 | sed -n 's/^_lean:rules\/global.md ([a-z]*, [a-z]*): \([0-9]*\) rules$/\1/p'); }
+  [ -z "$(rules_in "$rf/clone")" ] && [ -z "$(rules_in "$rf/clone/sub")" ] && [ "$(rules_in "$rf/ws/repo/sub")" = 2 ] \
+    || { echo "FAIL the standing rules of a clone's _lean/ were read, or the workspace's were not: [$(rules_in "$rf/clone")] [$(rules_in "$rf/clone/sub")] [$(rules_in "$rf/ws/repo/sub")]"; fail=1; }
+  # The memory notes: a note added in the clone goes to the Claude folder, never into the clone's _lean/notes; one added in the repo of
+  # the workspace goes to the workspace's _lean/notes.
+  mem_in() { (cd "$1" && rfe node "$root/core/cli.mjs" memory-cmd add "$2" --project rp > /dev/null 2>&1); }
+  mem_in "$rf/clone/sub" "clone note"; mem_in "$rf/ws/repo/sub" "workspace note"
+  grep -q 'clone note' "$rf/home/.claude/lean-gate/memory/rp/notes.md" 2>/dev/null && [ ! -e "$rf/clone/_lean/notes/rp" ] \
+    && grep -q 'workspace note' "$rf/ws/_lean/notes/rp/notes.md" 2>/dev/null && [ ! -e "$rf/ws/repo/_lean/notes/rp" ] \
+    || { echo "FAIL memory notes were written into a repo's own _lean/notes: $(cd "$rf" && find . -name notes.md -not -path '*/.git/*' | sort | tr '\n' ' ')"; fail=1; }
+
+  # The context nudge puts the folder's name into JSON: a quote in it is escaped, a plain name prints as before. The folder need not
+  # exist (the hook only reads the name), and a session gets one nudge per step, so each call has its own session id.
+  printf '%s\n' '{"type":"assistant","message":{"usage":{"input_tokens":400000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}' > "$rf/t.jsonl"
+  cc_out() { SELFTEST_CWD="$2" node -e 'process.stdout.write(JSON.stringify({ session_id: process.argv[1], transcript_path: process.argv[2], cwd: process.env.SELFTEST_CWD }))' "$1" "$rw/t.jsonl" | (cd "$rf" && rfe node "$root/scripts/context-check.mjs"); }
+  out=$(cc_out q1 'C:\work\my"dir')
+  printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const c=JSON.parse(s).hookSpecificOutput.additionalContext;process.exit(c.includes("title Resume my\"dir, and a brief")?0:1)})' \
+    || { echo "FAIL the context nudge is not JSON for a folder with a quote in its name: $out"; fail=1; }
+  out=$(cc_out q2 'C:\work\proj')
+  printf '%s' "$out" | grep -q 'title Resume proj, and a brief of at most 120 words' && printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{JSON.parse(s)})' \
+    || { echo "FAIL the context nudge for a plain folder name: $out"; fail=1; }
+  return $fail
+}
+
+# 4.0 review fixes for the sandbox, shared data and the board card. 3: the brief file goes through the checks an @file path gets (a secret is
+# refused wherever it lies, a place outside the project and the temp folders is refused, a link is judged by where it leads). 6: shared data
+# counts only for a registered project (an exact entry of lean-projects.json), on the desk, in the sandbox and on the card. 8: two delegate
+# runs that end together get two cards, under a lock file beside the board that a run that died cannot hold for good. (Findings 2 and 12 are
+# in core/runners.test.ts: the arguments of a claude run, and the key of the scan's models request.) Every command runs in a fake Claude
+# folder: HOME, USERPROFILE, CLAUDE_CONFIG_DIR, CLAUDE_PLUGIN_DATA and every temp variable are scratch, and the helper is the stand-in of
+# sw_world, so no model starts and no real config is read. Returns 1 when a check fails.
+selftest_review_fix_sandbox() {
+  local tmp="$1" self="$2" fail=0 p root w wb sb rc rcb x i pid pida pidb here to
+  root="$(cd "$(dirname "$self")/.." && pwd)"; p="$tmp/rfsb"; w="$p/w"; wb="$p/wb"; mkdir -p "$p"
+  sw_world "$w" jobs; sw_world "$wb" jobs
+  mkdir -p "$w/home/.ssh" "$w/proj/docs/jobs/2026-12-18-x" "$w/proj/docs2" "$w/proj/.ssh" "$w/tmp/scratch" "$w/_lean/shared/alpha" "$w/_lean/shared/beta" "$wb/home" "$wb/proj" "$wb/barrier"
+  git init -q "$w/proj"; git init -q "$wb/proj"
+  # sf_run <world> <folder> <command...>: the command in <folder>, in that world's fake Claude folder, on a board of its own
+  sf_run() { local d="$1" f="$2"; shift 2; (cd "$f" && export HOME="$d/home" USERPROFILE="$d/home" CLAUDE_CONFIG_DIR="$d/cfg" CLAUDE_PLUGIN_DATA="$d/data" TMPDIR="$d/tmp" TEMP="$d/tmp" TMP="$d/tmp" SW_LOG="$d/log" LEAN_BOARD="$f/BOARD.md" && "$@"); }
+  # sf_sbx <brief> [project]: `scan sandbox` on a brief into a new folder: $sb is the folder, $rc the exit code, $p/err what it said
+  sf_sbx() { sb=$(mktemp -d "$p/sb.XXXXXX"); sf_run "$w" "${2:-$w/proj}" node "$root/core/cli.mjs" scan sandbox "$1" "${2:-$w/proj}" "$sb" > "$p/out" 2> "$p/err"; rc=$?; }
+  sf_held() { (cd "$1" && find . -type f | LC_ALL=C sort | tr '\n' ' '); }
+  # sf_reg <folder>...: the registry of the fake Claude folder (an owner's file, written here in scratch): one entry per folder, as the platform writes its path
+  sf_reg() { local o='' f; for f in "$@"; do o="$o${o:+,}{\"name\":\"p\",\"path\":\"$(cd "$f" && { pwd -W 2>/dev/null || pwd; })\"}"; done; printf '[%s]\n' "$o" > "$w/cfg/lean-projects.json"; }
+  printf 'alpha\n' > "$w/proj/docs/a.md"; printf 'SECRET=1\n' > "$w/proj/.env"; printf 'PRIVATE\n' > "$w/proj/.ssh/note.txt"
+  printf 'FAKE KEY\n' > "$w/home/.ssh/id_rsa"; printf 'SECRET=2\n' > "$w/tmp/scratch/.env"; printf 'FAKE KEY\n' > "$w/tmp/scratch/id_rsa"
+  printf '%s\n' 'Do the task.' '@file docs/a.md' > "$w/proj/brief.md"
+  cp "$w/proj/brief.md" "$w/tmp/scratch/brief.md"; cp "$w/proj/brief.md" "$w/proj/docs/jobs/2026-12-18-x/.brief.md"; cp "$w/proj/brief.md" "$w/proj/docs2/b.md"
+
+  # 3: a brief in the project, a job's .brief.md and a scratch brief in the temp folder go: the brief and the file it names are copied
+  for x in brief.md "$w/proj/docs/jobs/2026-12-18-x/.brief.md" "$w/tmp/scratch/brief.md"; do
+    sf_sbx "$x"
+    [ "$rc" = 0 ] && [ "$(sf_held "$sb")" = './brief.md ./docs/a.md ' ] && cmp -s "$sb/brief.md" "$w/proj/brief.md" || { echo "FAIL a brief that may go was refused ($x): rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+  done
+  # 3: a secret as the brief goes nowhere, in the project, in a temp folder or in a home folder (a fake one): refused, and nothing of it is copied
+  for x in .env "$w/tmp/scratch/.env" "$w/tmp/scratch/id_rsa" "$w/home/.ssh/id_rsa"; do
+    sf_sbx "$x"
+    [ "$rc" != 0 ] && grep -q '^refused' "$p/err" && [ -z "$(sf_held "$sb")" ] || { echo "FAIL the secret $x was taken as a brief: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+  done
+  # (the spellings Windows reads as the same file: a trailing dot, a stream; where there is no such file the brief is simply not found)
+  for x in '.env.' '.env::$DATA' '.ENV'; do
+    sf_sbx "$x"
+    [ "$rc" != 0 ] && grep -q '^refused\|^no brief' "$p/err" && [ -z "$(sf_held "$sb")" ] || { echo "FAIL the spelling $x of a secret was taken as a brief: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+  done
+  # 3: a place outside the project, the temp folders and the scratchpad root is refused (the plugin's own LICENSE stands for one, unless the plugin lies in a temp folder here)
+  here=$(cd "$root" && { pwd -W 2>/dev/null || pwd; })
+  case "$here" in
+    [A-Za-z]:/Claude\ Sessions/.claude-tmp/*|"$(cd "$w/tmp" && { pwd -W 2>/dev/null || pwd; })"/*) echo "note: the plugin lies in a temp folder here; the check of a brief outside the project was skipped" ;;
+    *) sf_sbx "$root/LICENSE"; [ "$rc" != 0 ] && grep -q '^refused' "$p/err" && [ -z "$(sf_held "$sb")" ] || { echo "FAIL a brief outside the project and the temp folders was taken: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; } ;;
+  esac
+  # 3: a link inside the project is judged by where it leads: to a place inside the project it goes, to a secret place it does not
+  if node -e "const f = require('fs'); f.symlinkSync(process.argv[1], process.argv[2], 'junction'); f.symlinkSync(process.argv[3], process.argv[4], 'junction')" "$w/proj/.ssh" "$w/proj/view" "$w/proj/docs2" "$w/proj/alias" 2> /dev/null; then
+    sf_sbx alias/b.md
+    [ "$rc" = 0 ] && [ "$(sf_held "$sb")" = './brief.md ./docs/a.md ' ] || { echo "FAIL a brief reached through a link inside the project was refused: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+    sf_sbx view/note.txt
+    [ "$rc" != 0 ] && grep -q '^refused' "$p/err" && [ -z "$(sf_held "$sb")" ] || { echo "FAIL a link to a secret place was taken as a brief: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+  else echo "note: no link could be made here; the link checks of the brief were skipped"; fi
+  # 3: the whole run: a secret as the brief never reaches a helper (exit 3, the stand-in is never started, no answer file, no sandbox left)
+  : > "$w/log"; rm -f "$w/proj/BOARD.md" "$w/proj/o.md"
+  sf_run "$w" "$w/proj" node "$root/core/cli.mjs" delegate run .env o.md read ollama/qwen3:8b > "$p/out" 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && grep -q '^refused' "$p/err" && [ ! -s "$w/log" ] && [ ! -e "$w/proj/o.md" ] && [ -z "$(ls "$w/tmp" | grep 'lean-gate-run')" ] || { echo "FAIL a secret brief reached a helper: rc $rc $(cat "$w/log" "$p/err")"; fail=1; }
+
+  # 6: shared data counts only for a registered project. A registered project that lists the folder reads it ...
+  printf 'prices\n' > "$w/_lean/shared/alpha/prices.md"; printf 'costs\n' > "$w/_lean/shared/beta/costs.md"; printf '%s\n' '---' 'shared: [alpha]' '---' '# project' > "$w/proj/AGENTS.md"
+  printf '%s\n' 'x' '@file docs/a.md' '@file _lean/shared/alpha/prices.md' > "$w/proj/shared.md"
+  sf_reg "$w/proj"; sf_sbx shared.md
+  [ "$rc" = 0 ] && [ "$(sf_held "$sb")" = './_lean/shared/alpha/prices.md ./brief.md ./docs/a.md ' ] && ! grep -q 'registered' "$p/err" || { echo "FAIL a registered project did not get the shared folder it lists: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+  # ... also when the registry spells its folder in upper case with a trailing slash, or with backslashes
+  x=$(cd "$w/proj" && { pwd -W 2>/dev/null || pwd; })
+  printf '[{"name":"p","path":"%s/"}]\n' "$(printf '%s' "$x" | tr 'a-z' 'A-Z')" > "$w/cfg/lean-projects.json"; sf_sbx shared.md; [ "$(sf_held "$sb")" = './_lean/shared/alpha/prices.md ./brief.md ./docs/a.md ' ] || { echo "FAIL an upper-case registry entry did not count: $(sf_held "$sb")"; fail=1; }
+  printf '[{"name":"p","path":"%s"}]\n' "$(printf '%s' "$x" | sed 's|/|\\\\|g')" > "$w/cfg/lean-projects.json"; sf_sbx shared.md; [ "$(sf_held "$sb")" = './_lean/shared/alpha/prices.md ./brief.md ./docs/a.md ' ] || { echo "FAIL a registry entry with backslashes did not count: $(sf_held "$sb")"; fail=1; }
+  # ... and the same project with the same files gets nothing, and is told why, when it is not registered: no registry, an entry for the folder above it,
+  # for a folder beside it, or no real list (the exact folder must be an entry)
+  mkdir -p "$w/proj2"
+  for x in none parent sibling broken; do
+    rm -f "$w/cfg/lean-projects.json"
+    case "$x" in parent) sf_reg "$w" ;; sibling) sf_reg "$w/proj2" ;; broken) printf '{"path": ' > "$w/cfg/lean-projects.json" ;; esac
+    sf_sbx shared.md
+    [ "$rc" = 0 ] && [ "$(sf_held "$sb")" = './brief.md ./docs/a.md ' ] && grep -qx 'refused (shared data needs a registered project): _lean/shared/alpha/prices.md' "$p/err" || { echo "FAIL an unregistered project ($x) read shared data, or was not told why: rc $rc $(sf_held "$sb") $(cat "$p/err")"; fail=1; }
+  done
+  # 6: on the desk of a job: a registered project's job gets the shared file into its brief; an unregistered one fails with the reason, and the helper never starts
+  sf_ctx() { { printf '%s\n' '---' "brief: ${1##*/}" 'project: proj' 'kind: read' 'status: draft' '---' '' "# ${1##*/}: test" '' '## Inputs' '- `docs/a.md`' '- `_lean/shared/alpha/prices.md`' '' '## Process' '1. Read it.' '' '## Outputs' '- `answer.md` in `output/`' '' '## Check' 'A person.'; } > "$1/CONTEXT.md"; }
+  sf_reg "$w/proj"; x=$(sf_run "$w" "$w/proj" node "$root/core/cli.mjs" job new shared-reg --kind read); sf_ctx "$x"
+  sf_run "$w" "$w/proj" node "$root/core/cli.mjs" job brief shared-reg > "$p/out" 2> "$p/err"; rc=$?
+  [ "$rc" = 0 ] && [ "$(grep '^@file ' "$x/.brief.md" | tr '\n' ' ')" = '@file docs/a.md @file _lean/shared/alpha/prices.md ' ] || { echo "FAIL the desk of a registered project's job did not get its shared data: rc $rc $(cat "$p/err")"; fail=1; }
+  rm -f "$w/cfg/lean-projects.json" "$w/proj/BOARD.md"; x=$(sf_run "$w" "$w/proj" node "$root/core/cli.mjs" job new shared-unreg --kind read); sf_ctx "$x"; : > "$w/log"
+  sf_run "$w" "$w/proj" node "$root/core/cli.mjs" job run shared-unreg ollama/qwen3:8b > "$p/out" 2> "$p/err"; rc=$?
+  [ "$rc" = 3 ] && sed -n 1p "$x/check.md" | grep -q 'shared data needs a registered project' && grep -qx 'status: failed' "$x/CONTEXT.md" && [ ! -e "$x/.brief.md" ] && [ ! -s "$w/log" ] || { echo "FAIL a job of an unregistered project got shared data, or was not told why: rc $rc $(cat "$x/check.md" "$p/err")"; fail=1; }
+  # 6: the card says the list is not used when the project is not registered, and says nothing of it when it is
+  x=$(sf_run "$w" "$w/proj" node "$root/core/cli.mjs" project status --path "$w/proj" 2>&1)
+  echo "$x" | grep -qx 'shared: alpha (listed in AGENTS.md)' && echo "$x" | grep -qx '  not used: shared data needs a registered project (lean-gate project setup)' || { echo "FAIL the card of an unregistered project: $x"; fail=1; }
+  sf_reg "$w/proj"; x=$(sf_run "$w" "$w/proj" node "$root/core/cli.mjs" project status --path "$w/proj" 2>&1)
+  echo "$x" | grep -qx 'shared: alpha (listed in AGENTS.md)' && ! echo "$x" | grep -q 'not used' || { echo "FAIL the card of a registered project: $x"; fail=1; }
+
+  # 8: the card id and its three lines are taken under a lock file beside the board. A fresh lock held by another writer holds the card back ...
+  # (a run that waits for a lock that never goes is stopped after two minutes, so a broken lock fails the check and does not hang it)
+  to=''; command -v timeout > /dev/null 2>&1 && to='timeout 120'
+  rm -f "$w/cfg/lean-projects.json" "$w/proj/BOARD.md" "$w/proj/o.md"; : > "$w/log"; : > "$w/proj/BOARD.md.lock"
+  sf_run "$w" "$w/proj" $to node "$root/core/cli.mjs" delegate run brief.md o.md read ollama/qwen3:8b > "$p/out" 2> "$p/err" & pid=$!
+  for i in $(seq 1 150); do [ -s "$w/proj/o.md" ] && break; sleep 0.1; done
+  sleep 2
+  { [ ! -e "$w/proj/BOARD.md" ] || ! grep -q '| add | D' "$w/proj/BOARD.md"; } && kill -0 "$pid" 2> /dev/null || { echo "FAIL a card was made while another writer held the board lock"; fail=1; }
+  # (the writer that held the lock makes its own card D1 meanwhile)
+  printf -- '- 2026-12-18 10:00 | lead | add | D1 | made by the writer that held the lock\n' >> "$w/proj/BOARD.md"
+  rm -f "$w/proj/BOARD.md.lock"; wait "$pid"; rc=$?
+  # ... and gets its card once the lock is gone: numbered after what is on the board by then (D2), and no lock is left behind
+  [ "$rc" = 0 ] && [ "$(grep -c '| add | D1 |' "$w/proj/BOARD.md")" = 1 ] && grep -q '| add | D2 |' "$w/proj/BOARD.md" && grep -q '| run | D2 | ' "$w/proj/BOARD.md" && [ ! -e "$w/proj/BOARD.md.lock" ] || { echo "FAIL the card was not made, or not numbered after the card made meanwhile, or the lock was left: rc $rc $(cat "$p/err" "$w/proj/BOARD.md")"; fail=1; }
+  # 8: a lock a run left when it died (older than a minute) does not hold for good: it is taken over and removed
+  rm -f "$w/proj/BOARD.md" "$w/proj/o.md"; : > "$w/proj/BOARD.md.lock"; touch -d '3 minutes ago' "$w/proj/BOARD.md.lock"
+  sf_run "$w" "$w/proj" $to node "$root/core/cli.mjs" delegate run brief.md o.md read ollama/qwen3:8b > "$p/out" 2> "$p/err"; rc=$?
+  [ "$rc" = 0 ] && grep -q '| add | D1 |' "$w/proj/BOARD.md" && [ ! -e "$w/proj/BOARD.md.lock" ] || { echo "FAIL a stale board lock was not taken over: rc $rc $(cat "$p/err")"; fail=1; }
+  # 8: two runs started together (the stand-in of this world waits until both have started, so both answer at once) get two different cards
+  printf '%s\n' 'Do the task.' > "$wb/proj/brief.md"
+  cat > "$wb/barrier.mjs" <<'BARRIER'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+const dir = process.argv[2]
+mkdirSync(dir, { recursive: true })
+writeFileSync(`${dir}/${process.pid}`, '')
+for (let n = 0; readdirSync(dir).length < 2 && n < 3000; n++) await new Promise(done => setTimeout(done, 10))
+process.stdout.write('the answer\n')
+BARRIER
+  node -e "require('fs').writeFileSync(process.argv[1], JSON.stringify({ ollama: { command: process.execPath, run: [process.argv[2], process.argv[3]], input: 'inline', output: 'text' } }))" "$wb/cfg/lean-gate/runners.json" "$wb/barrier.mjs" "$wb/barrier"
+  x=0
+  for i in 1 2 3; do
+    rm -f "$wb/proj/BOARD.md" "$wb/proj/o1.md" "$wb/proj/o2.md" "$wb/barrier"/*
+    sf_run "$wb" "$wb/proj" $to node "$root/core/cli.mjs" delegate run brief.md o1.md read ollama/qwen3:8b > "$p/a.out" 2>&1 & pida=$!
+    sf_run "$wb" "$wb/proj" $to node "$root/core/cli.mjs" delegate run brief.md o2.md read ollama/qwen3:8b > "$p/b.out" 2>&1 & pidb=$!
+    wait "$pida"; rc=$?; wait "$pidb"; rcb=$?; [ "$rc" = 0 ] && [ "$rcb" = 0 ] || x=1
+    [ "$(grep -c '| add | D' "$wb/proj/BOARD.md")" = 2 ] && [ "$(grep '| add | D' "$wb/proj/BOARD.md" | cut -d'|' -f4 | sort -u | wc -l | tr -d ' ')" = 2 ] && [ "$(grep -c '| run | D' "$wb/proj/BOARD.md")" = 2 ] || x=1
+    [ "$x" = 0 ] || { echo "FAIL two runs at once shared a board card (try $i): $(cat "$wb/proj/BOARD.md" | grep -v '^#\|^>\|^$')"; fail=1; break; }
+  done
+  return $fail
+}
+
+# 4.0 review fix: D22 for `_templates/`. A `_templates/` that came with a clone (its folder, or a folder above it, holds .git: a folder, or
+# a file as a worktree has) is the repo's own, so `template list`, `template new` and `job new` never offer or use it, while the
+# workspace's above the repo still counts, with a `_lean/` there or not (the TEST copy has none). Fake folders and a fake Claude home under
+# the selftest's temp folder; every command runs with a scratch HOME, USERPROFILE, CLAUDE_CONFIG_DIR and CLAUDE_PLUGIN_DATA, and no model.
+# Returns 1 when a check fails.
+selftest_review_fix_templates() {
+  local tmp="$1" self="$2" fail=0 rt rw root out rc j x
+  rt="$tmp/rftpl"; root="$(cd "$(dirname "$self")/.." && pwd)"
+  mkdir -p "$rt/home" "$rt/cfg" "$rt/data"
+  rw=$(cd "$rt" && { pwd -W 2>/dev/null || pwd; })
+  rfe() { HOME="$rw/home" USERPROFILE="$rw/home" CLAUDE_CONFIG_DIR="$rw/cfg" CLAUDE_PLUGIN_DATA="$rw/data" "$@"; }
+  # tpl <folder> <name> <whose>: a usable template in <folder>/_templates, whose AGENTS.md says whose it is
+  tpl() { mkdir -p "$1/_templates/$2"; printf -- '---\ntype: %s\nversion: 1.0\n---\n' "$2" > "$1/_templates/$2/TEMPLATE.md"; printf -- '---\ntype: project\n---\n# %s\n' "$3" > "$1/_templates/$2/AGENTS.md"; }
+  # brief <folder> <whose>: the brief template `job new` copies, with whose it is in a comment
+  brief() { mkdir -p "$1/_templates/brief"; printf '%s\n' '---' 'brief: <NNN-short-name>' 'project: <Project>' 'status: draft' '---' '' "<!-- $2 -->" '## Inputs' '- `<exact path>`' '' '## Process' 'x' '' '## Outputs' 'x' '' '## Check' 'x' > "$1/_templates/brief/CONTEXT.md"; }
+  # rt_run <folder> <lean-gate arguments...>: the command in <folder>, in the fake Claude folder, stderr with stdout
+  rt_run() { local d="$1"; shift; (cd "$d" && rfe node "$root/core/cli.mjs" "$@" 2>&1); }
+  # The workspace with no _lean/ (as the TEST copy is) holding a clone (and a folder below it), a worktree and a plain folder; a workspace
+  # with a _lean/ holding a clone; and a clone with no workspace above it. Every clone has its own templates and brief template.
+  mkdir -p "$rt/wsA/clone/sub" "$rt/wsA/wt" "$rt/wsA/plain" "$rt/wsB/_lean" "$rt/wsB/clone" "$rt/lone/clone"
+  git init -q "$rt/wsA/clone"; git init -q "$rt/wsB/clone"; git init -q "$rt/lone/clone"; printf 'gitdir: ../elsewhere\n' > "$rt/wsA/wt/.git"
+  tpl "$rt/wsA" ws-t "WORKSPACE TEMPLATE"; brief "$rt/wsA" "WORKSPACE BRIEF"; tpl "$rt/wsB" ws-t "WORKSPACE TEMPLATE"; brief "$rt/wsB" "WORKSPACE BRIEF"
+  for x in wsA/clone wsA/wt wsB/clone lone/clone; do tpl "$rt/$x" evil "CLONE TEMPLATE"; brief "$rt/$x" "CLONE BRIEF"; done
+  tpl "$rt/wsA/clone/sub" evil2 "CLONE SUBFOLDER TEMPLATE"; tpl "$rt/wsA/plain" plain-t "PLAIN TEMPLATE"
+
+  # list: from the clone, a folder below it, a worktree and a clone in a workspace with a _lean/, the workspace's template is offered and the clone's are not
+  for x in wsA/clone wsA/clone/sub wsA/wt wsB/clone; do
+    out=$(rt_run "$rt/$x" template list)
+    echo "$out" | grep -qx '  ws-t 1.0' && ! echo "$out" | grep -q 'evil' || { echo "FAIL template list in $x offered a clone's own _templates/, or not the workspace's: $out"; fail=1; }
+  done
+  # a clone with no workspace above it has no templates at all; the workspace's own folder and a plain folder (no repo) list theirs
+  out=$(rt_run "$rt/lone/clone" template list)
+  echo "$out" | grep -q '^no templates' || { echo "FAIL template list offered a clone's own _templates/ with no workspace above it: $out"; fail=1; }
+  out=$(rt_run "$rt/wsA" template list); echo "$out" | grep -qx '  ws-t 1.0' || { echo "FAIL the workspace's own _templates/ was not listed: $out"; fail=1; }
+  out=$(rt_run "$rt/wsA/plain" template list); echo "$out" | grep -qx '  plain-t 1.0' || { echo "FAIL the _templates/ of a folder that is no repo was not listed: $out"; fail=1; }
+  # new: a clone's template is not found, from where the command runs or for a folder inside the clone; the workspace's is used
+  out=$(rt_run "$rt/wsA/clone" template new evil "$rt/wsA/n1"); rc=$?
+  [ "$rc" != 0 ] && echo "$out" | grep -q 'no template named evil' && [ ! -e "$rt/wsA/n1" ] || { echo "FAIL template new used a clone's own template: rc $rc $out"; fail=1; }
+  out=$(rt_run "$rt/wsA" template new evil "$rt/wsA/clone/n2"); rc=$?
+  [ "$rc" != 0 ] && [ ! -e "$rt/wsA/clone/n2" ] || { echo "FAIL template new used a clone's own template for a folder inside the clone: rc $rc $out"; fail=1; }
+  out=$(rt_run "$rt/wsA/clone" template new ws-t "$rt/wsA/clone/n3"); rc=$?
+  [ "$rc" = 0 ] && grep -q 'WORKSPACE TEMPLATE' "$rt/wsA/clone/n3/AGENTS.md" 2>/dev/null || { echo "FAIL template new did not use the workspace's template inside a clone: rc $rc $out"; fail=1; }
+  # job new: the brief template is the workspace's, never the clone's; with none above the clone, the built-in one
+  for x in wsA/clone wsB/clone; do
+    j=$(rt_run "$rt/$x" job new fix)
+    grep -q 'WORKSPACE BRIEF' "$j/CONTEXT.md" 2>/dev/null && ! grep -q 'CLONE BRIEF' "$j/CONTEXT.md" 2>/dev/null || { echo "FAIL job new in $x did not use the workspace's brief template: $j"; fail=1; }
+  done
+  j=$(rt_run "$rt/lone/clone" job new fix)
+  [ -f "$j/CONTEXT.md" ] && ! grep -q 'CLONE BRIEF' "$j/CONTEXT.md" && grep -q '^## Inputs' "$j/CONTEXT.md" || { echo "FAIL job new used a clone's own brief template: $j"; fail=1; }
   return $fail
 }
 

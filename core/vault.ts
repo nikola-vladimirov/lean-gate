@@ -150,6 +150,21 @@ export function vaultCandidates(dir: string): string[] {
   return out
 }
 
+// 4.0 D22: lean files never live inside a code repo, so a `_lean/` that arrives with a clone is the repo's own, never the owner's (a
+// public repo could switch the gate off with one). A folder is inside a repo when it or a folder above it holds `.git`, a folder or a
+// file (how a worktree and a submodule mark themselves). exists: a sync check of a path.
+// shortcut: lexical, so a link from outside into a repo's subfolder is not seen; upgrade by resolving the real path first.
+export const inRepo = (folder: string, exists: (path: string) => boolean): boolean => vaultCandidates(folder).some(c => exists(`${c}/.git`))
+
+// The folders from `dir` up that are not inside a repo, nearest first: the only places the owner's own folders (`_lean/`, `_templates/`)
+// can be. What sits in a folder that holds .git, or below one, came with a clone and is the repo's own (D22).
+export const outsideRepos = (dir: string, exists: (path: string) => boolean): string[] => vaultCandidates(dir).filter(c => !inRepo(c, exists))
+
+// The nearest folder holding the owner's `_lean/` for `dir` (the folder itself, then each parent): a `_lean/` inside a repo is
+// skipped and the walk goes on up. The one rule for the gate (hooks/register.tsx) and the commands (core/vault-cli.mjs).
+export const ownerVault = (dir: string, exists: (path: string) => boolean): string | undefined =>
+  outsideRepos(dir, exists).find(c => exists(`${c}/${LEAN_DIR}`))
+
 // The project's type from its AGENTS.md frontmatter (`type: wordpress-plugin`), for the type rule layer `_lean/rules/<type>.md`.
 export function agentsType(agents: string | undefined): string | undefined {
   const t = readFront(agents ?? '').front.type

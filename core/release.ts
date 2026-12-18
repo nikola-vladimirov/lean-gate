@@ -272,6 +272,23 @@ export function composerAuditCounts(json: string): Vulns | undefined {
   }
 }
 
+// The two audits as arguments. The repo may be a clone: Composer loads its plugins and runs its scripts unless told not to, and both are
+// global options, so they come before the command name.
+export const NPM_AUDIT = ['audit', '--json']
+export const COMPOSER_AUDIT = ['--no-plugins', '--no-scripts', 'audit', '--format=json', '--locked']
+
+export type Launch = { command: string; args: string[]; verbatim: boolean }
+
+// How to start a program found as a full path. On Windows a .cmd or .bat cannot start without cmd.exe, and cmd.exe /s strips one outer pair
+// of quotes, so the whole line is quoted once more and passed verbatim (node would escape the quotes, and cmd could not find the tool). A
+// quote inside a value is dropped, so a value cannot close the quoting. cmd.exe comes from ComSpec as a full path: a bare name is looked for
+// in the current folder first.
+export function launch(found: string, args: string[], win: boolean, comspec: string | undefined): Launch {
+  if (!win || !/\.(cmd|bat)$/i.test(found)) return { command: found, args, verbatim: false }
+  const quote = (value: string): string => `"${value.replace(/"/g, '')}"`
+  return { command: comspec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[found, ...args].map(quote).join(' ')}"`], verbatim: true }
+}
+
 const LOCKS: Record<string, string[]> = {
   'package.json': ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'],
   'composer.json': ['composer.lock'],

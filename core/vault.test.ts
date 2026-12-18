@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentsType, leanHome, leanSettings, LEAN_KEYS, readFront, toLean, vaultCandidates, withLean, writeFront } from './vault'
+import { agentsType, inRepo, leanHome, leanSettings, LEAN_KEYS, outsideRepos, ownerVault, readFront, toLean, vaultCandidates, withLean, writeFront } from './vault'
 
 const GLOBAL = {
   mode: 'block',
@@ -50,6 +50,45 @@ test('P1: frontmatter reads what Obsidian writes: block lists, quotes, numbers, 
   expect(readFront('---\nagent_caps.sonnet:high: 1\n"agent_caps.opus:high": 2\n---\n').front).toEqual({ 'agent_caps.sonnet:high': 1, 'agent_caps.opus:high': 2 })
   const tricky = { a: '12', b: 'true', c: 'a: b', d: 'x ', e: '', f: 'E:/Claude Sessions/x', g: 'sonnet:max' }
   expect(readFront(writeFront(tricky)).front).toEqual(tricky)
+})
+
+// The paths that exist, as the exists function the rule is given.
+const at = (...paths: string[]) => (p: string) => paths.includes(p)
+
+test('4.0 D22: a _lean/ inside a repo came with a clone and is never the owner\'s; the walk goes on up past it', () => {
+  // The repo's own _lean/ beside a .git folder, or a .git file (a worktree or a submodule): skipped, nothing above it.
+  expect(ownerVault('C:/ws/repo', at('C:/ws/repo/_lean', 'C:/ws/repo/.git'))).toBeUndefined()
+  // The session opened in a subfolder of the repo: the repo's _lean/ at its top, and a _lean/ in the subfolder, are both the repo's.
+  expect(ownerVault('C:/ws/repo/sub/deep', at('C:/ws/repo/_lean', 'C:/ws/repo/.git'))).toBeUndefined()
+  expect(ownerVault('C:/ws/repo/sub/deep', at('C:/ws/repo/sub/_lean', 'C:/ws/repo/.git'))).toBeUndefined()
+  // The owner's vault above the repo still counts, and the repo's own is passed on the way up.
+  const vault = at('C:/ws/_lean', 'C:/ws/repo/_lean', 'C:/ws/repo/.git')
+  expect(ownerVault('C:/ws/repo/sub', vault)).toBe('C:/ws')
+  expect(ownerVault('C:\\ws\\repo\\sub\\', vault)).toBe('C:/ws')
+  // The same vault with no repo below it, and one at a drive root (the gate's own test folder).
+  expect(ownerVault('C:/ws/proj', at('C:/ws/_lean'))).toBe('C:/ws')
+  expect(ownerVault('C:/proj', at('C:/_lean'))).toBe('C:')
+  // A vault that has a .git above it is inside a repo too.
+  expect(ownerVault('C:/ws/proj', at('C:/ws/_lean', 'C:/.git'))).toBeUndefined()
+  expect(ownerVault('C:/ws/proj', at('C:/ws/_lean', 'C:/ws/.git'))).toBeUndefined()
+  // No _lean/ anywhere is none; a .git below the vault does not matter.
+  expect(ownerVault('C:/ws/proj', at())).toBeUndefined()
+  expect(ownerVault('C:/ws/proj/sub', at('C:/ws/_lean', 'C:/ws/proj/.git'))).toBe('C:/ws')
+  expect(inRepo('C:/ws/repo/sub', at('C:/ws/repo/.git'))).toBe(true)
+  expect(inRepo('C:/ws/repo', at('C:/ws/repo/sub/.git'))).toBe(false)
+})
+
+test('4.0 D22 for _templates/: only the folders outside every repo can hold the owner\'s; the repo\'s own folders never do', () => {
+  // A clone's own _templates/ is in a folder that holds .git, or below one (a subfolder, a worktree's .git file counts as well): skipped, the workspace above stays.
+  expect(outsideRepos('C:/ws/repo', at('C:/ws/repo/.git'))).toEqual(['C:/ws', 'C:'])
+  expect(outsideRepos('C:/ws/repo/sub/deep', at('C:/ws/repo/.git'))).toEqual(['C:/ws', 'C:'])
+  expect(outsideRepos('C:\\ws\\repo\\sub\\', at('C:/ws/repo/.git'))).toEqual(['C:/ws', 'C:'])
+  // No repo: every folder up to the drive. A .git below the folder does not matter.
+  expect(outsideRepos('C:/ws/proj', at())).toEqual(['C:/ws/proj', 'C:/ws', 'C:'])
+  expect(outsideRepos('C:/ws/proj', at('C:/ws/proj/sub/.git'))).toEqual(['C:/ws/proj', 'C:/ws', 'C:'])
+  // A workspace that is itself in a repo, or a repo at the drive root, has none: nothing in it is the owner's.
+  expect(outsideRepos('C:/ws/proj', at('C:/ws/.git'))).toEqual(['C:'])
+  expect(outsideRepos('C:/ws/proj', at('C:/.git'))).toEqual([])
 })
 
 test('P1: where _lean lives, which file holds a key, and the type layer name', () => {

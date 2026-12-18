@@ -218,6 +218,36 @@ export const denied = (path) => {
 export function briefFiles(brief) {
     return [...new Set(brief.replace(/\r/g, '').split('\n').flatMap(l => /^@file\s+(\S.*?)\s*$/.exec(l)?.[1] ?? []))];
 }
+// The Claude scratchpad root, <drive>:/Claude Sessions/.claude-tmp/, where the lead writes the briefs it sends out, outside the project.
+const SCRATCH_ROOT = /^[a-z]:\/Claude Sessions\/\.claude-tmp\//i;
+// The part of a real path (either slash) below that root, or undefined when it is not below it. The caller still runs `denied` on it.
+export function scratchBelow(real) {
+    const p = real.replace(/\\/g, '/');
+    const root = SCRATCH_ROOT.exec(p);
+    return root === null || root[0].length === p.length ? undefined : p.slice(root[0].length);
+}
+// The part of a real path below a folder (both real paths), or undefined. A folder on a drive compares without case, as Windows does.
+function below(root, real) {
+    const r = root.replace(/\\/g, '/').replace(/\/+$/, '');
+    const p = real.replace(/\\/g, '/');
+    const same = /^[a-z]:/i.test(r) ? p.slice(0, r.length).toLowerCase() === r.toLowerCase() : p.startsWith(r);
+    return r !== '' && p.length > r.length + 1 && p[r.length] === '/' && same ? p.slice(r.length + 1) : undefined;
+}
+// Where a brief may lie, by its real place: inside the project, inside a temp folder (the lead writes its briefs there), or below the Claude
+// scratchpad root. Gives the path below the folder that holds it and whether that folder is the project, or undefined for any other place.
+// The caller still refuses a secret, and a path into shared data the project does not list.
+export function briefPlace(real, project, temps) {
+    const inside = below(project, real);
+    if (inside !== undefined)
+        return { place: inside, inProject: true };
+    for (const temp of temps) {
+        const place = below(temp, real);
+        if (place !== undefined)
+            return { place, inProject: false };
+    }
+    const place = scratchBelow(real);
+    return place === undefined ? undefined : { place, inProject: false };
+}
 // ---- The trial (D5): one small brief with an answer a machine can check.
 export const TRIAL_BRIEF = [
     'Reply with exactly one line of JSON and nothing else, with these three keys:',

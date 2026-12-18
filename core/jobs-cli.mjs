@@ -155,17 +155,18 @@ function sharedInputProblem(vault, listed, rel) {
 }
 
 // What stops these Inputs paths (project-relative, from the pure check) from going on the desk, in plain words. A path into
-// _lean/shared/ passes only when the project's AGENTS.md lists its folder under `shared:`.
+// _lean/shared/ passes only when the project is registered and its AGENTS.md lists the folder under `shared:`.
 function deskProblems(project, paths) {
-  const { vault, listed } = sharedFor(project)
+  const { vault, listed, registered } = sharedFor(project)
   const problems = []
   for (const p of paths) {
     const shared = J.isSharedPath(p)
     const listing = shared ? J.sharedProblem(p, listed) : undefined
     const why = !shared ? inputProblem(project, p)
-      : listing !== undefined ? listing
-        : vault === undefined ? `${p} is shared data and there is no _lean folder above the project`
-          : sharedInputProblem(vault, listed, p)
+      : !registered ? `${p} is shared data and shared data needs a registered project (lean-gate project setup)`
+        : listing !== undefined ? listing
+          : vault === undefined ? `${p} is shared data and there is no _lean folder above the project`
+            : sharedInputProblem(vault, listed, p)
     if (why !== undefined) problems.push(why)
   }
   return problems
@@ -447,9 +448,10 @@ function runArchive(args) {
   for (const { name, to } of shown) console.log(`  ${name} -> archive/jobs/${to}`)
 }
 
-// The nearest _templates/brief/CONTEXT.md, walking up from the project, else the built-in copy.
+// The nearest _templates/brief/CONTEXT.md, walking up from the project, else the built-in copy. D22: a _templates/ inside a repo came
+// with a clone, so only the folders outside every repo are looked at (V.outsideRepos, the rule findVault follows).
 function findTemplate(project) {
-  for (const dir of V.vaultCandidates(project)) {
+  for (const dir of V.outsideRepos(project, fs.existsSync)) {
     const t = readPlain(`${dir}/_templates/brief/CONTEXT.md`, J.MAX_CONTRACT)
     if (t.text !== undefined) return t.text
   }

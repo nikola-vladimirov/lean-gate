@@ -355,15 +355,19 @@ export const isDelegation = (cmd: string) =>
     return ['opencode', 'opencode-ai', 'opencode-cli'].includes(n) && a.find(x => !x.v.startsWith('-'))?.v === 'run'
   })
 
+// The plugin's CLI as node is given it: .../core/cli.mjs, or a bare cli.mjs run from inside core/. Another program's cli.mjs is not it.
+const isLeanCli = (v: string) => /^(\.\/)?cli\.mjs$/i.test(norm(v)) || `/${norm(v).toLowerCase()}`.endsWith('/core/cli.mjs')
+
 // The lean-gate arguments of a segment that runs lean-gate, however it is spelled: `lean-gate`, a path to it (quoted, backslashes,
-// .cmd, any case), `bash <path>/lean-gate` or `node <path>/cli.mjs`; undefined for any other program.
+// .cmd, any case), `bash <path>/lean-gate` or `node <path>/core/cli.mjs`, with options before the script (`node -r a.js core/cli.mjs`,
+// `bash -o pipefail bin/lean-gate`); undefined for any other program.
+// shortcut: the script is the first argument that names lean-gate, since an option's value (`-r a.js`, `--stack-size 2000`) cannot be
+// told from it by position; an option value that is also named core/cli.mjs hides the real one, upgrade with a table of node's options.
 export function leanArgs(n: string, a: Tok[]): string[] | undefined {
-  const rest = (from: Tok[]) => from.map(x => x.v)
-  if (n === 'lean-gate') return rest(a)
-  if (!['bash', 'sh', 'node'].includes(n)) return undefined
-  const k = a.findIndex(x => !x.v.startsWith('-'))
-  const script = a[k]?.v ?? ''
-  return progName(script) === 'lean-gate' || (n === 'node' && baseName(script) === 'cli.mjs') ? rest(a.slice(k + 1)) : undefined
+  if (n === 'lean-gate') return a.map(x => x.v)
+  if (!['bash', 'sh', 'zsh', 'dash', 'node'].includes(n)) return undefined
+  const k = a.findIndex(x => progName(x.v) === 'lean-gate' || (n === 'node' && isLeanCli(x.v)))
+  return k < 0 ? undefined : a.slice(k + 1).map(x => x.v)
 }
 
 // The walk's read-only helpers (lean-gate release plan, targets, ...): everything else under `release` is the walk itself.
@@ -391,11 +395,13 @@ function ownerVerb(a: string[]): string | undefined {
 const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
 const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
-// 4.0 D28: everything under a `_lean/` folder is the owner's; agents propose changes as a job.
-const LEAN_PATH = /(^|\/)_lean(\/|$)/i
+// 4.0 D28: everything under a `_lean/` folder is the owner's; agents propose changes as a job. Windows reaches the same folder through
+// `_lean.`, `_lean `, `_lean::$INDEX_ALLOCATION` (any stream suffix after a colon) and the drive-relative `C:_lean`.
+const LEAN_PATH = /(^|[/:])_lean[. ]*(:|\/|$)/i
+const LEAN_NAME = 'the _lean settings folder'
 const ownerFile = (p: string): string | undefined => {
   const s = p.replace(/^:(?:\([^)]*\)|[/!^])*/, '')
-  return OWNER_FILES[plainName(s)] ?? (LEAN_PATH.test(norm(s).replace(/^["']|["']$/g, '')) ? 'the _lean settings folder' : undefined)
+  return OWNER_FILES[plainName(s)] ?? (LEAN_PATH.test(norm(s).replace(/^["']|["']$/g, '')) ? LEAN_NAME : undefined)
 }
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
@@ -474,18 +480,34 @@ const sedFiles = (a: { v: string }[]): string[] | undefined => {
   })
   return runsShellCommand ? undefined : files
 }
-export function ownerOnly(tool: string, input: Record<string, unknown>): string | undefined {
+
+// The targets of the redirects in a command text, as typed: `> f`, `>> f`, `2> f`, `&> f`, `>& f`, `>| f`. `2>&1` and `>&-` name no file.
+const redirectTargets = (text: string): string[] =>
+  [...text.slice(0, MATCH_CHARS).matchAll(/(?:^|[^>])>{1,2}(?:[|&](?![\d-]))?\s*["']?([^\s"';&|<>]{1,400})/g)].map(m => m[1] ?? '')
+
+// cwd: the folder the session runs in. A relative name points from it, and from the folders a cd in the command then sets, so a write
+// that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. shortcut: only the cd's of this command and the folder
+// the engine reports are followed; upgrade if the engine ever lags behind a cd of an earlier call.
+export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''): string | undefined {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const f = ownerFile(String(input.file_path ?? input.notebook_path ?? ''))
     return f === undefined ? undefined : `an edit of ${f}`
   }
   const cmd = shellCommand(tool, input)
   if (cmd === undefined) return undefined
-  for (const { n, a } of walk(cmd, '', '')) {
+  for (const { n, a, dir, seg } of walk(cmd, cwd, '')) {
     const args = leanArgs(n, a)
     const verb = args === undefined ? undefined : ownerVerb(args)
     if (verb !== undefined) return verb
-    if (n === 'sed') {
+    // 4.0 D28 inside the folder: a segment that runs in `_lean/` writes there unless it only reads. A redirect is judged where it lands
+    // (a bare name is inside), anything but a reader is refused (a program with no path argument writes into its own folder), and sed
+    // and git's command-running options count as writers: a sed script's `w` and git's --output name a bare file.
+    const inLean = dir !== '' && LEAN_PATH.test(dir)
+    if (inLean) {
+      const landed = redirectTargets(seg.map(x => x.v).join(' ')).map(x => ownerFile(resolveDir(dir, x))).find(x => x !== undefined)
+      if (landed !== undefined) return `a change to ${landed}`
+    }
+    if (n === 'sed' && !inLean) {
       const files = sedFiles(a)
       if (files !== undefined) continue
     }
@@ -501,24 +523,25 @@ export function ownerOnly(tool: string, input: Record<string, unknown>): string 
         if (!risky) continue
         const hit = Object.entries(OWNER_FILES).find(([f]) => cmd.slice(0, MATCH_CHARS).toLowerCase().includes(f))
         if (hit) return `a change to ${hit[1]}`
-        continue
+        if (!inLean) continue
       }
     }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (!READERS.has(n)) {
+      if (inLean) return `a change to ${LEAN_NAME}`
       const optionValue = (v: string) => {
         const eq = /^--?[\w-]+[=:](.*)$/.exec(v)
         if (eq) return eq[1] ?? ''
         return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
       }
-      const f = a.map(x => ownerFile(x.v) ?? ownerFile(optionValue(x.v))).find(x => x !== undefined)
+      // seg, not a: `env -C <folder> cmd` and `env --chdir=<folder> cmd` keep the folder in what exe() strips.
+      const f = seg.map(x => ownerFile(x.v) ?? ownerFile(optionValue(x.v))).find(x => x !== undefined)
       if (f !== undefined) return `a change to ${f}`
     }
   }
   // A redirect into one of those files, whatever program writes it.
-  const r = /(?:^|[^>&0-9])>{1,2}\s*["']?([^\s"';&|<>]{1,400})/g
-  for (const m of cmd.slice(0, MATCH_CHARS).matchAll(r)) {
-    const f = ownerFile(m[1] ?? '')
+  for (const target of redirectTargets(cmd)) {
+    const f = ownerFile(target)
     if (f !== undefined) return `a change to ${f}`
   }
   return undefined
@@ -928,19 +951,22 @@ export const releaseAction = (command: string, cwd: string, home = ''): Release 
 // The commands that change folder: bash, cmd and PowerShell names (progName is lower case). -Path and -LiteralPath are skipped as flags.
 const CD = new Set(['cd', 'pushd', 'chdir', 'set-location', 'sl', 'push-location'])
 
-// Each segment's program and arguments with the folder it runs in.
+// Each segment's program and arguments with the folder it runs in, and its raw tokens (what exe() strips is still in them: a wrapper's
+// option, an assignment, a redirect that starts the segment).
 // shortcut: cd, pushd, Set-Location and -C are followed inside one command only; a cd made by an earlier Bash call is not visible, so the
-// session cwd is used (upgrade if the engine exposes the Bash tool's working directory).
-function walk(command: string, cwd: string, home: string): { n: string; a: Tok[]; dir: string }[] {
-  const out: { n: string; a: Tok[]; dir: string }[] = []
+// session cwd is used (upgrade if the engine exposes the Bash tool's working directory). A cd inside ( ) or after && is followed as if it
+// ran in the shell itself, so what comes after a subshell is judged in its folder, which is the safe side for owner-only.
+function walk(command: string, cwd: string, home: string): { n: string; a: Tok[]; dir: string; seg: Tok[] }[] {
+  const out: { n: string; a: Tok[]; dir: string; seg: Tok[] }[] = []
   let dir = norm(cwd)
   for (const seg of allSegments(command)) {
     const t = exe(seg)
     const n = progName(t[0]?.v ?? '')
     const a = t.slice(1)
-    const p = CD.has(n) ? a.find(x => !x.v.startsWith('-')) : undefined
+    // cmd's `cd /d <folder>`: the switch is not the folder.
+    const p = CD.has(n) ? a.find(x => !x.v.startsWith('-') && !/^\/d$/i.test(x.v)) : undefined
     if (p !== undefined) dir = resolveDir(dir, p.v, home)
-    else out.push({ n, a, dir })
+    else out.push({ n, a, dir, seg })
   }
   return out
 }

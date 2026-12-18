@@ -7,6 +7,7 @@ import * as Cmd from './dist/memcmd.js'
 import * as Mem from './dist/memory.js'
 import * as Mig from './dist/migrate.js'
 import { loadLayers } from './dist/rules.js'
+import { inRepo } from './dist/vault.js'
 import { createIfMissing, die, editFile, git, homeDir, printLines, sessionsDir } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
@@ -336,11 +337,12 @@ const isDir = file => {
   }
 }
 
-// D36: $LEAN_MEMORY, else the nearest _lean/notes above this folder (the vault), else ~/.claude/lean-gate/memory.
+// D36: $LEAN_MEMORY, else the nearest _lean/notes above this folder (the vault), else ~/.claude/lean-gate/memory. D22: a _lean/ inside
+// a repo came with a clone and is skipped, so notes never land in a repo.
 function memoryRoot() {
   if (process.env.LEAN_MEMORY) return slash(process.env.LEAN_MEMORY)
   for (let dir = slash(process.cwd()); ; ) {
-    if (isDir(`${dir}/_lean/notes`)) return `${dir}/_lean/notes`
+    if (isDir(`${dir}/_lean/notes`) && !inRepo(dir, fs.existsSync)) return `${dir}/_lean/notes`
     const parent = slash(path.dirname(dir))
     if (parent === dir) break
     dir = parent

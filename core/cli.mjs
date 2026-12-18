@@ -17,6 +17,11 @@ import { fileURLToPath } from 'node:url';
 // imported at run time, so a missing core/dist lets a git hook fail open instead of refusing every commit.
 let R;
 
+// 4.0 review: on Windows a program started by a bare name (git, rg, tar, cmd.exe) is looked for in the child's working folder
+// before the PATH, so a cloned repo holding git.exe would run it. Set before any child starts; every child inherits it, and
+// cmd.exe honours it too.
+if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MANAGED = '# lean-gate managed hook';
 const slash = value => value.replace(/\\/g, '/');

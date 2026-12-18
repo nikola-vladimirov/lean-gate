@@ -12,7 +12,8 @@ const TEST = /(test_[^/]*\.py|_test\.go|test\.php|\.test\.tsx?|\.test\.js|\.spec
 hook(() => {
   if (!gateOn('guard_hints')) return
   const input = readInput()
-  const f = str(input?.file_path).replace(/\\/g, '/').toLowerCase()
+  // PostToolUse carries the path in tool_input (Write, Edit, MultiEdit); the shell hook found the key anywhere, so a top-level one still counts.
+  const f = str(input?.tool_input?.file_path ?? input?.file_path).replace(/\\/g, '/').toLowerCase()
   const session = sessionOf(input?.session_id)
   if (f === '' || session === '' || f.includes('/reference/')) return
   const kind = f.endsWith('.md') ? 'docs' : TEST.test(f) ? 'test' : ''
