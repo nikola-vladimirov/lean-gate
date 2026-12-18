@@ -82,7 +82,7 @@ export async function runCost(args) {
   // The lean-gate skill block it adds in project folders is the skill itself, so it is shown apart and never over budget.
   const start = startBytes(dir)
   if (start === undefined) {
-    out.push('SESSION-START HOOK: not measured (the hook is a shell script and no bash was found to run it)')
+    out.push('SESSION-START HOOK: not measured (the session-start hook could not be run)')
   } else {
     const [hook, skill] = start
     out.push(`SESSION-START HOOK: about ${Math.floor(hook / 4)} tokens (${hook} bytes; budget 400 tokens)`)

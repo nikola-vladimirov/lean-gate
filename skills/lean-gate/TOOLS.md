@@ -4,7 +4,7 @@ Read only the command you need. The same commands are listed in the README.
 
 ## The tool
 
-`lean-gate` is on the Bash PATH while the plugin is enabled (fallback: `bash "${CLAUDE_PLUGIN_ROOT}/bin/lean-gate"`). Bash and POSIX awk only.
+`lean-gate` is on the Bash PATH while the plugin is enabled (fallback: `bash "${CLAUDE_PLUGIN_ROOT}/bin/lean-gate"`). Since 4.0 the commands run in Node, and so do all six hooks. Git Bash is still needed for `bin/lean-gate` itself, for `lean-gate audit perf` (the vendored `scan.sh`) and for custom release steps.
 
 - `lean-gate map <file>`: outline with line ranges (markdown headings; classes and functions in PHP, JS/TS, Python, Go, Ruby, Rust, Java, Kotlin, C#, Swift, shell).
 - `lean-gate map <dir> [min]`: files of `min`+ lines (default 300).

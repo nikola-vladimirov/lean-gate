@@ -10,7 +10,7 @@ export async function runGain(args) {
   const dir = args[0] || '.'
   if (!isDir(dir)) die(`gain: ${dir} is not a folder`)
   const sized = startBytes(dir)
-  if (sized === undefined) die('gain: the session-start hook is a shell script and no bash was found to measure it')
+  if (sized === undefined) die('gain: the session-start hook could not be run to measure it')
   const [hook, card] = sized
   const data = dataDir()
   mkdirSync(data, { recursive: true })

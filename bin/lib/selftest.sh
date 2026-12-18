@@ -192,7 +192,7 @@ cmd_selftest() {
   # setup nag: printed in three sessions per project, then stops
   sn="$tmp/nag"; mkdir -p "$sn/proj/docs"
   for i in 1 2 3 4; do
-    n=$(cd "$sn/proj" && CLAUDE_PLUGIN_DATA="$sn/data" CLAUDE_PLUGIN_ROOT="$(dirname "$self")/.." bash "$(dirname "$self")/../scripts/session-start.sh" </dev/null | grep -c 'setup not recorded')
+    n=$(cd "$sn/proj" && HOME="$sn/home" USERPROFILE="$sn/home" CLAUDE_CONFIG_DIR="$sn/home/.claude" CLAUDE_PLUGIN_DATA="$sn/data" CLAUDE_PLUGIN_ROOT="$(dirname "$self")/.." node "$(dirname "$self")/../scripts/session-start.mjs" </dev/null | grep -c 'setup not recorded')
     [ "$n" = $([ "$i" -le 3 ] && echo 1 || echo 0) ] || { echo "FAIL setup nag run $i printed $n"; fail=1; }
   done
   # session start: the routing card (not the skill body) under its marker in a project folder only, lean-gate's whole output
@@ -202,7 +202,7 @@ cmd_selftest() {
   echo kept > "$ssd/data/sessions/archive/2020-01-02-dup.md"; echo new > "$ssd/data/sessions/2020-01-02-dup.md"
   touch -t 202001010000 "$ssd/data/nudge-old" "$ssd/data/setup-nag-old" "$ssd/data/sessions/2020-01-01-old.md" \
     "$ssd/data/sessions/2020-01-02-dup.md" "$ssd/data/sessions/Sessions index.md"; : > "$ssd/data/nudge-new"
-  sst() { (cd "$ssd/$1" && printf '{"source":"%s"}' "${2:-startup}" | HOME="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" CLAUDE_PLUGIN_DATA="$ssd/data" CLAUDE_PLUGIN_ROOT="$(dirname "$self")/.." bash "$(dirname "$self")/../scripts/session-start.sh"); }
+  sst() { (cd "$ssd/$1" && printf '{"source":"%s"}' "${2:-startup}" | HOME="$ssd" USERPROFILE="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" CLAUDE_PLUGIN_DATA="$ssd/data" CLAUDE_PLUGIN_ROOT="$(dirname "$self")/.." node "$(dirname "$self")/../scripts/session-start.mjs"); }
   so=$(sst proj)
   printf '%s\n' "$so" | grep -qx '\[lean-gate skill loaded at session start\]' && printf '%s\n' "$so" | grep -q '^lean-gate routing card' \
     && ! printf '%s\n' "$so" | grep -q '^# lean-gate' && [ "${#so}" -lt 4000 ] || { echo "FAIL session start skill injection (${#so} characters)"; fail=1; }
@@ -219,7 +219,7 @@ cmd_selftest() {
   [ "$(printf '%s\n' "$so" | grep -c '^WordPress project detected\|^WooCommerce code detected\|^lean-gate setup not recorded\|^lean-gate: delegated work\|^lean-gate: this project.s newest session draft\|^lean-gate: memory wp:\|^\[lean-gate skill loaded')" = 7 ] \
     && [ "${#so}" -lt 10000 ] || { echo "FAIL session start in a WordPress project (${#so} characters)"; fail=1; }
   # cost and gain: the skill block is reported apart from the hook text (never "over budget"), and the hook leaves stdin alone
-  co=$(cd "$ssd/proj" && printf 'keep\n' | { HOME="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" bash "$self" cost . 2>&1; read -r x; echo "stdin: $x"; })
+  co=$(cd "$ssd/proj" && printf 'keep\n' | { HOME="$ssd" USERPROFILE="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" bash "$self" cost . 2>&1; read -r x; echo "stdin: $x"; })
   echo "$co" | grep -q 'plus the lean-gate routing card' && ! echo "$co" | grep -q 'over budget\|HOOK: about 0 ' && echo "$co" | grep -qx 'stdin: keep' || { echo "FAIL cost counted the skill block as hook text, or ate stdin"; fail=1; }
   # ignore: an unregistered folder over 5000 files is listed with the fixed lines, a folder holding a registered project
   # (path in another case) is not, a dry run writes nothing, and --apply appends only missing lines after a final newline
@@ -790,6 +790,7 @@ EOF
   echo "$out" | grep -q 'Write\\,Grep\\,Glob\\,Agent $' && ! echo "$out" | grep -q -- '--disable-slash-commands' || { echo "FAIL start --with: $out"; fail=1; }
 
   selftest_standards "$tmp" "$self" || fail=1
+  selftest_session_start "$tmp" "$self" || fail=1
   selftest_p6 "$tmp" "$self" || fail=1
 
   rm -rf "$tmp"
@@ -815,7 +816,7 @@ selftest_standards() {
   printf '{"name":"x/y","description":"a wordpress helper"}\n' > "$st/lib/composer.json"
   # session start named $1, in folder $2, with the record $3 and the source $4 (startup when left out); its output goes to $st/out-$1.
   # The Claude home is a scratch one and each start has its own plugin data folder, so the starts can run together: one takes seconds.
-  hk() { (cd "$st/$2" && printf '{"source":"%s"}' "${4:-startup}" | HOME="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" CLAUDE_PLUGIN_DATA="$sw/data-$1" CLAUDE_PLUGIN_ROOT="$root" LEAN_WP_STANDARDS="$sw/$3" bash "$root/scripts/session-start.sh" > "$st/out-$1" 2>&1); }
+  hk() { (cd "$st/$2" && printf '{"source":"%s"}' "${4:-startup}" | HOME="$sw/home" USERPROFILE="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" CLAUDE_PLUGIN_DATA="$sw/data-$1" CLAUDE_PLUGIN_ROOT="$root" LEAN_WP_STANDARDS="$sw/$3" node "$root/scripts/session-start.mjs" > "$st/out-$1" 2>&1); }
   nudges() { grep -c '^lean-gate: WordPress standards last updated' "$st/out-$1"; }
   # the CLI from folder $1 with the record $2
   sc() { local d="$1" r="$2"; shift 2; (cd "$d" && HOME="$sw/home" USERPROFILE="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" LEAN_WP_STANDARDS="$sw/$r" node "$core/cli.mjs" "$@" 2>&1); }
@@ -833,13 +834,15 @@ selftest_standards() {
   [ "$(nudges d)" = 0 ] && [ "$(nudges e)" = 0 ] && [ "$(nudges f)" = 1 ] || { echo "FAIL nudge on resume, compact and clear"; fail=1; }
   [ ! -s "$st/out-j" ] || { echo "FAIL the startup_notes switch did not turn the nudge off: $(cat "$st/out-j")"; fail=1; }
   # the hook counts the days itself, with no process: the same days as the calendar says, at the edges (a month, a year, a leap day)
-  eval "$(sed -n '/^civil_days() {/,/^}/p;/^wp_standards_age() {/,/^}/p' "$root/scripts/session-start.sh")"
-  for n in 0 1 29 30 31 59 60 61 365 366 367 800 1000 1100; do
-    printf '{"updated": "%s"}\n' "$(ago "$n")" > "$st/age.json"; wp_age=""; LEAN_WP_STANDARDS="$sw/age.json" wp_standards_age
-    [ "$wp_age" = "$n" ] || { echo "FAIL the hook counted $wp_age days for a record $n days old"; fail=1; }
+  hkm="$root/scripts/session-start.mjs"; ages="0 1 29 30 31 59 60 61 365 366 367 800 1000 1100"
+  for n in $ages; do printf '{"updated": "%s"}\n' "$(ago "$n")" > "$st/age$n.json"; done
+  out=$(selftest_js "$hkm" 'for (const n of process.argv.slice(3)) console.log(m.standardsAge(`${process.argv[2]}/age${n}.json`))' "$sw" $ages | tr '\n' ' ')
+  [ "$out" = "$ages " ] || { echo "FAIL the hook counted other days than the calendar: $out"; fail=1; }
+  [ "$(selftest_js "$hkm" 'console.log(m.standardsAge(process.argv[2]))' "$sw/none.json")" = undefined ] || { echo "FAIL the hook counted days for no record"; fail=1; }
+  for n in '{"updated":"soon"}' '{"updated":"2026-1-1"}' '{}'; do
+    printf '%s\n' "$n" > "$st/age.json"
+    [ "$(selftest_js "$hkm" 'console.log(m.standardsAge(process.argv[2]))' "$sw/age.json")" = undefined ] || { echo "FAIL the hook counted days for $n"; fail=1; }
   done
-  wp_age=""; LEAN_WP_STANDARDS="$sw/none.json" wp_standards_age; [ -z "$wp_age" ] || { echo "FAIL the hook counted days for no record"; fail=1; }
-  for n in '{"updated":"soon"}' '{"updated":"2026-1-1"}' '{}'; do printf '%s\n' "$n" > "$st/age.json"; wp_age=""; LEAN_WP_STANDARDS="$sw/age.json" wp_standards_age; [ -z "$wp_age" ] || { echo "FAIL the hook counted days for $n"; fail=1; }; done
   # the command the hook runs: a plugin header and wp-config.php are WordPress; Node, a composer.json that only says the word and a bare folder are not
   for n in wp site; do [ "$(sc "$st/$n" r40.json standards nudge)" = 'lean-gate: WordPress standards last updated 40 days ago: run lean-gate standards update' ] || { echo "FAIL standards nudge in $n"; fail=1; }; done
   for n in node lib plain; do [ -z "$(sc "$st/$n" r40.json standards nudge)" ] || { echo "FAIL standards nudge in $n"; fail=1; }; done
@@ -908,6 +911,134 @@ selftest_standards() {
   [ "$rc" = 1 ] && echo "$out" | grep -q 'no update can start' && [ "$(ls "$rp/docs/jobs" | wc -l | tr -d ' ')" = 2 ] || { echo "FAIL standards update with no record: rc $rc $out"; fail=1; }
   # nothing of the owner's was written
   [ -z "$(ls -A "$st/cfg")" ] || { echo "FAIL the fake Claude home was written by the standards commands: $(ls -A "$st/cfg")"; fail=1; }
+  return $fail
+}
+
+# 4.0 P8 batch 6: the SessionStart hook in Node (scripts/session-start.mjs). The lines in cmd_selftest and selftest_standards run it; this
+# block checks what the port made new (a stdin left open, the ages find counted, the names of the marks, the byte count, a data folder that
+# cannot be written, the source read from the first line, a plugin header on a 64 KB block edge) and the branches that need files in the
+# Claude folder (the global switch and mode, scope, the registry, the 2.x migration and first-run lines, a machine scan with an env file,
+# the settings repo, the rules block). Those are compared with the shell hook's output for as long as scripts/session-start.sh is in the
+# repo. Every start has a Claude home, config folder and data folder of its own under the selftest's temp folder, and CLAUDE_PLUGIN_ROOT
+# is this repo. Returns 1 when a check fails.
+selftest_session_start() {
+  local tmp="$1" self="$2" fail=0 root rootw hk shk ss w m x rc S='{"source":"startup"}'
+  root="$(cd "$(dirname "$self")/.." && pwd)"; rootw=$(cd "$root" && { pwd -W 2>/dev/null || pwd; }); hk="$root/scripts/session-start.mjs"; shk="$root/scripts/session-start.sh"
+  ss="$tmp/ss6"; mkdir -p "$ss/proj/docs" "$ss/plain" "$ss/tmp"; : > "$ss/proj/CLAUDE.md"
+  w=$(cd "$ss" && { pwd -W 2>/dev/null || pwd; })
+  # a Claude home called $1 with its lean-gate folder; $2 is the text of its lean-gate.json unless it is -
+  sshome() { mkdir -p "$ss/$1/home/.claude/lean-gate"; [ "${2:--}" = - ] || printf '%s\n' "$2" > "$ss/$1/home/.claude/lean-gate.json"; }
+  # the hook ($1: node, or bash for the shell one) under home $2, in folder $3, with input $4 on stdin; its data folder is $ss/data-$1 and its
+  # env file $ss/env-$1; the words after are VAR=value for it
+  ssrun() {
+    local kind="$1" home="$2" dir="$3" input="$4" cmd; shift 4
+    cmd=(node "$hk"); [ "$kind" = bash ] && cmd=(bash "$shk")
+    (cd "$dir" && printf '%s' "$input" | env HOME="$w/$home/home" USERPROFILE="$w/$home/home" CLAUDE_CONFIG_DIR="$w/$home/home/.claude" CLAUDE_PLUGIN_DATA="$w/data-$kind" CLAUDE_ENV_FILE="$w/env-$kind" CLAUDE_PLUGIN_ROOT="$rootw" TMPDIR="$w/tmp" "$@" "${cmd[@]}" 2>/dev/null)
+  }
+  # what a hook left in its data folder: the names and the contents (the number of a setup mark is the folder's cksum, which Git Bash writes
+  # as /tmp/... here and Node as the Windows folder, so it is left out of the name)
+  ssleft() { (cd "$ss/data-$1" 2>/dev/null && find . -type f | sort | while IFS= read -r x; do echo "$x" | sed 's/setup-nag-[0-9]*/setup-nag-N/'; cat "$x"; done); }
+  # both hooks, the same words as ssrun after the name: the same text, the same files in the data folder and the same env file; the Node
+  # hook's text stays in $ss/out-node
+  sscmp() {
+    local name="$1"; shift
+    rm -rf "$ss/data-node" "$ss/data-bash" "$ss/env-node" "$ss/env-bash"
+    ssrun node "$@" > "$ss/out-node"
+    [ -f "$shk" ] || return 0
+    ssrun bash "$@" > "$ss/out-bash"
+    cmp -s "$ss/out-node" "$ss/out-bash" || { echo "FAIL session start $name: the Node hook printed other text than the shell hook: $(diff "$ss/out-bash" "$ss/out-node" | head -n 4)"; fail=1; }
+    [ "$(ssleft node)" = "$(ssleft bash)" ] || { echo "FAIL session start $name: the Node hook left other files than the shell hook"; fail=1; }
+    [ ! -e "$ss/env-node" ] && [ ! -e "$ss/env-bash" ] || cmp -s "$ss/env-node" "$ss/env-bash" || { echo "FAIL session start $name: the env files differ"; fail=1; }
+  }
+  sshome g1 '{}'; sshome g2 '{}'; : > "$ss/g2/home/.claude/lean-gate/migrated-3.0"
+  sshome g3 '{"scope":"everywhere"}'; sshome g4 '{"startup_notes":false}'; sshome g5 '{"mode":"off"}'
+  # the registry names the folder as the platform writes it (C:/...); the shell hook sees a folder under /tmp as /tmp/..., so it is named both ways
+  sshome g6; mkdir -p "$ss/reg/a/b" "$ss/regx"; printf '[{"name":"reg","path":"%s"},{"name":"reg2","path":"%s"}]\n' "$(printf '%s' "$w/reg" | tr 'a-z' 'A-Z')" "$ss/reg" > "$ss/g6/home/.claude/lean-projects.json"
+  sshome g7 '{}'; printf '{"confirmedTools":["php"],"found":[{"name":"php","kind":"tool","path":"%s/tools/php.exe","version":"8","drivable":false}]}\n' "$w" > "$ss/g7/home/.claude/lean-gate/machine.json"
+  sshome g8 '{}'; git init -q "$ss/g8/home/.claude/lean-gate/settings-repo"; git -C "$ss/g8/home/.claude/lean-gate/settings-repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+  mkdir -p "$ss/rules"; printf '# A\n<!-- lean-gate rules: start -->\n- old\n<!-- lean-gate rules: end -->\n' > "$ss/rules/AGENTS.md"
+
+  # a global file: no first-run line, and the 2.x migration line until its marker is there; the byte count it records is what it printed
+  sscmp "with a global file" g1 "$ss/proj" "$S"
+  grep -q '^lean-gate 3.0: settings from 2.x are not migrated yet' "$ss/out-node" && ! grep -q '^lean-gate: first run on this machine' "$ss/out-node" || { echo "FAIL session start with a global file: $(cat "$ss/out-node")"; fail=1; }
+  [ "$(cat "$ss/data-node/start-chars")" = "$(($(wc -c < "$ss/out-node") - 1))" ] || { echo "FAIL session start recorded $(cat "$ss/data-node/start-chars") characters for $(wc -c < "$ss/out-node") bytes of text"; fail=1; }
+  sscmp "with the 3.0 marker" g2 "$ss/proj" "$S"
+  ! grep -q 'settings from 2.x' "$ss/out-node" || { echo "FAIL session start printed the migration line with the marker there"; fail=1; }
+  # the switch and the mode in the global file: nothing printed and nothing recorded
+  for x in g4 g5; do
+    sscmp "the global file turns it off ($x)" $x "$ss/proj" "$S"
+    [ ! -s "$ss/out-node" ] && [ ! -e "$ss/data-node/start-chars" ] || { echo "FAIL session start spoke with the global file off ($x): $(cat "$ss/out-node")"; fail=1; }
+  done
+  # a project by scope, and by the registry (a folder below a registered one, not a sibling that starts with its name)
+  sscmp "scope everywhere" g3 "$ss/plain" "$S"
+  grep -qx '\[lean-gate skill loaded at session start\]' "$ss/out-node" || { echo "FAIL session start skipped the skill with scope everywhere"; fail=1; }
+  sscmp "a registered folder" g6 "$ss/reg/a/b" "$S"
+  grep -qx '\[lean-gate skill loaded at session start\]' "$ss/out-node" || { echo "FAIL session start skipped the skill in a registered folder"; fail=1; }
+  sscmp "next to a registered folder" g6 "$ss/regx" "$S"
+  ! grep -q 'skill loaded' "$ss/out-node" || { echo "FAIL session start took a sibling of a registered folder for a project"; fail=1; }
+  # a machine scan: the confirmed tool's folder goes to the env file the session gave
+  sscmp "a machine scan" g7 "$ss/proj" "$S"
+  grep -q '^export PATH="/' "$ss/env-node" || { echo "FAIL session start wrote no PATH to the env file: $(cat "$ss/env-node" 2>&1)"; fail=1; }
+  # the settings repo (a clone with no remote: the pull says so) not on resume; a stale rules block
+  sscmp "a settings repo" g8 "$ss/proj" "$S"
+  grep -q '^sync: pull failed' "$ss/out-node" || { echo "FAIL session start did not pull the settings repo: $(cat "$ss/out-node")"; fail=1; }
+  sscmp "a settings repo on resume" g8 "$ss/proj" '{"source":"resume"}'
+  ! grep -q '^sync: ' "$ss/out-node" || { echo "FAIL session start pulled the settings repo on resume"; fail=1; }
+  # a settings repo whose remote accepts and never answers (a stand-in server): the pull is stopped inside the hook's own 10 s and the
+  # other lines still print (the shell hook went past 10 s here and printed nothing)
+  node -e 'require("net").createServer(() => {}).listen(0, "127.0.0.1", function () { require("fs").writeFileSync(process.argv[1], String(this.address().port)) }); setTimeout(() => process.exit(), 30000)' "$ss/port" &
+  for x in 1 2 3 4 5 6 7 8 9 10; do [ -s "$ss/port" ] && break; sleep 0.3; done
+  sshome g9 '{}'; git init -q "$ss/g9/home/.claude/lean-gate/settings-repo"
+  git -C "$ss/g9/home/.claude/lean-gate/settings-repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+  git -C "$ss/g9/home/.claude/lean-gate/settings-repo" remote add origin "git://127.0.0.1:$(cat "$ss/port")/x"
+  x=$(git -C "$ss/g9/home/.claude/lean-gate/settings-repo" symbolic-ref --short HEAD)
+  git -C "$ss/g9/home/.claude/lean-gate/settings-repo" config branch.$x.remote origin; git -C "$ss/g9/home/.claude/lean-gate/settings-repo" config branch.$x.merge refs/heads/$x
+  m=$(date +%s%N); ssrun node g9 "$ss/proj" "$S" > "$ss/out-hang"; m=$((($(date +%s%N) - m) / 1000000))
+  kill $! 2> /dev/null
+  [ "$m" -lt 9500 ] && grep -q '^lean-gate (always on)' "$ss/out-hang" && grep -qx '\[lean-gate skill loaded at session start\]' "$ss/out-hang" || { echo "FAIL session start did not stop a pull that never answers in time ($m ms)"; fail=1; }
+  sscmp "a stale rules block" g1 "$ss/rules" "$S"
+  grep -q '^lean-gate: the AGENTS.md rules block is out of date' "$ss/out-node" || { echo "FAIL session start did not check the rules block: $(cat "$ss/out-node")"; fail=1; }
+
+  # the source is read from the first line, wherever it stands on it (the last one there), and from nothing else
+  for x in 'x "source": "resume" y' '{"source":"startup","x":{"source":"resume"}}' $'{"source":"resume"}\n{"source":"startup"}'; do
+    ssrun node g3 "$ss/plain" "$x" | grep -q 'skill loaded' && { echo "FAIL session start did not read a resume source from: $x"; fail=1; }
+  done
+  ssrun node g3 "$ss/plain" '{"x":{"source":"resume"},"source":"startup"}' | grep -q 'skill loaded' || { echo "FAIL session start read the first source of a line, not the last"; fail=1; }
+  ssrun node g3 "$ss/plain" $'{\n"source":"resume"\n}' | grep -q 'skill loaded' || { echo "FAIL session start read a source from a line after the first"; fail=1; }
+  # a stdin left open is not waited for: it goes on after 2 s, not when the input ends (4 s here)
+  (cd "$ss/proj" && sleep 4 | { t=$(date +%s%N); env HOME="$w/g1/home" USERPROFILE="$w/g1/home" CLAUDE_CONFIG_DIR="$w/g1/home/.claude" CLAUDE_PLUGIN_DATA="$w/data-open" CLAUDE_PLUGIN_ROOT="$rootw" TMPDIR="$w/tmp" node "$hk" > "$ss/open-out" 2>/dev/null; echo $((($(date +%s%N) - t) / 1000000)) > "$ss/open-ms"; })
+  [ "$(cat "$ss/open-ms")" -lt 3500 ] && grep -q '^lean-gate (always on)' "$ss/open-out" || { echo "FAIL session start waited for an open stdin ($(cat "$ss/open-ms") ms)"; fail=1; }
+  # the byte count it records is bytes, not letters (a memory note with letters beyond ASCII), and a folder whose name makes no memory key
+  # (a drive root: the memory command dies there) does not end the hook: the lines still come
+  mkdir -p "$ss/mem/proj"; printf -- '- 2026-12-01 [note] caf\xc3\xa9 \xe2\x82\xac\n' > "$ss/mem/proj/notes.md"
+  ssrun node g1 "$ss/proj" "$S" LEAN_MEMORY="$w/mem" > "$ss/out-mem"
+  grep -q 'newest: .*caf' "$ss/out-mem" && [ "$(cat "$ss/data-node/start-chars")" = "$(($(wc -c < "$ss/out-mem") - 1))" ] || { echo "FAIL session start recorded $(cat "$ss/data-node/start-chars") for $(wc -c < "$ss/out-mem") bytes, with a note beyond ASCII in it"; fail=1; }
+  x=/; [ -d /c ] && x=/c/; ssrun node g1 "$x" "$S" | grep -q '^lean-gate (always on)' || { echo "FAIL session start ended where the memory command died (in $x)"; fail=1; }
+  # a data folder that is a file: the text still comes, and the exit code is 0
+  printf 'x' > "$ss/datafile"
+  ssrun node g1 "$ss/proj" "$S" CLAUDE_PLUGIN_DATA="$w/datafile" > "$ss/out-file"; rc=$?
+  [ "$rc" = 0 ] && grep -q '^lean-gate (always on)' "$ss/out-file" || { echo "FAIL session start failed on a data folder it cannot write (exit $rc)"; fail=1; }
+  # housekeeping counts whole days as find did: -mtime +7 takes 8 days, +30 takes 31; and the setup mark is named by the cksum of the folder
+  # as Git Bash writes it (C:\x is /c/x), so the marks the shell hook made are the ones this one reads
+  mkdir -p "$ss/hdata/sessions"
+  # a file as old as $2 hours (touch -d "7 days 12 hours ago" would turn the days the other way)
+  old() { : > "$1"; touch -d "@$(($(date +%s) - $2 * 3600))" "$1"; }
+  old "$ss/hdata/guard-docs-keep" $((7 * 24 + 12)); old "$ss/hdata/guard-docs-go" $((8 * 24)); old "$ss/hdata/nudge-keep" $((6 * 24 + 23)); old "$ss/hdata/nudge-go" $((9 * 24))
+  old "$ss/hdata/sessions/2026-01-01-keep.md" $((30 * 24 + 12)); old "$ss/hdata/sessions/2026-01-02-move.md" $((31 * 24 + 1))
+  # an aged draft whose name is taken in archive/ stays where it is, and the archived one is not touched
+  old "$ss/hdata/sessions/2026-01-03-dup.md" $((40 * 24)); mkdir -p "$ss/hdata/sessions/archive"; printf 'kept\n' > "$ss/hdata/sessions/archive/2026-01-03-dup.md"
+  ssrun node g1 "$ss/proj" "$S" CLAUDE_PLUGIN_DATA="$w/hdata" > /dev/null
+  [ -e "$ss/hdata/guard-docs-keep" ] && [ ! -e "$ss/hdata/guard-docs-go" ] && [ -e "$ss/hdata/nudge-keep" ] && [ ! -e "$ss/hdata/nudge-go" ] \
+    && [ -e "$ss/hdata/sessions/2026-01-01-keep.md" ] && [ -e "$ss/hdata/sessions/archive/2026-01-02-move.md" ] && [ ! -e "$ss/hdata/sessions/2026-01-02-move.md" ] || { echo "FAIL session start housekeeping by whole days"; fail=1; }
+  [ -e "$ss/hdata/sessions/2026-01-03-dup.md" ] && [ "$(cat "$ss/hdata/sessions/archive/2026-01-03-dup.md")" = kept ] || { echo "FAIL session start moved a draft over an archived one"; fail=1; }
+  m=$(cd "$ss/proj" && { pwd -W 2>/dev/null || pwd; } | sed -E 's#^([A-Za-z]):/#/\l\1/#' | tr -d '\n' | cksum | cut -d' ' -f1)
+  [ "$(cat "$ss/hdata/setup-nag-$m" 2>/dev/null)" = 1 ] || { echo "FAIL session start named its setup mark otherwise than the shell hook did (setup-nag-$m): $(ls "$ss/hdata")"; fail=1; }
+  for x in '' abc '/e/Claude Sessions/x' "$(printf 'caf\xc3\xa9 \xe2\x82\xac')" "$(head -c 300 /dev/zero | tr '\0' x)"; do
+    [ "$(printf '%s' "$x" | selftest_js "$hk" 'let s = ""; for await (const c of process.stdin) s += c; console.log(m.cksum(s))')" = "$(printf '%s' "$x" | cksum | cut -d' ' -f1)" ] || { echo "FAIL the hook's cksum differs from cksum on: $x"; fail=1; }
+  done
+  # a plugin header split by the block the file is read in (7 characters in the first 64 KB, 5 in the next)
+  mkdir -p "$ss/wpe"; { printf '<?php\n'; head -c 65523 /dev/zero | tr '\0' x; printf 'Plugin Name: edge\n'; } > "$ss/wpe/e.php"
+  ssrun node g1 "$ss/wpe" "$S" | grep -q '^WordPress project detected' || { echo "FAIL session start missed a plugin header on a block edge"; fail=1; }
   return $fail
 }
 

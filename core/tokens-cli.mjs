@@ -144,7 +144,7 @@ function report(options) {
   if (start !== undefined) {
     for (const line of start.lines) console.log(`  lean-gate's own part: ${line}`)
   } else if (options.unmeasured) {
-    console.log("  lean-gate's own part: not measured (the session-start hook is a shell script and no bash was found to run it)")
+    console.log("  lean-gate's own part: not measured (the session-start hook could not be run)")
   }
   if (by.length === 0) {
     console.log(`delegated in the last ${days} days: no runs`)
