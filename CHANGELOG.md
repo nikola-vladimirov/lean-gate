@@ -1,5 +1,29 @@
 # Changelog
 
+## 4.0.0 (2026-12-18)
+
+Added:
+- Settings as plain files in a `_lean/` folder of your workspace (guardrails, how careful, rules), read over `lean-gate.json`. A `_lean/` inside a git repo never counts, so a cloned repo cannot change your settings.
+- Notes in `_lean/notes/<project>/`.
+- Claude Code as a read-only helper (`claude/<model>`, `claude@ollama/<model>`): it may read only its own folder.
+- Jobs as dated folders (`docs/jobs/YYYY-MM-DD-name`) with stages, a contract, `job run`, `job stage` and `job archive`.
+- Shared data in `_lean/shared/` for registered projects.
+- Project templates (`template list`, `new`, `upgrade` with `--apply` and `--undo`), the project card, and `project check`, `questions` and `answer`.
+- `lean-gate health`: what is worth fixing in the Claude folder, each finding with its fix (`health fix` and `health housekeeping` are yours to run).
+- WordPress standards updates: a dated record, a nudge at session start in WordPress folders when it is over 30 days old, and `lean-gate standards update`.
+- An Obsidian plugin (`obsidian/`) with six panes: Projects, Now, Running, Inspector, Providers and Health.
+
+Changed:
+- The CLI and all six hooks run in Node; Git Bash is needed only for `bin/lean-gate` itself, `audit perf` and custom release steps. Session start went from about 1.2 s to 0.22 s.
+- OpenCode runs are suspended until they can be held to a folder; set `"opencode_unconfined": true` in `~/.claude/lean-gate.json` to allow them.
+- The MANUAL uses plain words, with a table mapping them to the names commands still use.
+
+Fixed (from the full review of 4.0):
+- The brief file gets the same sandbox checks as the files it names; two runs at once get their own board cards; an http helper's key is no longer on a command line.
+- `owner-only` catches `_lean` written with Windows stream names, a `cd` into `_lean`, `node` or `bash` options before the script, and redirects such as `1>` and `&>`.
+- On Windows no program is started from the current folder (a planted `git.exe` or `npm.cmd` in a repo); `release deps` finds npm and Composer on the PATH only, with timeouts and `--no-plugins`.
+- The guard-hint hook fires again, and `audit waste --apply` keeps file bytes and leaves untracked files alone.
+
 ## 3.0.4 (2026-12-14)
 
 Fixed:
