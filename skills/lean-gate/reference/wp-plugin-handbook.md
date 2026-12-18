@@ -1,54 +1,55 @@
 # WordPress Plugin Handbook: rules
 
-Every page of the WordPress Plugin Developer Handbook (102 pages, https://developer.wordpress.org/plugins/) and the Common APIs Handbook security and filesystem pages, distilled into rules in our own words on 2026-11-11 (detailed guidelines last updated 2026-03-11). Each section names its source pages: when a rule matters, check the live page, which wins over this file.
+Every page of the WordPress Plugin Developer Handbook (102 pages, https://developer.wordpress.org/plugins/) and the Common APIs Handbook security and filesystem pages, distilled into rules in our own words on 2026-11-11 (detailed guidelines last updated 2026-03-11); the pages changed since then were read again on 2026-12-18. Each section names its source pages: when a rule matters, check the live page, which wins over this file.
 
 Read the contents table, then only the section the task needs. `lean-gate audit wporg <plugin dir or release zip>` checks most "Machine-checkable" lines automatically; WORDPRESS.md, section 7, maps each guideline to its check.
 
 <!-- toc -->
-- 54-59: Plugin Handbook home and Introduction
-- 60-78: Plugin Basics: layout, headers, loading
-- 79-88: Plugin Basics: Activation and Deactivation
-- 89-97: Plugin Basics: Uninstall
-- 98-110: Plugin Basics: Best Practices
-- 111-125: Hooks (overview, actions, filters, advanced, custom hooks)
-- 126-138: Cron
-- 139-153: Administration Menus
-- 154-170: Creating Tables
-- 171-183: HTTP API
-- 184-205: Internationalization
-- 206-229: JavaScript: enqueuing, jQuery, Ajax, Heartbeat
-- 230-244: Metadata (post meta and meta boxes)
-- 245-257: Custom Post Types
-- 258-277: Privacy
-- 278-299: REST API: overview and routes/endpoints
-- 300-309: REST API: requests
-- 310-318: REST API: responses
-- 319-333: REST API: schema and controller classes
-- 334-340: Developer Tools
-- 341-394: Machine-checkable (part 1: plugin development)
-- 395-467: Security (Common APIs Handbook: overview, vulnerabilities, validation, sanitizing, escaping, nonces, capabilities, example)
-- 468-482: Settings (Options API, Settings API, custom settings page)
-- 483-494: Shortcodes
-- 495-503: Taxonomies
-- 504-521: Users (roles, capabilities, user meta, user functions)
-- 522-528: WordPress.org Plugin Directory: overview and requirements
-- 529-565: Detailed Plugin Guidelines (18 guidelines)
-- 566-631: Common issues (Plugin Review Team)
-- 632-645: Block Directory and block-specific guidelines
-- 646-655: Alerts and warnings, automated security review
-- 656-669: Subversion
-- 670-687: readme.txt
-- 688-695: Planning, submitting, maintaining
-- 696-704: Plugin assets
-- 705-711: Previews and blueprints
-- 712-716: Release confirmation emails
-- 717-722: Reporting plugin security issues
-- 723-728: Special roles
-- 729-736: Take over and transfer
-- 737-743: Forums
-- 744-786: Developer FAQ
-- 787-793: MCP server
-- 794-843: Machine-checkable (part 2: security, settings, users, WordPress.org)
+- 55-60: Plugin Handbook home and Introduction
+- 61-79: Plugin Basics: layout, headers, loading
+- 80-89: Plugin Basics: Activation and Deactivation
+- 90-98: Plugin Basics: Uninstall
+- 99-111: Plugin Basics: Best Practices
+- 112-126: Hooks (overview, actions, filters, advanced, custom hooks)
+- 127-139: Cron
+- 140-154: Administration Menus
+- 155-171: Creating Tables
+- 172-184: HTTP API
+- 185-206: Internationalization
+- 207-230: JavaScript: enqueuing, jQuery, Ajax, Heartbeat
+- 231-245: Metadata (post meta and meta boxes)
+- 246-258: Custom Post Types
+- 259-278: Privacy
+- 279-300: REST API: overview and routes/endpoints
+- 301-310: REST API: requests
+- 311-319: REST API: responses
+- 320-334: REST API: schema and controller classes
+- 335-341: Developer Tools
+- 342-395: Machine-checkable (part 1: plugin development)
+- 396-468: Security (Common APIs Handbook: overview, vulnerabilities, validation, sanitizing, escaping, nonces, capabilities, example)
+- 469-483: Settings (Options API, Settings API, custom settings page)
+- 484-495: Shortcodes
+- 496-504: Taxonomies
+- 505-522: Users (roles, capabilities, user meta, user functions)
+- 523-529: WordPress.org Plugin Directory: overview and requirements
+- 530-566: Detailed Plugin Guidelines (18 guidelines)
+- 567-632: Common issues (Plugin Review Team)
+- 633-646: Block Directory and block-specific guidelines
+- 647-656: Alerts and warnings, automated security review
+- 657-670: Subversion
+- 671-688: readme.txt
+- 689-696: Planning, submitting, maintaining
+- 697-705: Plugin assets
+- 706-712: Previews and blueprints
+- 713-717: Release confirmation emails
+- 718-723: Reporting plugin security issues
+- 724-730: Plugin security: fixing reported issues
+- 731-736: Special roles
+- 737-744: Take over and transfer
+- 745-751: Forums
+- 752-794: Developer FAQ
+- 795-801: MCP server
+- 802-853: Machine-checkable (part 2: security, settings, users, WordPress.org)
 <!-- /toc -->
 
 ## Plugin Handbook home and Introduction
@@ -184,7 +185,7 @@ Source: https://developer.wordpress.org/plugins/http-api/
 ## Internationalization
 Source: https://developer.wordpress.org/plugins/internationalization/ (sub-pages: /how-to-internationalize-your-plugin/, /localization/, /security/)
 - Wrap every user-facing string in a gettext function with the plugin text domain as the LAST argument: __(), _e(), _x(), _ex(), _n(), _nx(), esc_html__(), esc_html_e(), esc_attr__(), esc_attr_e(), esc_html_x(), esc_attr_x().
-- The text domain must equal the plugin slug (lowercase, dashes, no underscores, no spaces) and match the Text Domain header.
+- The text domain must equal the plugin slug (lowercase, dashes, no underscores, no spaces) and match the Text Domain header. Since WordPress 4.6 the Text Domain header is optional, because it must equal the slug anyway; keeping it does no harm (page updated 2026-11-12).
 - The text domain must be a literal string; never a variable or constant (extraction tools cannot read it).
 - Never concatenate or interpolate variables into translatable strings; use placeholders and printf/sprintf: printf( __( 'Hello %s', 'slug' ), $name ).
 - Wrong: _e( "Your city is $city.", 'slug' ). Right: sprintf( __( 'Your city is %s.', 'slug' ), $city ).
@@ -419,7 +420,7 @@ Sanitizing (input)
 Escaping (output)
 - esc_html() for text inside an element (it removes HTML); esc_attr() for attribute values; esc_url() for every URL in href or src; esc_js() for inline JS; esc_textarea() inside textarea; esc_xml() or ent2ncr() for XML.
 - esc_url_raw() is for storing or redirecting a URL, never for echoing.
-- To output HTML use wp_kses_post() or wp_kses( $html, $allowed ); wp_kses_data() allows only comment-level HTML.
+- To output HTML use wp_kses_post() or wp_kses( $html, $allowed ); wp_kses_data() allows only comment-level HTML. The escaping page (updated 2026-12-11) also names wp_kses_allowed_html(), but that returns an allowlist and escapes nothing: pass its result to wp_kses() (WPCS 3.3.0 removed it from its escaping functions).
 - Escape on echo, not when building the variable: echo esc_url( $u ), not $u = esc_url( $u ) earlier.
 - If you must escape early (generated script blocks), store the result in a variable suffixed _escaped, _safe or _clean, and a function that returns markup must return already-safe HTML.
 - Use the combined i18n helpers: esc_html__(), esc_html_e(), esc_html_x(), esc_attr__(), esc_attr_e(), esc_attr_x().
@@ -509,7 +510,7 @@ Source: https://developer.wordpress.org/plugins/users/ (sub-pages: /plugins/user
 - Do not remove the Administrator or Super Admin roles; if you delete subscriber, update_option( 'default_role', ... ).
 - If you add capabilities to an existing role on init, use a later priority than the role creation.
 - Custom capabilities have no effect in core admin; check them yourself in your screens.
-- Check: current_user_can( $cap, ...$object_args ) for the current user, user_can( $user, $cap ), current_user_can_for_blog( $blog_id, $cap ) on multisite; pass an object ID (such as a post ID) to test per-object caps.
+- Check: current_user_can( $cap, ...$object_args ) for the current user, user_can( $user, $cap ), current_user_can_for_site( $site_id, $cap ) on multisite (the handbook names this one since its 2026-11-20 update; current_user_can_for_blog() is the older name); pass an object ID (such as a post ID) to test per-object caps.
 - User meta: add_user_meta(), update_user_meta(), delete_user_meta(), get_user_meta( $id, $key, $single ); get_user_meta with only an ID returns all meta.
 - Profile fields: output with show_user_profile and edit_user_profile; save with personal_options_update and edit_user_profile_update.
 - In the save handler, check current_user_can( 'edit_user', $user_id ) and a nonce, then sanitize and validate $_POST data before update_user_meta() (the handbook sample omits this; do not copy that).
@@ -720,6 +721,13 @@ Source: https://developer.wordpress.org/plugins/wordpress-org/reporting-plugin-s
 - Try to contact the developer privately first; core vulnerabilities go to the core security process, not the plugin team.
 - No CVE or bounty help from the plugin team; plugins are usually closed until fixed.
 
+## Plugin security: fixing reported issues
+Source: https://developer.wordpress.org/plugins/wordpress-org/plugin-security/ (updated 2026-12-17)
+- When a report arrives, understand it first (ask the reporter if unclear), keep the fix as small as possible, test with WP_DEBUG on, note in the changelog that a security issue was fixed, credit the reporter, and raise the version (SemVer: 3.9 becomes 3.9.1).
+- A forced automatic update is rare and manual: email plugins@wordpress.org before pushing the code, with the patch, and ship a release that holds only the security fix, one per affected branch.
+- A plugin closed for security stays closed until fixed; after 2 or 3 months its page says it was closed for security issues.
+- Before reopening, the whole plugin is reviewed again, and other issues found must be fixed too; serious guideline problems such as logging installs must be fixed before it reopens.
+
 ## Special roles
 Source: https://developer.wordpress.org/plugins/wordpress-org/special-user-roles-capabilities/
 - Everyone who commits or gives support needs their own single-human account; no shared accounts.
@@ -841,3 +849,5 @@ Source: https://developer.wordpress.org/plugins/wordpress-org/using-the-mcp-serv
 - Block.json missing required keys | block.json without `"name"`, `"title"`, a script or editorScript key, or a style or editorStyle key; or name starting with `core/` or `wordpress/` | Block-specific B3a, B4
 - Slug begins with a reserved term | folder name matching `^(wordpress|woo)` or containing `plugin` or `wordpress` | Developer FAQ, G17
 - add_role on every request | `add_role\s*\(` inside a hook other than `register_activation_hook` or guarded by get_role | Users
+- User role taken from the request | `['"]role['"]\s*=>\s*\$_(GET|POST|REQUEST)` or `set_role\s*\(\s*\$_(GET|POST|REQUEST)` | Users; Patchstack, Meta Box CVE-2026-13355, 2026-12-17
+- HTML allowlist permits script | `['"]script['"]\s*=>\s*(array\s*\(|\[|true)` in a wp_kses allowlist | Security: Escaping; Wordfence, Popup Maker feed compromise, 2026-12-13

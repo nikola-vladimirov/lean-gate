@@ -9,16 +9,16 @@ Contents table below: open only the section you need.
 <!-- toc -->
 - 24-32: Contents
 - 33-46: 1. Read the docs in the right order
-- 47-55: 2. Check changelogs and version compatibility
-- 56-87: 3. Best practices
-- 88-106: 4. Security checklist
-- 107-129: 5. Fixes
-- 130-139: 6. Before calling it done
-- 140-170: 7. WordPress.org review
-- 171-187: WordPress, Page Builder, and Ecosystem Extensions
-  - 175-179: 1. Git-Predictive Dependency Mapping (`lean-gate map predict`)
-  - 180-184: 2. Phase-Gate Defensive Shield (`lean-gate check gate`)
-  - 185-187: 3. Context Waste Hound (`lean-gate audit waste`)
+- 47-58: 2. Check changelogs and version compatibility
+- 59-92: 3. Best practices
+- 93-116: 4. Security checklist
+- 117-141: 5. Fixes
+- 142-151: 6. Before calling it done
+- 152-184: 7. WordPress.org review
+- 185-201: WordPress, Page Builder, and Ecosystem Extensions
+  - 189-193: 1. Git-Predictive Dependency Mapping (`lean-gate map predict`)
+  - 194-198: 2. Phase-Gate Defensive Shield (`lean-gate check gate`)
+  - 199-201: 3. Context Waste Hound (`lean-gate audit waste`)
 <!-- /toc -->
 
 ## Contents
@@ -51,6 +51,9 @@ Verify before you write. Never code from memory for a version you have not check
 - **WooCommerce:** the release notes and the "Developer Notes" or "Upgrade Notice" for each version between the project's target and the installed one. Look especially for deprecated functions (`_deprecated_function` notices), changed hook arguments, HPOS and Store API changes, and blocks checkout changes.
 - **Bricks:** the changelog on bricksbuilder.io and the version notes for element and dynamic-data changes. Check the element's own schema before you rely on a setting name; names change between versions.
 - **Block editor:** `apiVersion` in `block.json` and the Gutenberg/WordPress version that introduced each block support you use.
+- **WordPress 7.2 (the last major release of 2026):** it ships jQuery Migrate 3.6.0 ahead of jQuery 4 (planned for 7.3), so run admin and front-end scripts with `SCRIPT_DEBUG` on and fix every Migrate deprecation notice now (https://make.wordpress.org/core/2026/11/17/preparing-for-jquery-4-with-wordpress-7-2/, 2026-11-17). REST revision and autosave responses now carry only revisioned meta keys (register keys with `revisions_enabled` or the `wp_post_revision_meta_keys` filter), and the comments endpoint's `status` parameter is an array, not a string (https://make.wordpress.org/core/2026/11/17/rest-api-changes-in-wordpress-7-2/, 2026-11-17). The Secrets API (`wp_set_secret()`, `wp_get_secret()`) was announced for 7.2 and then pulled before release: do not code against it until a release ships it (https://make.wordpress.org/core/2026/11/11/the-secrets-api-in-wordpress-7-2/, note of 2026-11-17).
+- **PHP 8.6** (released 2026-11-19, supported by WordPress 7.2, minimum PHP still 7.4): code that checks for the `font/sfnt` MIME type must also accept `font/ttf`, and a custom stream wrapper must implement `stream_flush()` or writes through it fail (https://make.wordpress.org/core/2026/11/23/wordpress-and-php-8-6/, 2026-11-23).
+- **Tools:** use WPCS 3.4.1 or later (3.4.1 fixed command execution when the `WordPress` or `WordPress-Extra` ruleset scans untrusted code, for example a pull request in CI), Plugin Check 2.2.0 or later and phpstan-wordpress 2.0.5 or later (https://github.com/WordPress/WordPress-Coding-Standards/releases, https://github.com/WordPress/plugin-check/releases, https://github.com/szepeviktor/phpstan-wordpress/releases).
 - **Write the result down:** a one-line compatibility note in the plan (minimum WordPress, PHP, WooCommerce, Bricks) with the version you checked it against.
 
 ## 3. Best practices
@@ -71,14 +74,16 @@ Verify before you write. Never code from memory for a version you have not check
 - Read and write orders through the CRUD API (`wc_get_order`, `wc_get_orders`, `$order->get_meta()`, `$order->update_meta_data()`, `$order->save()`), never `get_post_meta` on an order, because HPOS stores orders outside `posts`.
 - Declare HPOS compatibility: `\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true )` on `before_woocommerce_init`.
 - Use Action Scheduler for background jobs, not raw cron.
-- Never log card numbers, tokens or full payment payloads.
+- Never log card numbers, tokens or full payment payloads. Never copy checkout fields such as an account password into order data or meta (https://developer.woocommerce.com/2026/11/11/stripe-gateway-security-update/, 2026-11-11).
+- A payment gateway checks on the server that the amount charged equals the order total before it marks the order paid, on every path: cards, express wallets (Apple Pay, Google Pay) and any other method. Square for WooCommerce shipped two fixes where shoppers paid less than the total or nothing (https://developer.woocommerce.com/2026/12/02/security-fix-square/, 2026-12-02).
+- From WooCommerce 11.4, cart and checkout blocks load lazily: `woocommerce_blocks_{block_name}_block_registration` fires when the block first renders, not on `init`, and may not fire at all on a request that never renders the block. Do not rely on it for setup that other code needs (https://developer.woocommerce.com/2026/12/03/block-integration-hook-timing-11-4/, 2026-12-03).
 
 **Bricks**
 - Element classes extend `\Bricks\Element` and declare the `name`, `category`, `icon` and `controls`. Escape everything the element renders. Treat any custom-code or HTML control as untrusted input.
 - Use the dynamic-data and query APIs documented for the installed version; do not read Bricks' internal tables directly.
 
 **Block editor**
-- Register blocks from `block.json` with `register_block_type( __DIR__ . '/build' )`. Set `apiVersion` to the current value documented in the Block Editor Handbook.
+- Register blocks from `block.json` with `register_block_type( __DIR__ . '/build' )`. Set `apiVersion` to the current value documented in the Block Editor Handbook, at least 3: from WordPress 7.0 the editor runs in an iframe and Plugin Check flags blocks below 3 (https://github.com/WordPress/plugin-check/releases, 1.9.0, 2026-03-15).
 - Build with `@wordpress/scripts`. Use `useBlockProps()` and `RichText` rather than raw markup. For dynamic blocks, escape in `render_callback`.
 
 **Performance**
@@ -103,6 +108,11 @@ Run through this for every change. At release, `lean-gate audit security` on the
 - **Data exposure:** REST and AJAX responses return only the fields the caller may see. Never return password hashes, tokens or other users' data.
 - **Dependencies:** run `composer audit` and `npm audit` where the project uses them. Check the WordPress plugin security advisories for the plugins and versions the project depends on.
 - **JavaScript:** use `textContent` or `createElement`, not `innerHTML`, for data. Pass server data with `wp_localize_script` or `data-` attributes, escaped.
+- **Roles:** never take a user's role from request data, a form field or a shortcode attribute. Set it on the server from a fixed list, and check that the current user may edit the page or form that registers users. Meta Box CVE-2026-13355 let anyone turn a page into a form that created administrators (https://patchstack.com/articles/exploitation-attempts-observed-against-meta-box-aio-privilege-escalation-cve-2026-13355/, 2026-12-17).
+- **Remote content written to disk:** a public endpoint (a `wp_ajax_nopriv_` action or an open REST route) that takes a URL must accept only your own host, and content fetched from a URL is never saved under a file name or extension taken from the input. WP Rocket CVE-2026-125812 downloaded attacker content and saved it as PHP (https://patchstack.com/articles/critical-wp-rocket-rce-cve-2026-125812-under-active-attack/, 2026-11-27).
+- **Query arrays:** never pass request data straight into `meta_query` or `tax_query`. Build the array yourself and take keys, `compare` and `relation` values from a fixed list. WordPress 7.1.5 fixed SQL injection through nested `relation` values in `WP_Meta_Query` when a caller passed request data in, and an XSS when untrusted input was the store namespace of `wp_interactivity_data_wp_context()` (https://patchstack.com/articles/wordpress-7-1-5-security-release/, 2026-11-18).
+- **Remote feeds and HTML allowlists:** do not render a vendor notice or news feed as HTML in wp-admin; show it as text or drop it. A custom `wp_kses()` allowlist never allows `script`, `style`, `iframe` or `on*` attributes. A compromised Popup Maker notice feed ran a script in administrators' browsers because its allowlist let `<script>` through (https://www.wordfence.com/blog/2026/12/popup-maker-supply-chain-compromise/, 2026-12-13).
+- **Abilities API (WordPress 7.0+):** every ability declares `required_capabilities` for checks that apply to every call (WordPress 7.2), or a `permission_callback` that checks the input too; input is sanitized against the ability's schema (https://make.wordpress.org/core/2026/11/19/abilities-api-updates-in-wordpress-7-2/, 2026-11-19).
 
 ## 5. Fixes
 
@@ -124,6 +134,8 @@ Each row is an unsafe pattern and the replacement. Apply the fix at the source, 
 | `el.innerHTML = data;` | `el.textContent = data;` |
 | `echo '<script>var k = "' . $key . '";</script>';` | `wp_localize_script( 'handle', 'myData', [ 'key' => $key ] );` |
 | `$order = get_post_meta( $order_id, 'x', true );` | `$order = wc_get_order( $order_id ); $order->get_meta( 'x' );` |
+| `wp_insert_user( [ ..., 'role' => $_POST['role'] ] );` | `'role' => get_option( 'default_role' )`, or a value checked against a fixed list of low roles |
+| `wp_kses( $html, [ 'script' => [ 'src' => true ] ] );` | `wp_kses_post( $html );`, or an allowlist without `script`, `style`, `iframe` and `on*` attributes |
 
 After each fix, re-run `lean-gate audit security` on the affected files and confirm the line no longer appears, then read the surrounding code once more. The tool is a heuristic: it finds lines to check, and a clean run does not prove the code is safe.
 
@@ -142,6 +154,8 @@ After each fix, re-run `lean-gate audit security` on the affected files and conf
 The plugin review team rejects or closes plugins for the 18 detailed guidelines and a list of common issues. Every rule, distilled from all 102 Plugin Handbook pages with their sources, is in `reference/wp-plugin-handbook.md` (read its contents table, then one section). Writing code for a WordPress.org plugin, follow its Security, Common issues and readme.txt sections from the first line, not only at release.
 
 Before every zip, tag or SVN commit of a WordPress.org plugin, run `lean-gate audit wporg` on the release zip (or the plugin folder) and fix what it finds. The `wporg-audit-before-release` gate rule warns (or blocks, at block) on a zip, tag, GitHub release or `svn commit` of a plugin whose `readme.txt` has a `Stable tag:` when the audit has not run in the session, and on an SVN commit message that says nothing ("update", "cleanup").
+
+Run Plugin Check 2.2.0 or later as well: it checks what `audit wporg` does not, among them React 19 incompatibilities, raster images used as admin menu icons (use an SVG or a Dashicon), code that reads AI Connector API keys directly, and `Tested up to`, which it now reads only from `readme.txt`. A `.pcpignore` file excludes paths on request (https://github.com/WordPress/plugin-check/releases, 2.2.0, 2026-11-06).
 
 | Guideline | `audit wporg` flags | Check by hand |
 | --- | --- | --- |

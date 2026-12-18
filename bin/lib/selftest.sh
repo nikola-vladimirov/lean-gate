@@ -618,8 +618,12 @@ cmd_selftest() {
   # audit security: each anti-pattern is flagged on its line; escaped output is not
   mkdir -p "$tmp/sec"
   printf '%s\n' '<?php' 'echo $_GET["x"];' 'echo esc_html($_GET["x"]);' '$wpdb->query("DELETE FROM t WHERE id = $id");' \
-    'eval($code);' 'add_action("wp_ajax_save", "save");' > "$tmp/sec/a.php"
+    'eval($code);' 'add_action("wp_ajax_save", "save");' '$u = array( "role" => $_POST["role"] );' \
+    '$k = array( "script" => array( "src" => true ) );' '$k = array( "a" => array( "href" => true ) );' > "$tmp/sec/a.php"
   sec=$(cmd_audit_security "$tmp/sec")
+  echo "$sec" | grep -q 'a.php:7: user role taken from request data' || { echo "FAIL security missed a role from the request"; fail=1; }
+  echo "$sec" | grep -q 'a.php:8: HTML allowlist permits <script>' || { echo "FAIL security missed a script allowlist"; fail=1; }
+  echo "$sec" | grep -q 'a.php:9: ' && { echo "FAIL security flagged a safe allowlist"; fail=1; }
   echo "$sec" | grep -q 'a.php:2: request data echoed without escaping' || { echo "FAIL security missed unescaped output"; fail=1; }
   echo "$sec" | grep -q 'a.php:3: ' && { echo "FAIL security flagged escaped output"; fail=1; }
   echo "$sec" | grep -q 'a.php:4: SQL built from a variable' || { echo "FAIL security missed unprepared SQL"; fail=1; }
