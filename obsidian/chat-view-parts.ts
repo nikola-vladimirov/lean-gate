@@ -266,10 +266,11 @@ export function finishedUpTo(md: string, from: number): number {
   let cut = from
   let at = from
   let cr = -2
+  let lf = -2
   while (at < md.length) {
     // A line ends at \n, \r\n or a lone \r, as parseMd reads it; a \r at the very end may still become \r\n, so it is not an end yet.
-    const lf = md.indexOf('\n', at)
-    // the next \r is kept while it is still ahead, so a text with none is not read again for every line
+    // the next \n and the next \r are kept while they are still ahead, so a text without one is not read again for every line
+    if (lf !== -1 && lf < at) lf = md.indexOf('\n', at)
     if (cr !== -1 && cr < at) cr = md.indexOf('\r', at)
     const nl = cr >= 0 && (lf < 0 || cr < lf) && cr + 1 < md.length ? cr : lf
     if (nl < 0) break

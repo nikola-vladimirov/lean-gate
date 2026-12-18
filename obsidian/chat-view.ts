@@ -1083,7 +1083,7 @@ export class ChatView extends ItemView {
     // asked); with a selection the selection is part of the question. Only the first question of a conversation: a follow-up means
     // something only after what was said before it, so it is never kept or answered from the cache.
     const mtime = this.host.noteMtime(path)
-    const first = this.turns.length === 0 && this.handoff === undefined
+    const first = this.turns.length === 0 && this.handoff === undefined && !this.resumed
     if (first && msg.images.length === 0 && mtime !== undefined) {
       msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path, mtime }
       const hit = this.host.cachedAnswer(msg.cache.key, path, mtime, this.agentId)
@@ -1122,8 +1122,12 @@ export class ChatView extends ItemView {
     const head = box.createDiv({ cls: 'lgc-chat-cached-head' })
     head.createSpan({ cls: 'lgc-chat-tag', text: 'cached answer' })
     this.btn(head, 'Ask again', () => {
-      // Asking the same question again needs no copy of it in front.
-      if (this.handoff === context) this.handoff = undefined
+      // Straight after the hit (the cached pair is still the last two turns): the pair goes, so the question is a first question again
+      // and its fresh answer replaces the kept one. Later on it is a follow-up like any other.
+      if (this.handoff === context && !this.busy && !this.sending && !this.starting) {
+        this.handoff = undefined
+        this.turns.splice(-2, 2)
+      }
       return this.deliver(m, { composer: false, echo: true })
     })
     const body = box.createDiv({ cls: 'lgc-chat-agent markdown-rendered' })

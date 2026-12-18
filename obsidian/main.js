@@ -12520,8 +12520,9 @@ function finishedUpTo(md, from) {
   let cut = from;
   let at = from;
   let cr = -2;
+  let lf = -2;
   while (at < md.length) {
-    const lf = md.indexOf("\n", at);
+    if (lf !== -1 && lf < at) lf = md.indexOf("\n", at);
     if (cr !== -1 && cr < at) cr = md.indexOf("\r", at);
     const nl = cr >= 0 && (lf < 0 || cr < lf) && cr + 1 < md.length ? cr : lf;
     if (nl < 0) break;
@@ -13572,7 +13573,7 @@ ${m.text}`;
     const msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, "", question].join("\n"), shown: question, images: this.images.slice(), note: path };
     this.host.noteAsked(path);
     const mtime = this.host.noteMtime(path);
-    const first = this.turns.length === 0 && this.handoff === void 0;
+    const first = this.turns.length === 0 && this.handoff === void 0 && !this.resumed;
     if (first && msg.images.length === 0 && mtime !== void 0) {
       msg.cache = { key: sel === "" ? question : `${question}
 [selected text]
@@ -13609,7 +13610,10 @@ ${sel}`, path, mtime };
     const head = box.createDiv({ cls: "lgc-chat-cached-head" });
     head.createSpan({ cls: "lgc-chat-tag", text: "cached answer" });
     this.btn(head, "Ask again", () => {
-      if (this.handoff === context) this.handoff = void 0;
+      if (this.handoff === context && !this.busy && !this.sending && !this.starting) {
+        this.handoff = void 0;
+        this.turns.splice(-2, 2);
+      }
       return this.deliver(m, { composer: false, echo: true });
     });
     const body = box.createDiv({ cls: "lgc-chat-agent markdown-rendered" });

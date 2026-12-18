@@ -164,10 +164,18 @@ test('pane: a message drawn piece by piece as it streams gives the same blocks a
   expect(finishedUpTo('a\r\rb\r', 0)).toBe(0)
   expect(finishedUpTo('a\r\rb\r\n', 0)).toBe(3)
   expect(finishedUpTo('a\n\r', 0)).toBe(0)
-  // a long text with no \r is still read once
+  // a long text with no \r, or with no \n (lone \r line ends, also inside an open fence where the cut never moves), is still read once
   const t0 = Date.now()
   finishedUpTo('line\n'.repeat(200_000), 0)
   expect(Date.now() - t0).toBeLessThan(1000)
+  const crOnly = 'x\r'.repeat(250_000)
+  expect(crOnly.length).toBe(500_000)
+  const t1 = Date.now()
+  finishedUpTo(crOnly, 0)
+  finishedUpTo(`\`\`\`\r${crOnly}`, 0)
+  expect(Date.now() - t1).toBeLessThan(100)
+  // all three line ends mixed: the cut lands on d, the start of the last block before the line still growing
+  expect(finishedUpTo('a\r\rb\r\nc\n\nd\re', 0)).toBe(9)
 })
 
 test('pane: a cache entry is decided when the message is sent, under the agent that answers it, for a first question only', () => {
