@@ -2,21 +2,21 @@
 // Obsidian, no disk, so the tests run it. host.ts joins it to the plugin.
 import { PRESETS } from './agents'
 import type { CacheData } from './answer-cache'
-import type { ChatAgent, Pool } from './chat-types'
+import type { Chat, ChatAgent, Pool } from './chat-types'
 import { prune, type LedgerData } from './ledger'
 import type { OwnSession } from './sessions'
 
 export const LEDGER_DAYS = 60
-// A question or an answer longer than this is not cached: data.json holds up to 500 of them and is rewritten on every save.
+// A question or an answer longer than this is not cached: data.json holds up to 200 of them and is rewritten on every save.
 export const QUESTION_CHARS = 2000
-export const ANSWER_CHARS = 12_000
+export const ANSWER_CHARS = 2000
 export const KEY_CHARS = 8000
 // What data.json may hold at most, so a file that grew or was edited by hand cannot slow the plugin down or skew the ledger.
 export const MAX_AGENTS = 50
 export const MAX_DAYS = 400
 export const MAX_SESSIONS = 5000
 export const MAX_ASKED = 500
-export const MAX_ENTRIES = 500
+export const MAX_ENTRIES = 200
 export const MAX_OWN = 1000
 
 // ---- What is kept
@@ -54,18 +54,23 @@ const sums = (v: unknown, max: number): Record<string, number> =>
   Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([k, n]) => (k.length <= 100 && typeof n === 'number' && Number.isFinite(n) && n >= 0 ? [[k, n] as [string, number]] : [])).slice(-max) : [])
 
 const POOLS: Pool[] = ['account', 'api']
-const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+// An agent id is kept as it was given (an import from Agent Client may say "My Agent"): up to 64 characters, not blank, no control
+// character, and no | (the ledger joins the id and the pool with it).
+const NOT_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+const goodId = (id: string): boolean =>
+  id.length <= 64 && id.trim() !== '' && !id.includes('|') && !NOT_IDS.has(id) && !Array.from(id).some(c => c.charCodeAt(0) < 32)
 const VAR = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 const copyAgent = (a: ChatAgent): ChatAgent => ({ ...a, args: [...a.args], keyVars: [...a.keyVars], pools: [...a.pools] })
 
-// A missing field takes the preset's value when the id is a preset; a field of the wrong type drops the agent.
-function readAgent(v: unknown): ChatAgent | undefined {
+// A missing field takes the preset's value when the id is a preset; a field of the wrong type drops the agent. The same rules hold for
+// what is read back from data.json and for what is imported, so an imported agent is still there after a restart.
+export function readAgent(v: unknown): ChatAgent | undefined {
   if (!isObj(v)) return undefined
   const id = str(v.id, 64)
   const command = str(v.command, 500)?.trim()
-  if (id === undefined || !ID.test(id) || command === undefined || command === '') return undefined
+  if (id === undefined || !goodId(id) || command === undefined || command === '') return undefined
   const preset = PRESETS.find(p => p.id === id)
   const args = v.args === undefined ? (preset?.args ?? []) : strings(v.args, 50, 500)
   const keyVars = v.keyVars === undefined ? (preset?.keyVars ?? []) : strings(v.keyVars, 8, 64)
@@ -95,7 +100,7 @@ function readAgents(v: unknown): ChatAgent[] {
 }
 
 function readCaps(v: unknown): Record<string, number> {
-  return Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([id, n]) => (ID.test(id) && typeof n === 'number' && Number.isFinite(n) && n > 0 ? [[id, n] as [string, number]] : [])) : [])
+  return Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([id, n]) => (goodId(id) && typeof n === 'number' && Number.isFinite(n) && n > 0 ? [[id, n] as [string, number]] : [])) : [])
 }
 
 function readLedger(v: unknown): LedgerData {
@@ -104,6 +109,7 @@ function readLedger(v: unknown): LedgerData {
   return {
     days: Object.fromEntries(days.map(([day, b]): [string, Record<string, number>] => [day, sums(b, 100)])),
     sessions: sums(o.sessions, MAX_SESSIONS),
+    totals: sums(o.totals, MAX_SESSIONS),
     firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? [],
   }
 }
@@ -176,25 +182,57 @@ const AGENT_CLIENT_IDS = new Map([
   ['grok-build', 'grok'],
 ])
 
+// An imported agent under the id it is kept by (Agent Client's ids of the agents this plugin knows are mapped), checked by readAgent's
+// rules; undefined when those rules drop it.
+export const importedAs = (imp: ChatAgent): ChatAgent | undefined => readAgent({ ...imp, id: AGENT_CLIENT_IDS.get(imp.id) ?? imp.id })
+
 // An agent this plugin knows takes the command, arguments and switch of the imported one (its name, key variables and pools stay); any
-// other imported agent is added.
+// other imported agent is added. One that readAgent would drop at the next start is skipped now.
 export function mergeImported(current: ChatAgent[], imported: ChatAgent[]): ChatAgent[] {
   const out = current.map(copyAgent)
-  for (const imp of imported) {
-    const id = AGENT_CLIENT_IDS.get(imp.id) ?? imp.id
+  for (const raw of imported) {
+    const imp = importedAs(raw)
+    if (imp === undefined) continue
+    const id = imp.id
     const known = out.find(a => a.id === id)
     if (known !== undefined) {
       known.command = imp.command
       known.args = [...imp.args]
       known.enabled = imp.enabled
-    } else if (out.length < MAX_AGENTS) out.push({ ...copyAgent(imp), id })
+    } else if (out.length < MAX_AGENTS) out.push(copyAgent(imp))
   }
   return out
 }
 
 // ---- Small words
 
-// Obsidian wants lower-case letters, digits and dashes in a secret's id.
-export const keyId = (agentId: string): string => `lean-gate-key-${agentId.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+// Obsidian wants lower-case letters, digits and dashes in a secret's id. Each agent id gets its own: a plain id (lower-case words joined
+// by single dashes, as every preset's) is used as it is, any other is written in hex after "x--", which a plain id can never contain.
+export const keyId = (agentId: string): string =>
+  /^[a-z0-9-]+$/.test(agentId) && !agentId.startsWith('-') && !agentId.endsWith('-') && !agentId.includes('--')
+    ? `lean-gate-key-${agentId}`
+    : `lean-gate-key-x--${Array.from(new TextEncoder().encode(agentId), b => b.toString(16).padStart(2, '0')).join('')}`
+
+// The chat the host hands out: every turn, whoever sends it (the pane, the note timer, a fallback), passes `check` first, which throws to
+// refuse it (the API pool's daily cap).
+export function gated(chat: Chat, check: () => void): Chat {
+  return {
+    get sessionId() {
+      return chat.sessionId
+    },
+    get caps() {
+      return chat.caps
+    },
+    send: async (text, images) => {
+      check()
+      await chat.send(text, images)
+    },
+    answer: (askId, optionId) => chat.answer(askId, optionId),
+    setMode: mode => chat.setMode(mode),
+    stop: () => chat.stop(),
+    close: () => chat.close(),
+    on: listener => chat.on(listener),
+  }
+}
 
 export const poolName = (pool: Pool): string => (pool === 'api' ? 'API key' : 'account')

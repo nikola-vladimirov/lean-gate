@@ -10,13 +10,14 @@ import { cacheKey, getAnswer, putAnswer } from './answer-cache'
 import { readAppRecords } from './app-records'
 import type { Chat, ChatAgent, ChatEvent, ChatHost, Engine, Limits, Pool, SessionRow, Turn } from './chat-types'
 import { CHAT_VIEW, ChatView } from './chat-view'
+import { safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
-import { ANSWER_CHARS, MAX_ASKED, MAX_OWN, QUESTION_CHARS, capOf, keyId, mergeImported, poolName, type ChatData, type ChatSettings } from './host-parts'
+import { ANSWER_CHARS, MAX_ASKED, MAX_OWN, QUESTION_CHARS, capOf, gated, importedAs, keyId, mergeImported, poolName, type ChatData, type ChatSettings } from './host-parts'
 import { inFolder, onPath, oneLine } from './lean'
-import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
+import { addCost, capReached, lastTotal, money, sessionUsd as ledgerSession, setTotal, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
-import { mergeSessions } from './sessions'
+import { mergeSessions, type AppRecord } from './sessions'
 
 const HANDOFF_CHARS = 6000
 const TITLE_CHARS = 200
@@ -25,6 +26,8 @@ const MAX_IMPORT = 1_000_000
 // engine ends what it started.
 const LIST_KEEP_MS = 60_000
 const LIST_WAIT_MS = 20_000
+// The desktop app's records (one file each, read in turn) are kept this long, so the checkbox and Refresh do not read them all again.
+const RECORDS_KEEP_MS = 60_000
 
 // ---- Small things from the machine
 
@@ -139,6 +142,7 @@ export class Host implements ChatHost {
   private readonly chats: Chat[] = []
   private readonly limitListeners = new Set<(l: Limits) => void>()
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
+  private records: { dir: string; at: number; rows: AppRecord[] } | undefined
   private readonly timer: NoteTimer
   private lastLimits: Limits | undefined
   private limitsAgent = ''
@@ -176,9 +180,11 @@ export class Host implements ChatHost {
     return agent.pools[0] ?? 'account'
   }
 
-  private exe(): string {
+  // The claude.exe the adapter is told to use, only when that file is there: otherwise the adapter finds its own.
+  private exe(): string | undefined {
     const given = this.s.claudeExe.trim()
-    return given === '' ? defaultClaudeExe() : given
+    const path = given === '' ? defaultClaudeExe() : given
+    return isFile(path) ? path : undefined
   }
 
   // ---- The API key: Obsidian's secret storage, never data.json and never shown
@@ -264,8 +270,19 @@ export class Host implements ChatHost {
       this.mustAllowApi(agent.id)
       key = this.keyOf(agent.id)
     }
-    const env = envFor(process.env, agent, o.pool, key, this.exe())
-    const chat = await this.b.chatEngine.start({ agent, pool: o.pool, env, cwd: o.cwd, resume: o.resume })
+    const env = envFor(process.env, agent, o.pool, key, this.exe(), process.platform, this.s.chatAgents)
+    const vault = this.b.vaultPath()
+    const raw = await this.b.chatEngine.start({
+      agent,
+      pool: o.pool,
+      env,
+      cwd: o.cwd,
+      resume: o.resume,
+      ...(o.resume === undefined ? {} : { baseUsd: lastTotal(this.d.ledger, o.resume) }),
+      noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir)],
+    })
+    // Every turn of an API chat passes the cap, whoever sends it: the pane, the note timer or a fallback.
+    const chat = o.pool === 'api' ? gated(raw, () => this.mustAllowApi(agent.id)) : raw
     this.track(chat, agent, o.pool)
     if (o.pool === 'api') this.rememberApi(chat.sessionId)
     return chat
@@ -293,12 +310,12 @@ export class Host implements ChatHost {
 
   // ---- Cost
 
-  // Only a turn's own cost counts (it may be missing after a resume); the ledger keeps its own session total. The host is the only
-  // one that records: the panes read the totals back.
+  // A turn's own cost is added to the day and the session; the agent's running total is kept too, so a session reopened later prices its
+  // first turn from it. The host is the only one that records: the panes read the totals back.
   private record(sessionId: string, agentId: string, pool: Pool, cost: Extract<ChatEvent, { kind: 'cost' }>): void {
-    if (cost.turnUsd === undefined) return
-    addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, new Date())
-    this.b.persist()
+    if (cost.sessionUsd !== undefined) setTotal(this.d.ledger, sessionId, cost.sessionUsd)
+    if (cost.turnUsd !== undefined) addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, new Date())
+    if (cost.sessionUsd !== undefined || cost.turnUsd !== undefined) this.b.persist()
   }
 
   todayUsd(agentId: string, pool: Pool): number {
@@ -329,24 +346,34 @@ export class Host implements ChatHost {
     return out
   }
 
-  // ---- The answer cache: a note of this vault only, keyed by its saved time, so an edit makes the old answer a miss
+  // ---- The answer cache: a note of this vault only, keyed by its saved time when the question was asked, so an edit makes it a miss
 
-  private answerKey(question: string, notePath: string | undefined): string | undefined {
-    if (notePath === undefined || question.length > QUESTION_CHARS) return undefined
+  noteMtime(notePath: string): number | undefined {
     const file = this.b.app.vault.getAbstractFileByPath(notePath)
-    return file instanceof TFile ? cacheKey(question, file.path, file.stat.mtime) : undefined
+    return file instanceof TFile ? file.stat.mtime : undefined
   }
 
-  cachedAnswer(question: string, notePath: string | undefined): string | undefined {
-    const key = this.answerKey(question, notePath)
-    return key === undefined ? undefined : getAnswer(this.d.answers, key, Date.now())
+  cachedAnswer(question: string, notePath: string, mtime: number): string | undefined {
+    if (question.length > QUESTION_CHARS) return undefined
+    return getAnswer(this.d.answers, cacheKey(question, notePath, mtime), Date.now())
   }
 
-  saveAnswer(question: string, notePath: string | undefined, answer: string): void {
-    const key = this.answerKey(question, notePath)
-    if (key === undefined || answer.length > ANSWER_CHARS) return
-    putAnswer(this.d.answers, key, answer, Date.now())
+  // mtime is the note's saved time when the question was asked; the pane saves only when it is still that (chat-view-parts cacheable).
+  saveAnswer(question: string, notePath: string, mtime: number, answer: string): void {
+    if (question.length > QUESTION_CHARS || answer.length > ANSWER_CHARS) return
+    putAnswer(this.d.answers, cacheKey(question, notePath, mtime), answer, Date.now())
     this.b.persist()
+  }
+
+  async confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean> {
+    return (await ask(this.b.app, o)) !== undefined
+  }
+
+  // A link from agent text: only http(s), and only after the owner saw its host and said yes.
+  async openLink(url: string): Promise<void> {
+    const safe = safeUrl(url)
+    if (safe === undefined) throw new Error('Only web links (http or https) can be opened from the chat.')
+    if (await this.confirm({ title: `Open a link to ${safe.host}?`, lines: [safe.href], yes: 'Open link' })) window.open(safe.href, '_blank', 'noopener,noreferrer')
   }
 
   handoff(turns: Turn[]): string {
@@ -445,7 +472,7 @@ export class Host implements ChatHost {
   private async listFor(agent: ChatAgent): Promise<SessionRow[]> {
     const hit = this.listed.get(agent.id)
     if (hit !== undefined && Date.now() - hit.at < LIST_KEEP_MS) return hit.rows
-    const env = envFor(process.env, agent, 'account', undefined, this.exe())
+    const env = envFor(process.env, agent, 'account', undefined, this.exe(), process.platform, this.s.chatAgents)
     const answer = await within<SessionRow[] | undefined>(LIST_WAIT_MS, this.b.chatEngine.list(agent, env), undefined)
     if (answer === undefined) return []
     const rows = answer.map(r => ({ ...r, live: false }))
@@ -453,16 +480,22 @@ export class Host implements ChatHost {
     return rows
   }
 
-  async sessions(): Promise<SessionRow[]> {
+  private async appRecords(): Promise<AppRecord[]> {
     const dir = this.s.appRecordsDir
-    const [lists, app] = await Promise.all([
-      Promise.all(this.agents().map(a => this.listFor(a).catch((): SessionRow[] => []))),
-      dir === '' ? Promise.resolve({ records: [], skipped: 0 }) : readAppRecords(dir).catch(() => ({ records: [], skipped: 0 })),
-    ])
+    if (dir === '') return []
+    const hit = this.records
+    if (hit !== undefined && hit.dir === dir && Date.now() - hit.at < RECORDS_KEEP_MS) return hit.rows
+    const rows = (await readAppRecords(dir).catch(() => ({ records: [], skipped: 0 }))).records
+    this.records = { dir, at: Date.now(), rows }
+    return rows
+  }
+
+  async sessions(): Promise<SessionRow[]> {
+    const [lists, app] = await Promise.all([Promise.all(this.agents().map(a => this.listFor(a).catch((): SessionRow[] => []))), this.appRecords()])
     const on = new Set(this.agents().map(a => a.id))
     const live = new Set(this.chats.map(c => c.sessionId))
     // A session of a chat agent that is switched off cannot be resumed, so it is not listed.
-    return mergeSessions(lists.flat(), app.records, this.d.ownSessions, live, Date.now()).filter(r => on.has(r.agent))
+    return mergeSessions(lists.flat(), app, this.d.ownSessions, live, Date.now()).filter(r => on.has(r.agent))
   }
 
   // ---- Panes
@@ -535,9 +568,11 @@ export class Host implements ChatHost {
     }
     const found = importAgentClient(raw)
     if (found.length === 0) return 'Agent Client has no agents to copy.'
+    const usable = found.filter(a => importedAs(a) !== undefined).length
     this.s.chatAgents = mergeImported(this.s.chatAgents, found)
     this.b.persist()
-    return `Copied ${found.length} agents from Agent Client. Its keys and environment were not copied.`
+    const skipped = found.length - usable
+    return `Copied ${usable} agents from Agent Client${skipped === 0 ? '' : `; skipped ${skipped} with an id, command or arguments this plugin cannot keep`}. Its keys and environment were not copied.`
   }
 
   dispose(): void {

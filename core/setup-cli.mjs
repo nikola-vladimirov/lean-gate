@@ -141,6 +141,12 @@ function runRulePointers(args) {
     usage()
     return
   }
+  // A pointer to a file that is not there, or a path that would break the marker line, would mislead every agent: refused.
+  if (/[\r\n]/.test(files[0]) || files[0].includes('-->') || !isFile(path.resolve(files[0]))) {
+    console.error(`lean-gate setup rule-pointers: ${files[0].replace(/[\r\n]/g, ' ')} is not an existing rules file (or its path holds a line break or -->).`)
+    process.exitCode = 1
+    return
+  }
   const rules = slash(path.resolve(files[0]))
   const line = S.pointerLine(rules)
   const home = os.homedir()
@@ -154,7 +160,15 @@ function runRulePointers(args) {
       console.log(`${f.id}: skip (agent not installed) ${file}`)
       continue
     }
-    const current = read(file)
+    let current
+    try {
+      current = read(file)
+    } catch (error) {
+      // One file that cannot be read is told, and the other agents still get their pointer.
+      console.error(`lean-gate setup rule-pointers: ${f.id}: cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+      continue
+    }
     const next = S.withPointer(current, line)
     if (next === undefined) {
       console.log(`${f.id}: ok ${file}`)

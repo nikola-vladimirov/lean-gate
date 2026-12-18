@@ -1,10 +1,11 @@
 // The chat pane: one conversation with one chat agent (plan C1 to C17). What it needs from the plugin comes through ChatHost. Text from
-// the agent, a tool or a note is untrusted: it is set as text, or drawn by Obsidian's Markdown renderer after defang(), never as HTML.
-import { Component, FileSystemAdapter, ItemView, MarkdownRenderer, MarkdownView, TFile, setIcon, type WorkspaceLeaf } from 'obsidian'
+// the agent, a tool or a note is untrusted: it is set as text, or parsed by parseMd() and drawn here with elements and text nodes only,
+// never as HTML and never through Obsidian's Markdown renderer (whose code block processors would run what the agent wrote).
+import { FileSystemAdapter, ItemView, MarkdownView, TFile, setIcon, type WorkspaceLeaf } from 'obsidian'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, Limit, Limits, Pool, Turn } from './chat-types'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
-import { dataUrl, defang, fitSize, given, num, plain, costLine, statusOf, stopWords, until } from './chat-view-parts'
+import { cacheable, costLine, dataUrl, fitSize, given, mayChange, num, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 import { folderName, sessionTitle } from './sessions'
 
 export const CHAT_VIEW = 'lean-gate-chat'
@@ -26,7 +27,7 @@ interface Msg {
   shown: string
   images: Attachment[]
   note?: string
-  cache?: { key: string; path: string }
+  cache?: { key: string; path: string; mtime: number }
 }
 interface Send {
   composer: boolean
@@ -37,10 +38,7 @@ interface Entry {
   el: HTMLElement
   raw: string
   md: boolean
-  comp: Component | undefined
   timer: number | undefined
-  working: boolean
-  dirty: boolean
 }
 interface ToolRow {
   id: string
@@ -66,6 +64,7 @@ const MAX_DETAIL = 4_000
 const PAINT_MS = 120
 const TICK_MS = 30_000
 const BUSY_WORDS = 'Wait for the answer, or press Stop.'
+const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
 
 // A pasted or dropped picture, drawn again in a canvas: the long side is at most MAX_SIDE, and the copy carries no camera data.
 export async function shrink(file: Blob): Promise<Attachment> {
@@ -112,9 +111,12 @@ export class ChatView extends ItemView {
   private pool: Pool = 'account'
   private cwd = ''
   private sessionId = ''
+  // busy: a turn runs, as the engine says ('busy' events), whoever sent it. sending: the pane is sending a message of its own.
   private busy = false
+  private sending = false
+  // A tool call of the running turn may have changed a file, so its answer is not kept in the answer cache.
+  private changed = false
   private starting = false
-  private replaying = false
   private idle = false
   private resumed = false
   // The note (and the text selected in it) the plugin's command or menu asked about: they go with the next question typed.
@@ -226,6 +228,10 @@ export class ChatView extends ItemView {
   // Starts a session now (a new chat, or a session picked from the list). A failure is told in the pane, not thrown.
   async startWith(o: Start): Promise<void> {
     await this.ready
+    if (this.busy || this.sending) {
+      const go = await this.host.confirm({ title: 'Stop the running turn?', lines: ['The agent is still working. Opening another chat ends this turn and clears the conversation on screen.'], yes: 'Stop and open' })
+      if (!go) return
+    }
     try {
       await this.begin(o, false)
       this.input.focus()
@@ -244,7 +250,7 @@ export class ChatView extends ItemView {
 
   // Tells the plugin when a chat is open and waiting for the owner, which is when the note timer may speak.
   private report(): void {
-    const idle = this.chat !== undefined && !this.busy && !this.starting && !this.closed
+    const idle = this.chat !== undefined && !this.busy && !this.sending && !this.starting && !this.closed
     if (idle === this.idle) return
     this.idle = idle
     this.host.setChatReady(idle)
@@ -289,7 +295,7 @@ export class ChatView extends ItemView {
   private syncHead(): void {
     const agents = this.enabled()
     const agent = agents.find(a => a.id === this.agentId)
-    const lock = this.busy || this.starting
+    const lock = this.busy || this.sending || this.starting
     this.agentSel.empty()
     for (const a of agents) this.agentSel.createEl('option', { text: a.name, value: a.id })
     this.agentSel.value = this.agentId
@@ -315,7 +321,7 @@ export class ChatView extends ItemView {
 
   private drawBusy(): void {
     this.stopBtn.disabled = !this.busy
-    this.sendBtn.disabled = this.busy || this.starting
+    this.sendBtn.disabled = this.busy || this.sending || this.starting
     this.list.setAttribute('aria-busy', String(this.busy))
     this.workEl.setText(this.starting ? 'Starting...' : this.busy ? 'Working...' : '')
     this.syncHead()
@@ -427,6 +433,7 @@ export class ChatView extends ItemView {
     this.modes = []
     this.commands = []
     this.lastId = ''
+    for (const en of this.entries.values()) window.clearTimeout(en.timer)
     this.entries.clear()
     this.tools.clear()
     this.cards.clear()
@@ -443,19 +450,17 @@ export class ChatView extends ItemView {
       this.showEmpty()
       this.turns = []
       this.handoff = undefined
-      this.busy = false
       this.pending = undefined
       this.refused = undefined
       this.last = undefined
     }
+    // The new chat has no turn running; the old one's events no longer reach the pane.
+    this.busy = false
     this.say('')
-    // The chat is set before the listener is added: the events held back during start (the replay of a saved session) are handed over
-    // at once, and are history, not a turn running now.
-    this.replaying = true
+    // The chat is set before the listener is added: the events held back during start (the replay of a saved session) are handed over at once.
     this.off = chat.on(e => {
       if (chat === this.chat) this.handle(e)
     })
-    this.replaying = false
     this.drawBusy()
     this.drawMode()
     this.drawCost()
@@ -464,7 +469,7 @@ export class ChatView extends ItemView {
 
   // The header's agent or pool changed: a new session, and the conversation so far goes along as a summary.
   private async switchTo(o: Start): Promise<void> {
-    if (this.busy) {
+    if (this.busy || this.sending) {
       this.say('Wait for the answer, or press Stop, before switching.')
       this.syncHead()
       return
@@ -520,12 +525,10 @@ export class ChatView extends ItemView {
   // ---- What the agent says
 
   private handle(e: ChatEvent): void {
-    // A turn the pane did not start (the plugin may say the open note's path to the chat): it shows as working, and gets its own block.
-    if (e.kind === 'text' && e.role !== 'user' && e.child === undefined && !this.busy && !this.replaying) {
-      this.turnEl = undefined
-      this.setBusy(true)
-    }
     switch (e.kind) {
+      case 'busy':
+        this.turnState(e.busy)
+        break
       case 'started':
         this.sessionId = e.sessionId
         this.drawCost()
@@ -573,6 +576,16 @@ export class ChatView extends ItemView {
     }
   }
 
+  // The engine says when a turn begins and ends. A turn the pane did not send (the plugin's note context) gets its own block, and Stop
+  // works for it at once. Text that comes with no turn running is drawn and never locks the composer.
+  private turnState(busy: boolean): void {
+    if (busy) {
+      if (!this.sending) this.turnEl = undefined
+      this.changed = false
+    }
+    this.setBusy(busy)
+  }
+
   private newTurn(): HTMLElement {
     this.emptyEl.remove()
     this.costRow = undefined
@@ -618,14 +631,14 @@ export class ChatView extends ItemView {
       d.createEl('summary', { text: 'Thinking' })
       el = d.createDiv({ cls: 'lgc-chat-step is-thought' })
     } else el = this.turnBox().createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
-    return { el, raw: '', md, comp: undefined, timer: undefined, working: false, dirty: false }
+    return { el, raw: '', md, timer: undefined }
   }
 
   // The owner's own message is drawn when it is sent; this is only what a resumed session replays.
   private userText(e: Ev<'text'>): void {
     let en = this.entries.get(e.id)
     if (en === undefined) {
-      en = { el: this.newTurn().createDiv({ cls: 'lgc-chat-user' }), raw: '', md: false, comp: undefined, timer: undefined, working: false, dirty: false }
+      en = { el: this.newTurn().createDiv({ cls: 'lgc-chat-user' }), raw: '', md: false, timer: undefined }
       this.entries.set(e.id, en)
       this.turns.push({ role: 'user', text: '' })
     }
@@ -648,34 +661,87 @@ export class ChatView extends ItemView {
     if (en.timer !== undefined) return
     en.timer = window.setTimeout(() => {
       en.timer = undefined
-      void this.paint(en)
+      this.paint(en)
     }, PAINT_MS)
   }
 
-  private async paint(en: Entry): Promise<void> {
-    if (en.working) {
-      en.dirty = true
+  private paint(en: Entry): void {
+    if (this.closed) return
+    const out = createDiv()
+    this.drawBlocks(out, parseMd(en.raw))
+    en.el.replaceChildren(...Array.from(out.childNodes))
+    this.pin()
+  }
+
+  // The tree of parseMd, drawn with elements and text nodes only.
+  private drawBlocks(parent: HTMLElement, blocks: MdBlock[]): void {
+    for (const b of blocks) {
+      switch (b.t) {
+        case 'p':
+          this.drawInline(parent.createEl('p'), b.c)
+          break
+        case 'h':
+          this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? 'h6'), b.c)
+          break
+        case 'code': {
+          const pre = parent.createEl('pre', { cls: 'lgc-md-code' })
+          if (b.lang !== '') pre.createDiv({ cls: 'lgc-md-lang', text: b.lang })
+          pre.createEl('code', { text: b.s })
+          break
+        }
+        case 'list': {
+          const list = parent.createEl(b.ordered ? 'ol' : 'ul')
+          for (const item of b.items) this.drawInline(list.createEl('li'), item)
+          break
+        }
+        case 'quote':
+          this.drawBlocks(parent.createEl('blockquote'), b.c)
+          break
+        case 'table': {
+          const box = parent.createDiv({ cls: 'lgc-md-table' })
+          for (const row of b.rows) box.createDiv({ text: row.join('  |  ') })
+          break
+        }
+        case 'hr':
+          parent.createEl('hr')
+          break
+      }
+    }
+  }
+
+  private drawInline(parent: HTMLElement, items: Inline[]): void {
+    for (const x of items) {
+      switch (x.t) {
+        case 'text':
+          parent.appendText(x.s)
+          break
+        case 'code':
+          parent.createEl('code', { text: x.s })
+          break
+        case 'br':
+          parent.createEl('br')
+          break
+        case 'strong':
+        case 'em':
+          this.drawInline(parent.createEl(x.t), x.c)
+          break
+        case 'link':
+          this.link(parent, x.text, x.url)
+          break
+      }
+    }
+  }
+
+  // A link is its words and its address. Only an http(s) address can be opened, by a click, after the owner confirmed its host.
+  private link(parent: HTMLElement, text: string, url: string): void {
+    const safe = safeUrl(url)
+    if (safe === undefined) {
+      parent.appendText(url === '' || url === text ? text : `${text} (${url})`)
       return
     }
-    en.working = true
-    try {
-      do {
-        en.dirty = false
-        if (this.closed) return
-        // One Component per drawing: the one it replaces is unloaded, so streaming never piles them up. All end with the view.
-        const comp = this.addChild(new Component())
-        const out = createDiv()
-        await MarkdownRenderer.render(this.app, defang(en.raw), out, '', comp)
-        en.el.replaceChildren(...Array.from(out.childNodes))
-        if (en.comp !== undefined) this.removeChild(en.comp)
-        en.comp = comp
-        this.pin()
-      } while (en.dirty)
-    } catch {
-      en.el.setText(en.raw)
-    } finally {
-      en.working = false
-    }
+    const b = parent.createEl('button', { cls: 'lgc-md-link', text: text === '' ? safe.host : text, attr: { title: `Open ${safe.href}` } })
+    b.addEventListener('click', () => this.run(() => this.host.openLink(safe.href)))
+    if (text !== url) parent.createSpan({ cls: 'lean-gate-muted', text: ` (${url})` })
   }
 
   private flushAll(): void {
@@ -683,7 +749,7 @@ export class ChatView extends ItemView {
       if (en.timer === undefined) continue
       window.clearTimeout(en.timer)
       en.timer = undefined
-      void this.paint(en)
+      this.paint(en)
     }
   }
 
@@ -708,6 +774,7 @@ export class ChatView extends ItemView {
     row.status.className = `lgc-chat-status ${s.cls}`
     row.title.setText(clip(oneLine(e.title), 200))
     if (e.detail !== undefined) row.detail.setText(clip(e.detail, MAX_DETAIL))
+    if (mayChange(e.toolKind)) this.changed = true
     if (e.child !== undefined) this.card(e.child).last.setText(clip(oneLine(e.title), 100))
     this.pin()
   }
@@ -802,8 +869,9 @@ export class ChatView extends ItemView {
     this.ended()
     const words = stopWords(stop)
     if (words !== '') this.note(words)
-    if (stop === 'end_turn' && this.pending !== undefined && this.answer.trim() !== '') {
-      this.host.saveAnswer(this.pending.key, this.pending.path, this.answer.trim())
+    const p = this.pending
+    if (p !== undefined && cacheable({ stop, answer: this.answer, askedMtime: p.mtime, nowMtime: this.host.noteMtime(p.path), changed: this.changed })) {
+      this.host.saveAnswer(p.key, p.path, p.mtime, this.answer.trim())
     }
     this.pending = undefined
     if (this.saved !== undefined) {
@@ -876,21 +944,20 @@ export class ChatView extends ItemView {
   // ---- Sending
 
   private async deliver(m: Msg, o: Send): Promise<void> {
-    if (this.busy || this.starting) {
+    if (this.busy || this.sending || this.starting) {
       this.say(BUSY_WORDS)
       return
     }
-    this.setBusy(true)
+    this.sending = true
+    this.drawBusy()
     let held: string | undefined
     let pushed = false
     const draft = this.input.value
     try {
       const chat = await this.ensure()
-      if (chat === undefined) {
-        this.setBusy(false)
-        return
-      }
-      // Starting the session asked once about paying from the API; the cap is looked at again for every turn.
+      if (chat === undefined) return
+      // Starting the session asked once about paying from the API; the host's gate looks at the cap again for every turn. This early
+      // look only keeps a refused message off the screen.
       const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }
       if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
@@ -925,7 +992,9 @@ export class ChatView extends ItemView {
         this.drawThumbs()
       }
       this.say(plain(error), true)
-      this.setBusy(false)
+    } finally {
+      this.sending = false
+      this.drawBusy()
     }
   }
 
@@ -966,7 +1035,7 @@ export class ChatView extends ItemView {
 
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   private async askNote(): Promise<void> {
-    if (this.busy || this.starting) {
+    if (this.busy || this.sending || this.starting) {
       this.say(BUSY_WORDS)
       return
     }
@@ -991,10 +1060,12 @@ export class ChatView extends ItemView {
     // The agent gets the note's place on disk, which it can open from any folder; the owner sees the path in the vault.
     const msg: Msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, '', question].join('\n'), shown: question, images: this.images.slice(), note: path }
     this.host.noteAsked(path)
-    // An answer is kept for the same question about the same note; with a selection the selection is part of the question.
-    if (msg.images.length === 0) {
-      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path }
-      const hit = this.host.cachedAnswer(msg.cache.key, path)
+    // An answer is kept for the same question about the same note as it is now (its saved time, read here, when it is asked); with a
+    // selection the selection is part of the question.
+    const mtime = this.host.noteMtime(path)
+    if (msg.images.length === 0 && mtime !== undefined) {
+      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path, mtime }
+      const hit = this.host.cachedAnswer(msg.cache.key, path, mtime)
       if (hit !== undefined) {
         this.cached(msg, hit)
         return
@@ -1020,6 +1091,7 @@ export class ChatView extends ItemView {
   }
 
   private cached(m: Msg, answer: string): void {
+    if (m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
     this.userBubble(m)
     this.turns.push({ role: 'user', text: m.shown }, { role: 'agent', text: answer })
     const box = this.turnBox().createDiv({ cls: 'lgc-chat-cached' })
@@ -1027,7 +1099,7 @@ export class ChatView extends ItemView {
     head.createSpan({ cls: 'lgc-chat-tag', text: 'cached answer' })
     this.btn(head, 'Ask again', () => this.deliver(m, { composer: false, echo: true }))
     const body = box.createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
-    void this.paint({ el: body, raw: answer, md: true, comp: undefined, timer: undefined, working: false, dirty: false })
+    this.paint({ el: body, raw: answer, md: true, timer: undefined })
     this.input.value = ''
     this.suggest()
     this.input.focus()

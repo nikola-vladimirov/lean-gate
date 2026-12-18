@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ALWAYS_STRIP, PRESETS, envFor, importAgentClient, keysInEnv } from './agents'
+import { ALWAYS_STRIP, PRESETS, PROVIDER_KEYS, accountStrip, envFor, importAgentClient, keysInEnv } from './agents'
 import type { ChatAgent } from './chat-types'
 
 const agent = (over: Partial<ChatAgent> = {}): ChatAgent => ({
@@ -32,6 +32,26 @@ test('envFor account strips every key variable and the auth token, keeps the res
 test('envFor account removes ANTHROPIC_API_KEY for claude-code even when keyVars no longer lists it', () => {
   const edited = agent({ id: 'claude-code', keyVars: [] })
   expect(envFor({ ANTHROPIC_API_KEY: 'secret', ANTHROPIC_AUTH_TOKEN: 'token', PATH: 'p' }, edited, 'account', undefined, undefined, 'linux')).toEqual({ PATH: 'p' })
+})
+
+test('envFor account strips every known key variable for every agent, also one whose own list is empty (OpenCode)', () => {
+  const opencode = PRESETS.find(a => a.id === 'opencode')
+  if (opencode === undefined) throw new Error('no opencode preset')
+  const keys = Object.fromEntries(PROVIDER_KEYS.map(k => [k, 'secret']))
+  expect(envFor({ ...keys, MISTRAL_API_KEY: 'm', PATH: 'p' }, opencode, 'account', undefined, undefined, 'linux')).toEqual({ PATH: 'p' })
+  // on Windows whatever the case of the name
+  expect(envFor({ openai_api_key: 'x', Groq_Api_Key: 'y', Path: 'C:/bin' }, opencode, 'account', undefined, undefined, 'win32')).toEqual({ Path: 'C:/bin' })
+  // a second Claude Code entry under another id loses ANTHROPIC_API_KEY too: the rule is on the variable, not the id
+  expect(envFor({ ANTHROPIC_API_KEY: 'k', PATH: 'p' }, agent({ id: 'claude-code-2', keyVars: [] }), 'account', undefined, undefined, 'linux')).toEqual({ PATH: 'p' })
+  // the key variables of the owner's own agents are stripped for every account chat
+  const mine = agent({ id: 'mine', keyVars: ['MINE_KEY'] })
+  expect(envFor({ MINE_KEY: 'k', PATH: 'p' }, opencode, 'account', undefined, undefined, 'linux', [mine])).toEqual({ PATH: 'p' })
+  // the API pool is unchanged: the chosen key is set, the rest of the environment stays
+  expect(envFor({ OPENAI_API_KEY: 'o', PATH: 'p' }, agent(), 'api', 'k', undefined, 'linux')).toEqual({ OPENAI_API_KEY: 'o', DEMO_API_KEY: 'k', PATH: 'p' })
+  expect(accountStrip([mine])).toContain('MINE_KEY')
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'MISTRAL_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'GROQ_API_KEY']) {
+    expect(accountStrip([])).toContain(k)
+  }
 })
 
 test('envFor on win32 strips a key variable whatever its case', () => {
@@ -68,6 +88,8 @@ test('keysInEnv returns names only, ignores empty values, and matches the name c
   expect(keysInEnv({ anthropic_api_key: 'x' }, PRESETS, 'win32')).toEqual(['ANTHROPIC_API_KEY'])
   // the platform is always given here: a test file runs where there is no `process` to default to
   expect(keysInEnv({}, PRESETS, 'linux')).toEqual([])
+  // the notice names every variable an account chat goes without, not only the agents' own
+  expect(keysInEnv({ OPENROUTER_API_KEY: 'x', MINE_KEY: 'y' }, [agent({ keyVars: ['MINE_KEY'] })], 'linux').sort()).toEqual(['MINE_KEY', 'OPENROUTER_API_KEY'])
   const json = JSON.stringify(keysInEnv({ ANTHROPIC_API_KEY: 'secret-value' }, PRESETS, 'linux'))
   expect(json.includes('secret-value')).toBe(false)
 })

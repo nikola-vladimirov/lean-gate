@@ -4,10 +4,12 @@ import type { Pool } from './chat-types'
 export interface LedgerData {
   days: Record<string, Record<string, number>>
   sessions: Record<string, number>
+  // The agent's own running total of each session when it last reported, so a session reopened later prices its first turn from it.
+  totals: Record<string, number>
   firstApiAsked: string[]
 }
 
-export const emptyLedger = (): LedgerData => ({ days: {}, sessions: {}, firstApiAsked: [] })
+export const emptyLedger = (): LedgerData => ({ days: {}, sessions: {}, totals: {}, firstApiAsked: [] })
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -30,6 +32,14 @@ export function addCost(d: LedgerData, sessionId: string, agentId: string, pool:
   bump(bucket, key, usd)
   bump(d.sessions, sessionId, usd)
 }
+
+export function setTotal(d: LedgerData, sessionId: string, usd: number): void {
+  if (!Number.isFinite(usd) || usd < 0) return
+  Object.defineProperty(d.totals, sessionId, { value: usd, writable: true, enumerable: true, configurable: true })
+}
+
+export const lastTotal = (d: LedgerData, sessionId: string): number | undefined =>
+  Object.prototype.hasOwnProperty.call(d.totals, sessionId) ? d.totals[sessionId] : undefined
 
 export function todayUsd(d: LedgerData, agentId: string, pool: Pool, now: Date): number {
   const bucket = d.days[dayKey(now)]

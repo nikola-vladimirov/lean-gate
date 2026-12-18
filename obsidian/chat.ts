@@ -39,6 +39,7 @@ import {
   turnDone,
   turnFailed,
   turnStart,
+  writeBlocked,
   type MapState,
 } from './chat-map'
 import type { Attachment, Caps, Chat, ChatAgent, ChatEvent, Engine, SessionRow, StartOptions } from './chat-types'
@@ -48,8 +49,9 @@ const WIN = process.platform === 'win32'
 // How long each step may take before the agent counts as not answering. A turn has no limit: the owner stops it.
 const WAIT = { init: 30_000, open: 90_000, replay: 600_000, quota: 8_000, list: 20_000 } as const
 const MAX_STDERR = 4096
-// Events kept for a listener that attaches later (the replay of an old session can be long).
+// Events kept for a listener that attaches later (the replay of an old session can be long); when full, the oldest DROP_HELD go at once.
 const MAX_HELD = 20_000
+const DROP_HELD = 2_000
 const MAX_FILE = 5 * 1024 * 1024
 const MAX_PAGES = 20
 const MAX_LISTED = 2000
@@ -172,9 +174,11 @@ async function readInside(root: string, p: ReadTextFileRequest): Promise<string>
     .join('\n')
 }
 
-async function writeInside(root: string, p: WriteTextFileRequest): Promise<void> {
+async function writeInside(root: string, p: WriteTextFileRequest, noWrite: readonly string[]): Promise<void> {
   if (p.content.length > MAX_FILE) throw new RequestError(-32602, 'The file is too large to write from here (over 5 MB).')
   const file = await inside(root, p.path)
+  // Obsidian's own settings and every plugin's code live there: a write could change this plugin's commands or plant code.
+  if (writeBlocked(file, noWrite, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`)
   await mkdir(dirname(file), { recursive: true })
   // shortcut: written in place, so a failed write can leave a partial file (the agent's own tools do the same); write to a temp file and rename if that ever matters.
   await writeFile(file, p.content, 'utf8')
@@ -195,6 +199,8 @@ class AcpChat implements Chat {
   // What the agent says before the first message (the start, the modes, the replay of a saved session) is kept, and every listener that
   // attaches is given it in order, so the host and the pane both see the start. It is dropped when the first message goes.
   private held: ChatEvent[] | undefined = []
+  // The start and the latest mode and commands are kept apart from `held`, so a long replay that fills it never pushes them out.
+  private readonly pinned = new Map<'started' | 'mode' | 'commands', ChatEvent>()
   private busy = false
   private closed = false
   private exited = false
@@ -206,7 +212,7 @@ class AcpChat implements Chat {
     this.o = o
     this.live = live
     this.agentId = o.agent.id
-    this.map = newState(o.resume !== undefined)
+    this.map = newState(o.resume !== undefined, o.baseUsd)
   }
 
   static async open(o: StartOptions, live: Set<AcpChat>): Promise<AcpChat> {
@@ -275,7 +281,7 @@ class AcpChat implements Chat {
       .onRequest(methods.client.session.requestPermission, ctx => this.ask(ctx.params, ctx.signal))
       .onRequest(methods.client.fs.readTextFile, async ctx => ({ content: await readInside(this.o.cwd, ctx.params) }))
       .onRequest(methods.client.fs.writeTextFile, async ctx => {
-        await writeInside(this.o.cwd, ctx.params)
+        await writeInside(this.o.cwd, ctx.params, this.o.noWrite ?? [])
         return {}
       })
   }
@@ -324,18 +330,24 @@ class AcpChat implements Chat {
 
   // Chunks of one message that are kept are joined, so a long replay is a few events, not thousands.
   private hold(held: ChatEvent[], e: ChatEvent): void {
+    if (e.kind === 'started' || e.kind === 'mode' || e.kind === 'commands') {
+      this.pinned.set(e.kind, e)
+      return
+    }
     const last = held.at(-1)
     if (last?.kind === 'text' && e.kind === 'text' && last.id === e.id && last.role === e.role && last.child === e.child) {
       held[held.length - 1] = { ...last, text: last.text + e.text }
       return
     }
-    if (held.length >= MAX_HELD) held.shift()
+    if (held.length >= MAX_HELD) held.splice(0, DROP_HELD)
     held.push(e)
   }
 
   on(listener: (e: ChatEvent) => void): () => void {
     this.listeners.add(listener)
-    for (const e of [...(this.held ?? [])]) this.deliver(listener, e)
+    if (this.held !== undefined) {
+      for (const e of [...this.pinned.values(), ...this.held]) this.deliver(listener, e)
+    }
     return () => {
       this.listeners.delete(listener)
     }
@@ -343,8 +355,9 @@ class AcpChat implements Chat {
 
   // ---- What the pane does
 
-  // Every turn ends in exactly one of `done`, `limit-hit` or `error` (a program that ended says so with `exit` instead), and the
-  // returned promise settles after it. It rejects only for a misuse: a chat that has ended, a turn already running, a bad picture.
+  // Every turn begins with `busy` true and ends in exactly one of `done`, `limit-hit` or `error` (a program that ended says so with `exit`
+  // instead), then `busy` false; the returned promise settles after that. It rejects only for a misuse: a chat that has ended, a turn
+  // already running, a bad picture (and then no `busy` is sent).
   async send(text: string, images: Attachment[] = []): Promise<void> {
     if (this.closed || this.exited) throw new Error('This chat has ended.')
     if (this.busy) throw new Error('A turn is already running. Stop it first.')
@@ -352,7 +365,9 @@ class AcpChat implements Chat {
     if ('problem' in built) throw new Error(built.problem)
     // The start is over: nothing is kept for a late listener from here on.
     this.held = undefined
+    this.pinned.clear()
     this.busy = true
+    this.emit({ kind: 'busy', busy: true })
     turnStart(this.map)
     try {
       const response = await this.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: built.blocks })
@@ -364,6 +379,7 @@ class AcpChat implements Chat {
       if (events.some(e => e.kind === 'limit-hit')) void this.refreshLimits()
     } finally {
       this.busy = false
+      this.emit({ kind: 'busy', busy: false })
     }
   }
 

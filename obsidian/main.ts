@@ -162,8 +162,13 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     workspace.onLayoutReady(() => {
       follow()
       // Names only, never the values. An account chat starts without these variables (agents.ts envFor), so this is a heads-up, not a fault.
-      const names = keysInEnv(process.env, this.chatHost.agents())
-      if (names.length > 0) new Notice(`API key variables found in your environment: ${names.join(', ')}. Account chats ignore them.`, 15000)
+      const names = keysInEnv(process.env, this.chatSettings.chatAgents)
+      if (names.length > 0) {
+        new Notice(
+          `API key variables found in your environment: ${names.join(', ')}. Account chats start without them and without the other common provider key variables; each agent's own saved login is left as it is.`,
+          15000,
+        )
+      }
     })
   }
 
@@ -641,7 +646,7 @@ class LeanGateSettings extends PluginSettingTab {
     if (!a.pools.includes('api')) return
     new Setting(containerEl)
       .setName(`${a.name}: daily API limit (USD)`)
-      .setDesc('A hard stop: past this much spent today, API chats are refused until tomorrow or until you raise it. Empty means no limit.')
+      .setDesc('Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. Empty means no limit.')
       .addText(text => {
         text.inputEl.type = 'number'
         text.inputEl.min = '0'

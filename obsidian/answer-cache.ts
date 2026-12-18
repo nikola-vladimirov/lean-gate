@@ -10,7 +10,7 @@ export const cacheKey = (question: string, notePath: string, noteMtime: number):
   JSON.stringify([question.trim(), notePath, noteMtime])
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const MAX_ENTRIES = 500
+const MAX_ENTRIES = 200
 
 // A hit counts only while it is under a day old: exactly 24 h is expired.
 export function getAnswer(d: CacheData, key: string, now: number): string | undefined {
@@ -20,7 +20,7 @@ export function getAnswer(d: CacheData, key: string, now: number): string | unde
   return e.answer
 }
 
-// At most 500 entries: when full, the oldest goes. Ties keep insertion order.
+// At most 200 entries: when full, the oldest goes. Ties keep insertion order.
 export function putAnswer(d: CacheData, key: string, answer: string, now: number): void {
   d.entries[key] = { answer, at: now }
   const pairs = Object.entries(d.entries).map(([k, v]) => [k, v.at] as const)

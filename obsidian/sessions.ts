@@ -69,6 +69,7 @@ export function mergeSessions(acp: SessionRow[], app: AppRecord[], own: OwnSessi
       archived: (o?.archived ?? false) || (p?.archived ?? false) || (a?.archived ?? false),
       live: live.has(id) || (a?.live ?? false),
       recentInApp: appRecent,
+      own: o !== undefined,
     })
   }
   rows.sort((x, y) => y.lastActivity - x.lastActivity)
@@ -108,18 +109,4 @@ export function relativeTime(ms: number, now: number): string {
   const isYesterday = date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate()
   if (isYesterday) return `yesterday ${time}`
   return `${two(date.getDate())}-${two(date.getMonth() + 1)}-${date.getFullYear()} ${time}`
-}
-
-// "resets in 2 h 15 min", from a unix time in seconds.
-export function countdown(resetsAt: number, now: number): string {
-  const ms = resetsAt * 1000 - now
-  if (ms <= 0) return 'resetting now'
-  const minutes = Math.floor(ms / 60_000)
-  if (minutes < 60) return `resets in ${minutes} min`
-  const hours = Math.floor(minutes / 60)
-  const rem = minutes % 60
-  if (hours < 24) return rem === 0 ? `resets in ${hours} h` : `resets in ${hours} h ${rem} min`
-  const days = Math.floor(hours / 24)
-  const remH = hours % 24
-  return remH === 0 ? `resets in ${days} d` : `resets in ${days} d ${remH} h`
 }

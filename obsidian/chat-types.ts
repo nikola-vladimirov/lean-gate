@@ -20,13 +20,14 @@ export interface Tokens { input: number; output: number; cacheRead: number; cach
 export type ChatEvent =
   | { kind: 'started'; sessionId: string; agent: string; pool: Pool; caps: Caps }
   | { kind: 'text'; id: string; child?: string; role: 'agent' | 'user' | 'thought'; text: string }
-  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string }
+  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string; toolKind?: string }   // toolKind: ACP's read, edit, execute, ...
   | { kind: 'child'; id: string; parentTool?: string; name: string; state: string }
   | { kind: 'ask'; id: string; title: string; options: Option[] }
   | { kind: 'commands'; commands: Command[] }
   | { kind: 'mode'; mode: string; modes: string[] }
   | { kind: 'limits'; limits: Limits }
   | { kind: 'cost'; turnUsd?: number; sessionUsd?: number; tokens?: Tokens }
+  | { kind: 'busy'; busy: boolean }             // a prompt turn began (true) or ended (false), whoever sent it
   | { kind: 'done'; stop: string }
   | { kind: 'limit-hit'; message: string }      // the turn was refused for an account limit
   | { kind: 'error'; message: string }
@@ -51,11 +52,14 @@ export interface StartOptions {
   env: Record<string, string>   // the whole environment for the child process, already built by envFor()
   cwd: string
   resume?: string
+  baseUsd?: number              // a resumed session: the agent's running total when this plugin last heard it, so the first turn is priced
+  noWrite?: string[]            // folders the agent's file writes may never touch, even under cwd (the vault's config folder)
 }
 
 export interface SessionRow {
   id: string; agent: string; title: string; cwd: string; lastActivity: number   // ms
   fromApp: boolean; archived: boolean; live: boolean; recentInApp: boolean
+  own: boolean                  // started by this plugin, so it can be renamed and archived here
 }
 
 export interface Engine {
@@ -75,8 +79,11 @@ export interface ChatHost {
   todayUsd(agentId: string, pool: Pool): number
   sessionUsd(sessionId: string): number
   fallbacks(exceptAgentId: string, exceptPool: Pool): { agentId: string; pool: Pool; label: string; todayUsd: number }[]
-  cachedAnswer(question: string, notePath: string | undefined): string | undefined
-  saveAnswer(question: string, notePath: string | undefined, answer: string): void
+  noteMtime(notePath: string): number | undefined   // the note's saved time, read when a question is asked; undefined: not a note of this vault
+  cachedAnswer(question: string, notePath: string, mtime: number): string | undefined
+  saveAnswer(question: string, notePath: string, mtime: number, answer: string): void
+  confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean>
+  openLink(url: string): Promise<void>   // only http(s), after the owner confirmed the host
   handoff(turns: Turn[]): string
   projectFolder(notePath: string | undefined): string | undefined
   pickFolder(): Promise<string | undefined>

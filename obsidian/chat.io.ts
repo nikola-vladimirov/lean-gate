@@ -59,9 +59,13 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } }, authMethods: [] } })
   else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 'fake-1', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } } })
   else if (msg.method === 'session/prompt') {
+    const text = (msg.params.prompt.find(b => b.type === 'text') || {}).text || ''
+    if (text === 'fail') return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
     say('hello ')
     say('there')
-    send({ id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } } })
+    const reply = () => send({ id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } } })
+    if (text === 'slow') setTimeout(reply, 400)
+    else reply()
   } else if (msg.id !== undefined) send({ id: msg.id, error: { code: -32601, message: 'no such method' } })
 })
 `
@@ -87,7 +91,10 @@ test('the engine hands what it held back at the start to every listener that att
     assert.deepEqual(pane, host)
     assert.deepEqual(host[1], { kind: 'mode', mode: 'default', modes: ['default', 'plan'] })
     await chat.send('hi')
-    assert.deepEqual(kinds(host).slice(2), ['text', 'text', 'cost', 'done'])
+    // a turn is framed by busy true and busy false, whoever sent it
+    assert.deepEqual(kinds(host).slice(2), ['busy', 'text', 'text', 'cost', 'done', 'busy'])
+    assert.deepEqual(host[2], { kind: 'busy', busy: true })
+    assert.deepEqual(host.at(-1), { kind: 'busy', busy: false })
     assert.deepEqual(pane, host)
     assert.equal(host.filter(e => e.kind === 'text').map(e => (e.kind === 'text' ? e.text : '')).join(''), 'hello there')
     assert.deepEqual(host.find(e => e.kind === 'cost'), { kind: 'cost', tokens: { input: 5, output: 2, cacheRead: 0, cacheWrite: 0 } })
@@ -98,6 +105,31 @@ test('the engine hands what it held back at the start to every listener that att
     // closing ends the program, and every listener hears it
     chat.close()
     await waitFor('the program to end', () => kinds(host).includes('exit') && kinds(pane).includes('exit') && kinds(late).includes('exit'), 15_000)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('busy: a failed turn still ends with busy false, and a send refused while a turn runs says nothing', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir)
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+    const seen = listen(chat)
+    await chat.send('fail')
+    assert.deepEqual(kinds(seen).slice(-3), ['busy', 'error', 'busy'])
+    assert.deepEqual(seen.at(-1), { kind: 'busy', busy: false })
+    // a second message while the first runs is refused, and no busy event comes of it (the pane is never left locked)
+    const slow = chat.send('slow')
+    const before = seen.length
+    await assert.rejects(chat.send('again'), /A turn is already running/)
+    assert.equal(seen.slice(before).filter(e => e.kind === 'busy').length, 0)
+    await slow
+    const busy = seen.filter(e => e.kind === 'busy').map(e => (e.kind === 'busy' ? e.busy : undefined))
+    assert.deepEqual(busy, [true, false, true, false])
+    chat.close()
   } finally {
     engine.stopAll()
     clean(dir)

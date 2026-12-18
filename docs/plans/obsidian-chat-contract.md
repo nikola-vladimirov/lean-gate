@@ -29,13 +29,14 @@ export interface Tokens { input: number; output: number; cacheRead: number; cach
 export type ChatEvent =
   | { kind: 'started'; sessionId: string; agent: string; pool: Pool; caps: Caps }
   | { kind: 'text'; id: string; child?: string; role: 'agent' | 'user' | 'thought'; text: string }
-  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string }
+  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string; toolKind?: string }   // toolKind: ACP's read, edit, execute, ...
   | { kind: 'child'; id: string; parentTool?: string; name: string; state: string }
   | { kind: 'ask'; id: string; title: string; options: Option[] }
   | { kind: 'commands'; commands: Command[] }
   | { kind: 'mode'; mode: string; modes: string[] }
   | { kind: 'limits'; limits: Limits }
   | { kind: 'cost'; turnUsd?: number; sessionUsd?: number; tokens?: Tokens }
+  | { kind: 'busy'; busy: boolean }             // a prompt turn began (true) or ended (false), whoever sent it
   | { kind: 'done'; stop: string }
   | { kind: 'limit-hit'; message: string }      // the turn was refused for an account limit
   | { kind: 'error'; message: string }
@@ -62,11 +63,14 @@ export interface StartOptions {
   env: Record<string, string>   // the whole environment for the child process, already built by envFor()
   cwd: string
   resume?: string
+  baseUsd?: number              // a resumed session: the agent's running total when this plugin last heard it, so the first turn is priced
+  noWrite?: string[]            // folders the agent's file writes may never touch, even under cwd (the vault's config folder)
 }
 
 export interface SessionRow {
   id: string; agent: string; title: string; cwd: string; lastActivity: number   // ms
   fromApp: boolean; archived: boolean; live: boolean; recentInApp: boolean
+  own: boolean                  // started by this plugin, so it can be renamed and archived here
 }
 
 export interface Engine {
@@ -86,8 +90,11 @@ export interface ChatHost {
   todayUsd(agentId: string, pool: Pool): number
   sessionUsd(sessionId: string): number
   fallbacks(exceptAgentId: string, exceptPool: Pool): { agentId: string; pool: Pool; label: string; todayUsd: number }[]
-  cachedAnswer(question: string, notePath: string | undefined): string | undefined
-  saveAnswer(question: string, notePath: string | undefined, answer: string): void
+  noteMtime(notePath: string): number | undefined   // the note's saved time, read when a question is asked; undefined: not a note of this vault
+  cachedAnswer(question: string, notePath: string, mtime: number): string | undefined
+  saveAnswer(question: string, notePath: string, mtime: number, answer: string): void
+  confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean>
+  openLink(url: string): Promise<void>   // only http(s), after the owner confirmed the host
   handoff(turns: Turn[]): string
   projectFolder(notePath: string | undefined): string | undefined
   pickFolder(): Promise<string | undefined>
@@ -162,5 +169,20 @@ What changed from the first version of this contract while the cards were put to
 - **ChatHost.** `record` is gone: the host listens to each chat it starts and records its cost itself (only a turn's own `turnUsd`). `setChatReady(ready)` and `noteAsked(path)` are in: the pane says when a chat is open and waiting (the note timer may speak) and when the owner asked about a note. `start` asks once per session before an API chat (the pane does not ask), and keeps the session ids it asked about in `LedgerData.firstApiAsked`.
 - **Engine.** `Chat.on` gives every listener that attaches before the first send what the chat said at its start, so the host and the pane both see `started`, the modes and the replay of a saved session.
 - **API pool.** `envFor` also removes `ALWAYS_STRIP` for the API pool.
-- **Files added.** `host.ts` (`Host`, `HostBacking`, the question window `ask`, `defaultClaudeExe`); `host-parts.ts` (`ChatSettings`, `ChatData`, `readChat(raw, appRecordsDefault)`, `capOf`, `withCap`, `mergeImported`, `keyId`, `poolName`); `chat-view-parts.ts` (the pane's sizes, words, cost line and `defang`); `app-records.ts` (`readAppRecords`, `APP_RECORDS_DEFAULT`); `chat.io.ts` (run by `npm test` through `io-check.mjs`: a small agent made for the test, the records reader, and one short real turn each with Claude Code on the account pool and OpenCode).
+- **Files added.** `host.ts` (`Host`, `HostBacking`, the question window `ask`, `defaultClaudeExe`); `host-parts.ts` (`ChatSettings`, `ChatData`, `readChat(raw, appRecordsDefault)`, `capOf`, `withCap`, `mergeImported`, `keyId`, `poolName`); `chat-view-parts.ts` (the pane's sizes, words and cost line; since review round 1 also `parseMd`, `parseInline`, `safeUrl`, `cacheable`, `mayChange`, and no longer `defang`); `app-records.ts` (`readAppRecords`, `APP_RECORDS_DEFAULT`); `chat.io.ts` (run by `npm test` through `io-check.mjs`: a small agent made for the test, the records reader, and one short real turn each with Claude Code on the account pool and OpenCode).
 - **Plugin.** `manifest.json` asks for Obsidian 1.11.4 (secret storage). `obsidian/package.json` depends on `@agentclientprotocol/sdk` 2.15.0 (imported as `@agentclientprotocol/sdk/unstable`) and `zod` 4.6.7, its peer; `main.js` carries both.
+
+## Review round 1 (2026-12-19)
+
+What the fixes of `.lean-gate-briefs/chat/review-1.md` changed in this contract.
+
+- **Agent text is drawn by the pane itself.** Obsidian's `MarkdownRenderer` is no longer used for agent text: it fetched images an agent could slip past a regex, and it ran fenced blocks through other plugins' processors (`dataviewjs` runs JavaScript). `parseMd` turns the text into a tree of paragraphs, headings, code blocks (text, the language only as a label), lists, quotes, tables (plain text rows), rules, bold, italic, inline code and links; `chat-view.ts` draws the tree with elements and text nodes only. No image, HTML, embed or wikilink is ever resolved. A link shows its words and its address; it opens only on a click, through `ChatHost.openLink`, for http(s) only, after a window that names its host.
+- **`busy`.** The engine sends `{ kind: 'busy', busy: true }` when a prompt turn begins, whoever sent it (the pane, the note timer, a fallback), and `busy: false` after its `done`, `limit-hit` or `error`. A `send` refused for a misuse sends neither. The pane's Working state and Stop come only from these; text that comes with no turn running is drawn and never locks the composer.
+- **`Chat.on`.** `started` and the latest `mode` and `commands` are kept apart from the 20000 events held for a late listener, so a long replay never pushes them out; when the held events are full the oldest 2000 go at once.
+- **The cap gate.** The host hands out an API chat wrapped by `gated` (host-parts.ts): every `send` checks the daily cap first, so the note timer and a fallback cannot spend past it. A turn already running is not cut off (its price is known only at its end); the setting's words say so.
+- **Cost.** `LedgerData.totals` keeps the agent's running total of each session when it last reported. `Host.start` passes it as `StartOptions.baseUsd` when a session is resumed, and the first turn is priced from it (a total below it means the agent's counter started again, so the whole total is the turn's). Each session that reports a cost (the chat's own, or a subagent's) is compared with its own last total.
+- **Answer cache.** The note's saved time is read when the question is asked (`noteMtime`) and is part of the key; the answer is saved only when the turn ended normally, the note's saved time is still the same, and no tool call of the turn may have changed a file (`cacheable`, `mayChange`: only `read`, `search`, `think` and `fetch` count as looking). At most 200 answers of up to 2000 characters are kept.
+- **Account chats.** `envFor(base, agent, pool, apiKey, claudeExe, platform?, known?)`: the account pool removes `PROVIDER_KEYS` (the common provider key variables) and the key variables of every agent known (the presets and the owner's own), whatever the agent; `keysInEnv` names the same list. `claudeExe` is passed only when the file exists.
+- **Agents.** An agent id is kept as given (up to 64 characters, not blank, no control character, no `|`, not `__proto__`, `constructor` or `prototype`), so an imported agent survives a restart; `mergeImported` checks every imported agent by `readAgent`'s rules. `keyId` gives each agent id its own secret: a plain id (lower-case words joined by single dashes, as every preset's) as it is, any other in hex after `x--`.
+- **Files.** A write the agent asks for is refused in any `.obsidian` folder and under the vault's config folder (`StartOptions.noWrite`), even inside the chat's folder. A relative PATH entry is never searched for a program.
+- **Sessions.** `SessionRow.own` marks the sessions this plugin started; only they have Rename and Archive. The countdown of both panes is `until` (no countdown when the reset time is unknown). The desktop app's records are kept 60 seconds.

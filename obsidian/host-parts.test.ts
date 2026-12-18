@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
-import type { ChatAgent } from './chat-types'
-import { ANSWER_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, keyId, mergeImported, poolName, readChat, withCap } from './host-parts'
+import type { Chat, ChatAgent } from './chat-types'
+import { ANSWER_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, gated, keyId, mergeImported, poolName, readChat, withCap } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -16,7 +16,7 @@ const day = (ago: number): string => {
 test('host: nothing saved, or a data.json of an older version, gives the defaults', () => {
   expect(NOTHING.settings.chatAgents.map(a => a.id)).toEqual(PRESETS.map(a => a.id))
   expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '' })
-  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
+  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, totals: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
   expect(readChat(null, 'D:/records')).toEqual(NOTHING)
   expect(readChat('text', 'D:/records')).toEqual(NOTHING)
   // the file of the version before the chat: the two lean-gate paths and nothing else
@@ -47,7 +47,11 @@ test('host: a damaged agent is dropped, a repeated id is read once, and no valid
     { id: 'ok', name: 'OK', command: 'ok-acp' },
     'not an object',
     { id: '', command: 'x' },
-    { id: 'has a space', command: 'x' },
+    { id: '   ', command: 'x' },
+    { id: 'a|b', command: 'x' },
+    { id: 'line\nbreak', command: 'x' },
+    { id: '__proto__', command: 'x' },
+    { id: 'x'.repeat(65), command: 'x' },
     { id: 'no-command', command: '   ' },
     { id: 'bad-args', command: 'x', args: [1] },
     { id: 'bad-var', command: 'x', keyVars: ['has space'] },
@@ -55,6 +59,8 @@ test('host: a damaged agent is dropped, a repeated id is read once, and no valid
   ]
   const out = readChat({ chatAgents: list }, 'x').settings.chatAgents
   expect(out).toEqual([{ id: 'ok', name: 'OK', command: 'ok-acp', args: [], keyVars: [], enabled: false, pools: ['account'] }])
+  // an id is kept as it was given (an import may say "My Agent"), so it is still there after a restart
+  expect(readChat({ chatAgents: [{ id: 'My Agent', command: 'x' }] }, 'x').settings.chatAgents.map(a => a.id)).toEqual(['My Agent'])
   expect(readChat({ chatAgents: [] }, 'x').settings.chatAgents.length).toBe(PRESETS.length)
   expect(readChat({ chatAgents: [{ id: 'only-bad', command: 5 }] }, 'x').settings.chatAgents.length).toBe(PRESETS.length)
   expect(readChat({ chatAgents: 'junk' }, 'x').settings.chatAgents.length).toBe(PRESETS.length)
@@ -84,9 +90,10 @@ test('host: the default pool, the delay, the paths and the caps are checked', ()
   expect(readChat({ appRecordsDir: '  E:/x  ' }, 'D').settings.appRecordsDir).toBe('E:/x')
   expect(readChat({ appRecordsDir: 5 }, 'D').settings.appRecordsDir).toBe('D')
   expect(readChat({ claudeExe: ' E:/c.exe ' }, 'D').settings.claudeExe).toBe('E:/c.exe')
-  // a cap is a positive number for an agent id; a key that could reach the prototype is not one
-  const caps: unknown = JSON.parse('{"claude-code":5,"__proto__":3,"bad key":2,"mine":0,"other":-1,"text":"4"}')
-  expect(readChat({ capUsd: caps }, 'x').settings.capUsd).toEqual({ 'claude-code': 5 })
+  // a cap is a positive number for an agent id (one with a space included, as an imported agent may have); a key that could reach the
+  // prototype or that the ledger cannot keep is not one
+  const caps: unknown = JSON.parse('{"claude-code":5,"__proto__":3,"My Agent":2,"a|b":2,"mine":0,"other":-1,"text":"4"}')
+  expect(readChat({ capUsd: caps }, 'x').settings.capUsd).toEqual({ 'claude-code': 5, 'My Agent': 2 })
 })
 
 test('host: the ledger keeps well-formed days and numbers, and only the last 60 days', () => {
@@ -99,9 +106,10 @@ test('host: the ledger keeps well-formed days and numbers, and only the last 60 
       [day(1)]: 'text',
     },
     sessions: { s1: 3, s2: -2, s3: 'x' },
+    totals: { s1: 4.25, s2: -1, s3: 'x' },
     firstApiAsked: ['s1', 5],
   }
-  expect(readChat({ ledger }, 'x').data.ledger).toEqual({ days: { [day(0)]: { 'claude-code|api': 1.5 }, [day(59)]: { 'a|api': 2 } }, sessions: { s1: 3 }, firstApiAsked: [] })
+  expect(readChat({ ledger }, 'x').data.ledger).toEqual({ days: { [day(0)]: { 'claude-code|api': 1.5 }, [day(59)]: { 'a|api': 2 } }, sessions: { s1: 3 }, totals: { s1: 4.25 }, firstApiAsked: [] })
   expect(readChat({ ledger: { firstApiAsked: ['s1', 's2'] } }, 'x').data.ledger.firstApiAsked).toEqual(['s1', 's2'])
   expect(readChat({ ledger: 'junk' }, 'x').data.ledger).toEqual(NOTHING.data.ledger)
 })
@@ -165,14 +173,58 @@ test('host: importing from Agent Client updates the agents this plugin knows und
   for (const id of ['claude-code-acp', 'codex-acp', 'gemini-cli', 'kiro-cli', 'hermes-agent', 'pi-acp', 'grok-build']) {
     expect(mergeImported(ours, [theirs(id)]).length).toBe(ours.length)
   }
+  // an imported agent is checked by the rules data.json is read back with: one they would drop at the next start is skipped now, and
+  // one they keep (an id with a space) is added as it is
+  const kept = mergeImported(ours, [theirs('My Agent'), theirs('bad|id'), theirs('long-args', { args: ['x'.repeat(501)] }), theirs('no-cmd', { command: '  ' })])
+  expect(kept.map(a => a.id)).toEqual([...ours.map(a => a.id), 'My Agent'])
   // the list stays within its bound
   const full = Array.from({ length: MAX_AGENTS }, (_, i) => theirs(`full-${i}`))
   expect(mergeImported(full, [theirs('one-more')]).length).toBe(MAX_AGENTS)
 })
 
 test('host: a secret is named by a safe id, and a pool by its words', () => {
-  expect(keyId('claude-code')).toBe('lean-gate-key-claude-code')
-  expect(keyId('My_Agent.1')).toBe('lean-gate-key-my-agent-1')
+  // a preset's id is used as it is, so keys saved before stay found
+  for (const p of PRESETS) expect(keyId(p.id)).toBe(`lean-gate-key-${p.id}`)
+  expect(keyId('My_Agent.1')).toBe('lean-gate-key-x--4d795f4167656e742e31')
+  // every id has a secret of its own: ids that differ only by case or by a dot and a dash never share one
+  const ids = ['my-agent', 'my.agent', 'My-Agent', 'my--agent', 'codex', 'Codex', 'x--6d79', '-a', 'a-']
+  const secretIds = ids.map(keyId)
+  expect(new Set(secretIds).size).toBe(ids.length)
+  for (const s of secretIds) expect(/^[a-z0-9-]+$/.test(s)).toBe(true)
   expect(poolName('api')).toBe('API key')
   expect(poolName('account')).toBe('account')
+})
+
+test('host: every turn of a gated chat passes the check first, and a refused turn never reaches the agent', async () => {
+  const sent: string[] = []
+  const inner: Chat = {
+    sessionId: 's1',
+    caps: { images: true, load: true, list: false, subagents: false, quota: false },
+    send: async text => {
+      sent.push(text)
+    },
+    answer: () => undefined,
+    setMode: async () => undefined,
+    stop: async () => undefined,
+    close: () => undefined,
+    on: () => () => undefined,
+  }
+  let capReached = false
+  const chat = gated(inner, () => {
+    if (capReached) throw new Error('The daily API limit is reached.')
+  })
+  expect(chat.sessionId).toBe('s1')
+  expect(chat.caps.images).toBe(true)
+  await chat.send('first')
+  // the cap is crossed: the pane's message and the note timer's are both refused, whoever sends
+  capReached = true
+  let refused = ''
+  await chat.send('Open note: x').catch((e: unknown) => {
+    refused = e instanceof Error ? e.message : ''
+  })
+  expect(refused).toBe('The daily API limit is reached.')
+  expect(sent).toEqual(['first'])
+  capReached = false
+  await chat.send('again')
+  expect(sent).toEqual(['first', 'again'])
 })

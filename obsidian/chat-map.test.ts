@@ -16,11 +16,13 @@ import {
   promptOf,
   resumeHow,
   rowsOf,
+  spentSince,
   startProblem,
   tokensOf,
   turnDone,
   turnFailed,
   turnStart,
+  writeBlocked,
   type LaunchHost,
   type MapState,
 } from './chat-map'
@@ -128,13 +130,14 @@ test('S1: what the owner typed is not shown twice during a live turn, but a repl
 test('S1: a tool call and its updates are one row that keeps its title; text and edits become its detail', () => {
   const s = fresh()
   expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read src/a.ts', kind: 'read', status: 'pending' }))).toEqual([
-    { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'pending' },
+    { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'pending', toolKind: 'read' },
   ])
   const done = { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', title: null, content: [{ type: 'content', content: { type: 'text', text: 'line one' } }] }
-  expect(mapUpdate(s, note('root', done))).toEqual([{ kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'completed', detail: 'line one' }])
+  // the kind the call was announced with stays (the pane keeps an answer only when every call only looked)
+  expect(mapUpdate(s, note('root', done))).toEqual([{ kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'completed', detail: 'line one', toolKind: 'read' }])
   // A later update without content keeps what was shown.
   expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' }))).toEqual([
-    { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'failed', detail: 'line one' },
+    { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'failed', detail: 'line one', toolKind: 'read' },
   ])
   // An edit shows the path and the changed lines.
   const edit = { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit a.ts', status: 'in_progress', content: [{ type: 'diff', path: '/p/a.ts', oldText: 'a\nb', newText: 'a\nc' }] }
@@ -311,6 +314,53 @@ test('S1: a reopened session does not charge its history to the first turn', () 
   expect(turnDone(silent, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.1, sessionUsd: 5.3 }, { kind: 'done', stop: 'end_turn' }])
 })
 
+test('S1: the first turn after a resume is priced from the total this plugin last recorded for the session', () => {
+  // The ledger knew 5.00: the first live total of 5.30 means 0.30 was spent.
+  const known = newState(true, 5.0)
+  known.root = 'root'
+  turnStart(known)
+  mapUpdate(known, cost(5.3))
+  expect(turnDone(known, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.3, sessionUsd: 5.3 }, { kind: 'done', stop: 'end_turn' }])
+  // The agent's counter started again on the resume (a total under the known one): the whole total is this turn's.
+  const restarted = newState(true, 5.0)
+  restarted.root = 'root'
+  turnStart(restarted)
+  mapUpdate(restarted, cost(0.4))
+  expect(turnDone(restarted, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.4, sessionUsd: 0.4 }, { kind: 'done', stop: 'end_turn' }])
+  // A replayed history still does not count: the replay moves the base, the turn after it is priced from there.
+  const replay = newState(true, 5.0)
+  replay.root = 'root'
+  replay.replay = true
+  mapUpdate(replay, cost(5.1))
+  replay.replay = false
+  turnStart(replay)
+  mapUpdate(replay, cost(5.25))
+  expect(turnDone(replay, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.15, sessionUsd: 5.25 }, { kind: 'done', stop: 'end_turn' }])
+  // A base that is not a usable number is ignored.
+  expect(newState(true, Number.NaN).cost.base).toBeUndefined()
+  expect(newState(true, -1).cost.base).toBeUndefined()
+})
+
+test('S1: what a running total spent: the difference, the whole total after a restart, nothing known for an unknown start', () => {
+  expect(spentSince(1, 1.25, false)).toBe(0.25)
+  expect(spentSince(1, 1, true)).toBe(0)
+  expect(spentSince(1, 0.3, false)).toBe(0.3)
+  expect(spentSince(undefined, 0.7, false)).toBe(0.7)
+  expect(spentSince(undefined, 0.7, true)).toBeUndefined()
+})
+
+test('S1: each session that reports a cost is compared with its own last total, so a subagent never skews the chat\'s count', () => {
+  const s = fresh()
+  turnStart(s)
+  mapUpdate(s, cost(1.0))
+  // a subagent's own counter: its first total is what it spent
+  mapUpdate(s, note('kid1', { sessionUpdate: 'usage_update', cost: { amount: 0.1, currency: 'USD' } }))
+  // the chat's total moved by 0.20 since its own last report (before, the subagent's 0.10 was taken as the chat's base)
+  mapUpdate(s, cost(1.2))
+  mapUpdate(s, note('kid1', { sessionUpdate: 'usage_update', cost: { amount: 0.15, currency: 'USD' } }))
+  expect(turnDone(s, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 1.35, sessionUsd: 1.2 }, { kind: 'done', stop: 'end_turn' }])
+})
+
 test('S1: only dollars are priced; another unit, a negative or a missing amount says nothing', () => {
   const s = fresh()
   expect(mapUpdate(s, cost(3, 'credits'))).toEqual([])
@@ -434,8 +484,8 @@ test('S1: the sessions an agent lists become rows; a row without an id is skippe
     nextCursor: 'offset:50',
   }
   expect(rowsOf('agent-a', answer, new Set(['s2']))).toEqual([
-    { id: 's1', agent: 'agent-a', title: 'Fix login now', cwd: 'E:\\proj', lastActivity: Date.parse('2026-12-18T10:00:00.000Z'), fromApp: false, archived: false, live: false, recentInApp: false },
-    { id: 's2', agent: 'agent-a', title: '', cwd: 'E:\\proj', lastActivity: 0, fromApp: false, archived: true, live: true, recentInApp: false },
+    { id: 's1', agent: 'agent-a', title: 'Fix login now', cwd: 'E:\\proj', lastActivity: Date.parse('2026-12-18T10:00:00.000Z'), fromApp: false, archived: false, live: false, recentInApp: false, own: false },
+    { id: 's2', agent: 'agent-a', title: '', cwd: 'E:\\proj', lastActivity: 0, fromApp: false, archived: true, live: true, recentInApp: false, own: false },
   ])
   expect(rowsOf('x', 'junk', new Set())).toEqual([])
 })
@@ -574,6 +624,30 @@ test('S1: on Windows what cannot be started safely is refused with the way out',
   expect(problemText(await launchFor('claude-agent-acp', [], host)).includes('Node.js was not found')).toBe(true)
   files.delete(OPENCODE_EXE)
   expect(problemText(await launchFor('opencode', [], host)).includes('was not found')).toBe(true)
+})
+
+test('S1: on Windows a relative PATH entry is never searched, so nothing is started from the chat\'s own folder', async () => {
+  const files = world()
+  files.set('./sneaky.exe', '')
+  files.set('bin/sneaky.exe', '')
+  const env = { Path: `.;bin;${PATH}`, PATHEXT: '.EXE' }
+  expect(problemText(await launchFor('sneaky', [], winHost(files, env))).includes('was not found')).toBe(true)
+  files.set('C:/tools/sneaky.exe', '')
+  expect(await launchFor('sneaky', [], winHost(files, env))).toEqual({ file: 'C:/tools/sneaky.exe', args: [] })
+  // a drive's top folder is a full path
+  files.set('D:/root.exe', '')
+  expect(await launchFor('root', [], winHost(files, { Path: 'D:\\', PATHEXT: '.EXE' }))).toEqual({ file: 'D:/root.exe', args: [] })
+})
+
+test('S1: an agent may not write in a .obsidian folder or under a folder it is barred from, even inside its own folder', () => {
+  const vaultConfig = 'E:/Vault/.config'
+  expect(writeBlocked('E:/Vault/.obsidian/plugins/lean-gate/data.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/sub/.Obsidian/x.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/.config/plugins/x/main.js', [vaultConfig], false)).toBe(true)
+  expect(writeBlocked('e:/vault/.CONFIG/app.json', [vaultConfig], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/notes/a.md', [vaultConfig], true)).toBe(false)
+  expect(writeBlocked('E:/Vault/.configs/a.md', [vaultConfig], true)).toBe(false)
+  expect(writeBlocked('E:/Vault/obsidian-notes/a.md', [''], true)).toBe(false)
 })
 
 test('S1: elsewhere a program is started by its name or full path, still without a shell', async () => {

@@ -1,7 +1,8 @@
 import { ItemView, Menu, Modal, Notice, type App, type WorkspaceLeaf } from 'obsidian'
 import type { ChatHost, Limit, Limits, SessionRow } from './chat-types'
+import { until } from './chat-view-parts'
 import { money } from './ledger'
-import { countdown, folderName, relativeTime } from './sessions'
+import { folderName, relativeTime } from './sessions'
 
 export const SESSIONS_VIEW = 'lean-gate-sessions'
 
@@ -249,7 +250,8 @@ export class SessionsView extends ItemView {
     if (row.fromApp) {
       meta.createSpan({ cls: 'lgc-app-tag', text: 'app' })
     }
-    if (!row.fromApp) {
+    // Rename and Archive change this plugin's own record, so only a session it started has them.
+    if (row.own) {
       const menuBtn = li.createEl('button', { cls: 'lgc-session-menu', attr: { 'aria-label': 'Session menu' } })
       menuBtn.setText('...')
       menuBtn.addEventListener('click', () => {
@@ -321,9 +323,10 @@ export class SessionsView extends ItemView {
       fill.setAttribute('aria-valuenow', String(pct))
       fill.setAttribute('aria-valuemin', '0')
       fill.setAttribute('aria-valuemax', '100')
-      const when = row.createDiv({ cls: 'lgc-limit-reset' })
-      when.setText(countdown(limit.resetsAt, Date.now()))
-      countdowns.push({ el: when, resetsAt: limit.resetsAt })
+      // The same words as the chat pane: no countdown when the agent gave no reset time.
+      const text = until(limit.resetsAt, Date.now())
+      if (text === '') return
+      countdowns.push({ el: row.createDiv({ cls: 'lgc-limit-reset', text }), resetsAt: limit.resetsAt })
     }
     add('5-hour', limits.fiveHour)
     add('7-day', limits.sevenDay)
@@ -332,7 +335,7 @@ export class SessionsView extends ItemView {
   private tick(): void {
     const now = Date.now()
     for (const c of this.countdowns) {
-      c.el.setText(countdown(c.resetsAt, now))
+      c.el.setText(until(c.resetsAt, now))
     }
   }
 

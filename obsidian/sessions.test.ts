@@ -36,8 +36,8 @@ test('D1: an app record keeps the known fields and ignores the rest', () => {
 test('D1: sessions merge by id, keep the own title, the app rows, the live set and the 2 minute window', () => {
   const now = 1_700_000_000_000
   const acp: SessionRow[] = [
-    { id: 'a', agent: 'claude-code', title: 'acp a', cwd: '/acp', lastActivity: now - 500_000, fromApp: false, archived: false, live: false, recentInApp: false },
-    { id: 'c', agent: 'agent-c', title: 'acp c', cwd: '/c', lastActivity: now - 10_000, fromApp: false, archived: false, live: false, recentInApp: false },
+    { id: 'a', agent: 'claude-code', title: 'acp a', cwd: '/acp', lastActivity: now - 500_000, fromApp: false, archived: false, live: false, recentInApp: false, own: false },
+    { id: 'c', agent: 'agent-c', title: 'acp c', cwd: '/c', lastActivity: now - 10_000, fromApp: false, archived: false, live: false, recentInApp: false, own: false },
   ]
   const app: AppRecord[] = [
     { cliSessionId: 'a', title: 'app a', cwd: '/app', archived: false, lastActivity: now - 200_000 },
@@ -60,11 +60,13 @@ test('D1: sessions merge by id, keep the own title, the app rows, the live set a
     archived: false,
     live: false,
     recentInApp: false,
+    own: true,
   })
-  expect(rows.find(r => r.id === 'b')).toMatchObject({ agent: 'claude-code', title: 'app b', fromApp: true, recentInApp: true })
-  expect(rows.find(r => r.id === 'c')).toMatchObject({ agent: 'agent-c', title: 'acp c', live: true, recentInApp: false })
+  // only a session this plugin started is its own (Rename and Archive are offered for it alone)
+  expect(rows.find(r => r.id === 'b')).toMatchObject({ agent: 'claude-code', title: 'app b', fromApp: true, recentInApp: true, own: false })
+  expect(rows.find(r => r.id === 'c')).toMatchObject({ agent: 'agent-c', title: 'acp c', live: true, recentInApp: false, own: false })
   expect(rows.find(r => r.id === 'd')).toMatchObject({ agent: 'claude-code', archived: true, recentInApp: false })
-  expect(rows.find(r => r.id === 'e')).toMatchObject({ agent: 'agent-e', archived: true, fromApp: false })
+  expect(rows.find(r => r.id === 'e')).toMatchObject({ agent: 'agent-e', archived: true, fromApp: false, own: true })
 })
 
 test('D1: a title is the local time, the date and the first six words on one line', () => {

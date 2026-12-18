@@ -50,6 +50,20 @@ var PRESETS = [
   { id: "grok", name: "Grok", command: "grok", args: ["agent", "stdio"], keyVars: ["XAI_API_KEY"], enabled: false, pools: ["account", "api"] }
 ];
 var ALWAYS_STRIP = ["ANTHROPIC_AUTH_TOKEN"];
+var PROVIDER_KEYS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "OPENAI_API_KEY",
+  "CODEX_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "MISTRAL_API_KEY",
+  "XAI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "GROQ_API_KEY"
+];
+var accountStrip = (agents) => [.../* @__PURE__ */ new Set([...PROVIDER_KEYS, ...[...PRESETS, ...agents].flatMap((a) => a.keyVars)])];
 function copyAgent(raw) {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return void 0;
   const o = raw;
@@ -92,7 +106,7 @@ function importAgentClient(data) {
   }
   return out;
 }
-function envFor(base, agent, pool, apiKey, claudeExe, platform = process.platform) {
+function envFor(base, agent, pool, apiKey, claudeExe, platform = process.platform, known = []) {
   const win = platform === "win32";
   const env = {};
   for (const [name, value] of Object.entries(base)) {
@@ -119,9 +133,7 @@ function envFor(base, agent, pool, apiKey, claudeExe, platform = process.platfor
   };
   const claude = agent.id === "claude-code";
   if (pool === "account") {
-    for (const name of agent.keyVars) drop(name);
-    for (const name of ALWAYS_STRIP) drop(name);
-    if (claude) drop("ANTHROPIC_API_KEY");
+    for (const name of accountStrip([...known, agent])) drop(name);
   } else {
     const target = agent.keyVars[0];
     if (apiKey === void 0 || apiKey.trim() === "" || target === void 0) throw new Error(`no API key for ${agent.name}`);
@@ -135,11 +147,9 @@ function envFor(base, agent, pool, apiKey, claudeExe, platform = process.platfor
 function keysInEnv(base, agents, platform = process.platform) {
   const lower = platform === "win32" ? new Map(Object.entries(base).map(([k, v]) => [k.toLowerCase(), v])) : void 0;
   const names = /* @__PURE__ */ new Set();
-  for (const agent of agents) {
-    for (const name of agent.keyVars) {
-      const value = lower === void 0 ? base[name] : lower.get(name.toLowerCase());
-      if (value !== void 0 && value !== "") names.add(name);
-    }
+  for (const name of accountStrip(agents)) {
+    const value = lower === void 0 ? base[name] : lower.get(name.toLowerCase());
+    if (value !== void 0 && value !== "") names.add(name);
   }
   return [...names];
 }
@@ -193,7 +203,8 @@ function mergeSessions(acp, app, own2, live, now) {
       fromApp: p !== void 0 || (a?.fromApp ?? false),
       archived: (o?.archived ?? false) || (p?.archived ?? false) || (a?.archived ?? false),
       live: live.has(id) || (a?.live ?? false),
-      recentInApp: appRecent
+      recentInApp: appRecent,
+      own: o !== void 0
     });
   }
   rows.sort((x, y) => y.lastActivity - x.lastActivity);
@@ -225,18 +236,6 @@ function relativeTime(ms, now) {
   const isYesterday = date3.getFullYear() === yesterday.getFullYear() && date3.getMonth() === yesterday.getMonth() && date3.getDate() === yesterday.getDate();
   if (isYesterday) return `yesterday ${time3}`;
   return `${two(date3.getDate())}-${two(date3.getMonth() + 1)}-${date3.getFullYear()} ${time3}`;
-}
-function countdown(resetsAt, now) {
-  const ms = resetsAt * 1e3 - now;
-  if (ms <= 0) return "resetting now";
-  const minutes = Math.floor(ms / 6e4);
-  if (minutes < 60) return `resets in ${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rem = minutes % 60;
-  if (hours < 24) return rem === 0 ? `resets in ${hours} h` : `resets in ${hours} h ${rem} min`;
-  const days = Math.floor(hours / 24);
-  const remH = hours % 24;
-  return remH === 0 ? `resets in ${days} d` : `resets in ${days} d ${remH} h`;
 }
 
 // app-records.ts
@@ -10958,7 +10957,7 @@ function modesOf(response) {
   if (mode === void 0) return void 0;
   return { mode, modes: list(m.availableModes).flatMap((x) => str(rec(x).id) ?? []) };
 }
-var newState = (resumed = false) => ({
+var newState = (resumed = false, base) => ({
   root: "",
   seq: 0,
   open: "",
@@ -10968,7 +10967,7 @@ var newState = (resumed = false) => ({
   modes: [],
   turn: false,
   replay: false,
-  cost: { moved: false, resumed }
+  cost: { ...base === void 0 || !Number.isFinite(base) || base < 0 ? {} : { base: micro(base) }, kids: /* @__PURE__ */ new Map(), moved: false, resumed }
 });
 function remember(m, key, value) {
   if (!m.has(key) && m.size >= MAX_TRACKED) {
@@ -11031,8 +11030,11 @@ function tool(s, u, child) {
   const title = str(u.title) ?? before?.title ?? str(u.name) ?? "Tool";
   const status = str(u.status) ?? before?.status ?? "pending";
   const detail = toolDetail(u) ?? before?.detail;
-  remember(s.tools, id, { title, status, detail });
-  const events = [{ kind: "tool", id, ...child === void 0 ? {} : { child }, title, status, ...detail === void 0 ? {} : { detail } }];
+  const toolKind = str(u.kind) ?? before?.toolKind;
+  remember(s.tools, id, { title, status, detail, toolKind });
+  const events = [
+    { kind: "tool", id, ...child === void 0 ? {} : { child }, title, status, ...detail === void 0 ? {} : { detail }, ...toolKind === void 0 ? {} : { toolKind } }
+  ];
   for (const item of list(u.content)) {
     const ref = rec(item);
     const kid = ref.type === "session" ? str(ref.sessionId) : void 0;
@@ -11082,17 +11084,22 @@ function commands(u) {
   }
   return [{ kind: "commands", commands: out }];
 }
-function usage(s, u) {
+function spentSince(before, total, unknownStart) {
+  if (before !== void 0) return micro(total >= before ? total - before : total);
+  return unknownStart ? void 0 : total;
+}
+function usage(s, u, sid) {
   const cost = rec(u.cost);
   const amount = num(cost.amount);
   if (amount === void 0 || amount < 0 || cost.currency !== "USD") return [];
   const c = s.cost;
   const total = micro(amount);
-  let spent;
-  if (c.base !== void 0) spent = micro(total >= c.base ? total - c.base : total);
-  else if (!c.resumed) spent = total;
-  c.base = total;
-  c.last = total;
+  const root = s.root === "" || sid === "" || sid === s.root;
+  const spent = spentSince(root ? c.base : c.kids.get(sid), total, root && c.resumed);
+  if (root) {
+    c.base = total;
+    c.last = total;
+  } else remember(c.kids, sid, total);
   if (s.replay) return [];
   if (s.turn) {
     if (spent !== void 0) c.turn = micro((c.turn ?? 0) + spent);
@@ -11128,7 +11135,7 @@ function byKind(s, kind, u, sid, child) {
       return mode === void 0 ? [] : [{ kind: "mode", mode, modes: [...s.modes] }];
     }
     case "usage_update":
-      return usage(s, u);
+      return usage(s, u, sid);
     case "subagent_update":
       return subagent(s, u);
     case "session_message":
@@ -11278,7 +11285,8 @@ function rowsOf(agent, response, live) {
       fromApp: false,
       archived: s.archived === true,
       live: live.has(id),
-      recentInApp: false
+      recentInApp: false,
+      own: false
     });
   }
   return rows;
@@ -11302,12 +11310,17 @@ function insideRoot(root, target, win) {
   const f = fold(t);
   return f === r || f.startsWith(`${r}/`) ? t : void 0;
 }
+function writeBlocked(target, noWrite, win) {
+  const parts = slash(target).split("/");
+  if (parts.some((p) => (win ? p.toLowerCase() : p) === ".obsidian")) return true;
+  return noWrite.some((dir) => dir !== "" && insideRoot(dir, target, win) !== void 0);
+}
 var KNOWN = [".exe", ".com", ".cmd", ".bat"];
 var SCRIPTS = [".js", ".mjs", ".cjs"];
 var dirOf = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 var extOf = (p) => /\.[A-Za-z0-9]{1,4}$/.exec(p.slice(p.lastIndexOf("/") + 1))?.[0]?.toLowerCase() ?? "";
 var envOf = (env, name) => Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1];
-var dirsOf = (env) => (envOf(env, "PATH") ?? "").split(";").map((d) => slash(d.trim().replace(/^"|"$/g, "")).replace(/\/+$/, "")).filter((d) => d !== "");
+var dirsOf = (env) => (envOf(env, "PATH") ?? "").split(";").map((d) => slash(d.trim().replace(/^"|"$/g, "")).replace(/\/+$/, "")).filter((d) => /^(?:[A-Za-z]:(?:\/|$)|\/)/.test(d));
 function runnable(env) {
   const given2 = (envOf(env, "PATHEXT") ?? "").toLowerCase().split(";").filter((e) => KNOWN.includes(e));
   return given2.length > 0 ? given2 : [".exe", ".cmd", ".bat"];
@@ -11891,6 +11904,7 @@ var WIN = process.platform === "win32";
 var WAIT = { init: 3e4, open: 9e4, replay: 6e5, quota: 8e3, list: 2e4 };
 var MAX_STDERR = 4096;
 var MAX_HELD = 2e4;
+var DROP_HELD = 2e3;
 var MAX_FILE2 = 5 * 1024 * 1024;
 var MAX_PAGES = 20;
 var MAX_LISTED = 2e3;
@@ -11979,9 +11993,10 @@ async function readInside(root, p) {
   const from = Math.max(0, (p.line ?? 1) - 1);
   return text.split("\n").slice(from, p.limit == null ? void 0 : from + p.limit).join("\n");
 }
-async function writeInside(root, p) {
+async function writeInside(root, p, noWrite) {
   if (p.content.length > MAX_FILE2) throw new RequestError(-32602, "The file is too large to write from here (over 5 MB).");
   const file = await inside(root, p.path);
+  if (writeBlocked(file, noWrite, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`);
   await (0, import_promises3.mkdir)((0, import_path2.dirname)(file), { recursive: true });
   await (0, import_promises3.writeFile)(file, p.content, "utf8");
 }
@@ -11993,6 +12008,8 @@ var AcpChat = class _AcpChat {
     // What the agent says before the first message (the start, the modes, the replay of a saved session) is kept, and every listener that
     // attaches is given it in order, so the host and the pane both see the start. It is dropped when the first message goes.
     this.held = [];
+    // The start and the latest mode and commands are kept apart from `held`, so a long replay that fills it never pushes them out.
+    this.pinned = /* @__PURE__ */ new Map();
     this.busy = false;
     this.closed = false;
     this.exited = false;
@@ -12001,7 +12018,7 @@ var AcpChat = class _AcpChat {
     this.o = o;
     this.live = live;
     this.agentId = o.agent.id;
-    this.map = newState(o.resume !== void 0);
+    this.map = newState(o.resume !== void 0, o.baseUsd);
   }
   static async open(o, live) {
     const chat = new _AcpChat(o, live);
@@ -12056,7 +12073,7 @@ var AcpChat = class _AcpChat {
   // What the agent may ask of this side. A quota report or an update the library cannot read is left out, never fatal.
   app() {
     return client({ name: "lean-gate" }).onNotification(methods.client.session.update, (ctx) => this.onUpdate(ctx.params)).onNotification(methods.client.quota.statusUpdate, (ctx) => this.emit({ kind: "limits", limits: limitsOf(ctx.params, Date.now()) })).onRequest(methods.client.session.requestPermission, (ctx) => this.ask(ctx.params, ctx.signal)).onRequest(methods.client.fs.readTextFile, async (ctx) => ({ content: await readInside(this.o.cwd, ctx.params) })).onRequest(methods.client.fs.writeTextFile, async (ctx) => {
-      await writeInside(this.o.cwd, ctx.params);
+      await writeInside(this.o.cwd, ctx.params, this.o.noWrite ?? []);
       return {};
     });
   }
@@ -12095,31 +12112,40 @@ var AcpChat = class _AcpChat {
   }
   // Chunks of one message that are kept are joined, so a long replay is a few events, not thousands.
   hold(held, e) {
+    if (e.kind === "started" || e.kind === "mode" || e.kind === "commands") {
+      this.pinned.set(e.kind, e);
+      return;
+    }
     const last = held.at(-1);
     if (last?.kind === "text" && e.kind === "text" && last.id === e.id && last.role === e.role && last.child === e.child) {
       held[held.length - 1] = { ...last, text: last.text + e.text };
       return;
     }
-    if (held.length >= MAX_HELD) held.shift();
+    if (held.length >= MAX_HELD) held.splice(0, DROP_HELD);
     held.push(e);
   }
   on(listener) {
     this.listeners.add(listener);
-    for (const e of [...this.held ?? []]) this.deliver(listener, e);
+    if (this.held !== void 0) {
+      for (const e of [...this.pinned.values(), ...this.held]) this.deliver(listener, e);
+    }
     return () => {
       this.listeners.delete(listener);
     };
   }
   // ---- What the pane does
-  // Every turn ends in exactly one of `done`, `limit-hit` or `error` (a program that ended says so with `exit` instead), and the
-  // returned promise settles after it. It rejects only for a misuse: a chat that has ended, a turn already running, a bad picture.
+  // Every turn begins with `busy` true and ends in exactly one of `done`, `limit-hit` or `error` (a program that ended says so with `exit`
+  // instead), then `busy` false; the returned promise settles after that. It rejects only for a misuse: a chat that has ended, a turn
+  // already running, a bad picture (and then no `busy` is sent).
   async send(text, images = []) {
     if (this.closed || this.exited) throw new Error("This chat has ended.");
     if (this.busy) throw new Error("A turn is already running. Stop it first.");
     const built = promptOf(text, images, this.caps.images);
     if ("problem" in built) throw new Error(built.problem);
     this.held = void 0;
+    this.pinned.clear();
     this.busy = true;
+    this.emit({ kind: "busy", busy: true });
     turnStart(this.map);
     try {
       const response = await this.agent.request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: built.blocks });
@@ -12130,6 +12156,7 @@ var AcpChat = class _AcpChat {
       if (events.some((e) => e.kind === "limit-hit")) void this.refreshLimits();
     } finally {
       this.busy = false;
+      this.emit({ kind: "busy", busy: false });
     }
   }
   answer(askId, optionId) {
@@ -12256,6 +12283,11 @@ function addCost(d, sessionId, agentId, pool, usd, now) {
   bump(bucket, key, usd);
   bump(d.sessions, sessionId, usd);
 }
+function setTotal(d, sessionId, usd) {
+  if (!Number.isFinite(usd) || usd < 0) return;
+  Object.defineProperty(d.totals, sessionId, { value: usd, writable: true, enumerable: true, configurable: true });
+}
+var lastTotal = (d, sessionId) => Object.prototype.hasOwnProperty.call(d.totals, sessionId) ? d.totals[sessionId] : void 0;
 function todayUsd(d, agentId, pool, now) {
   const bucket = d.days[dayKey(now)];
   if (bucket === void 0) return 0;
@@ -12346,20 +12378,226 @@ function statusOf(status) {
       return { word: status === "" ? "unknown" : clip3(status.replace(/_/g, " "), 24), cls: "is-wait" };
   }
 }
-var flat = (s) => s.replace(/!\[([^\]]*)\]\(/g, "[image: $1](").replace(/!\[([^\]]*)\]\[/g, "[image: $1][").replace(/\]\(\s*<?\s*(?:javascript|vbscript|data|file):/gi, "](#blocked:").replace(/<(?=[A-Za-z/!?])/g, "&lt;");
-function defang(md) {
-  let fence = "";
-  const out = [];
-  for (const line2 of md.split("\n")) {
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line2)?.[1];
-    if (mark !== void 0) {
-      if (fence === "") fence = mark;
-      else if (mark.startsWith(fence.charAt(0)) && mark.length >= fence.length && line2.trim() === mark) fence = "";
-      out.push(line2);
-    } else if (fence !== "") out.push(line2);
-    else out.push(line2.split(/(`+[^`]*`+)/).map((part, i) => i % 2 === 1 ? part : flat(part)).join(""));
+function cacheable(o) {
+  return o.stop === "end_turn" && o.answer.trim() !== "" && !o.changed && o.nowMtime === o.askedMtime;
+}
+var LOOKS = /* @__PURE__ */ new Set(["read", "search", "think", "fetch"]);
+var mayChange = (toolKind) => toolKind === void 0 || !LOOKS.has(toolKind);
+function safeUrl(url2) {
+  try {
+    const u = new URL(url2.trim());
+    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname !== "" ? { href: u.href, host: u.hostname } : void 0;
+  } catch {
+    return void 0;
   }
-  return out.join("\n");
+}
+var MAX_DEPTH = 8;
+var SCAN_TEXT = 500;
+var SCAN_URL = 2e3;
+var FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+var ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+var QUOTE = /^ {0,3}> ?(.*)$/;
+var INDENTED = /^(?: {4}|\t)/;
+function headingOf(line2) {
+  const m = /^ {0,3}(#{1,6})(?=[ \t]|$)/.exec(line2);
+  if (m === null) return void 0;
+  const text = line2.slice(m[0].length).trim();
+  return { level: (m[1] ?? "#").length, text: /^#+$/.test(text) ? "" : text.replace(/[ \t]+#+$/, "") };
+}
+var isRule = (line2) => {
+  const t = line2.replace(/[ \t]/g, "");
+  return /^ {0,3}\S/.test(line2) && t.length >= 3 && /^(?:-+|\*+|_+)$/.test(t);
+};
+function fenceOpen(line2) {
+  const m = FENCE.exec(line2);
+  if (m === null) return void 0;
+  const mark = m[1] ?? "";
+  const info = (m[2] ?? "").trim();
+  if (mark.startsWith("`") && info.includes("`")) return void 0;
+  return { mark, lang: info.split(/\s+/)[0] ?? "" };
+}
+var fenceCloses = (line2, mark) => {
+  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line2);
+  return m !== null && (m[1] ?? "").charAt(0) === mark.charAt(0) && (m[1] ?? "").length >= mark.length;
+};
+var startsBlock = (line2) => fenceOpen(line2) !== void 0 || headingOf(line2) !== void 0 || isRule(line2) || ITEM.test(line2) || QUOTE.test(line2);
+var cells = (row2) => row2.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+var isTableRule = (line2) => /^[ \t|:-]+$/.test(line2) && line2.includes("-") && cells(line2).every((c) => /^:?-+:?$/.test(c));
+function parseMd(md, depth = 0) {
+  const lines2 = md.replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines2.length) {
+    const line2 = lines2.at(i) ?? "";
+    if (line2.trim() === "") {
+      i++;
+      continue;
+    }
+    const fence = fenceOpen(line2);
+    if (fence !== void 0) {
+      const body = [];
+      i++;
+      while (i < lines2.length && !fenceCloses(lines2.at(i) ?? "", fence.mark)) body.push(lines2.at(i++) ?? "");
+      i++;
+      out.push({ t: "code", lang: fence.lang, s: body.join("\n") });
+      continue;
+    }
+    if (INDENTED.test(line2)) {
+      const body = [];
+      while (i < lines2.length && (INDENTED.test(lines2.at(i) ?? "") || (lines2.at(i) ?? "").trim() === "")) body.push((lines2.at(i++) ?? "").replace(INDENTED, ""));
+      while (body.length > 0 && (body.at(-1) ?? "").trim() === "") body.pop();
+      out.push({ t: "code", lang: "", s: body.join("\n") });
+      continue;
+    }
+    const heading2 = headingOf(line2);
+    if (heading2 !== void 0) {
+      out.push({ t: "h", level: heading2.level, c: parseInline(heading2.text, depth) });
+      i++;
+      continue;
+    }
+    if (isRule(line2)) {
+      out.push({ t: "hr" });
+      i++;
+      continue;
+    }
+    if (QUOTE.test(line2)) {
+      const body = [];
+      while (i < lines2.length && QUOTE.test(lines2.at(i) ?? "")) body.push(QUOTE.exec(lines2.at(i++) ?? "")?.[1] ?? "");
+      out.push(depth >= MAX_DEPTH ? { t: "p", c: [{ t: "text", s: body.join("\n") }] } : { t: "quote", c: parseMd(body.join("\n"), depth + 1) });
+      continue;
+    }
+    const item = ITEM.exec(line2);
+    if (item !== null) {
+      const ordered = /\d/.test(item[1] ?? "");
+      const items = [];
+      while (i < lines2.length) {
+        const l = lines2.at(i) ?? "";
+        const m = ITEM.exec(l);
+        const last = items.at(-1);
+        if (m !== null && /\d/.test(m[1] ?? "") === ordered) items.push([m[2] ?? ""]);
+        else if (m === null && l.trim() !== "" && last !== void 0 && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim());
+        else break;
+        i++;
+      }
+      out.push({ t: "list", ordered, items: items.map((parts) => parseInline(parts.join("\n"), depth)) });
+      continue;
+    }
+    if (line2.includes("|") && isTableRule(lines2.at(i + 1) ?? "")) {
+      const rows = [cells(line2)];
+      i += 2;
+      while (i < lines2.length && (lines2.at(i) ?? "").includes("|") && (lines2.at(i) ?? "").trim() !== "") rows.push(cells(lines2.at(i++) ?? ""));
+      out.push({ t: "table", rows });
+      continue;
+    }
+    const para = [line2.trim()];
+    i++;
+    while (i < lines2.length && (lines2.at(i) ?? "").trim() !== "" && !startsBlock(lines2.at(i) ?? "")) para.push((lines2.at(i++) ?? "").trim());
+    out.push({ t: "p", c: parseInline(para.join("\n"), depth) });
+  }
+  return out;
+}
+function closing(s, open3, a, b, scan) {
+  let level = 0;
+  for (let k = open3; k < s.length && k < open3 + scan; k++) {
+    const ch = s.charAt(k);
+    if (ch === "\\") k++;
+    else if (ch === a) level++;
+    else if (ch === b && --level === 0) return k;
+  }
+  return -1;
+}
+function linkAt(s, at) {
+  const close = closing(s, at, "[", "]", SCAN_TEXT);
+  if (close < 0 || s.charAt(close + 1) !== "(") return void 0;
+  const end = closing(s, close + 1, "(", ")", SCAN_URL);
+  if (end < 0) return void 0;
+  const inner = s.slice(close + 2, end).trim();
+  const url2 = (/^<([^>]*)>/.exec(inner)?.[1] ?? inner.split(/\s+/)[0] ?? "").trim();
+  return { text: s.slice(at + 1, close), url: url2, end: end + 1 };
+}
+var PUNCT = /[!-/:-@[-`{-~]/;
+function parseInline(s, depth = 0) {
+  const out = [];
+  let buf = "";
+  const flush = () => {
+    if (buf !== "") out.push({ t: "text", s: buf });
+    buf = "";
+  };
+  const missing = /* @__PURE__ */ new Set();
+  const find = (mark, from) => {
+    if (missing.has(mark)) return -1;
+    const at = s.indexOf(mark, from);
+    if (at < 0) missing.add(mark);
+    return at;
+  };
+  let i = 0;
+  while (i < s.length) {
+    const ch = s.charAt(i);
+    if (ch === "\\" && PUNCT.test(s.charAt(i + 1))) {
+      buf += s.charAt(i + 1);
+      i += 2;
+      continue;
+    }
+    if (ch === "\n") {
+      flush();
+      out.push({ t: "br" });
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      let n = 1;
+      while (s.charAt(i + n) === "`") n++;
+      const run2 = "`".repeat(n);
+      let at = find(run2, i + n);
+      while (at >= 0 && (s.charAt(at + n) === "`" || s.charAt(at - 1) === "`")) at = s.indexOf(run2, at + n);
+      if (at < 0) {
+        missing.add(run2);
+        buf += run2;
+        i += n;
+        continue;
+      }
+      flush();
+      out.push({ t: "code", s: s.slice(i + n, at).replace(/\n/g, " ") });
+      i = at + n;
+      continue;
+    }
+    if (ch === "<") {
+      const auto = /^<(https?:\/\/[^\s<>]+)>/.exec(s.slice(i, i + SCAN_URL));
+      if (auto !== null) {
+        flush();
+        out.push({ t: "link", text: auto[1] ?? "", url: auto[1] ?? "" });
+        i += auto[0].length;
+        continue;
+      }
+    }
+    if ((ch === "[" || ch === "!" && s.charAt(i + 1) === "[") && find("](", i) >= 0) {
+      const image = ch === "!";
+      const link2 = linkAt(s, image ? i + 1 : i);
+      if (link2 !== void 0) {
+        flush();
+        out.push({ t: "link", text: image ? `image: ${link2.text}` : link2.text, url: link2.url });
+        i = link2.end;
+        continue;
+      }
+    }
+    if ((ch === "*" || ch === "_") && depth < MAX_DEPTH) {
+      const strong = s.charAt(i + 1) === ch;
+      const mark = strong ? ch + ch : ch;
+      const wordy = ch === "_" && /\w/.test(s.charAt(i - 1));
+      let at = wordy || /\s/.test(s.charAt(i + mark.length)) ? -1 : find(mark, i + mark.length);
+      if (strong && at >= 0 && s.charAt(at + 2) === ch) at++;
+      if (at > i + mark.length) {
+        flush();
+        out.push({ t: strong ? "strong" : "em", c: parseInline(s.slice(i + mark.length, at), depth + 1) });
+        i = at + mark.length;
+        continue;
+      }
+    }
+    buf += ch;
+    i++;
+  }
+  flush();
+  return out;
 }
 
 // chat-view.ts
@@ -12373,6 +12611,7 @@ var MAX_DETAIL2 = 4e3;
 var PAINT_MS = 120;
 var TICK_MS = 3e4;
 var BUSY_WORDS = "Wait for the answer, or press Stop.";
+var HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"];
 async function shrink(file) {
   if (!/^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type)) throw new Error("Only PNG, JPEG, GIF, WebP and BMP images can be attached.");
   if (file.size > MAX_IMAGE_BYTES) throw new Error("That image is over 20 MB.");
@@ -12409,9 +12648,12 @@ var ChatView = class extends import_obsidian.ItemView {
     this.pool = "account";
     this.cwd = "";
     this.sessionId = "";
+    // busy: a turn runs, as the engine says ('busy' events), whoever sent it. sending: the pane is sending a message of its own.
     this.busy = false;
+    this.sending = false;
+    // A tool call of the running turn may have changed a file, so its answer is not kept in the answer cache.
+    this.changed = false;
     this.starting = false;
-    this.replaying = false;
     this.idle = false;
     this.resumed = false;
     this.turns = [];
@@ -12502,6 +12744,10 @@ var ChatView = class extends import_obsidian.ItemView {
   // Starts a session now (a new chat, or a session picked from the list). A failure is told in the pane, not thrown.
   async startWith(o) {
     await this.ready;
+    if (this.busy || this.sending) {
+      const go = await this.host.confirm({ title: "Stop the running turn?", lines: ["The agent is still working. Opening another chat ends this turn and clears the conversation on screen."], yes: "Stop and open" });
+      if (!go) return;
+    }
     try {
       await this.begin(o, false);
       this.input.focus();
@@ -12518,7 +12764,7 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   // Tells the plugin when a chat is open and waiting for the owner, which is when the note timer may speak.
   report() {
-    const idle = this.chat !== void 0 && !this.busy && !this.starting && !this.closed;
+    const idle = this.chat !== void 0 && !this.busy && !this.sending && !this.starting && !this.closed;
     if (idle === this.idle) return;
     this.idle = idle;
     this.host.setChatReady(idle);
@@ -12557,7 +12803,7 @@ var ChatView = class extends import_obsidian.ItemView {
   syncHead() {
     const agents = this.enabled();
     const agent = agents.find((a) => a.id === this.agentId);
-    const lock = this.busy || this.starting;
+    const lock = this.busy || this.sending || this.starting;
     this.agentSel.empty();
     for (const a of agents) this.agentSel.createEl("option", { text: a.name, value: a.id });
     this.agentSel.value = this.agentId;
@@ -12582,7 +12828,7 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   drawBusy() {
     this.stopBtn.disabled = !this.busy;
-    this.sendBtn.disabled = this.busy || this.starting;
+    this.sendBtn.disabled = this.busy || this.sending || this.starting;
     this.list.setAttribute("aria-busy", String(this.busy));
     this.workEl.setText(this.starting ? "Starting..." : this.busy ? "Working..." : "");
     this.syncHead();
@@ -12683,6 +12929,7 @@ var ChatView = class extends import_obsidian.ItemView {
     this.modes = [];
     this.commands = [];
     this.lastId = "";
+    for (const en of this.entries.values()) window.clearTimeout(en.timer);
     this.entries.clear();
     this.tools.clear();
     this.cards.clear();
@@ -12698,17 +12945,15 @@ var ChatView = class extends import_obsidian.ItemView {
       this.showEmpty();
       this.turns = [];
       this.handoff = void 0;
-      this.busy = false;
       this.pending = void 0;
       this.refused = void 0;
       this.last = void 0;
     }
+    this.busy = false;
     this.say("");
-    this.replaying = true;
     this.off = chat.on((e) => {
       if (chat === this.chat) this.handle(e);
     });
-    this.replaying = false;
     this.drawBusy();
     this.drawMode();
     this.drawCost();
@@ -12716,7 +12961,7 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   // The header's agent or pool changed: a new session, and the conversation so far goes along as a summary.
   async switchTo(o) {
-    if (this.busy) {
+    if (this.busy || this.sending) {
       this.say("Wait for the answer, or press Stop, before switching.");
       this.syncHead();
       return;
@@ -12765,11 +13010,10 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   // ---- What the agent says
   handle(e) {
-    if (e.kind === "text" && e.role !== "user" && e.child === void 0 && !this.busy && !this.replaying) {
-      this.turnEl = void 0;
-      this.setBusy(true);
-    }
     switch (e.kind) {
+      case "busy":
+        this.turnState(e.busy);
+        break;
       case "started":
         this.sessionId = e.sessionId;
         this.drawCost();
@@ -12816,6 +13060,15 @@ var ChatView = class extends import_obsidian.ItemView {
         break;
     }
   }
+  // The engine says when a turn begins and ends. A turn the pane did not send (the plugin's note context) gets its own block, and Stop
+  // works for it at once. Text that comes with no turn running is drawn and never locks the composer.
+  turnState(busy) {
+    if (busy) {
+      if (!this.sending) this.turnEl = void 0;
+      this.changed = false;
+    }
+    this.setBusy(busy);
+  }
   newTurn() {
     this.emptyEl.remove();
     this.costRow = void 0;
@@ -12856,13 +13109,13 @@ var ChatView = class extends import_obsidian.ItemView {
       d.createEl("summary", { text: "Thinking" });
       el = d.createDiv({ cls: "lgc-chat-step is-thought" });
     } else el = this.turnBox().createDiv({ cls: "lgc-chat-agent markdown-rendered" });
-    return { el, raw: "", md, comp: void 0, timer: void 0, working: false, dirty: false };
+    return { el, raw: "", md, timer: void 0 };
   }
   // The owner's own message is drawn when it is sent; this is only what a resumed session replays.
   userText(e) {
     let en = this.entries.get(e.id);
     if (en === void 0) {
-      en = { el: this.newTurn().createDiv({ cls: "lgc-chat-user" }), raw: "", md: false, comp: void 0, timer: void 0, working: false, dirty: false };
+      en = { el: this.newTurn().createDiv({ cls: "lgc-chat-user" }), raw: "", md: false, timer: void 0 };
       this.entries.set(e.id, en);
       this.turns.push({ role: "user", text: "" });
     }
@@ -12883,39 +13136,90 @@ var ChatView = class extends import_obsidian.ItemView {
     if (en.timer !== void 0) return;
     en.timer = window.setTimeout(() => {
       en.timer = void 0;
-      void this.paint(en);
+      this.paint(en);
     }, PAINT_MS);
   }
-  async paint(en) {
-    if (en.working) {
-      en.dirty = true;
+  paint(en) {
+    if (this.closed) return;
+    const out = createDiv();
+    this.drawBlocks(out, parseMd(en.raw));
+    en.el.replaceChildren(...Array.from(out.childNodes));
+    this.pin();
+  }
+  // The tree of parseMd, drawn with elements and text nodes only.
+  drawBlocks(parent, blocks) {
+    for (const b of blocks) {
+      switch (b.t) {
+        case "p":
+          this.drawInline(parent.createEl("p"), b.c);
+          break;
+        case "h":
+          this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? "h6"), b.c);
+          break;
+        case "code": {
+          const pre = parent.createEl("pre", { cls: "lgc-md-code" });
+          if (b.lang !== "") pre.createDiv({ cls: "lgc-md-lang", text: b.lang });
+          pre.createEl("code", { text: b.s });
+          break;
+        }
+        case "list": {
+          const list3 = parent.createEl(b.ordered ? "ol" : "ul");
+          for (const item of b.items) this.drawInline(list3.createEl("li"), item);
+          break;
+        }
+        case "quote":
+          this.drawBlocks(parent.createEl("blockquote"), b.c);
+          break;
+        case "table": {
+          const box = parent.createDiv({ cls: "lgc-md-table" });
+          for (const row2 of b.rows) box.createDiv({ text: row2.join("  |  ") });
+          break;
+        }
+        case "hr":
+          parent.createEl("hr");
+          break;
+      }
+    }
+  }
+  drawInline(parent, items) {
+    for (const x of items) {
+      switch (x.t) {
+        case "text":
+          parent.appendText(x.s);
+          break;
+        case "code":
+          parent.createEl("code", { text: x.s });
+          break;
+        case "br":
+          parent.createEl("br");
+          break;
+        case "strong":
+        case "em":
+          this.drawInline(parent.createEl(x.t), x.c);
+          break;
+        case "link":
+          this.link(parent, x.text, x.url);
+          break;
+      }
+    }
+  }
+  // A link is its words and its address. Only an http(s) address can be opened, by a click, after the owner confirmed its host.
+  link(parent, text, url2) {
+    const safe = safeUrl(url2);
+    if (safe === void 0) {
+      parent.appendText(url2 === "" || url2 === text ? text : `${text} (${url2})`);
       return;
     }
-    en.working = true;
-    try {
-      do {
-        en.dirty = false;
-        if (this.closed) return;
-        const comp = this.addChild(new import_obsidian.Component());
-        const out = createDiv();
-        await import_obsidian.MarkdownRenderer.render(this.app, defang(en.raw), out, "", comp);
-        en.el.replaceChildren(...Array.from(out.childNodes));
-        if (en.comp !== void 0) this.removeChild(en.comp);
-        en.comp = comp;
-        this.pin();
-      } while (en.dirty);
-    } catch {
-      en.el.setText(en.raw);
-    } finally {
-      en.working = false;
-    }
+    const b = parent.createEl("button", { cls: "lgc-md-link", text: text === "" ? safe.host : text, attr: { title: `Open ${safe.href}` } });
+    b.addEventListener("click", () => this.run(() => this.host.openLink(safe.href)));
+    if (text !== url2) parent.createSpan({ cls: "lean-gate-muted", text: ` (${url2})` });
   }
   flushAll() {
     for (const en of this.entries.values()) {
       if (en.timer === void 0) continue;
       window.clearTimeout(en.timer);
       en.timer = void 0;
-      void this.paint(en);
+      this.paint(en);
     }
   }
   tool(e) {
@@ -12939,6 +13243,7 @@ var ChatView = class extends import_obsidian.ItemView {
     row2.status.className = `lgc-chat-status ${s.cls}`;
     row2.title.setText(clip3(oneLine(e.title), 200));
     if (e.detail !== void 0) row2.detail.setText(clip3(e.detail, MAX_DETAIL2));
+    if (mayChange(e.toolKind)) this.changed = true;
     if (e.child !== void 0) this.card(e.child).last.setText(clip3(oneLine(e.title), 100));
     this.pin();
   }
@@ -13025,8 +13330,9 @@ var ChatView = class extends import_obsidian.ItemView {
     this.ended();
     const words2 = stopWords(stop);
     if (words2 !== "") this.note(words2);
-    if (stop === "end_turn" && this.pending !== void 0 && this.answer.trim() !== "") {
-      this.host.saveAnswer(this.pending.key, this.pending.path, this.answer.trim());
+    const p = this.pending;
+    if (p !== void 0 && cacheable({ stop, answer: this.answer, askedMtime: p.mtime, nowMtime: this.host.noteMtime(p.path), changed: this.changed })) {
+      this.host.saveAnswer(p.key, p.path, p.mtime, this.answer.trim());
     }
     this.pending = void 0;
     if (this.saved !== void 0) {
@@ -13094,20 +13400,18 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   // ---- Sending
   async deliver(m, o) {
-    if (this.busy || this.starting) {
+    if (this.busy || this.sending || this.starting) {
       this.say(BUSY_WORDS);
       return;
     }
-    this.setBusy(true);
+    this.sending = true;
+    this.drawBusy();
     let held;
     let pushed = false;
     const draft = this.input.value;
     try {
       const chat = await this.ensure();
-      if (chat === void 0) {
-        this.setBusy(false);
-        return;
-      }
+      if (chat === void 0) return;
       const api = this.pool === "api" ? this.host.apiAllowed(this.agentId) : { ok: true, why: void 0 };
       if (!api.ok) throw new Error(api.why ?? "API turns are not allowed right now.");
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`);
@@ -13143,7 +13447,9 @@ ${m.text}`;
         this.drawThumbs();
       }
       this.say(plain2(error2), true);
-      this.setBusy(false);
+    } finally {
+      this.sending = false;
+      this.drawBusy();
     }
   }
   // A new session is saved with its title at the first message; every turn that ends moves its last activity. A session picked from
@@ -13179,7 +13485,7 @@ ${m.text}`;
   }
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   async askNote() {
-    if (this.busy || this.starting) {
+    if (this.busy || this.sending || this.starting) {
       this.say(BUSY_WORDS);
       return;
     }
@@ -13203,11 +13509,12 @@ ${m.text}`;
     const quoted = sel === "" ? [] : ["Selected text:", ...sel.split("\n").map((l) => `> ${l}`)];
     const msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, "", question].join("\n"), shown: question, images: this.images.slice(), note: path };
     this.host.noteAsked(path);
-    if (msg.images.length === 0) {
+    const mtime = this.host.noteMtime(path);
+    if (msg.images.length === 0 && mtime !== void 0) {
       msg.cache = { key: sel === "" ? question : `${question}
 [selected text]
-${sel}`, path };
-      const hit = this.host.cachedAnswer(msg.cache.key, path);
+${sel}`, path, mtime };
+      const hit = this.host.cachedAnswer(msg.cache.key, path, mtime);
       if (hit !== void 0) {
         this.cached(msg, hit);
         return;
@@ -13230,6 +13537,7 @@ ${sel}`, path };
     return found;
   }
   cached(m, answer) {
+    if (m.note !== void 0 && this.aim?.path === m.note) this.aim = void 0;
     this.userBubble(m);
     this.turns.push({ role: "user", text: m.shown }, { role: "agent", text: answer });
     const box = this.turnBox().createDiv({ cls: "lgc-chat-cached" });
@@ -13237,7 +13545,7 @@ ${sel}`, path };
     head.createSpan({ cls: "lgc-chat-tag", text: "cached answer" });
     this.btn(head, "Ask again", () => this.deliver(m, { composer: false, echo: true }));
     const body = box.createDiv({ cls: "lgc-chat-agent markdown-rendered" });
-    void this.paint({ el: body, raw: answer, md: true, comp: void 0, timer: void 0, working: false, dirty: false });
+    this.paint({ el: body, raw: answer, md: true, timer: void 0 });
     this.input.value = "";
     this.suggest();
     this.input.focus();
@@ -13429,7 +13737,7 @@ var import_path3 = require("path");
 // answer-cache.ts
 var cacheKey = (question, notePath, noteMtime) => JSON.stringify([question.trim(), notePath, noteMtime]);
 var DAY_MS = 24 * 60 * 60 * 1e3;
-var MAX_ENTRIES = 500;
+var MAX_ENTRIES = 200;
 function getAnswer(d, key, now) {
   const e = d.entries[key];
   if (e === void 0) return void 0;
@@ -13474,13 +13782,13 @@ function handoffText(turns, maxChars) {
 // host-parts.ts
 var LEDGER_DAYS = 60;
 var QUESTION_CHARS = 2e3;
-var ANSWER_CHARS = 12e3;
+var ANSWER_CHARS = 2e3;
 var KEY_CHARS = 8e3;
 var MAX_AGENTS = 50;
 var MAX_DAYS = 400;
 var MAX_SESSIONS = 5e3;
 var MAX_ASKED = 500;
-var MAX_ENTRIES2 = 500;
+var MAX_ENTRIES2 = 200;
 var MAX_OWN = 1e3;
 var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var str2 = (v, max) => typeof v === "string" && v.length <= max ? v : void 0;
@@ -13488,7 +13796,8 @@ var num3 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
 var strings = (v, items, max) => Array.isArray(v) && v.length <= items && v.every((x) => typeof x === "string" && x.length <= max) ? v : void 0;
 var sums = (v, max) => Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([k, n]) => k.length <= 100 && typeof n === "number" && Number.isFinite(n) && n >= 0 ? [[k, n]] : []).slice(-max) : []);
 var POOLS = ["account", "api"];
-var ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var NOT_IDS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var goodId = (id) => id.length <= 64 && id.trim() !== "" && !id.includes("|") && !NOT_IDS.has(id) && !Array.from(id).some((c) => c.charCodeAt(0) < 32);
 var VAR = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 var DAY = /^\d{4}-\d{2}-\d{2}$/;
 var copyAgent2 = (a) => ({ ...a, args: [...a.args], keyVars: [...a.keyVars], pools: [...a.pools] });
@@ -13496,7 +13805,7 @@ function readAgent(v) {
   if (!isObj2(v)) return void 0;
   const id = str2(v.id, 64);
   const command = str2(v.command, 500)?.trim();
-  if (id === void 0 || !ID.test(id) || command === void 0 || command === "") return void 0;
+  if (id === void 0 || !goodId(id) || command === void 0 || command === "") return void 0;
   const preset = PRESETS.find((p) => p.id === id);
   const args = v.args === void 0 ? preset?.args ?? [] : strings(v.args, 50, 500);
   const keyVars = v.keyVars === void 0 ? preset?.keyVars ?? [] : strings(v.keyVars, 8, 64);
@@ -13523,7 +13832,7 @@ function readAgents(v) {
   return out.length > 0 ? out : PRESETS.map(copyAgent2);
 }
 function readCaps(v) {
-  return Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([id, n]) => ID.test(id) && typeof n === "number" && Number.isFinite(n) && n > 0 ? [[id, n]] : []) : []);
+  return Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([id, n]) => goodId(id) && typeof n === "number" && Number.isFinite(n) && n > 0 ? [[id, n]] : []) : []);
 }
 function readLedger(v) {
   const o = isObj2(v) ? v : {};
@@ -13531,6 +13840,7 @@ function readLedger(v) {
   return {
     days: Object.fromEntries(days.map(([day, b]) => [day, sums(b, 100)])),
     sessions: sums(o.sessions, MAX_SESSIONS),
+    totals: sums(o.totals, MAX_SESSIONS),
     firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? []
   };
 }
@@ -13592,20 +13902,42 @@ var AGENT_CLIENT_IDS = /* @__PURE__ */ new Map([
   ["pi-acp", "pi"],
   ["grok-build", "grok"]
 ]);
+var importedAs = (imp) => readAgent({ ...imp, id: AGENT_CLIENT_IDS.get(imp.id) ?? imp.id });
 function mergeImported(current, imported) {
   const out = current.map(copyAgent2);
-  for (const imp of imported) {
-    const id = AGENT_CLIENT_IDS.get(imp.id) ?? imp.id;
+  for (const raw of imported) {
+    const imp = importedAs(raw);
+    if (imp === void 0) continue;
+    const id = imp.id;
     const known = out.find((a) => a.id === id);
     if (known !== void 0) {
       known.command = imp.command;
       known.args = [...imp.args];
       known.enabled = imp.enabled;
-    } else if (out.length < MAX_AGENTS) out.push({ ...copyAgent2(imp), id });
+    } else if (out.length < MAX_AGENTS) out.push(copyAgent2(imp));
   }
   return out;
 }
-var keyId = (agentId) => `lean-gate-key-${agentId.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+var keyId = (agentId) => /^[a-z0-9-]+$/.test(agentId) && !agentId.startsWith("-") && !agentId.endsWith("-") && !agentId.includes("--") ? `lean-gate-key-${agentId}` : `lean-gate-key-x--${Array.from(new TextEncoder().encode(agentId), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+function gated(chat, check) {
+  return {
+    get sessionId() {
+      return chat.sessionId;
+    },
+    get caps() {
+      return chat.caps;
+    },
+    send: async (text, images) => {
+      check();
+      await chat.send(text, images);
+    },
+    answer: (askId, optionId) => chat.answer(askId, optionId),
+    setMode: (mode) => chat.setMode(mode),
+    stop: () => chat.stop(),
+    close: () => chat.close(),
+    on: (listener) => chat.on(listener)
+  };
+}
 var poolName = (pool) => pool === "api" ? "API key" : "account";
 
 // note-context.ts
@@ -13687,6 +14019,7 @@ var TITLE_CHARS = 200;
 var MAX_IMPORT = 1e6;
 var LIST_KEEP_MS = 6e4;
 var LIST_WAIT_MS = 2e4;
+var RECORDS_KEEP_MS = 6e4;
 function isDir(path) {
   try {
     return (0, import_fs2.statSync)(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -13783,9 +14116,11 @@ var Host = class {
     if (agent === void 0 || agent.pools.includes(want)) return want;
     return agent.pools[0] ?? "account";
   }
+  // The claude.exe the adapter is told to use, only when that file is there: otherwise the adapter finds its own.
   exe() {
     const given2 = this.s.claudeExe.trim();
-    return given2 === "" ? defaultClaudeExe() : given2;
+    const path = given2 === "" ? defaultClaudeExe() : given2;
+    return isFile(path) ? path : void 0;
   }
   // ---- The API key: Obsidian's secret storage, never data.json and never shown
   secrets() {
@@ -13857,8 +14192,18 @@ var Host = class {
       this.mustAllowApi(agent.id);
       key = this.keyOf(agent.id);
     }
-    const env = envFor(process.env, agent, o.pool, key, this.exe());
-    const chat = await this.b.chatEngine.start({ agent, pool: o.pool, env, cwd: o.cwd, resume: o.resume });
+    const env = envFor(process.env, agent, o.pool, key, this.exe(), process.platform, this.s.chatAgents);
+    const vault = this.b.vaultPath();
+    const raw = await this.b.chatEngine.start({
+      agent,
+      pool: o.pool,
+      env,
+      cwd: o.cwd,
+      resume: o.resume,
+      ...o.resume === void 0 ? {} : { baseUsd: lastTotal(this.d.ledger, o.resume) },
+      noWrite: vault === void 0 ? [] : [(0, import_path3.join)(vault, this.b.app.vault.configDir)]
+    });
+    const chat = o.pool === "api" ? gated(raw, () => this.mustAllowApi(agent.id)) : raw;
     this.track(chat, agent, o.pool);
     if (o.pool === "api") this.rememberApi(chat.sessionId);
     return chat;
@@ -13881,12 +14226,12 @@ var Host = class {
     return this.chats.at(-1);
   }
   // ---- Cost
-  // Only a turn's own cost counts (it may be missing after a resume); the ledger keeps its own session total. The host is the only
-  // one that records: the panes read the totals back.
+  // A turn's own cost is added to the day and the session; the agent's running total is kept too, so a session reopened later prices its
+  // first turn from it. The host is the only one that records: the panes read the totals back.
   record(sessionId, agentId, pool, cost) {
-    if (cost.turnUsd === void 0) return;
-    addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, /* @__PURE__ */ new Date());
-    this.b.persist();
+    if (cost.sessionUsd !== void 0) setTotal(this.d.ledger, sessionId, cost.sessionUsd);
+    if (cost.turnUsd !== void 0) addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, /* @__PURE__ */ new Date());
+    if (cost.sessionUsd !== void 0 || cost.turnUsd !== void 0) this.b.persist();
   }
   todayUsd(agentId, pool) {
     return todayUsd(this.d.ledger, agentId, pool, /* @__PURE__ */ new Date());
@@ -13912,21 +14257,29 @@ var Host = class {
     }
     return out;
   }
-  // ---- The answer cache: a note of this vault only, keyed by its saved time, so an edit makes the old answer a miss
-  answerKey(question, notePath) {
-    if (notePath === void 0 || question.length > QUESTION_CHARS) return void 0;
+  // ---- The answer cache: a note of this vault only, keyed by its saved time when the question was asked, so an edit makes it a miss
+  noteMtime(notePath) {
     const file = this.b.app.vault.getAbstractFileByPath(notePath);
-    return file instanceof import_obsidian2.TFile ? cacheKey(question, file.path, file.stat.mtime) : void 0;
+    return file instanceof import_obsidian2.TFile ? file.stat.mtime : void 0;
   }
-  cachedAnswer(question, notePath) {
-    const key = this.answerKey(question, notePath);
-    return key === void 0 ? void 0 : getAnswer(this.d.answers, key, Date.now());
+  cachedAnswer(question, notePath, mtime) {
+    if (question.length > QUESTION_CHARS) return void 0;
+    return getAnswer(this.d.answers, cacheKey(question, notePath, mtime), Date.now());
   }
-  saveAnswer(question, notePath, answer) {
-    const key = this.answerKey(question, notePath);
-    if (key === void 0 || answer.length > ANSWER_CHARS) return;
-    putAnswer(this.d.answers, key, answer, Date.now());
+  // mtime is the note's saved time when the question was asked; the pane saves only when it is still that (chat-view-parts cacheable).
+  saveAnswer(question, notePath, mtime, answer) {
+    if (question.length > QUESTION_CHARS || answer.length > ANSWER_CHARS) return;
+    putAnswer(this.d.answers, cacheKey(question, notePath, mtime), answer, Date.now());
     this.b.persist();
+  }
+  async confirm(o) {
+    return await ask(this.b.app, o) !== void 0;
+  }
+  // A link from agent text: only http(s), and only after the owner saw its host and said yes.
+  async openLink(url2) {
+    const safe = safeUrl(url2);
+    if (safe === void 0) throw new Error("Only web links (http or https) can be opened from the chat.");
+    if (await this.confirm({ title: `Open a link to ${safe.host}?`, lines: [safe.href], yes: "Open link" })) window.open(safe.href, "_blank", "noopener,noreferrer");
   }
   handoff(turns) {
     return handoffText(turns, HANDOFF_CHARS);
@@ -14009,22 +14362,27 @@ var Host = class {
   async listFor(agent) {
     const hit = this.listed.get(agent.id);
     if (hit !== void 0 && Date.now() - hit.at < LIST_KEEP_MS) return hit.rows;
-    const env = envFor(process.env, agent, "account", void 0, this.exe());
+    const env = envFor(process.env, agent, "account", void 0, this.exe(), process.platform, this.s.chatAgents);
     const answer = await within2(LIST_WAIT_MS, this.b.chatEngine.list(agent, env), void 0);
     if (answer === void 0) return [];
     const rows = answer.map((r) => ({ ...r, live: false }));
     this.listed.set(agent.id, { at: Date.now(), rows });
     return rows;
   }
-  async sessions() {
+  async appRecords() {
     const dir = this.s.appRecordsDir;
-    const [lists, app] = await Promise.all([
-      Promise.all(this.agents().map((a) => this.listFor(a).catch(() => []))),
-      dir === "" ? Promise.resolve({ records: [], skipped: 0 }) : readAppRecords(dir).catch(() => ({ records: [], skipped: 0 }))
-    ]);
+    if (dir === "") return [];
+    const hit = this.records;
+    if (hit !== void 0 && hit.dir === dir && Date.now() - hit.at < RECORDS_KEEP_MS) return hit.rows;
+    const rows = (await readAppRecords(dir).catch(() => ({ records: [], skipped: 0 }))).records;
+    this.records = { dir, at: Date.now(), rows };
+    return rows;
+  }
+  async sessions() {
+    const [lists, app] = await Promise.all([Promise.all(this.agents().map((a) => this.listFor(a).catch(() => []))), this.appRecords()]);
     const on = new Set(this.agents().map((a) => a.id));
     const live = new Set(this.chats.map((c) => c.sessionId));
-    return mergeSessions(lists.flat(), app.records, this.d.ownSessions, live, Date.now()).filter((r) => on.has(r.agent));
+    return mergeSessions(lists.flat(), app, this.d.ownSessions, live, Date.now()).filter((r) => on.has(r.agent));
   }
   // ---- Panes
   // Shows the chat pane (a new one in the right sidebar when there is none) and starts a chat in it.
@@ -14084,9 +14442,11 @@ var Host = class {
     }
     const found = importAgentClient(raw);
     if (found.length === 0) return "Agent Client has no agents to copy.";
+    const usable = found.filter((a) => importedAs(a) !== void 0).length;
     this.s.chatAgents = mergeImported(this.s.chatAgents, found);
     this.b.persist();
-    return `Copied ${found.length} agents from Agent Client. Its keys and environment were not copied.`;
+    const skipped = found.length - usable;
+    return `Copied ${usable} agents from Agent Client${skipped === 0 ? "" : `; skipped ${skipped} with an id, command or arguments this plugin cannot keep`}. Its keys and environment were not copied.`;
   }
   dispose() {
     this.timer.dispose();
@@ -14320,7 +14680,7 @@ var SessionsView = class extends import_obsidian3.ItemView {
     if (row2.fromApp) {
       meta2.createSpan({ cls: "lgc-app-tag", text: "app" });
     }
-    if (!row2.fromApp) {
+    if (row2.own) {
       const menuBtn = li.createEl("button", { cls: "lgc-session-menu", attr: { "aria-label": "Session menu" } });
       menuBtn.setText("...");
       menuBtn.addEventListener("click", () => {
@@ -14387,9 +14747,9 @@ var SessionsView = class extends import_obsidian3.ItemView {
       fill.setAttribute("aria-valuenow", String(pct));
       fill.setAttribute("aria-valuemin", "0");
       fill.setAttribute("aria-valuemax", "100");
-      const when2 = row2.createDiv({ cls: "lgc-limit-reset" });
-      when2.setText(countdown(limit.resetsAt, Date.now()));
-      countdowns.push({ el: when2, resetsAt: limit.resetsAt });
+      const text = until(limit.resetsAt, Date.now());
+      if (text === "") return;
+      countdowns.push({ el: row2.createDiv({ cls: "lgc-limit-reset", text }), resetsAt: limit.resetsAt });
     };
     add("5-hour", limits.fiveHour);
     add("7-day", limits.sevenDay);
@@ -14397,7 +14757,7 @@ var SessionsView = class extends import_obsidian3.ItemView {
   tick() {
     const now = Date.now();
     for (const c of this.countdowns) {
-      c.el.setText(countdown(c.resetsAt, now));
+      c.el.setText(until(c.resetsAt, now));
     }
   }
   say(text, bad = false) {
@@ -14986,8 +15346,13 @@ var LeanGatePlugin = class extends import_obsidian5.Plugin {
     this.registerEvent(workspace.on("active-leaf-change", follow));
     workspace.onLayoutReady(() => {
       follow();
-      const names = keysInEnv(process.env, this.chatHost.agents());
-      if (names.length > 0) new import_obsidian5.Notice(`API key variables found in your environment: ${names.join(", ")}. Account chats ignore them.`, 15e3);
+      const names = keysInEnv(process.env, this.chatSettings.chatAgents);
+      if (names.length > 0) {
+        new import_obsidian5.Notice(
+          `API key variables found in your environment: ${names.join(", ")}. Account chats start without them and without the other common provider key variables; each agent's own saved login is left as it is.`,
+          15e3
+        );
+      }
     });
   }
   // The chat pane when there is one (and its chat goes on), else a new chat in a new pane.
@@ -15372,7 +15737,7 @@ var LeanGateSettings = class extends import_obsidian5.PluginSettingTab {
       })
     );
     if (!a.pools.includes("api")) return;
-    new import_obsidian5.Setting(containerEl).setName(`${a.name}: daily API limit (USD)`).setDesc("A hard stop: past this much spent today, API chats are refused until tomorrow or until you raise it. Empty means no limit.").addText((text) => {
+    new import_obsidian5.Setting(containerEl).setName(`${a.name}: daily API limit (USD)`).setDesc("Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. Empty means no limit.").addText((text) => {
       text.inputEl.type = "number";
       text.inputEl.min = "0";
       const cap = capOf(s.capUsd, a.id);

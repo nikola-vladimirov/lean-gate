@@ -42,12 +42,12 @@ test('D3: two questions or two notes never share a key', () => {
   expect(cacheKey('a"b', 'c', 1) === cacheKey('a', '"b', 1)).toBe(false)
 })
 
-test('D3: a 501st entry drops the oldest', () => {
+test('D3: a 201st entry drops the oldest', () => {
   const d = emptyCache()
-  for (let i = 0; i < 500; i++) putAnswer(d, `k${i}`, `a${i}`, 1000 + i)
-  expect(Object.keys(d.entries).length).toBe(500)
-  putAnswer(d, 'k500', 'a500', 1000 + 500)
-  expect(Object.keys(d.entries).length).toBe(500)
+  for (let i = 0; i < 200; i++) putAnswer(d, `k${i}`, `a${i}`, 1000 + i)
+  expect(Object.keys(d.entries).length).toBe(200)
+  putAnswer(d, 'k200', 'a200', 1000 + 200)
+  expect(Object.keys(d.entries).length).toBe(200)
   expect(getAnswer(d, 'k0', 2000)).toBeUndefined()
   expect(getAnswer(d, 'k1', 2000)).toBe('a1')
 })

@@ -319,9 +319,37 @@
   overflow-x: auto;
 }
 
-.lgc-chat-agent table {
-  display: block;
+.lgc-chat-agent .lgc-md-lang {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-bottom: var(--size-2-2);
+}
+
+.lgc-chat-agent .lgc-md-table {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
   overflow-x: auto;
+  white-space: pre;
+  margin: var(--size-4-2) 0;
+}
+
+/* A link in agent text is a button (it asks before it opens), drawn as a link. */
+.lgc-chat-agent button.lgc-md-link {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--link-color);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.lgc-chat-agent button.lgc-md-link:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
 }
 
 .lgc-chat-cost {
