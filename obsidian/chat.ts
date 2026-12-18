@@ -153,16 +153,18 @@ async function firstExisting(path: string): Promise<string> {
   return probe
 }
 
-async function inside(root: string, file: string): Promise<string> {
+// The path as written (clean), and as it really is: the real path of its deepest existing folder, plus the parts not made yet.
+async function inside(root: string, file: string): Promise<{ here: string; real: string }> {
   const here = insideRoot(root, file, WIN)
   if (here === undefined) throw new RequestError(-32602, `${file.slice(0, 120)} is not under the chat's folder.`)
-  const real = await realpath(await firstExisting(here))
+  const existing = await firstExisting(here)
+  const real = await realpath(existing)
   if (insideRoot(await realpath(root), real, WIN) === undefined) throw new RequestError(-32602, `${file.slice(0, 120)} leads out of the chat's folder.`)
-  return here
+  return { here, real: `${real}${here.slice(existing.length)}` }
 }
 
 async function readInside(root: string, p: ReadTextFileRequest): Promise<string> {
-  const file = await inside(root, p.path)
+  const file = (await inside(root, p.path)).here
   const info = await stat(file)
   if (!info.isFile() || info.size > MAX_FILE) throw new RequestError(-32602, 'That is not a file this chat can read (not a file, or over 5 MB).')
   const text = await readFile(file, 'utf8')
@@ -176,9 +178,12 @@ async function readInside(root: string, p: ReadTextFileRequest): Promise<string>
 
 async function writeInside(root: string, p: WriteTextFileRequest, noWrite: readonly string[]): Promise<void> {
   if (p.content.length > MAX_FILE) throw new RequestError(-32602, 'The file is too large to write from here (over 5 MB).')
-  const file = await inside(root, p.path)
-  // Obsidian's own settings and every plugin's code live there: a write could change this plugin's commands or plant code.
-  if (writeBlocked(file, noWrite, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`)
+  const { here: file, real } = await inside(root, p.path)
+  // Obsidian's own settings and every plugin's code live there: a write could change this plugin's commands or plant code. Both the
+  // path as written and the real one are checked (a link in the chat's folder can lead there), against the barred folders as written
+  // and as they really are.
+  const barred = [...noWrite, ...(await Promise.all(noWrite.map(d => realpath(d).catch(() => d))))]
+  if (writeBlocked(file, barred, WIN) || writeBlocked(real, barred, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`)
   await mkdir(dirname(file), { recursive: true })
   // shortcut: written in place, so a failed write can leave a partial file (the agent's own tools do the same); write to a temp file and rename if that ever matters.
   await writeFile(file, p.content, 'utf8')
@@ -212,7 +217,7 @@ class AcpChat implements Chat {
     this.o = o
     this.live = live
     this.agentId = o.agent.id
-    this.map = newState(o.resume !== undefined, o.baseUsd)
+    this.map = newState()
   }
 
   static async open(o: StartOptions, live: Set<AcpChat>): Promise<AcpChat> {

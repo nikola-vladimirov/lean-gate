@@ -46,8 +46,10 @@ test('envFor account strips every known key variable for every agent, also one w
   // the key variables of the owner's own agents are stripped for every account chat
   const mine = agent({ id: 'mine', keyVars: ['MINE_KEY'] })
   expect(envFor({ MINE_KEY: 'k', PATH: 'p' }, opencode, 'account', undefined, undefined, 'linux', [mine])).toEqual({ PATH: 'p' })
-  // the API pool is unchanged: the chosen key is set, the rest of the environment stays
-  expect(envFor({ OPENAI_API_KEY: 'o', PATH: 'p' }, agent(), 'api', 'k', undefined, 'linux')).toEqual({ OPENAI_API_KEY: 'o', DEMO_API_KEY: 'k', PATH: 'p' })
+  // the API pool goes without every other provider's key too, so the agent can only use the one chosen
+  expect(envFor({ OPENAI_API_KEY: 'o', anthropic_api_key: 'a', MINE_KEY: 'm', PATH: 'p' }, agent(), 'api', 'k', undefined, 'win32', [mine])).toEqual({ DEMO_API_KEY: 'k', PATH: 'p' })
+  const openaiOnly = agent({ id: 'opencode-api', keyVars: ['OPENAI_API_KEY'] })
+  expect(envFor({ OPENAI_API_KEY: 'os', ANTHROPIC_API_KEY: 'a', GROQ_API_KEY: 'g', PATH: 'p' }, openaiOnly, 'api', 'chosen', undefined, 'linux')).toEqual({ OPENAI_API_KEY: 'chosen', PATH: 'p' })
   expect(accountStrip([mine])).toContain('MINE_KEY')
   for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'MISTRAL_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'GROQ_API_KEY']) {
     expect(accountStrip([])).toContain(k)

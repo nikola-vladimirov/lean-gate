@@ -123,9 +123,10 @@ export function envFor(
   } else {
     const target = agent.keyVars[0]
     if (apiKey === undefined || apiKey.trim() === '' || target === undefined) throw new Error(`no API key for ${agent.name}`)
-    // A token in the OS must not override the chosen key, so it goes too; the key is set last so that it stays even if it is one of them.
+    // Every other known key goes (a token in the OS must not override the chosen key, and an agent that picks its provider from the
+    // environment must not find another provider's key); the key is set last, so it stays even when its own variable is one of them.
+    for (const name of accountStrip([...known, agent])) drop(name)
     for (const name of ALWAYS_STRIP) drop(name)
-    for (const name of agent.keyVars.slice(1)) drop(name)
     put(target, apiKey)
   }
   if (claude && claudeExe !== undefined && claudeExe !== '') put('CLAUDE_CODE_EXECUTABLE', claudeExe)

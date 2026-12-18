@@ -68,14 +68,14 @@ export interface MapState {
   turn: boolean
   // True while an agent replays a saved session: the cost it reports then is history, not spending.
   replay: boolean
-  // base: the root session's running total at its last report (for a resumed session, the total this plugin last recorded for it);
-  // kids: the same for each subagent session, so each counter is compared only with itself. last: the root's total. turn: spent in
-  // the running turn. moved: a total arrived in the turn. resumed: a reopened session with no known base, whose first total already
-  // holds the cost of everything before, so it is only a starting point.
-  cost: { base?: number; kids: Map<string, number>; last?: number; turn?: number; moved: boolean; resumed: boolean }
+  // base: the highest running total the root session reported in this program; kids: the same for each subagent session, so each
+  // counter is compared only with itself. last: the root's newest total. turn: spent in the running turn. moved: a total arrived in the
+  // turn. claude-agent-acp's running total starts again at 0 in each program, a resumed session too (checked by the resume case of
+  // chat.io.ts: 0.148 USD after the first program, 0.0088 after the first turn of the next), so every program starts from no base.
+  cost: { base?: number; kids: Map<string, number>; last?: number; turn?: number; moved: boolean }
 }
 
-export const newState = (resumed = false, base?: number): MapState => ({
+export const newState = (): MapState => ({
   root: '',
   seq: 0,
   open: '',
@@ -85,7 +85,7 @@ export const newState = (resumed = false, base?: number): MapState => ({
   modes: [],
   turn: false,
   replay: false,
-  cost: { ...(base === undefined || !Number.isFinite(base) || base < 0 ? {} : { base: micro(base) }), kids: new Map(), moved: false, resumed },
+  cost: { kids: new Map(), moved: false },
 })
 
 // A map that keeps at most MAX_TRACKED entries: the oldest goes first.
@@ -230,11 +230,10 @@ function commands(u: Rec): ChatEvent[] {
   return [{ kind: 'commands', commands: out }]
 }
 
-// What a running total spent since the one before it: the difference, or the whole total when the counter went back (it started again).
-// No total before: all of it, unless this is the first total of a reopened session whose earlier total is not known.
-export function spentSince(before: number | undefined, total: number, unknownStart: boolean): number | undefined {
-  if (before !== undefined) return micro(total >= before ? total - before : total)
-  return unknownStart ? undefined : total
+// What a running total spent since the highest one before it: the difference, or the whole total when there is none or the counter went
+// back (it started again). Counting too much is the safe side for a spending cap.
+export function spentSince(before: number | undefined, total: number): number {
+  return before !== undefined && total >= before ? micro(total - before) : total
 }
 
 // `usage_update` carries a session's running cost. Only dollars are priced: another unit (credits) is never turned into a price. Each
@@ -246,19 +245,23 @@ function usage(s: MapState, u: Rec, sid: string): ChatEvent[] {
   const c = s.cost
   const total = micro(amount)
   const root = s.root === '' || sid === '' || sid === s.root
-  const spent = spentSince(root ? c.base : c.kids.get(sid), total, root && c.resumed)
+  const before = root ? c.base : c.kids.get(sid)
+  const spent = spentSince(before, total)
+  // A smaller total never replaces a larger one as the base of the turns after it.
+  const base = Math.max(before ?? 0, total)
   if (root) {
-    c.base = total
+    c.base = base
     c.last = total
-  } else remember(c.kids, sid, total)
+  } else remember(c.kids, sid, base)
   if (s.replay) return []
   if (s.turn) {
     // The turn's price waits for the turn's end, to go out with its tokens.
-    if (spent !== undefined) c.turn = micro((c.turn ?? 0) + spent)
+    c.turn = micro((c.turn ?? 0) + spent)
     c.moved = true
     return []
   }
-  return [{ kind: 'cost', ...(spent === undefined ? {} : { turnUsd: spent }), sessionUsd: total }]
+  // A subagent's report outside a turn is priced, and the session total stays the chat's own.
+  return [{ kind: 'cost', turnUsd: spent, ...(c.last === undefined ? {} : { sessionUsd: c.last }) }]
 }
 
 export function mapUpdate(s: MapState, params: unknown): ChatEvent[] {
@@ -519,12 +522,25 @@ export function insideRoot(root: string, target: string, win: boolean): string |
   return f === r || f.startsWith(`${r}/`) ? t : undefined
 }
 
+// A path as Windows reads it, part by part: without case, and without the dots and spaces it drops from the end of a name.
+const folded = (p: string): string[] =>
+  slash(p)
+    .split('/')
+    .map(part => part.replace(/[. ]+$/, '').toLowerCase())
+    .filter(part => part !== '')
+
 // A write the agent asks for that must be refused although it is under the chat's folder: anything in a `.obsidian` folder, or under one
-// of the folders given (the vault's config folder, where Obsidian keeps every plugin's code and settings). target is a clean full path.
+// of the folders given (the vault's config folder, where Obsidian keeps every plugin's code and settings). The caller checks the path
+// as written and its real path (links followed). Parts are compared without case and without trailing dots and spaces, on every system
+// (refusing too much is the safe side); on Windows a short 8.3 name (a ~ and a digit) could name any folder, so it is refused.
 export function writeBlocked(target: string, noWrite: readonly string[], win: boolean): boolean {
-  const parts = slash(target).split('/')
-  if (parts.some(p => (win ? p.toLowerCase() : p) === '.obsidian')) return true
-  return noWrite.some(dir => dir !== '' && insideRoot(dir, target, win) !== undefined)
+  const parts = folded(target)
+  if (parts.includes('.obsidian')) return true
+  if (win && slash(target).split('/').some(part => /~\d/.test(part))) return true
+  return noWrite.some(dir => {
+    const d = folded(dir)
+    return d.length > 0 && d.length <= parts.length && d.every((x, i) => x === parts.at(i))
+  })
 }
 
 // ---- Starting a program. Never through a shell. On Windows the system cannot start a .cmd file without one, and an npm program is
@@ -550,8 +566,9 @@ const dirsOf = (env: Record<string, string | undefined>): string[] =>
   (envOf(env, 'PATH') ?? '')
     .split(';')
     .map(d => slash(d.trim().replace(/^"|"$/g, '')).replace(/\/+$/, ''))
-    // A relative entry (such as .) would be looked up in one folder and started in another, the chat's own: never used.
-    .filter(d => /^(?:[A-Za-z]:(?:\/|$)|\/)/.test(d))
+    // A relative entry (such as .), or one that starts with a single slash (relative to a drive), would be looked up in one folder and
+    // started in another, the chat's own: only X:/... and //server/share/... are used.
+    .filter(d => /^(?:[A-Za-z]:(?:\/|$)|\/\/[^/])/.test(d))
 
 // Only these names are started, in the order the system would try them. A file with no extension (the sh script npm leaves beside
 // its .cmd) is never one of them.

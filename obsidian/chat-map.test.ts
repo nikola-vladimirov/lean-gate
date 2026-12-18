@@ -293,9 +293,9 @@ test('S1: work the agent does on its own outside a turn is priced when it arrive
   expect(mapUpdate(s, cost(0.1))).toEqual([{ kind: 'cost', turnUsd: 0.1, sessionUsd: 0.1 }])
 })
 
-test('S1: a reopened session does not charge its history to the first turn', () => {
+test('S1: each program counts from its own start: a replayed history is not spending, and a resumed program charges its whole first total', () => {
   // The agent replays the cost of the old conversation: it is the starting point, not spending.
-  const replayed = newState(true)
+  const replayed = newState()
   replayed.root = 'root'
   replayed.replay = true
   expect(mapUpdate(replayed, cost(5.0))).toEqual([])
@@ -303,50 +303,51 @@ test('S1: a reopened session does not charge its history to the first turn', () 
   turnStart(replayed)
   mapUpdate(replayed, cost(5.2))
   expect(turnDone(replayed, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.2, sessionUsd: 5.2 }, { kind: 'done', stop: 'end_turn' }])
-  // The agent says nothing about the old cost: the first total is only a starting point, and the session total still goes out.
-  const silent = newState(true)
-  silent.root = 'root'
-  turnStart(silent)
-  mapUpdate(silent, cost(5.2))
-  expect(turnDone(silent, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', sessionUsd: 5.2 }, { kind: 'done', stop: 'end_turn' }])
-  turnStart(silent)
-  mapUpdate(silent, cost(5.3))
-  expect(turnDone(silent, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.1, sessionUsd: 5.3 }, { kind: 'done', stop: 'end_turn' }])
+  // claude-agent-acp's total starts again in each program: a session resumed for one question at a time is charged the whole first
+  // total of every program, never only what one program's turn grew over the last (review 2 finding 1: 0.30, then 0.32 recorded 0.02)
+  const recorded: number[] = []
+  for (const first of [0.3, 0.32]) {
+    const resumed = newState()
+    resumed.root = 'root'
+    turnStart(resumed)
+    mapUpdate(resumed, cost(first))
+    const end = turnDone(resumed, { stopReason: 'end_turn' })[0]
+    recorded.push(end?.kind === 'cost' ? (end.turnUsd ?? -1) : -1)
+  }
+  expect(recorded).toEqual([0.3, 0.32])
 })
 
-test('S1: the first turn after a resume is priced from the total this plugin last recorded for the session', () => {
-  // The ledger knew 5.00: the first live total of 5.30 means 0.30 was spent.
-  const known = newState(true, 5.0)
-  known.root = 'root'
-  turnStart(known)
-  mapUpdate(known, cost(5.3))
-  expect(turnDone(known, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.3, sessionUsd: 5.3 }, { kind: 'done', stop: 'end_turn' }])
-  // The agent's counter started again on the resume (a total under the known one): the whole total is this turn's.
-  const restarted = newState(true, 5.0)
-  restarted.root = 'root'
-  turnStart(restarted)
-  mapUpdate(restarted, cost(0.4))
-  expect(turnDone(restarted, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.4, sessionUsd: 0.4 }, { kind: 'done', stop: 'end_turn' }])
-  // A replayed history still does not count: the replay moves the base, the turn after it is priced from there.
-  const replay = newState(true, 5.0)
-  replay.root = 'root'
-  replay.replay = true
-  mapUpdate(replay, cost(5.1))
-  replay.replay = false
-  turnStart(replay)
-  mapUpdate(replay, cost(5.25))
-  expect(turnDone(replay, { stopReason: 'end_turn' })).toEqual([{ kind: 'cost', turnUsd: 0.15, sessionUsd: 5.25 }, { kind: 'done', stop: 'end_turn' }])
-  // A base that is not a usable number is ignored.
-  expect(newState(true, Number.NaN).cost.base).toBeUndefined()
-  expect(newState(true, -1).cost.base).toBeUndefined()
+test('S1: within one program a smaller total never becomes the base, so the turns after it are not undercounted', () => {
+  const s = fresh()
+  turnStart(s)
+  mapUpdate(s, cost(1.0))
+  expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 1.0, sessionUsd: 1.0 })
+  // the counter went back: the whole small total is counted, and the base stays at 1.00
+  turnStart(s)
+  mapUpdate(s, cost(0.2))
+  expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 0.2, sessionUsd: 0.2 })
+  expect(s.cost.base).toBe(1.0)
+  turnStart(s)
+  mapUpdate(s, cost(1.1))
+  expect(turnDone(s, { stopReason: 'end_turn' })[0]).toEqual({ kind: 'cost', turnUsd: 0.1, sessionUsd: 1.1 })
 })
 
-test('S1: what a running total spent: the difference, the whole total after a restart, nothing known for an unknown start', () => {
-  expect(spentSince(1, 1.25, false)).toBe(0.25)
-  expect(spentSince(1, 1, true)).toBe(0)
-  expect(spentSince(1, 0.3, false)).toBe(0.3)
-  expect(spentSince(undefined, 0.7, false)).toBe(0.7)
-  expect(spentSince(undefined, 0.7, true)).toBeUndefined()
+test('S1: what a running total spent: the difference, or the whole total with no total before or after a restart', () => {
+  expect(spentSince(1, 1.25)).toBe(0.25)
+  expect(spentSince(1, 1)).toBe(0)
+  expect(spentSince(1, 0.3)).toBe(0.3)
+  expect(spentSince(undefined, 0.7)).toBe(0.7)
+})
+
+test('S1: a subagent\'s cost outside a turn is priced, and the session total it carries stays the chat\'s own', () => {
+  const s = fresh()
+  mapUpdate(s, cost(1.0))
+  const costs = (events: ReturnType<typeof mapUpdate>) => events.filter(e => e.kind === 'cost')
+  expect(costs(mapUpdate(s, note('kid1', { sessionUpdate: 'usage_update', cost: { amount: 0.1, currency: 'USD' } })))).toEqual([{ kind: 'cost', turnUsd: 0.1, sessionUsd: 1.0 }])
+  // a subagent that reports before the chat ever did carries no session total
+  const quiet = fresh()
+  expect(costs(mapUpdate(quiet, note('kid1', { sessionUpdate: 'usage_update', cost: { amount: 0.1, currency: 'USD' } })))).toEqual([{ kind: 'cost', turnUsd: 0.1 }])
+  expect(quiet.cost.base).toBeUndefined()
 })
 
 test('S1: each session that reports a cost is compared with its own last total, so a subagent never skews the chat\'s count', () => {
@@ -637,6 +638,11 @@ test('S1: on Windows a relative PATH entry is never searched, so nothing is star
   // a drive's top folder is a full path
   files.set('D:/root.exe', '')
   expect(await launchFor('root', [], winHost(files, { Path: 'D:\\', PATHEXT: '.EXE' }))).toEqual({ file: 'D:/root.exe', args: [] })
+  // an entry that starts with one slash is relative to a drive: never searched; a share (two slashes) is a full path
+  files.set('/tools/drive.exe', '')
+  expect(problemText(await launchFor('drive', [], winHost(files, { Path: '\\tools;/tools', PATHEXT: '.EXE' }))).includes('was not found')).toBe(true)
+  files.set('//server/share/net.exe', '')
+  expect(await launchFor('net', [], winHost(files, { Path: '\\\\server\\share', PATHEXT: '.EXE' }))).toEqual({ file: '//server/share/net.exe', args: [] })
 })
 
 test('S1: an agent may not write in a .obsidian folder or under a folder it is barred from, even inside its own folder', () => {
@@ -648,6 +654,15 @@ test('S1: an agent may not write in a .obsidian folder or under a folder it is b
   expect(writeBlocked('E:/Vault/notes/a.md', [vaultConfig], true)).toBe(false)
   expect(writeBlocked('E:/Vault/.configs/a.md', [vaultConfig], true)).toBe(false)
   expect(writeBlocked('E:/Vault/obsidian-notes/a.md', [''], true)).toBe(false)
+  // the names Windows reads as the same folder: trailing dots and spaces, any case, a short 8.3 name
+  expect(writeBlocked('E:/Vault/.obsidian./plugins/x/data.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/.obsidian . /a', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/.config../a', [vaultConfig], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/OBSIDI~1/a.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/notes/a~b.md', [], true)).toBe(false)
+  // elsewhere too, case and trailing dots are refused (too much is the safe side); a ~ with a digit is an ordinary name there
+  expect(writeBlocked('/vault/.Obsidian./a', [], false)).toBe(true)
+  expect(writeBlocked('/vault/notes/v~1.md', [], false)).toBe(false)
 })
 
 test('S1: elsewhere a program is started by its name or full path, still without a shell', async () => {

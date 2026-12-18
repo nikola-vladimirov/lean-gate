@@ -52,7 +52,6 @@ export interface StartOptions {
   env: Record<string, string>   // the whole environment for the child process, already built by envFor()
   cwd: string
   resume?: string
-  baseUsd?: number              // a resumed session: the agent's running total when this plugin last heard it, so the first turn is priced
   noWrite?: string[]            // folders the agent's file writes may never touch, even under cwd (the vault's config folder)
 }
 
@@ -80,8 +79,8 @@ export interface ChatHost {
   sessionUsd(sessionId: string): number
   fallbacks(exceptAgentId: string, exceptPool: Pool): { agentId: string; pool: Pool; label: string; todayUsd: number }[]
   noteMtime(notePath: string): number | undefined   // the note's saved time, read when a question is asked; undefined: not a note of this vault
-  cachedAnswer(question: string, notePath: string, mtime: number): string | undefined
-  saveAnswer(question: string, notePath: string, mtime: number, answer: string): void
+  cachedAnswer(question: string, notePath: string, mtime: number, agentId: string): string | undefined
+  saveAnswer(question: string, notePath: string, mtime: number, agentId: string, answer: string): void
   confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean>
   openLink(url: string): Promise<void>   // only http(s), after the owner confirmed the host
   handoff(turns: Turn[]): string

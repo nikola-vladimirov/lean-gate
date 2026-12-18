@@ -137,8 +137,8 @@ function envFor(base, agent, pool, apiKey, claudeExe, platform = process.platfor
   } else {
     const target = agent.keyVars[0];
     if (apiKey === void 0 || apiKey.trim() === "" || target === void 0) throw new Error(`no API key for ${agent.name}`);
+    for (const name of accountStrip([...known, agent])) drop(name);
     for (const name of ALWAYS_STRIP) drop(name);
-    for (const name of agent.keyVars.slice(1)) drop(name);
     put(target, apiKey);
   }
   if (claude && claudeExe !== void 0 && claudeExe !== "") put("CLAUDE_CODE_EXECUTABLE", claudeExe);
@@ -1267,22 +1267,22 @@ var MessageBuffer = class {
   get lastByte() {
     return __privateGet(this, _buffer)[__privateGet(this, _length) - 1];
   }
-  append(bytes) {
-    __privateMethod(this, _MessageBuffer_instances, checkAppend_fn).call(this, bytes.byteLength);
-    const length = __privateGet(this, _length) + bytes.byteLength;
+  append(bytes2) {
+    __privateMethod(this, _MessageBuffer_instances, checkAppend_fn).call(this, bytes2.byteLength);
+    const length = __privateGet(this, _length) + bytes2.byteLength;
     if (length > __privateGet(this, _buffer).byteLength) {
       const capacity = Math.min(__privateGet(this, _maxMessageBytes), Math.max(length, __privateGet(this, _buffer).byteLength * 2, 1024));
       const buffer = new Uint8Array(capacity);
       buffer.set(__privateGet(this, _buffer).subarray(0, __privateGet(this, _length)));
       __privateSet(this, _buffer, buffer);
     }
-    __privateGet(this, _buffer).set(bytes, __privateGet(this, _length));
+    __privateGet(this, _buffer).set(bytes2, __privateGet(this, _length));
     __privateSet(this, _length, length);
   }
   take() {
-    const bytes = __privateGet(this, _buffer).subarray(0, __privateGet(this, _length));
+    const bytes2 = __privateGet(this, _buffer).subarray(0, __privateGet(this, _length));
     this.clear();
-    return bytes;
+    return bytes2;
   }
   clear() {
     __privateSet(this, _buffer, new Uint8Array(0));
@@ -2277,16 +2277,16 @@ function cleanEnum(obj) {
 }
 function base64ToUint8Array(base642) {
   const binaryString = atob(base642);
-  const bytes = new Uint8Array(binaryString.length);
+  const bytes2 = new Uint8Array(binaryString.length);
   for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
+    bytes2[i] = binaryString.charCodeAt(i);
   }
-  return bytes;
+  return bytes2;
 }
-function uint8ArrayToBase64(bytes) {
+function uint8ArrayToBase64(bytes2) {
   let binaryString = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binaryString += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes2.length; i++) {
+    binaryString += String.fromCharCode(bytes2[i]);
   }
   return btoa(binaryString);
 }
@@ -2295,22 +2295,22 @@ function base64urlToUint8Array(base64url2) {
   const padding = "=".repeat((4 - base642.length % 4) % 4);
   return base64ToUint8Array(base642 + padding);
 }
-function uint8ArrayToBase64url(bytes) {
-  return uint8ArrayToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+function uint8ArrayToBase64url(bytes2) {
+  return uint8ArrayToBase64(bytes2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
 }
 function hexToUint8Array(hex) {
   const cleanHex = hex.replace(/^0x/, "");
   if (cleanHex.length % 2 !== 0) {
     throw new Error("Invalid hex string length");
   }
-  const bytes = new Uint8Array(cleanHex.length / 2);
+  const bytes2 = new Uint8Array(cleanHex.length / 2);
   for (let i = 0; i < cleanHex.length; i += 2) {
-    bytes[i / 2] = Number.parseInt(cleanHex.slice(i, i + 2), 16);
+    bytes2[i / 2] = Number.parseInt(cleanHex.slice(i, i + 2), 16);
   }
-  return bytes;
+  return bytes2;
 }
-function uint8ArrayToHex(bytes) {
-  return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+function uint8ArrayToHex(bytes2) {
+  return Array.from(bytes2).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 var Class = class {
   constructor(..._args) {
@@ -6046,11 +6046,11 @@ function foldObjects(members2) {
     for (const key of object2.required ?? [])
       required2.add(key);
   }
-  const folded = { type: "object", properties };
+  const folded2 = { type: "object", properties };
   if (required2.size)
-    folded.required = [...required2];
+    folded2.required = [...required2];
   if (objects.every((object2) => object2.additionalProperties === false)) {
-    folded.additionalProperties = false;
+    folded2.additionalProperties = false;
   } else {
     const constraints = [];
     for (const object2 of objects) {
@@ -6059,11 +6059,11 @@ function foldObjects(members2) {
         constraints.push(constraint);
     }
     if (constraints.length === 1)
-      folded.additionalProperties = constraints[0];
+      folded2.additionalProperties = constraints[0];
     else if (constraints.length > 1)
-      folded.additionalProperties = { allOf: constraints };
+      folded2.additionalProperties = { allOf: constraints };
   }
-  return folded;
+  return folded2;
 }
 function foldIntersection(json) {
   const allOf = json.allOf;
@@ -6073,9 +6073,9 @@ function foldIntersection(json) {
     if (key in json)
       return;
   const unions = allOf.filter((m) => UNION_KEYS.some((k) => Array.isArray(m[k])));
-  let folded = null;
+  let folded2 = null;
   if (!unions.length) {
-    folded = foldObjects(allOf);
+    folded2 = foldObjects(allOf);
   } else {
     const union2 = unions[0];
     const keyword = UNION_KEYS.find((k) => Array.isArray(union2[k]));
@@ -6085,12 +6085,12 @@ function foldIntersection(json) {
     const branches = union2[keyword].map((branch) => foldObjects([...rest, branch]));
     if (branches.some((b) => !b))
       return;
-    folded = { [keyword]: branches };
+    folded2 = { [keyword]: branches };
   }
-  if (!folded)
+  if (!folded2)
     return;
   delete json.allOf;
-  assignProps(json, folded);
+  assignProps(json, folded2);
 }
 function finalize(ctx, schema) {
   const root = ctx.seen.get(schema);
@@ -10957,7 +10957,7 @@ function modesOf(response) {
   if (mode === void 0) return void 0;
   return { mode, modes: list(m.availableModes).flatMap((x) => str(rec(x).id) ?? []) };
 }
-var newState = (resumed = false, base) => ({
+var newState = () => ({
   root: "",
   seq: 0,
   open: "",
@@ -10967,7 +10967,7 @@ var newState = (resumed = false, base) => ({
   modes: [],
   turn: false,
   replay: false,
-  cost: { ...base === void 0 || !Number.isFinite(base) || base < 0 ? {} : { base: micro(base) }, kids: /* @__PURE__ */ new Map(), moved: false, resumed }
+  cost: { kids: /* @__PURE__ */ new Map(), moved: false }
 });
 function remember(m, key, value) {
   if (!m.has(key) && m.size >= MAX_TRACKED) {
@@ -11084,9 +11084,8 @@ function commands(u) {
   }
   return [{ kind: "commands", commands: out }];
 }
-function spentSince(before, total, unknownStart) {
-  if (before !== void 0) return micro(total >= before ? total - before : total);
-  return unknownStart ? void 0 : total;
+function spentSince(before, total) {
+  return before !== void 0 && total >= before ? micro(total - before) : total;
 }
 function usage(s, u, sid) {
   const cost = rec(u.cost);
@@ -11095,18 +11094,20 @@ function usage(s, u, sid) {
   const c = s.cost;
   const total = micro(amount);
   const root = s.root === "" || sid === "" || sid === s.root;
-  const spent = spentSince(root ? c.base : c.kids.get(sid), total, root && c.resumed);
+  const before = root ? c.base : c.kids.get(sid);
+  const spent = spentSince(before, total);
+  const base = Math.max(before ?? 0, total);
   if (root) {
-    c.base = total;
+    c.base = base;
     c.last = total;
-  } else remember(c.kids, sid, total);
+  } else remember(c.kids, sid, base);
   if (s.replay) return [];
   if (s.turn) {
-    if (spent !== void 0) c.turn = micro((c.turn ?? 0) + spent);
+    c.turn = micro((c.turn ?? 0) + spent);
     c.moved = true;
     return [];
   }
-  return [{ kind: "cost", ...spent === void 0 ? {} : { turnUsd: spent }, sessionUsd: total }];
+  return [{ kind: "cost", turnUsd: spent, ...c.last === void 0 ? {} : { sessionUsd: c.last } }];
 }
 function mapUpdate(s, params) {
   const n = rec(params);
@@ -11310,17 +11311,22 @@ function insideRoot(root, target, win) {
   const f = fold(t);
   return f === r || f.startsWith(`${r}/`) ? t : void 0;
 }
+var folded = (p) => slash(p).split("/").map((part) => part.replace(/[. ]+$/, "").toLowerCase()).filter((part) => part !== "");
 function writeBlocked(target, noWrite, win) {
-  const parts = slash(target).split("/");
-  if (parts.some((p) => (win ? p.toLowerCase() : p) === ".obsidian")) return true;
-  return noWrite.some((dir) => dir !== "" && insideRoot(dir, target, win) !== void 0);
+  const parts = folded(target);
+  if (parts.includes(".obsidian")) return true;
+  if (win && slash(target).split("/").some((part) => /~\d/.test(part))) return true;
+  return noWrite.some((dir) => {
+    const d = folded(dir);
+    return d.length > 0 && d.length <= parts.length && d.every((x, i) => x === parts.at(i));
+  });
 }
 var KNOWN = [".exe", ".com", ".cmd", ".bat"];
 var SCRIPTS = [".js", ".mjs", ".cjs"];
 var dirOf = (p) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 var extOf = (p) => /\.[A-Za-z0-9]{1,4}$/.exec(p.slice(p.lastIndexOf("/") + 1))?.[0]?.toLowerCase() ?? "";
 var envOf = (env, name) => Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1];
-var dirsOf = (env) => (envOf(env, "PATH") ?? "").split(";").map((d) => slash(d.trim().replace(/^"|"$/g, "")).replace(/\/+$/, "")).filter((d) => /^(?:[A-Za-z]:(?:\/|$)|\/)/.test(d));
+var dirsOf = (env) => (envOf(env, "PATH") ?? "").split(";").map((d) => slash(d.trim().replace(/^"|"$/g, "")).replace(/\/+$/, "")).filter((d) => /^(?:[A-Za-z]:(?:\/|$)|\/\/[^/])/.test(d));
 function runnable(env) {
   const given2 = (envOf(env, "PATHEXT") ?? "").toLowerCase().split(";").filter((e) => KNOWN.includes(e));
   return given2.length > 0 ? given2 : [".exe", ".cmd", ".bat"];
@@ -11868,11 +11874,11 @@ function isFile(path) {
     return false;
   }
 }
-async function readHead(file, bytes) {
+async function readHead(file, bytes2) {
   const handle = await (0, import_promises2.open)(file, "r");
   try {
-    const buffer = Buffer.alloc(bytes);
-    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+    const buffer = Buffer.alloc(bytes2);
+    const { bytesRead } = await handle.read(buffer, 0, bytes2, 0);
     return buffer.toString("utf8", 0, bytesRead);
   } finally {
     await handle.close();
@@ -11980,12 +11986,13 @@ async function firstExisting(path) {
 async function inside(root, file) {
   const here = insideRoot(root, file, WIN);
   if (here === void 0) throw new RequestError(-32602, `${file.slice(0, 120)} is not under the chat's folder.`);
-  const real = await (0, import_promises3.realpath)(await firstExisting(here));
+  const existing = await firstExisting(here);
+  const real = await (0, import_promises3.realpath)(existing);
   if (insideRoot(await (0, import_promises3.realpath)(root), real, WIN) === void 0) throw new RequestError(-32602, `${file.slice(0, 120)} leads out of the chat's folder.`);
-  return here;
+  return { here, real: `${real}${here.slice(existing.length)}` };
 }
 async function readInside(root, p) {
-  const file = await inside(root, p.path);
+  const file = (await inside(root, p.path)).here;
   const info = await (0, import_promises3.stat)(file);
   if (!info.isFile() || info.size > MAX_FILE2) throw new RequestError(-32602, "That is not a file this chat can read (not a file, or over 5 MB).");
   const text = await (0, import_promises3.readFile)(file, "utf8");
@@ -11995,8 +12002,9 @@ async function readInside(root, p) {
 }
 async function writeInside(root, p, noWrite) {
   if (p.content.length > MAX_FILE2) throw new RequestError(-32602, "The file is too large to write from here (over 5 MB).");
-  const file = await inside(root, p.path);
-  if (writeBlocked(file, noWrite, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`);
+  const { here: file, real } = await inside(root, p.path);
+  const barred = [...noWrite, ...await Promise.all(noWrite.map((d) => (0, import_promises3.realpath)(d).catch(() => d)))];
+  if (writeBlocked(file, barred, WIN) || writeBlocked(real, barred, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`);
   await (0, import_promises3.mkdir)((0, import_path2.dirname)(file), { recursive: true });
   await (0, import_promises3.writeFile)(file, p.content, "utf8");
 }
@@ -12018,7 +12026,7 @@ var AcpChat = class _AcpChat {
     this.o = o;
     this.live = live;
     this.agentId = o.agent.id;
-    this.map = newState(o.resume !== void 0, o.baseUsd);
+    this.map = newState();
   }
   static async open(o, live) {
     const chat = new _AcpChat(o, live);
@@ -12283,11 +12291,6 @@ function addCost(d, sessionId, agentId, pool, usd, now) {
   bump(bucket, key, usd);
   bump(d.sessions, sessionId, usd);
 }
-function setTotal(d, sessionId, usd) {
-  if (!Number.isFinite(usd) || usd < 0) return;
-  Object.defineProperty(d.totals, sessionId, { value: usd, writable: true, enumerable: true, configurable: true });
-}
-var lastTotal = (d, sessionId) => Object.prototype.hasOwnProperty.call(d.totals, sessionId) ? d.totals[sessionId] : void 0;
 function todayUsd(d, agentId, pool, now) {
   const bucket = d.days[dayKey(now)];
   if (bucket === void 0) return 0;
@@ -12392,8 +12395,9 @@ function safeUrl(url2) {
   }
 }
 var MAX_DEPTH = 8;
-var SCAN_TEXT = 500;
-var SCAN_URL = 2e3;
+var SCAN = 2e3;
+var MAX_TICKS = 16;
+var AUTOLINK = /<(https?:\/\/[^\s<>]{1,2000})>/y;
 var FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 var ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 var QUOTE = /^ {0,3}> ?(.*)$/;
@@ -12475,7 +12479,7 @@ function parseMd(md, depth = 0) {
         const m = ITEM.exec(l);
         const last = items.at(-1);
         if (m !== null && /\d/.test(m[1] ?? "") === ordered) items.push([m[2] ?? ""]);
-        else if (m === null && l.trim() !== "" && last !== void 0 && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim());
+        else if (m === null && l.trim() !== "" && last !== void 0 && fenceOpen(l) === void 0 && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim());
         else break;
         i++;
       }
@@ -12485,7 +12489,7 @@ function parseMd(md, depth = 0) {
     if (line2.includes("|") && isTableRule(lines2.at(i + 1) ?? "")) {
       const rows = [cells(line2)];
       i += 2;
-      while (i < lines2.length && (lines2.at(i) ?? "").includes("|") && (lines2.at(i) ?? "").trim() !== "") rows.push(cells(lines2.at(i++) ?? ""));
+      while (i < lines2.length && (lines2.at(i) ?? "").includes("|") && (lines2.at(i) ?? "").trim() !== "" && fenceOpen(lines2.at(i) ?? "") === void 0) rows.push(cells(lines2.at(i++) ?? ""));
       out.push({ t: "table", rows });
       continue;
     }
@@ -12496,20 +12500,44 @@ function parseMd(md, depth = 0) {
   }
   return out;
 }
-function closing(s, open3, a, b, scan) {
-  let level = 0;
-  for (let k = open3; k < s.length && k < open3 + scan; k++) {
+function finishedUpTo(md, from) {
+  let fence = "";
+  let blank = false;
+  let cut = from;
+  let at = from;
+  while (at < md.length) {
+    const nl = md.indexOf("\n", at);
+    if (nl < 0) break;
+    const line2 = md.slice(at, nl).replace(/\r$/, "");
+    if (fence !== "") {
+      if (fenceCloses(line2, fence)) fence = "";
+    } else {
+      if (blank && /^\S/.test(line2)) cut = at;
+      fence = fenceOpen(line2)?.mark ?? "";
+    }
+    blank = fence === "" && line2.trim() === "";
+    at = nl + 1;
+  }
+  return cut;
+}
+function pairsOf(s, a, b) {
+  const pairs = /* @__PURE__ */ new Map();
+  const open3 = [];
+  for (let k = 0; k < s.length; k++) {
     const ch = s.charAt(k);
     if (ch === "\\") k++;
-    else if (ch === a) level++;
-    else if (ch === b && --level === 0) return k;
+    else if (ch === a) open3.push(k);
+    else if (ch === b) {
+      const from = open3.pop();
+      if (from !== void 0 && k - from <= SCAN) pairs.set(from, k);
+    }
   }
-  return -1;
+  return pairs;
 }
-function linkAt(s, at) {
-  const close = closing(s, at, "[", "]", SCAN_TEXT);
+function linkAt(s, at, brackets, parens) {
+  const close = brackets.get(at) ?? -1;
   if (close < 0 || s.charAt(close + 1) !== "(") return void 0;
-  const end = closing(s, close + 1, "(", ")", SCAN_URL);
+  const end = parens.get(close + 1) ?? -1;
   if (end < 0) return void 0;
   const inner = s.slice(close + 2, end).trim();
   const url2 = (/^<([^>]*)>/.exec(inner)?.[1] ?? inner.split(/\s+/)[0] ?? "").trim();
@@ -12523,13 +12551,15 @@ function parseInline(s, depth = 0) {
     if (buf !== "") out.push({ t: "text", s: buf });
     buf = "";
   };
-  const missing = /* @__PURE__ */ new Set();
+  const next = /* @__PURE__ */ new Map();
   const find = (mark, from) => {
-    if (missing.has(mark)) return -1;
+    const known = next.get(mark);
+    if (known !== void 0 && (known < 0 || known >= from)) return known;
     const at = s.indexOf(mark, from);
-    if (at < 0) missing.add(mark);
+    next.set(mark, at);
     return at;
   };
+  let links;
   let i = 0;
   while (i < s.length) {
     const ch = s.charAt(i);
@@ -12548,10 +12578,9 @@ function parseInline(s, depth = 0) {
       let n = 1;
       while (s.charAt(i + n) === "`") n++;
       const run2 = "`".repeat(n);
-      let at = find(run2, i + n);
-      while (at >= 0 && (s.charAt(at + n) === "`" || s.charAt(at - 1) === "`")) at = s.indexOf(run2, at + n);
+      let at = n > MAX_TICKS ? -1 : find(run2, i + n);
+      while (at >= 0 && (s.charAt(at + n) === "`" || s.charAt(at - 1) === "`")) at = find(run2, at + n);
       if (at < 0) {
-        missing.add(run2);
         buf += run2;
         i += n;
         continue;
@@ -12562,7 +12591,8 @@ function parseInline(s, depth = 0) {
       continue;
     }
     if (ch === "<") {
-      const auto = /^<(https?:\/\/[^\s<>]+)>/.exec(s.slice(i, i + SCAN_URL));
+      AUTOLINK.lastIndex = i;
+      const auto = AUTOLINK.exec(s);
       if (auto !== null) {
         flush();
         out.push({ t: "link", text: auto[1] ?? "", url: auto[1] ?? "" });
@@ -12572,7 +12602,8 @@ function parseInline(s, depth = 0) {
     }
     if ((ch === "[" || ch === "!" && s.charAt(i + 1) === "[") && find("](", i) >= 0) {
       const image = ch === "!";
-      const link2 = linkAt(s, image ? i + 1 : i);
+      links ?? (links = { brackets: pairsOf(s, "[", "]"), parens: pairsOf(s, "(", ")") });
+      const link2 = linkAt(s, image ? i + 1 : i, links.brackets, links.parens);
       if (link2 !== void 0) {
         flush();
         out.push({ t: "link", text: image ? `image: ${link2.text}` : link2.text, url: link2.url });
@@ -13109,13 +13140,13 @@ var ChatView = class extends import_obsidian.ItemView {
       d.createEl("summary", { text: "Thinking" });
       el = d.createDiv({ cls: "lgc-chat-step is-thought" });
     } else el = this.turnBox().createDiv({ cls: "lgc-chat-agent markdown-rendered" });
-    return { el, raw: "", md, timer: void 0 };
+    return { el, raw: "", md, timer: void 0, upTo: 0, tail: [] };
   }
   // The owner's own message is drawn when it is sent; this is only what a resumed session replays.
   userText(e) {
     let en = this.entries.get(e.id);
     if (en === void 0) {
-      en = { el: this.newTurn().createDiv({ cls: "lgc-chat-user" }), raw: "", md: false, timer: void 0 };
+      en = { el: this.newTurn().createDiv({ cls: "lgc-chat-user" }), raw: "", md: false, timer: void 0, upTo: 0, tail: [] };
       this.entries.set(e.id, en);
       this.turns.push({ role: "user", text: "" });
     }
@@ -13139,11 +13170,21 @@ var ChatView = class extends import_obsidian.ItemView {
       this.paint(en);
     }, PAINT_MS);
   }
+  // Blocks that are finished are parsed and drawn once; only the block still growing is parsed and drawn again.
   paint(en) {
     if (this.closed) return;
-    const out = createDiv();
-    this.drawBlocks(out, parseMd(en.raw));
-    en.el.replaceChildren(...Array.from(out.childNodes));
+    for (const n of en.tail) n.remove();
+    const cut = finishedUpTo(en.raw, en.upTo);
+    if (cut > en.upTo) {
+      const done = createDiv();
+      this.drawBlocks(done, parseMd(en.raw.slice(en.upTo, cut)));
+      en.el.append(...Array.from(done.childNodes));
+      en.upTo = cut;
+    }
+    const tail = createDiv();
+    this.drawBlocks(tail, parseMd(en.raw.slice(en.upTo)));
+    en.tail = Array.from(tail.childNodes);
+    en.el.append(...en.tail);
     this.pin();
   }
   // The tree of parseMd, drawn with elements and text nodes only.
@@ -13332,7 +13373,7 @@ var ChatView = class extends import_obsidian.ItemView {
     if (words2 !== "") this.note(words2);
     const p = this.pending;
     if (p !== void 0 && cacheable({ stop, answer: this.answer, askedMtime: p.mtime, nowMtime: this.host.noteMtime(p.path), changed: this.changed })) {
-      this.host.saveAnswer(p.key, p.path, p.mtime, this.answer.trim());
+      this.host.saveAnswer(p.key, p.path, p.mtime, p.agent, this.answer.trim());
     }
     this.pending = void 0;
     if (this.saved !== void 0) {
@@ -13510,11 +13551,12 @@ ${m.text}`;
     const msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, "", question].join("\n"), shown: question, images: this.images.slice(), note: path };
     this.host.noteAsked(path);
     const mtime = this.host.noteMtime(path);
-    if (msg.images.length === 0 && mtime !== void 0) {
+    const first = this.turns.length === 0 && this.handoff === void 0;
+    if (first && msg.images.length === 0 && mtime !== void 0) {
       msg.cache = { key: sel === "" ? question : `${question}
 [selected text]
-${sel}`, path, mtime };
-      const hit = this.host.cachedAnswer(msg.cache.key, path, mtime);
+${sel}`, path, mtime, agent: this.agentId };
+      const hit = this.host.cachedAnswer(msg.cache.key, path, mtime, this.agentId);
       if (hit !== void 0) {
         this.cached(msg, hit);
         return;
@@ -13545,7 +13587,7 @@ ${sel}`, path, mtime };
     head.createSpan({ cls: "lgc-chat-tag", text: "cached answer" });
     this.btn(head, "Ask again", () => this.deliver(m, { composer: false, echo: true }));
     const body = box.createDiv({ cls: "lgc-chat-agent markdown-rendered" });
-    this.paint({ el: body, raw: answer, md: true, timer: void 0 });
+    this.paint({ el: body, raw: answer, md: true, timer: void 0, upTo: 0, tail: [] });
     this.input.value = "";
     this.suggest();
     this.input.focus();
@@ -13735,9 +13777,24 @@ var import_os2 = require("os");
 var import_path3 = require("path");
 
 // answer-cache.ts
-var cacheKey = (question, notePath, noteMtime) => JSON.stringify([question.trim(), notePath, noteMtime]);
+var cacheKey = (question, notePath, noteMtime, agentId) => JSON.stringify([question.trim(), notePath, noteMtime, agentId]);
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var MAX_ENTRIES = 200;
+var MAX_CACHE_BYTES = 1e6;
+var bytes = (s) => new TextEncoder().encode(s).length;
+function fitCache(d) {
+  const rows = Object.entries(d.entries).map(([k, v]) => ({ k, at: v.at, size: bytes(JSON.stringify(k)) + bytes(JSON.stringify(v)) + 2 }));
+  let total = rows.reduce((sum, r) => sum + r.size, 2);
+  let count2 = rows.length;
+  if (count2 <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) return;
+  rows.sort((a, b) => a.at - b.at);
+  for (const r of rows) {
+    if (count2 <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) break;
+    delete d.entries[r.k];
+    total -= r.size;
+    count2--;
+  }
+}
 function getAnswer(d, key, now) {
   const e = d.entries[key];
   if (e === void 0) return void 0;
@@ -13746,10 +13803,7 @@ function getAnswer(d, key, now) {
 }
 function putAnswer(d, key, answer, now) {
   d.entries[key] = { answer, at: now };
-  const pairs = Object.entries(d.entries).map(([k, v]) => [k, v.at]);
-  if (pairs.length <= MAX_ENTRIES) return;
-  pairs.sort((a, b) => a[1] - b[1]);
-  for (const [k] of pairs.slice(0, pairs.length - MAX_ENTRIES)) delete d.entries[k];
+  fitCache(d);
 }
 
 // handoff.ts
@@ -13782,7 +13836,7 @@ function handoffText(turns, maxChars) {
 // host-parts.ts
 var LEDGER_DAYS = 60;
 var QUESTION_CHARS = 2e3;
-var ANSWER_CHARS = 2e3;
+var ANSWER_CHARS = 2e4;
 var KEY_CHARS = 8e3;
 var MAX_AGENTS = 50;
 var MAX_DAYS = 400;
@@ -13840,7 +13894,6 @@ function readLedger(v) {
   return {
     days: Object.fromEntries(days.map(([day, b]) => [day, sums(b, 100)])),
     sessions: sums(o.sessions, MAX_SESSIONS),
-    totals: sums(o.totals, MAX_SESSIONS),
     firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? []
   };
 }
@@ -13850,7 +13903,9 @@ function readAnswers(v) {
     const at = isObj2(e) ? num3(e.at) : void 0;
     if (isObj2(e) && typeof e.answer === "string" && e.answer.length <= ANSWER_CHARS && at !== void 0 && key.length <= KEY_CHARS) rows.push([key, { answer: e.answer, at }]);
   }
-  return { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES2)) };
+  const answers = { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES2)) };
+  fitCache(answers);
+  return answers;
 }
 function readOwn(v) {
   const out = [];
@@ -14200,7 +14255,6 @@ var Host = class {
       env,
       cwd: o.cwd,
       resume: o.resume,
-      ...o.resume === void 0 ? {} : { baseUsd: lastTotal(this.d.ledger, o.resume) },
       noWrite: vault === void 0 ? [] : [(0, import_path3.join)(vault, this.b.app.vault.configDir)]
     });
     const chat = o.pool === "api" ? gated(raw, () => this.mustAllowApi(agent.id)) : raw;
@@ -14226,12 +14280,12 @@ var Host = class {
     return this.chats.at(-1);
   }
   // ---- Cost
-  // A turn's own cost is added to the day and the session; the agent's running total is kept too, so a session reopened later prices its
-  // first turn from it. The host is the only one that records: the panes read the totals back.
+  // A turn's own cost is added to the day and the session (each program of a resumed session counts from its own start, chat-map.ts).
+  // The host is the only one that records: the panes read the totals back.
   record(sessionId, agentId, pool, cost) {
-    if (cost.sessionUsd !== void 0) setTotal(this.d.ledger, sessionId, cost.sessionUsd);
-    if (cost.turnUsd !== void 0) addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, /* @__PURE__ */ new Date());
-    if (cost.sessionUsd !== void 0 || cost.turnUsd !== void 0) this.b.persist();
+    if (cost.turnUsd === void 0) return;
+    addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, /* @__PURE__ */ new Date());
+    this.b.persist();
   }
   todayUsd(agentId, pool) {
     return todayUsd(this.d.ledger, agentId, pool, /* @__PURE__ */ new Date());
@@ -14262,14 +14316,14 @@ var Host = class {
     const file = this.b.app.vault.getAbstractFileByPath(notePath);
     return file instanceof import_obsidian2.TFile ? file.stat.mtime : void 0;
   }
-  cachedAnswer(question, notePath, mtime) {
+  cachedAnswer(question, notePath, mtime, agentId) {
     if (question.length > QUESTION_CHARS) return void 0;
-    return getAnswer(this.d.answers, cacheKey(question, notePath, mtime), Date.now());
+    return getAnswer(this.d.answers, cacheKey(question, notePath, mtime, agentId), Date.now());
   }
   // mtime is the note's saved time when the question was asked; the pane saves only when it is still that (chat-view-parts cacheable).
-  saveAnswer(question, notePath, mtime, answer) {
+  saveAnswer(question, notePath, mtime, agentId, answer) {
     if (question.length > QUESTION_CHARS || answer.length > ANSWER_CHARS) return;
-    putAnswer(this.d.answers, cacheKey(question, notePath, mtime), answer, Date.now());
+    putAnswer(this.d.answers, cacheKey(question, notePath, mtime, agentId), answer, Date.now());
     this.b.persist();
   }
   async confirm(o) {

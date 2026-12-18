@@ -5,7 +5,7 @@ import { FileSystemAdapter, ItemView, MarkdownView, TFile, setIcon, type Workspa
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, Limit, Limits, Pool, Turn } from './chat-types'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
-import { cacheable, costLine, dataUrl, fitSize, given, mayChange, num, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { cacheable, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 import { folderName, sessionTitle } from './sessions'
 
 export const CHAT_VIEW = 'lean-gate-chat'
@@ -27,18 +27,21 @@ interface Msg {
   shown: string
   images: Attachment[]
   note?: string
-  cache?: { key: string; path: string; mtime: number }
+  cache?: { key: string; path: string; mtime: number; agent: string }
 }
 interface Send {
   composer: boolean
   echo: boolean
 }
-// A piece of text being drawn: agent text as Markdown, everything else as plain text.
+// A piece of text being drawn: agent text as Markdown, everything else as plain text. upTo: how much of the Markdown is drawn for good
+// (finishedUpTo); tail: the nodes of the rest, drawn again at each paint.
 interface Entry {
   el: HTMLElement
   raw: string
   md: boolean
   timer: number | undefined
+  upTo: number
+  tail: ChildNode[]
 }
 interface ToolRow {
   id: string
@@ -631,14 +634,14 @@ export class ChatView extends ItemView {
       d.createEl('summary', { text: 'Thinking' })
       el = d.createDiv({ cls: 'lgc-chat-step is-thought' })
     } else el = this.turnBox().createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
-    return { el, raw: '', md, timer: undefined }
+    return { el, raw: '', md, timer: undefined, upTo: 0, tail: [] }
   }
 
   // The owner's own message is drawn when it is sent; this is only what a resumed session replays.
   private userText(e: Ev<'text'>): void {
     let en = this.entries.get(e.id)
     if (en === undefined) {
-      en = { el: this.newTurn().createDiv({ cls: 'lgc-chat-user' }), raw: '', md: false, timer: undefined }
+      en = { el: this.newTurn().createDiv({ cls: 'lgc-chat-user' }), raw: '', md: false, timer: undefined, upTo: 0, tail: [] }
       this.entries.set(e.id, en)
       this.turns.push({ role: 'user', text: '' })
     }
@@ -665,11 +668,21 @@ export class ChatView extends ItemView {
     }, PAINT_MS)
   }
 
+  // Blocks that are finished are parsed and drawn once; only the block still growing is parsed and drawn again.
   private paint(en: Entry): void {
     if (this.closed) return
-    const out = createDiv()
-    this.drawBlocks(out, parseMd(en.raw))
-    en.el.replaceChildren(...Array.from(out.childNodes))
+    for (const n of en.tail) n.remove()
+    const cut = finishedUpTo(en.raw, en.upTo)
+    if (cut > en.upTo) {
+      const done = createDiv()
+      this.drawBlocks(done, parseMd(en.raw.slice(en.upTo, cut)))
+      en.el.append(...Array.from(done.childNodes))
+      en.upTo = cut
+    }
+    const tail = createDiv()
+    this.drawBlocks(tail, parseMd(en.raw.slice(en.upTo)))
+    en.tail = Array.from(tail.childNodes)
+    en.el.append(...en.tail)
     this.pin()
   }
 
@@ -871,7 +884,7 @@ export class ChatView extends ItemView {
     if (words !== '') this.note(words)
     const p = this.pending
     if (p !== undefined && cacheable({ stop, answer: this.answer, askedMtime: p.mtime, nowMtime: this.host.noteMtime(p.path), changed: this.changed })) {
-      this.host.saveAnswer(p.key, p.path, p.mtime, this.answer.trim())
+      this.host.saveAnswer(p.key, p.path, p.mtime, p.agent, this.answer.trim())
     }
     this.pending = undefined
     if (this.saved !== undefined) {
@@ -1060,12 +1073,14 @@ export class ChatView extends ItemView {
     // The agent gets the note's place on disk, which it can open from any folder; the owner sees the path in the vault.
     const msg: Msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, '', question].join('\n'), shown: question, images: this.images.slice(), note: path }
     this.host.noteAsked(path)
-    // An answer is kept for the same question about the same note as it is now (its saved time, read here, when it is asked); with a
-    // selection the selection is part of the question.
+    // An answer is kept for the same question to the same agent about the same note as it is now (its saved time, read here, when it is
+    // asked); with a selection the selection is part of the question. Only the first question of a conversation: a follow-up means
+    // something only after what was said before it, so it is never kept or answered from the cache.
     const mtime = this.host.noteMtime(path)
-    if (msg.images.length === 0 && mtime !== undefined) {
-      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path, mtime }
-      const hit = this.host.cachedAnswer(msg.cache.key, path, mtime)
+    const first = this.turns.length === 0 && this.handoff === undefined
+    if (first && msg.images.length === 0 && mtime !== undefined) {
+      msg.cache = { key: sel === '' ? question : `${question}\n[selected text]\n${sel}`, path, mtime, agent: this.agentId }
+      const hit = this.host.cachedAnswer(msg.cache.key, path, mtime, this.agentId)
       if (hit !== undefined) {
         this.cached(msg, hit)
         return
@@ -1099,7 +1114,7 @@ export class ChatView extends ItemView {
     head.createSpan({ cls: 'lgc-chat-tag', text: 'cached answer' })
     this.btn(head, 'Ask again', () => this.deliver(m, { composer: false, echo: true }))
     const body = box.createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
-    this.paint({ el: body, raw: answer, md: true, timer: undefined })
+    this.paint({ el: body, raw: answer, md: true, timer: undefined, upTo: 0, tail: [] })
     this.input.value = ''
     this.suggest()
     this.input.focus()

@@ -117,9 +117,11 @@ export type MdBlock =
   | { t: 'hr' }
 
 const MAX_DEPTH = 8
-// How far a closing bracket (the words of a link) and a closing parenthesis (its address) are looked for.
-const SCAN_TEXT = 500
-const SCAN_URL = 2000
+// How far a closing bracket or parenthesis may be from the one it closes, and the longest backtick run that can open a code span.
+const SCAN = 2000
+const MAX_TICKS = 16
+// <https://...> at one place (sticky): the address stops at the next < or space, so the text is read once in all.
+const AUTOLINK = /<(https?:\/\/[^\s<>]{1,2000})>/y
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]+(.*)$/
@@ -219,8 +221,9 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
         const l = lines.at(i) ?? ''
         const m = ITEM.exec(l)
         const last = items.at(-1)
+        // A fence line always ends the list, as it ends a paragraph: finishedUpTo relies on every fence line opening a fence.
         if (m !== null && /\d/.test(m[1] ?? '') === ordered) items.push([m[2] ?? ''])
-        else if (m === null && l.trim() !== '' && last !== undefined && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim())
+        else if (m === null && l.trim() !== '' && last !== undefined && fenceOpen(l) === undefined && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim())
         else break
         i++
       }
@@ -230,7 +233,7 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
     if (line.includes('|') && isTableRule(lines.at(i + 1) ?? '')) {
       const rows: string[][] = [cells(line)]
       i += 2
-      while (i < lines.length && (lines.at(i) ?? '').includes('|') && (lines.at(i) ?? '').trim() !== '') rows.push(cells(lines.at(i++) ?? ''))
+      while (i < lines.length && (lines.at(i) ?? '').includes('|') && (lines.at(i) ?? '').trim() !== '' && fenceOpen(lines.at(i) ?? '') === undefined) rows.push(cells(lines.at(i++) ?? ''))
       out.push({ t: 'table', rows })
       continue
     }
@@ -242,23 +245,51 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
   return out
 }
 
-// The index of the bracket that closes the one at `open`, counting nested pairs, or -1.
-function closing(s: string, open: number, a: string, b: string, scan: number): number {
-  let level = 0
-  for (let k = open; k < s.length && k < open + scan; k++) {
+// Where the text can be cut while it streams in: the start of the last line that begins a new top-level block (a line with no indent
+// after a blank line, outside a fence), from a cut made before. parseMd of the text before the cut and of the text after it give the
+// blocks of the whole, so the pane parses only the part after the cut again. The last line may still be growing, so it is never judged.
+export function finishedUpTo(md: string, from: number): number {
+  let fence = ''
+  let blank = false
+  let cut = from
+  let at = from
+  while (at < md.length) {
+    const nl = md.indexOf('\n', at)
+    if (nl < 0) break
+    const line = md.slice(at, nl).replace(/\r$/, '')
+    if (fence !== '') {
+      if (fenceCloses(line, fence)) fence = ''
+    } else {
+      if (blank && /^\S/.test(line)) cut = at
+      fence = fenceOpen(line)?.mark ?? ''
+    }
+    blank = fence === '' && line.trim() === ''
+    at = nl + 1
+  }
+  return cut
+}
+
+// Every bracket of one kind with the one that closes it, counting nested pairs, in one pass (a backslash escapes the next character).
+function pairsOf(s: string, a: string, b: string): Map<number, number> {
+  const pairs = new Map<number, number>()
+  const open: number[] = []
+  for (let k = 0; k < s.length; k++) {
     const ch = s.charAt(k)
     if (ch === '\\') k++
-    else if (ch === a) level++
-    else if (ch === b && --level === 0) return k
+    else if (ch === a) open.push(k)
+    else if (ch === b) {
+      const from = open.pop()
+      if (from !== undefined && k - from <= SCAN) pairs.set(from, k)
+    }
   }
-  return -1
+  return pairs
 }
 
 // [text](address) or ![words](address) at `at`, with an optional "title" after the address.
-function linkAt(s: string, at: number): { text: string; url: string; end: number } | undefined {
-  const close = closing(s, at, '[', ']', SCAN_TEXT)
+function linkAt(s: string, at: number, brackets: Map<number, number>, parens: Map<number, number>): { text: string; url: string; end: number } | undefined {
+  const close = brackets.get(at) ?? -1
   if (close < 0 || s.charAt(close + 1) !== '(') return undefined
-  const end = closing(s, close + 1, '(', ')', SCAN_URL)
+  const end = parens.get(close + 1) ?? -1
   if (end < 0) return undefined
   const inner = s.slice(close + 2, end).trim()
   const url = (/^<([^>]*)>/.exec(inner)?.[1] ?? inner.split(/\s+/)[0] ?? '').trim()
@@ -274,14 +305,18 @@ export function parseInline(s: string, depth = 0): Inline[] {
     if (buf !== '') out.push({ t: 'text', s: buf })
     buf = ''
   }
-  // A closing mark not found once is not found further on either: each is looked for at most once per miss.
-  const missing = new Set<string>()
+  // The next place of each mark is kept: while it is still ahead it is the answer, and a mark not found is not found further on either,
+  // so the text is read about once per mark, not once per place it is looked for from.
+  const next = new Map<string, number>()
   const find = (mark: string, from: number): number => {
-    if (missing.has(mark)) return -1
+    const known = next.get(mark)
+    if (known !== undefined && (known < 0 || known >= from)) return known
     const at = s.indexOf(mark, from)
-    if (at < 0) missing.add(mark)
+    next.set(mark, at)
     return at
   }
+  // The brackets and parentheses of links, matched once, when the first link is looked at.
+  let links: { brackets: Map<number, number>; parens: Map<number, number> } | undefined
   let i = 0
   while (i < s.length) {
     const ch = s.charAt(i)
@@ -300,11 +335,10 @@ export function parseInline(s: string, depth = 0): Inline[] {
       let n = 1
       while (s.charAt(i + n) === '`') n++
       const run = '`'.repeat(n)
-      // A code span closes only on a run of exactly the same length.
-      let at = find(run, i + n)
-      while (at >= 0 && (s.charAt(at + n) === '`' || s.charAt(at - 1) === '`')) at = s.indexOf(run, at + n)
+      // A code span closes only on a run of exactly the same length. A run longer than MAX_TICKS is text.
+      let at = n > MAX_TICKS ? -1 : find(run, i + n)
+      while (at >= 0 && (s.charAt(at + n) === '`' || s.charAt(at - 1) === '`')) at = find(run, at + n)
       if (at < 0) {
-        missing.add(run)
         buf += run
         i += n
         continue
@@ -315,7 +349,8 @@ export function parseInline(s: string, depth = 0): Inline[] {
       continue
     }
     if (ch === '<') {
-      const auto = /^<(https?:\/\/[^\s<>]+)>/.exec(s.slice(i, i + SCAN_URL))
+      AUTOLINK.lastIndex = i
+      const auto = AUTOLINK.exec(s)
       if (auto !== null) {
         flush()
         out.push({ t: 'link', text: auto[1] ?? '', url: auto[1] ?? '' })
@@ -325,7 +360,8 @@ export function parseInline(s: string, depth = 0): Inline[] {
     }
     if ((ch === '[' || (ch === '!' && s.charAt(i + 1) === '[')) && find('](', i) >= 0) {
       const image = ch === '!'
-      const link = linkAt(s, image ? i + 1 : i)
+      links ??= { brackets: pairsOf(s, '[', ']'), parens: pairsOf(s, '(', ')') }
+      const link = linkAt(s, image ? i + 1 : i, links.brackets, links.parens)
       if (link !== undefined) {
         flush()
         out.push({ t: 'link', text: image ? `image: ${link.text}` : link.text, url: link.url })

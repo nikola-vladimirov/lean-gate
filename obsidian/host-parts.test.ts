@@ -16,7 +16,7 @@ const day = (ago: number): string => {
 test('host: nothing saved, or a data.json of an older version, gives the defaults', () => {
   expect(NOTHING.settings.chatAgents.map(a => a.id)).toEqual(PRESETS.map(a => a.id))
   expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '' })
-  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, totals: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
+  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
   expect(readChat(null, 'D:/records')).toEqual(NOTHING)
   expect(readChat('text', 'D:/records')).toEqual(NOTHING)
   // the file of the version before the chat: the two lean-gate paths and nothing else
@@ -106,10 +106,9 @@ test('host: the ledger keeps well-formed days and numbers, and only the last 60 
       [day(1)]: 'text',
     },
     sessions: { s1: 3, s2: -2, s3: 'x' },
-    totals: { s1: 4.25, s2: -1, s3: 'x' },
     firstApiAsked: ['s1', 5],
   }
-  expect(readChat({ ledger }, 'x').data.ledger).toEqual({ days: { [day(0)]: { 'claude-code|api': 1.5 }, [day(59)]: { 'a|api': 2 } }, sessions: { s1: 3 }, totals: { s1: 4.25 }, firstApiAsked: [] })
+  expect(readChat({ ledger }, 'x').data.ledger).toEqual({ days: { [day(0)]: { 'claude-code|api': 1.5 }, [day(59)]: { 'a|api': 2 } }, sessions: { s1: 3 }, firstApiAsked: [] })
   expect(readChat({ ledger: { firstApiAsked: ['s1', 's2'] } }, 'x').data.ledger.firstApiAsked).toEqual(['s1', 's2'])
   expect(readChat({ ledger: 'junk' }, 'x').data.ledger).toEqual(NOTHING.data.ledger)
 })

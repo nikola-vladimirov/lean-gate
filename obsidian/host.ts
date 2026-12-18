@@ -14,7 +14,7 @@ import { safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
 import { ANSWER_CHARS, MAX_ASKED, MAX_OWN, QUESTION_CHARS, capOf, gated, importedAs, keyId, mergeImported, poolName, type ChatData, type ChatSettings } from './host-parts'
 import { inFolder, onPath, oneLine } from './lean'
-import { addCost, capReached, lastTotal, money, sessionUsd as ledgerSession, setTotal, todayUsd as ledgerToday } from './ledger'
+import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
 import { mergeSessions, type AppRecord } from './sessions'
@@ -278,7 +278,6 @@ export class Host implements ChatHost {
       env,
       cwd: o.cwd,
       resume: o.resume,
-      ...(o.resume === undefined ? {} : { baseUsd: lastTotal(this.d.ledger, o.resume) }),
       noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir)],
     })
     // Every turn of an API chat passes the cap, whoever sends it: the pane, the note timer or a fallback.
@@ -310,12 +309,12 @@ export class Host implements ChatHost {
 
   // ---- Cost
 
-  // A turn's own cost is added to the day and the session; the agent's running total is kept too, so a session reopened later prices its
-  // first turn from it. The host is the only one that records: the panes read the totals back.
+  // A turn's own cost is added to the day and the session (each program of a resumed session counts from its own start, chat-map.ts).
+  // The host is the only one that records: the panes read the totals back.
   private record(sessionId: string, agentId: string, pool: Pool, cost: Extract<ChatEvent, { kind: 'cost' }>): void {
-    if (cost.sessionUsd !== undefined) setTotal(this.d.ledger, sessionId, cost.sessionUsd)
-    if (cost.turnUsd !== undefined) addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, new Date())
-    if (cost.sessionUsd !== undefined || cost.turnUsd !== undefined) this.b.persist()
+    if (cost.turnUsd === undefined) return
+    addCost(this.d.ledger, sessionId, agentId, pool, cost.turnUsd, new Date())
+    this.b.persist()
   }
 
   todayUsd(agentId: string, pool: Pool): number {
@@ -353,15 +352,15 @@ export class Host implements ChatHost {
     return file instanceof TFile ? file.stat.mtime : undefined
   }
 
-  cachedAnswer(question: string, notePath: string, mtime: number): string | undefined {
+  cachedAnswer(question: string, notePath: string, mtime: number, agentId: string): string | undefined {
     if (question.length > QUESTION_CHARS) return undefined
-    return getAnswer(this.d.answers, cacheKey(question, notePath, mtime), Date.now())
+    return getAnswer(this.d.answers, cacheKey(question, notePath, mtime, agentId), Date.now())
   }
 
   // mtime is the note's saved time when the question was asked; the pane saves only when it is still that (chat-view-parts cacheable).
-  saveAnswer(question: string, notePath: string, mtime: number, answer: string): void {
+  saveAnswer(question: string, notePath: string, mtime: number, agentId: string, answer: string): void {
     if (question.length > QUESTION_CHARS || answer.length > ANSWER_CHARS) return
-    putAnswer(this.d.answers, cacheKey(question, notePath, mtime), answer, Date.now())
+    putAnswer(this.d.answers, cacheKey(question, notePath, mtime, agentId), answer, Date.now())
     this.b.persist()
   }
 

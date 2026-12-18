@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cacheable, costLine, dataUrl, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline } from './chat-view-parts'
+import { cacheable, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -109,6 +109,50 @@ test('pane: deep nesting and long unclosed marks stay quick and end as text', ()
   parseInline('['.repeat(20000))
   parseInline('`'.repeat(3) + 'x'.repeat(5) + ' `` '.repeat(5000))
   expect(Date.now() - t0).toBeLessThan(2000)
+})
+
+test('pane: the inputs review 2 timed take time in line with their size', () => {
+  const t0 = Date.now()
+  parseInline(`${'['.repeat(100_000)}](x)`)
+  parseInline(Array.from({ length: 600 }, (_, i) => `${'`'.repeat(i + 1)}x`).join(' '))
+  parseInline(`${'<https://a'.repeat(50_000)}>`)
+  parseInline('*a* '.repeat(50_000))
+  expect(Date.now() - t0).toBeLessThan(1000)
+  // the links and code spans that matter still come out right
+  expect(words(parseInline('[a [b] c](https://x.example/(1)) and `` a`b ``'))).toBe('<link a [b] c -> https://x.example/(1)> and <code> a`b </code>')
+})
+
+// A message as it streams in: cut where finishedUpTo says, parse the finished part once and the rest again at each piece.
+function streamed(md: string, step: number): MdBlock[] {
+  let upTo = 0
+  const done: MdBlock[] = []
+  let tail: MdBlock[] = []
+  for (let n = step; n < md.length + step; n += step) {
+    const now = md.slice(0, n)
+    const cut = finishedUpTo(now, upTo)
+    if (cut > upTo) {
+      done.push(...parseMd(now.slice(upTo, cut)))
+      upTo = cut
+    }
+    tail = parseMd(now.slice(upTo))
+  }
+  return [...done, ...tail]
+}
+
+test('pane: a message drawn piece by piece as it streams gives the same blocks as the whole message', () => {
+  const docs = [
+    '# Head\n\nA paragraph\nthat goes on.\n\n- one\n- two\n\n```js\nconst a = 1\n\nconst b = 2\n```\n\nafter the code\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n    indented\n\n    still code\nend',
+    '- item\n  ```\n  in a fence after the list\n  ```\n\ntext\n\n~~~\n\n# inside a fence\n\n~~~\nlast',
+    'a\r\n\r\nb\r\n\r\n```\r\nx\r\n\r\ny\r\n```\r\n\r\nc',
+  ]
+  for (const md of docs) {
+    for (const step of [1, 3, 17, 1000]) expect(streamed(md, step)).toEqual(parseMd(md))
+  }
+  // nothing is cut inside a fence, and the last line, which may still grow, is never judged
+  expect(finishedUpTo('```\n\nx\n', 0)).toBe(0)
+  expect(finishedUpTo('a\n\nb', 0)).toBe(0)
+  expect(finishedUpTo('a\n\nb\n', 0)).toBe(3)
+  expect(finishedUpTo('a\n\n    code\n', 0)).toBe(0)
 })
 
 test('pane: only an http(s) link with a host can be opened', () => {

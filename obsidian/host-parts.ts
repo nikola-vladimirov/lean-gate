@@ -1,15 +1,16 @@
 // What the chat keeps in the plugin's data (data.json, next to the two lean-gate paths of lean.ts), and how it is read back. Pure: no
 // Obsidian, no disk, so the tests run it. host.ts joins it to the plugin.
 import { PRESETS } from './agents'
-import type { CacheData } from './answer-cache'
+import { fitCache, type CacheData } from './answer-cache'
 import type { Chat, ChatAgent, Pool } from './chat-types'
 import { prune, type LedgerData } from './ledger'
 import type { OwnSession } from './sessions'
 
 export const LEDGER_DAYS = 60
-// A question or an answer longer than this is not cached: data.json holds up to 200 of them and is rewritten on every save.
+// A question or an answer longer than this is not cached. data.json holds up to 200 of them, under 1 MB in all (answer-cache.ts), and
+// is rewritten on every save.
 export const QUESTION_CHARS = 2000
-export const ANSWER_CHARS = 2000
+export const ANSWER_CHARS = 20_000
 export const KEY_CHARS = 8000
 // What data.json may hold at most, so a file that grew or was edited by hand cannot slow the plugin down or skew the ledger.
 export const MAX_AGENTS = 50
@@ -109,7 +110,6 @@ function readLedger(v: unknown): LedgerData {
   return {
     days: Object.fromEntries(days.map(([day, b]): [string, Record<string, number>] => [day, sums(b, 100)])),
     sessions: sums(o.sessions, MAX_SESSIONS),
-    totals: sums(o.totals, MAX_SESSIONS),
     firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? [],
   }
 }
@@ -120,7 +120,9 @@ function readAnswers(v: unknown): CacheData {
     const at = isObj(e) ? num(e.at) : undefined
     if (isObj(e) && typeof e.answer === 'string' && e.answer.length <= ANSWER_CHARS && at !== undefined && key.length <= KEY_CHARS) rows.push([key, { answer: e.answer, at }])
   }
-  return { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES)) }
+  const answers = { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES)) }
+  fitCache(answers)
+  return answers
 }
 
 function readOwn(v: unknown): OwnSession[] {

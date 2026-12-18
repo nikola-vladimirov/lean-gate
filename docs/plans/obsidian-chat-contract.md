@@ -63,7 +63,6 @@ export interface StartOptions {
   env: Record<string, string>   // the whole environment for the child process, already built by envFor()
   cwd: string
   resume?: string
-  baseUsd?: number              // a resumed session: the agent's running total when this plugin last heard it, so the first turn is priced
   noWrite?: string[]            // folders the agent's file writes may never touch, even under cwd (the vault's config folder)
 }
 
@@ -91,8 +90,8 @@ export interface ChatHost {
   sessionUsd(sessionId: string): number
   fallbacks(exceptAgentId: string, exceptPool: Pool): { agentId: string; pool: Pool; label: string; todayUsd: number }[]
   noteMtime(notePath: string): number | undefined   // the note's saved time, read when a question is asked; undefined: not a note of this vault
-  cachedAnswer(question: string, notePath: string, mtime: number): string | undefined
-  saveAnswer(question: string, notePath: string, mtime: number, answer: string): void
+  cachedAnswer(question: string, notePath: string, mtime: number, agentId: string): string | undefined
+  saveAnswer(question: string, notePath: string, mtime: number, agentId: string, answer: string): void
   confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean>
   openLink(url: string): Promise<void>   // only http(s), after the owner confirmed the host
   handoff(turns: Turn[]): string
@@ -186,3 +185,14 @@ What the fixes of `.lean-gate-briefs/chat/review-1.md` changed in this contract.
 - **Agents.** An agent id is kept as given (up to 64 characters, not blank, no control character, no `|`, not `__proto__`, `constructor` or `prototype`), so an imported agent survives a restart; `mergeImported` checks every imported agent by `readAgent`'s rules. `keyId` gives each agent id its own secret: a plain id (lower-case words joined by single dashes, as every preset's) as it is, any other in hex after `x--`.
 - **Files.** A write the agent asks for is refused in any `.obsidian` folder and under the vault's config folder (`StartOptions.noWrite`), even inside the chat's folder. A relative PATH entry is never searched for a program.
 - **Sessions.** `SessionRow.own` marks the sessions this plugin started; only they have Rename and Archive. The countdown of both panes is `until` (no countdown when the reset time is unknown). The desktop app's records are kept 60 seconds.
+
+## Review round 2 (2026-12-19)
+
+What the fixes of `.lean-gate-briefs/chat/review-2.md` changed; where it differs from round 1 above, this wins.
+
+- **Cost of a resumed session.** claude-agent-acp's running total starts again at 0 in each program, also when it resumes a session (the resume case of `chat.io.ts`: 0.148388 USD after the first program, 0.008838 after the first turn of the next). So `StartOptions.baseUsd` and `LedgerData.totals` are gone: every program counts from no base, and its whole first total is its first turn's. Within one program a smaller total is counted in full and never becomes the base of the turns after it. A subagent's report outside a turn carries the chat's own session total, never the subagent's.
+- **API chats** go without every known provider key and every agent's key variables too; only the agent's own `keyVars[0]` is set.
+- **Writes** are checked on the path as written and on its real path (links followed), part by part, without case and without trailing dots and spaces; on Windows a part with `~` and a digit (an 8.3 short name) is refused.
+- **PATH** entries are used only as `X:/...` or `//server/share/...`; one that starts with a single slash is relative to a drive and skipped.
+- **Parser.** Link brackets and parentheses are matched in one pass (at most 2000 characters apart), each mark is looked for about once, a backtick run over 16 is text, and `<https://...>` is read with a sticky pattern. While an answer streams in, `finishedUpTo` says where the finished blocks end; the pane draws those once and parses and draws only the rest again. A fence line always ends a list or a table, so every fence line opens a fence.
+- **Answer cache.** `cacheKey(question, notePath, noteMtime, agentId)`; only the first question of a conversation (no earlier turn, no summary to hand on) is looked up or kept. Answers up to 20000 characters; `fitCache` keeps at most 200 entries and 1 MB of JSON, the oldest going first.

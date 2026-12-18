@@ -6,7 +6,7 @@
 // Not a *.test.ts on purpose.
 /* eslint-disable security/detect-non-literal-fs-filename -- the tests write and read only inside the scratch folder they make */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -53,14 +53,25 @@ const FAKE_AGENT = `
 import { createInterface } from 'node:readline'
 const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const say = text => send({ method: 'session/update', params: { sessionId: 'fake-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+const waiting = new Map()
 createInterface({ input: process.stdin }).on('line', line => {
   let msg
   try { msg = JSON.parse(line) } catch { return }
+  if (msg.method === undefined && waiting.has(msg.id)) return waiting.get(msg.id)(msg)
   if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } }, authMethods: [] } })
   else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 'fake-1', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } } })
   else if (msg.method === 'session/prompt') {
     const text = (msg.params.prompt.find(b => b.type === 'text') || {}).text || ''
     if (text === 'fail') return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (text.startsWith('write ')) {
+      // asks this side to write a file, and says what came back: ok, or the refusal's words
+      const id = 'w' + msg.id
+      waiting.set(id, r => {
+        say(r.error ? 'refused: ' + r.error.message : 'ok')
+        send({ id: msg.id, result: { stopReason: 'end_turn' } })
+      })
+      return send({ jsonrpc: '2.0', id, method: 'fs/write_text_file', params: { sessionId: 'fake-1', path: text.slice(6), content: 'x' } })
+    }
     say('hello ')
     say('there')
     const reply = () => send({ id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } } })
@@ -129,6 +140,34 @@ test('busy: a failed turn still ends with busy false, and a send refused while a
     await slow
     const busy = seen.filter(e => e.kind === 'busy').map(e => (e.kind === 'busy' ? e.busy : undefined))
     assert.deepEqual(busy, [true, false, true, false])
+    chat.close()
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('an agent\'s write is refused in a .obsidian folder however it is named, and through a link that leads into one', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir)
+    mkdirSync(join(dir, '.obsidian'))
+    // a link in the chat's folder that leads to .obsidian (a junction on Windows needs no rights)
+    symlinkSync(join(dir, '.obsidian'), join(dir, 'cfg'), 'junction')
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir, noWrite: [join(dir, 'vault-config')] })
+    const seen = listen(chat)
+    const answer = async (path: string): Promise<string> => {
+      const from = seen.length
+      await chat.send(`write ${path}`)
+      return said(seen.slice(from))
+    }
+    assert.equal(await answer(join(dir, 'fine.txt')), 'ok')
+    assert.equal(readFileSync(join(dir, 'fine.txt'), 'utf8'), 'x')
+    for (const bad of [join(dir, '.obsidian', 'a.json'), join(dir, '.OBSIDIAN.', 'b.json'), join(dir, 'cfg', 'c.json'), join(dir, 'cfg', 'new', 'd.json'), join(dir, 'vault-config', 'e.json')]) {
+      assert.match(await answer(bad), /^refused: .*Obsidian's settings folder/)
+    }
+    if (process.platform === 'win32') assert.match(await answer(join(dir, 'OBSIDI~1', 'f.json')), /^refused/)
     chat.close()
   } finally {
     engine.stopAll()
@@ -267,6 +306,52 @@ test('claude-code on the account pool: one turn with a picture gives started, te
     assert.deepEqual(seen.find(e => e.kind === 'done'), { kind: 'done', stop: 'end_turn' })
     t.diagnostic(`claude-code: ${Date.now() - began} ms, price of the turn ${cost.turnUsd} USD, limits ${chat.caps.quota ? 'asked and answered' : 'not offered'}`)
     await ended(chat, seen)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+// Whether claude-agent-acp's running cost total starts again with each program or carries on across a resume decides how the first turn
+// after a resume is priced (chat-map.ts newState). Two account turns, the second in a new program that resumes the first's session.
+test('claude-code resume: the running cost total of a resumed session, in a second program', { timeout: 300_000 }, async t => {
+  const agent = PRESETS.find(a => a.id === 'claude-code')
+  const adapter = agent === undefined ? undefined : onThePath(agent.command)
+  const exe = onThePath(process.platform === 'win32' ? 'claude.exe' : 'claude') ?? [join(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')].find(isFile)
+  if (agent === undefined || adapter === undefined || exe === undefined) {
+    console.log('SKIP claude-code resume: the adapter or the native claude program was not found')
+    t.skip('claude-code is not installed')
+    return
+  }
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const env = envFor(process.env, agent, 'account', undefined, exe)
+    const total = (seen: ChatEvent[]): number | undefined => {
+      const c = seen.filter(e => e.kind === 'cost').at(-1)
+      return c?.kind === 'cost' ? c.sessionUsd : undefined
+    }
+    const first = await engine.start({ agent, pool: 'account', env, cwd: dir })
+    const one = listen(first)
+    await first.send('Reply with the single word: one')
+    if (noRoom(t, 'claude-code resume', one)) return
+    const total1 = total(one)
+    await ended(first, one)
+    if (!first.caps.load) {
+      t.skip('the adapter cannot reopen a session')
+      return
+    }
+    const second = await engine.start({ agent, pool: 'account', env, cwd: dir, resume: first.sessionId })
+    const two = listen(second)
+    await second.send('Reply with the single word: two')
+    if (noRoom(t, 'claude-code resume', two)) return
+    const total2 = total(two)
+    t.diagnostic(`claude-code resume: running total after the first program ${String(total1)} USD, after the first turn of the resumed program ${String(total2)} USD`)
+    assert.ok(typeof total1 === 'number' && typeof total2 === 'number')
+    // each program counts from its own start (chat-map.ts newState): the resumed program's first turn is priced at its whole total
+    const priced = two.filter(e => e.kind === 'cost').at(-1)
+    assert.equal(priced?.kind === 'cost' ? priced.turnUsd : undefined, total2)
+    await ended(second, two)
   } finally {
     engine.stopAll()
     clean(dir)
