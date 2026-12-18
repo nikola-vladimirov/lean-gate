@@ -13609,12 +13609,18 @@ ${sel}`, path, mtime };
     const box = this.turnBox().createDiv({ cls: "lgc-chat-cached" });
     const head = box.createDiv({ cls: "lgc-chat-cached-head" });
     head.createSpan({ cls: "lgc-chat-tag", text: "cached answer" });
-    this.btn(head, "Ask again", () => {
-      if (this.handoff === context && !this.busy && !this.sending && !this.starting) {
+    this.btn(head, "Ask again", async () => {
+      const pair = this.turns.slice(-2);
+      const drop = this.handoff === context && !this.busy && !this.sending && !this.starting;
+      if (drop) {
         this.handoff = void 0;
         this.turns.splice(-2, 2);
       }
-      return this.deliver(m, { composer: false, echo: true });
+      await this.deliver(m, { composer: false, echo: true });
+      if (drop && this.turns.length === 0) {
+        this.turns.push(...pair);
+        this.handoff ?? (this.handoff = context);
+      }
     });
     const body = box.createDiv({ cls: "lgc-chat-agent markdown-rendered" });
     this.paint({ el: body, raw: answer, md: true, timer: void 0, upTo: 0, tail: [] });

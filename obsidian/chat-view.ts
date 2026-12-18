@@ -1121,14 +1121,21 @@ export class ChatView extends ItemView {
     const box = this.turnBox().createDiv({ cls: 'lgc-chat-cached' })
     const head = box.createDiv({ cls: 'lgc-chat-cached-head' })
     head.createSpan({ cls: 'lgc-chat-tag', text: 'cached answer' })
-    this.btn(head, 'Ask again', () => {
+    this.btn(head, 'Ask again', async () => {
       // Straight after the hit (the cached pair is still the last two turns): the pair goes, so the question is a first question again
       // and its fresh answer replaces the kept one. Later on it is a follow-up like any other.
-      if (this.handoff === context && !this.busy && !this.sending && !this.starting) {
+      const pair = this.turns.slice(-2)
+      const drop = this.handoff === context && !this.busy && !this.sending && !this.starting
+      if (drop) {
         this.handoff = undefined
         this.turns.splice(-2, 2)
       }
-      return this.deliver(m, { composer: false, echo: true })
+      await this.deliver(m, { composer: false, echo: true })
+      // The message did not go (no session, the cap said no, the send failed): the pair and its hand-off come back for the next message.
+      if (drop && this.turns.length === 0) {
+        this.turns.push(...pair)
+        this.handoff ??= context
+      }
     })
     const body = box.createDiv({ cls: 'lgc-chat-agent markdown-rendered' })
     this.paint({ el: body, raw: answer, md: true, timer: undefined, upTo: 0, tail: [] })
