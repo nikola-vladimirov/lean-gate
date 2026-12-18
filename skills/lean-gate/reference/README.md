@@ -12,3 +12,5 @@ These files are not installed skills. Nothing loads them at session start, so th
 | guard-skills/woo-guard.md | WooCommerce code review (HPOS, payments, checkout) | amElnagdy/guard-skills, MIT |
 
 Copied unchanged. Each source's LICENSE is in its folder. Upstream updates are not tracked; re-copy from the source repo to update.
+
+`wp-standards.json` is not a reference to read. It records the day the WordPress standards (WORDPRESS.md, the files above and the checks) were last updated and the tool versions read then. `lean-gate standards status` shows it, Health and the session-start nudge read it, and `lean-gate standards update` writes the brief for the next update.

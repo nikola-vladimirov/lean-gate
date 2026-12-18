@@ -18,7 +18,7 @@ export function compareVersions(a: string, b: string): number {
   return 0
 }
 
-const TYPE = /^[a-z0-9][a-z0-9-]{0,40}$/
+export const TYPE = /^[a-z0-9][a-z0-9-]{0,40}$/
 
 export function templateOf(agentsMd: string): { type: string; version: string } | undefined {
   const raw = readFront(agentsMd).front.template

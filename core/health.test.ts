@@ -32,6 +32,7 @@ import {
   zipFiles,
   type Facts,
 } from './health'
+import { standing } from './standards'
 
 const NOW = Date.UTC(2026, 11, 17)
 
@@ -246,6 +247,7 @@ const CLEAN: Facts = {
   staleLaunchers: [],
   strayTools: [],
   movedTools: [],
+  standards: standing('{"updated":"2026-12-10","tools":{}}', '2026-12-17'),
 }
 const SUMMARY = { files: 12, bytes: 3 * 1024 * 1024, groups: 2, examples: ['a'], left: 0 }
 // The Claude home of 2026-12-16: every issue that was fixed by hand the next day.
@@ -345,4 +347,64 @@ test('P7: what the owner reads is plain: a Fix command per finding, no em dashes
   expect(fmtBytes(0)).toBe('0 B')
   expect(fmtBytes(1536)).toBe('1.5 KB')
   expect(fmtBytes(9.3 * 1024 ** 3)).toBe('9.3 GB')
+})
+
+// ---- 3.1 D14 to D16: the WordPress standards finding
+
+const TODAY = '2026-12-18'
+const ago = (n: number): string => new Date(Date.UTC(2026, 11, 18 - n)).toISOString().slice(0, 10)
+const withStandards = (text: string | undefined): Facts => ({ ...CLEAN, date: TODAY, standards: standing(text, TODAY) })
+const ids = (f: Facts): string[] => findings(f).map(x => x.id)
+// An em dash and an en dash, by code, so this file holds neither.
+const DASHES = [String.fromCharCode(0x2014), String.fromCharCode(0x2013)]
+
+test('D14: Health lists the WordPress standards only when they are over 30 days old (29, 30 and 31 days)', () => {
+  for (const n of [0, 29, 30]) expect(ids(withStandards(`{"updated":"${ago(n)}"}`))).toEqual([])
+  expect(ids(withStandards(`{"updated":"${ago(31)}"}`))).toEqual(['wp-standards-stale'])
+  expect(ids(withStandards(`{"updated":"${ago(400)}"}`))).toEqual(['wp-standards-stale'])
+})
+
+test('D14: the stale finding says how many days in plain words, and its fix is the update command, which Health never runs itself', () => {
+  const f = findings(withStandards(`{"updated":"${ago(37)}"}`))[0]
+  expect(f?.id).toBe('wp-standards-stale')
+  expect(f?.title).toBe('WordPress standards last updated 37 days ago')
+  expect(f?.lines.join(' ')).toContain('2026-11-11')
+  expect(f?.lines.join(' ')).toContain('after 30 days')
+  expect(f?.fix).toEqual({ kind: 'owner', command: 'lean-gate standards update', why: 'it starts the update: it only writes a brief, and the guide changes only after you approve the merge' })
+  // it writes no file of its own, so the owner-only net never has to refuse it
+  expect(f?.writes).toEqual([])
+  const text = render(findings(withStandards(`{"updated":"${ago(37)}"}`)), CLEAN, true).join('\n')
+  expect(text).toContain('Health: 1 thing to look at. Nothing changes until you run a Fix.')
+  expect(text).toContain('1. WordPress standards last updated 37 days ago')
+  expect(text).toContain('Fix (yours to run, it starts the update: it only writes a brief, and the guide changes only after you approve the merge):')
+  expect(text).toContain('        lean-gate standards update')
+  for (const d of DASHES) expect(text).not.toContain(d)
+})
+
+test('D14: a missing record and a record that cannot be used are their own findings, not a stale one', () => {
+  const missing = findings(withStandards(undefined))
+  expect(missing.map(x => x.id)).toEqual(['wp-standards-missing'])
+  expect(missing[0]?.title).toBe('The record of when the WordPress standards were updated is missing')
+  expect(missing[0]?.lines).toEqual(['skills/lean-gate/reference/wp-standards.json is missing, so nothing can say how old the standards are.'])
+  expect(missing[0]?.fix.kind).toBe('hand')
+  expect(missing[0]?.writes).toEqual([])
+  for (const bad of ['not json', '{}', '{"updated":"2026-02-30"}', `{"updated":"${ago(-5)}"}`]) {
+    const [f] = findings(withStandards(bad))
+    expect(f?.id).toBe('wp-standards-unreadable')
+    expect(f?.title).toBe('The record of when the WordPress standards were updated cannot be used')
+    expect(f?.lines.join(' ')).toContain('cannot be used: ')
+    expect(f?.fix.kind).toBe('hand')
+  }
+})
+
+test('D14: the standards finding sits after the PATH findings and before the archives, and joins the others in --json form', () => {
+  const stale = standing(`{"updated":"${ago(37)}"}`, TODAY)
+  expect(ids({ ...OLD_HOME, standards: stale })).toEqual([
+    'duplicate-tools', 'skills-everywhere', 'guards-everywhere', 'path-local-bin', 'launcher-opencode', 'path-opencode', 'moved-lmstudio',
+    'wp-standards-stale',
+    'old-transcripts', 'removed-worktrees', 'old-snapshots', 'old-plugin-versions', 'old-claude-copy', 'loose-backups',
+  ])
+  // what --json prints for a finding: id, title, lines and fix
+  const [f] = findings(withStandards(`{"updated":"${ago(37)}"}`))
+  expect(JSON.parse(JSON.stringify({ id: f?.id, title: f?.title, lines: f?.lines, fix: f?.fix }))).toMatchObject({ id: 'wp-standards-stale', fix: { kind: 'owner', command: 'lean-gate standards update' } })
 })

@@ -41,6 +41,24 @@ export async function runBoard(args) {
     process.stdout.write(`${B.runText({ model: file, kind, brief, output, files, tokens })}\n`);
     return;
   }
-  process.stderr.write('usage: node core/cli.mjs board open|next-id <file> | run-of <file> <card> | check-verdict <verdict> [why]\n');
+  // file: the board file bin/lean-gate uses; append <verb> <id> <text>: one board line (both from core/board-cmd.mjs, which is the
+  // `lean-gate board` command itself, dispatched as `board-cmd`).
+  if (cmd === 'file') {
+    const { boardFile } = await import('./board-cmd.mjs');
+    process.stdout.write(`${boardFile()}\n`);
+    return;
+  }
+  if (cmd === 'append' && file !== undefined && rest.length === 2) {
+    const { boardAppend, Refusal } = await import('./board-cmd.mjs');
+    try {
+      boardAppend(file, rest[0], rest[1]);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      process.stderr.write(`lean-gate: ${error.message}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  process.stderr.write('usage: node core/cli.mjs board open|next-id <file> | run-of <file> <card> | check-verdict <verdict> [why] | file | append <verb> <id> <text>\n');
   process.exitCode = 2;
 }

@@ -1,5 +1,11 @@
 # Selftest for bin/lean-gate. Sourced by it, not run directly.
 
+# Runs a piece of JavaScript against one of the core's modules (m is the module): selftest_js <module.mjs> '<code>' [args...]
+selftest_js() {
+  local mod="$1" code="$2"; shift 2
+  node --input-type=module -e "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); $code" "$mod" "$@"
+}
+
 cmd_selftest() {
   local tmp f fail=0
   tmp=$(mktemp -d) || die "selftest: no temp dir"
@@ -17,7 +23,7 @@ cmd_selftest() {
   cp "$f" "$tmp/again.md"; cmd_toc "$tmp/again.md" > /dev/null
   cmp -s "$f" "$tmp/again.md" || { echo "FAIL toc second run changed the file"; fail=1; }
   printf '%s\n' '<?php' 'class Foo {' '    public function bar() {' '    }' '    private static function baz() {' '    }' '}' 'function top() {' '}' > "$tmp/a.php"
-  out=$(map_file "$tmp/a.php")
+  out=$(cmd_map "$tmp/a.php")
   echo "$out" | grep -q '^ *2-7 *class Foo' || { echo "FAIL map class range"; fail=1; }
   echo "$out" | grep -q '^ *3-4 *  public function bar()' || { echo "FAIL map method range"; fail=1; }
   echo "$out" | grep -q '^ *8-9 *function top()' || { echo "FAIL map top-level function"; fail=1; }
@@ -29,17 +35,19 @@ cmd_selftest() {
   echo "$out" | grep -q '^DOING' && echo "$out" | grep -q 'T1 *Parser (s1)$' || { echo "FAIL board doing column"; fail=1; }
   echo "$out" | grep -q 'T2 *API | client (h2): needs date format$' || { echo "FAIL board blocked card"; fail=1; }
   cmd_board T1 | grep -q 'note  dates are ISO 8601$' || { echo "FAIL board card history"; fail=1; }
-  # check gate: a broken PHP file sends its card back to todo; a clean one lets it reach done
-  if command -v php >/dev/null 2>&1; then
+  # check gate: a broken PHP file sends its card back to todo; a clean one lets it reach done. PHP is found as the gate finds it (the
+  # PATH, then Laragon); the home folder is an empty one, so a Composer-global phpcs on this machine cannot judge the "clean" file.
+  if [ -n "$(selftest_js "$(dirname "$0")/../core/phpcs-cli.mjs" 'process.stdout.write(m.findExecutable("php", m.searchPath()) ?? "")')" ]; then
+    mkdir -p "$tmp/nohome"
     printf '<?php\necho "ok";\n' > "$tmp/good.php"
     printf '<?php\necho "ok"\n' > "$tmp/bad.php"
     cmd_board add T9 Gated > /dev/null
     cmd_board files T9 "$tmp/bad.php" > /dev/null
-    cmd_board move T9 done > /dev/null 2>&1 && { echo "FAIL gate let a broken file through"; fail=1; }
+    (export HOME="$tmp/nohome" USERPROFILE="$tmp/nohome" COMPOSER_HOME=""; cmd_board move T9 done > /dev/null 2>&1) && { echo "FAIL gate let a broken file through"; fail=1; }
     cmd_board T9 | head -n 1 | grep -q '\[todo\]' || { echo "FAIL gate did not roll the card back to todo"; fail=1; }
     cmd_board T9 | grep -q 'move  *todo gate failed' || { echo "FAIL gate reason not on the card"; fail=1; }
     cmd_board files T9 "$tmp/good.php" > /dev/null
-    cmd_board move T9 done > /dev/null 2>&1 || { echo "FAIL gate blocked a clean file"; fail=1; }
+    (export HOME="$tmp/nohome" USERPROFILE="$tmp/nohome" COMPOSER_HOME=""; cmd_board move T9 done > /dev/null 2>&1) || { echo "FAIL gate blocked a clean file"; fail=1; }
     cmd_board T9 | head -n 1 | grep -q '\[done\]' || { echo "FAIL clean card not done"; fail=1; }
   fi
   # gate: a path with a space stays one path, from the card's list and from arguments
@@ -95,7 +103,7 @@ cmd_selftest() {
   cmd_lesson 'Root is E:\Claude Sessions\new' > /dev/null; cmd_lesson 'Root is E:\Claude Sessions\new' > /dev/null
   grep -qF -- '- Root is E:\Claude Sessions\new' "$LESSONS_FILE" || { echo "FAIL promoted lesson lost its backslashes"; fail=1; }
   (cmd_lesson "trailing flag" --mode > /dev/null) & lp=$!
-  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 $lp 2>/dev/null || break; sleep 0.2; done
+  for _ in $(seq 1 50); do kill -0 $lp 2>/dev/null || break; sleep 0.2; done   # 10 s: Node starts slower than the shell did, and the machine may be busy
   kill $lp 2>/dev/null && { echo "FAIL lesson looped on a trailing --mode"; fail=1; }
   wait $lp 2>/dev/null
   # review lists an old unpromoted lesson, not a fresh one; drop moves it to the archive, marked superseded
@@ -130,10 +138,10 @@ cmd_selftest() {
   cp "$ba" "$tmp/ba/copy"; (LEAN_BOARD="$ba" cmd_board archive --force) > /dev/null 2>&1
   [ ! -e "$ba" ] && grep -q '^## Archived [0-9-]* [0-9:]*$' "$tmp/ba/BOARD-ARCHIVE.md" 2>/dev/null \
     && tail -n "$(( $(wc -l < "$tmp/ba/copy") ))" "$tmp/ba/BOARD-ARCHIVE.md" | cmp -s - "$tmp/ba/copy" || { echo "FAIL board archive --force"; fail=1; }
-  # board archive: a line another agent appends while the board is copied (simulated in cat) starts the next board
+  # board archive: a line another agent appends right after the board is moved aside (the afterMove hook plays that agent) starts the next board
   bl="$tmp/bl/BOARD.md"; LEAN_BOARD="$bl" cmd_board add L1 first > /dev/null
-  (cat() { command cat "$@"; echo '- late line' >> "$bl"; }; LEAN_BOARD="$bl" cmd_board archive) > /dev/null 2>&1
-  grep -qx -- '- late line' "$bl" 2>/dev/null && ! ls "$tmp/bl" | grep -q '\.arch\.' || { echo "FAIL board archive lost a line appended meanwhile"; fail=1; }
+  LEAN_BOARD="$bl" selftest_js "$(dirname "$0")/../core/board-cmd.mjs" 'const { appendFileSync } = await import("node:fs"); m.archiveBoard(process.env.LEAN_BOARD, { afterMove: () => appendFileSync(process.env.LEAN_BOARD, "- late line\n") })' > /dev/null 2>&1
+  grep -qx -- '- late line' "$bl" 2>/dev/null && ! ls "$tmp/bl" | grep -q '\.arch\.' && grep -q 'add | L1 | first' "$tmp/bl/BOARD-ARCHIVE.md" || { echo "FAIL board archive lost a line appended meanwhile"; fail=1; }
   # board: the view hints at archiving once every card is done; export prints a markdown summary and writes nothing
   bh="$tmp/bh.md"; LEAN_BOARD="$bh" cmd_board add H1 "Hint card" > /dev/null; LEAN_BOARD="$bh" cmd_board note H1 "a note" > /dev/null
   LEAN_BOARD="$bh" cmd_board | grep -q '^Archive hint' && { echo "FAIL board archive hint with a card open"; fail=1; }
@@ -219,7 +227,8 @@ cmd_selftest() {
   awk -v d="$ig/w/big" 'BEGIN { for (i = 1; i <= 5001; i++) { f = d "/f" i; printf "" > f; close(f) } }'
   out=$(CLAUDE_CONFIG_DIR="$ig/cfg" cmd_ignore "$ig/w")
   echo "$out" | grep -qx '  /big/' && echo "$out" | grep -qx '  releases/' && ! echo "$out" | grep -q 'small\|zip' && [ "$(cat "$ig/w/.ignore")" = '*.zip' ] || { echo "FAIL ignore dry run was: $out"; fail=1; }
-  printf '[{"name":"sub","path":"%s/big/sub"}]\n' "$(printf '%s' "$ig/w" | tr 'a-z' 'A-Z')" > "$ig/cfg/lean-projects.json"
+  # (the registry holds the folder as the platform writes it: C:/Users/... on Windows, which Git Bash's pwd -W gives)
+  printf '[{"name":"sub","path":"%s/big/sub"}]\n' "$(cd "$ig/w" && { pwd -W 2>/dev/null || pwd; } | tr 'a-z' 'A-Z')" > "$ig/cfg/lean-projects.json"
   CLAUDE_CONFIG_DIR="$ig/cfg" cmd_ignore "$ig/w" | grep -q '/big/' && { echo "FAIL ignore listed a folder holding a registered project"; fail=1; }
   rm "$ig/cfg/lean-projects.json"; for _ in 1 2; do CLAUDE_CONFIG_DIR="$ig/cfg" cmd_ignore "$ig/w" --apply > /dev/null; done
   [ "$(tr -d '\r' < "$ig/w/.ignore" | tr '\n' ' ')" = '*.zip /big/ backups/ archive/ releases/ ' ] || { echo "FAIL ignore --apply wrote: $(cat "$ig/w/.ignore")"; fail=1; }
@@ -230,7 +239,9 @@ cmd_selftest() {
   # ignore: names Git Bash does not convert for native programs ([ or ') still reach rg and git; norg hides rg (the find fallback)
   mkdir -p "$hb/Nick's repo"; (cd "$hb/Nick's repo" && git init -q); out=$(CLAUDE_CONFIG_DIR="$ig/cfg" cmd_ignore "$hb")
   echo "$out" | grep -qxF "  !/Nick's repo/" || { echo "FAIL ignore missed a hidden repo named Nick's repo: $out"; fail=1; }
-  norg() { ( command() { [ "${2:-}" = rg ] && return 1; builtin command "$@"; }; "$@" ); }
+  # norg: no ripgrep for the command it runs (an rg that fails, put first on the PATH, and the folders holding only an rg left off it)
+  norg() ( mkdir -p "$tmp/norg"; printf '#!/bin/sh\nexit 2\n' > "$tmp/norg/rg"; chmod +x "$tmp/norg/rg"; p="$tmp/norg"; IFS=:
+    for d in $PATH; do { [ -e "$d/rg.exe" ] && [ ! -e "$d/node.exe" ] && [ ! -e "$d/git.exe" ]; } || p="$p:$d"; done; PATH="$p"; "$@" )
   mv "$ig/w/big" "$ig/w/Old [2024]"
   for r in "" norg; do
     out=$(CLAUDE_CONFIG_DIR="$ig/cfg" $r cmd_ignore "$ig/w")
@@ -239,6 +250,51 @@ cmd_selftest() {
   # ignore: the find fallback skips .git, node_modules and vendor, as rg does
   mkdir -p "$ig/w/kid"; mv "$ig/w/Old [2024]" "$ig/w/kid/node_modules"
   CLAUDE_CONFIG_DIR="$ig/cfg" norg cmd_ignore "$ig/w" | grep -q '/kid/' && { echo "FAIL ignore fallback counted node_modules"; fail=1; }
+  # 4.0 P8 batch 3 (Node): a file is replaced through a temp file with the line ends it had, and nothing is left beside it; a path
+  # with a space, bytes that are not UTF-8 and CRLF come through; the commands refuse what bash let through
+  p83="$tmp/p83/sp ace"; mkdir -p "$p83"; crl() { [ "$(tr -cd '\r' < "$1" | wc -c | tr -d ' ')" = "$(wc -l < "$1" | tr -d ' ')" ]; }  # every line ends CR LF (grep drops a CR argument on Windows)
+  { echo "# T"; echo "intro"; i=0; while [ $i -lt 90 ]; do echo x; i=$((i + 1)); done; printf '%s\n' '## A' a '### A1' a1 '## B' b; printf 'bad \xd0\x27 byte\n'; } | sed 's/$/\r/' > "$p83/crlf doc.md"
+  cmd_toc "$p83/crlf doc.md" "$p83/none.md" > "$p83/toc.out"
+  grep -q 'crlf doc.md: 3 entries, 107 lines$' "$p83/toc.out" && grep -q 'none.md: not found$' "$p83/toc.out" && crl "$p83/crlf doc.md" && grep -q '^<!-- toc -->' "$p83/crlf doc.md" \
+    && grep -qaF "$(printf 'bad \xd0\x27 byte')" "$p83/crlf doc.md" || { echo "FAIL toc on a CRLF doc with a non-UTF-8 byte: $(cat "$p83/toc.out")"; fail=1; }
+  cp "$p83/crlf doc.md" "$p83/before.md"; cmd_toc "$p83/crlf doc.md" > /dev/null
+  cmp -s "$p83/crlf doc.md" "$p83/before.md" && [ -z "$(ls "$p83" | grep 'lean-tmp')" ] || { echo "FAIL toc second run changed the file, or left a temp file: $(ls "$p83")"; fail=1; }
+  printf '# Short\n## A\nx\n' > "$p83/short.md"
+  cmd_toc "$p83/short.md" | grep -q 'under 80 lines, no table needed' && cmd_toc --force "$p83/short.md" | grep -q 'short.md: 1 entries, 9 lines$' || { echo "FAIL toc --force on a short doc"; fail=1; }
+  (bash "$self" toc > /dev/null 2>&1) && { echo "FAIL toc with no file did not fail"; fail=1; }
+  mkdir -p "$p83/m"; for n in a.txt 'b one.txt'; do i=0; while [ $i -lt 305 ]; do echo l; i=$((i + 1)); done > "$p83/m/$n"; done; echo x > "$p83/m/c.png"
+  mo=$(bash "$self" map "$p83/m" 300)
+  [ "$(printf '%s\n' "$mo" | sed -n 2p | cut -c1-9)" = '    305  ' ] && printf '%s\n' "$mo" | sed -n 2p | grep -q 'b one.txt$' && printf '%s\n' "$mo" | sed -n 3p | grep -q 'a.txt$' && [ "$(printf '%s\n' "$mo" | wc -l | tr -d ' ')" = 3 ] \
+    || { echo "FAIL map of a folder with a space was: $mo"; fail=1; }
+  (bash "$self" map "$p83/m" abc > /dev/null 2>&1) && { echo "FAIL map took a min that is not a number"; fail=1; }
+  (bash "$self" map "$p83/none" > /dev/null 2>&1) && { echo "FAIL map of a folder that is not there did not fail"; fail=1; }
+  lc="$p83/lessons-crlf.md"; printf '# Lessons\r\n\r\n## Local rules\r\n\r\n## Entries\r\n\r\n' > "$lc"
+  LESSONS_FILE="$lc" cmd_lesson "crlf lesson" > /dev/null; LESSONS_FILE="$lc" cmd_lesson "crlf lesson" > "$p83/lesson.out"
+  LESSONS_FILE="$lc" cmd_lesson '/etc paths need care' --mode 'a | b' --project 'p|q' > /dev/null
+  grep -q '^promoted to Local rules (seen 2 time' "$p83/lesson.out" && crl "$lc" && grep -q '^- crlf lesson' "$lc" && grep -q ' | pq | a  b | /etc paths need care' "$lc" \
+    && LESSONS_FILE="$lc" bash "$self" lessons | grep -q '^- crlf lesson$' || { echo "FAIL lessons in a CRLF file or a text that starts with /: $(cat "$lc" "$p83/lesson.out")"; fail=1; }
+  (LESSONS_FILE="$lc" bash "$self" lesson " " > /dev/null 2>&1) && { echo "FAIL lesson took an empty text"; fail=1; }
+  LESSONS_FILE="$lc" bash "$self" lessons export "$p83/lessons export.md" > /dev/null && [ "$(sed -n 1p "$p83/lessons export.md")" = '---' ] && tail -c "$(wc -c < "$lc")" "$p83/lessons export.md" | cmp -s - "$lc" \
+    || { echo "FAIL lessons export did not carry the file as it is"; fail=1; }
+  (LESSONS_FILE="$lc" bash "$self" lessons export "$p83/no dir/x.md" > /dev/null 2>&1) && { echo "FAIL lessons export into a folder that is not there said it worked"; fail=1; }
+  [ "$(LESSONS_FILE="$p83/none/LESSONS.md" bash "$self" lessons | tail -n 1)" = '(none yet: lean-gate lesson "<text>" records one)' ] || { echo "FAIL lessons with no file"; fail=1; }
+  mkdir -p "$ig/c"; printf 'x\r\n' > "$ig/c/.ignore"; CLAUDE_CONFIG_DIR="$ig/cfg" cmd_ignore "$ig/c" --apply > /dev/null
+  crl "$ig/c/.ignore" && [ "$(wc -l < "$ig/c/.ignore" | tr -d ' ')" = 5 ] || { echo "FAIL ignore --apply on a CRLF file: $(od -c "$ig/c/.ignore" | head -3)"; fail=1; }
+  rd="$p83/review data"; (cd "$rs" && for _ in 1 2; do CLAUDE_PLUGIN_DATA="$rd" bash "$self" review-scope --full-done > /dev/null; done)
+  [ "$(wc -l < "$rd/last-full-review" | tr -d ' ')" = 1 ] && grep -q "	v1.0.0\$" "$rd/last-full-review" && [ -z "$(ls "$rd" | grep 'lean-tmp')" ] || { echo "FAIL review-scope --full-done kept two lines or left a temp file: $(ls "$rd")"; fail=1; }
+  mkdir -p "$p83/dr/sessions"; printf 'Project: crlfproj\r\n' > "$p83/dr/sessions/2026-11-09-eeee.md"
+  [ "$(cd "$p83" && CLAUDE_PLUGIN_DATA="$p83/dr" bash "$self" sessions 1 | cut -f2)" = crlfproj ] || { echo "FAIL sessions kept the CR of a Project line"; fail=1; }
+  # the replace guard of core/shell-helpers.mjs: a file that changed after it was read is not replaced (and no temp file stays), and
+  # the edit runs again on the new text
+  gout=$(node --input-type=module -e "
+    const { editFile, replaceFile, stat } = await import((await import('node:url')).pathToFileURL(process.argv[1]).href)
+    const { appendFileSync, readFileSync, readdirSync, writeFileSync } = await import('node:fs')
+    const f = process.argv[2]; writeFileSync(f, 'one\n'); const before = stat(f); appendFileSync(f, 'two\n')
+    const stale = replaceFile(f, 'ours\n', before); let calls = 0
+    const changed = editFile(f, text => { if (++calls === 1) appendFileSync(f, 'three\n'); return text.toUpperCase() })
+    console.log(stale, changed, calls, JSON.stringify(readFileSync(f, 'utf8')), readdirSync(process.argv[3]).filter(n => n.includes('lean-tmp')).length)
+  " "$(dirname "$self")/../core/shell-helpers.mjs" "$p83/guard.txt" "$p83" 2>&1)
+  [ "$gout" = 'false true 2 "ONE\nTWO\nTHREE\n" 0' ] || { echo "FAIL replace guard: $gout"; fail=1; }
   # move-to-vault (4.0 P1): a dry run writes nothing; --apply copies; _lean/ is read first; a CLI write of a key _lean/ holds is
   # refused; --undo puts the workspace back byte for byte
   mv="$tmp/mv"; mkdir -p "$mv/cfg/lean-gate/rules" "$mv/ws/proj"
@@ -277,13 +333,17 @@ cmd_selftest() {
   LESSONS_FILE="$tmp/lessons/LESSONS.md" bash "$(cd "$(dirname "$0")" && pwd)/lean-gate" lessons export "$ex" > /dev/null 2>&1 && { echo "FAIL lessons export replaced a generated note"; fail=1; }
   # guard hint: the doc guard is named once per session (the em dash check belongs to lean-gate)
   gh="$tmp/gh"; mkdir -p "$gh"; : > "$gh/x.md"
-  echo "{\"session_id\":\"s1\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" bash "$(dirname "$0")/../scripts/guard-hint.sh" | grep -q "docs-guard" || { echo "FAIL guard hint did not name the docs guard"; fail=1; }
+  # 4.0 P8: the hooks run the Node versions (hooks.json); a hostile session id never names a file outside the state folder
+  echo "{\"session_id\":\"s1\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" node "$(dirname "$0")/../scripts/guard-hint.mjs" | grep -q "docs-guard" || { echo "FAIL guard hint did not name the docs guard"; fail=1; }
+  [ -z "$(echo "{\"session_id\":\"s1\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" node "$(dirname "$0")/../scripts/guard-hint.mjs")" ] || { echo "FAIL guard hint repeated in one session"; fail=1; }
+  echo "{\"session_id\":\"../../esc\",\"file_path\":\"$gh/x.md\"}" | CLAUDE_PLUGIN_DATA="$gh/d" node "$(dirname "$0")/../scripts/guard-hint.mjs" > /dev/null
+  [ -e "$gh/d/guard-docs-esc" ] && [ ! -e "$tmp/guard-docs-esc" ] || { echo "FAIL guard hint session id escaped the state folder"; fail=1; }
   # pending note: the gate's end-of-turn misses reach Claude once, with quotes escaped, then the file is gone
   pn="$tmp/pn"; mkdir -p "$pn/lean-gate/pending"; printf 'lean-gate, last turn: state-file-fresh: "x"\n' > "$pn/lean-gate/pending/s1.txt"
-  out=$(echo '{"session_id":"s1"}' | CLAUDE_CONFIG_DIR="$pn" bash "$(dirname "$0")/../scripts/pending-note.sh")
+  out=$(echo '{"session_id":"s1"}' | CLAUDE_CONFIG_DIR="$pn" node "$(dirname "$0")/../scripts/pending-note.mjs")
   printf '%s' "$out" | grep -q 'additionalContext":"lean-gate, last turn: state-file-fresh: \\"x\\""' || { echo "FAIL pending note was: $out"; fail=1; }
   [ -e "$pn/lean-gate/pending/s1.txt" ] && { echo "FAIL pending note was not removed"; fail=1; }
-  [ -z "$(echo '{"session_id":"s1"}' | CLAUDE_CONFIG_DIR="$pn" bash "$(dirname "$0")/../scripts/pending-note.sh")" ] || { echo "FAIL pending note repeated"; fail=1; }
+  [ -z "$(echo '{"session_id":"s1"}' | CLAUDE_CONFIG_DIR="$pn" node "$(dirname "$0")/../scripts/pending-note.mjs")" ] || { echo "FAIL pending note repeated"; fail=1; }
   # delegation: a runner removed in 2.0 is named once and skipped, so the chain falls back to opencode; it cannot be set again
   dl="$tmp/dl"; mkdir -p "$dl"; printf 'runner=llama\nfallback=llama,opencode\n' > "$dl/.lean-project"
   chain=$(cd "$dl" && delegate_chain 2> "$dl/err")
@@ -495,11 +555,19 @@ cmd_selftest() {
     echo "$pr" | grep -q 'b.php' || { echo "FAIL predict missed a co-changed file"; fail=1; }
     echo "$pr" | grep -q '  c.php' && { echo "FAIL predict included an unrelated file"; fail=1; }
   fi
-  # docs shipping: an npm package ships docs/ unless the build excludes it
-  mkdir -p "$tmp/s/docs"; echo '{"name":"x"}' > "$tmp/s/package.json"
-  [ -n "$(docs_may_ship "$tmp/s")" ] || { echo "FAIL docs ship check missed an npm package"; fail=1; }
-  printf 'docs export-ignore\n' > "$tmp/s/.gitattributes"
-  [ -z "$(docs_may_ship "$tmp/s")" ] || { echo "FAIL docs ship check ignored export-ignore"; fail=1; }
+  # cost on a project folder with a space in its path (this test replaces the one that called the bash docs-shipping check, gone with the port):
+  # docs/ ships in an npm package unless the build excludes it; a doc of 80 lines with no contents heading, a state file over 60
+  # lines and a sentence two docs share are flagged
+  mkdir -p "$tmp/s s/docs"; echo '{"name":"x"}' > "$tmp/s s/package.json"
+  { echo '# Readme'; i=0; while [ $i -lt 90 ]; do echo "line $i"; i=$((i + 1)); done; } > "$tmp/s s/README.md"
+  { echo '# Handoff'; i=0; while [ $i -lt 70 ]; do echo "- note $i"; i=$((i + 1)); done; echo 'The same long sentence sits in two docs and is paid for twice by every session.'; } > "$tmp/s s/docs/HANDOFF.md"
+  printf '# Plan\n\nThe same long sentence sits in two docs and is paid for twice by every session.\n' > "$tmp/s s/docs/PLAN.md"
+  co=$(HOME="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" bash "$self" cost "$tmp/s s" 2>&1)
+  echo "$co" | grep -q '^DOCS MAY SHIP: this project is an npm package' || { echo "FAIL docs ship check missed an npm package"; fail=1; }
+  echo "$co" | grep -q ' README.md  <- NEEDS TOC$' && echo "$co" | grep -q ' docs/HANDOFF.md  <- STATE FILE OVER 60 LINES$' || { echo "FAIL cost doc flags were: $(echo "$co" | grep ' lines ')"; fail=1; }
+  echo "$co" | grep -qx 'DUPLICATE LINES across files (keep one home, point to it): 1' && echo "$co" | grep -q '^    in .*HANDOFF.md, .*PLAN.md$' || { echo "FAIL cost duplicate lines: $(echo "$co" | grep -A3 DUPLICATE)"; fail=1; }
+  printf 'docs export-ignore\n' > "$tmp/s s/.gitattributes"
+  HOME="$ssd" CLAUDE_CONFIG_DIR="$ssd/cfg" bash "$self" cost "$tmp/s s" 2>&1 | grep -q '^DOCS MAY SHIP' && { echo "FAIL docs ship check ignored export-ignore"; fail=1; }
   # handoff: open tasks from the plan, and the cards in flight (the latest move wins; a done card is left out)
   printf '%s\n' '- [ ] write the parser' '- [x] old task' '- [ ] add tests' > "$tmp/HP.md"
   printf '%s\n' '- 2026-10-16 10:00 | lead | add | H1 | Parser | fast' '- 2026-10-16 10:01 | lead | move | H1 | doing parsing' \
@@ -570,19 +638,21 @@ cmd_selftest() {
   # gain: the hook column leaves out the skill block, which gets its own line
   printf '%s\n' "$go" | grep -q 'leaves out the lean-gate routing card' && [ "$(cut -f4 "$gd/data/gain.tsv" | sort -n | tail -n 1)" -le 400 ] && [ "$(cut -f4 "$gd/data/gain.tsv" | sort -n | head -n 1)" -gt 0 ] || { echo "FAIL gain counted the skill block in the hook column"; fail=1; }
   unset LEAN_BOARD
-  # phpcs: a global Composer install is found when PATH has no phpcs
+  # phpcs (core/phpcs-cli.mjs, which lean-gate phpcs and check gate share): a global Composer install is found when PATH has no phpcs
   pc="$tmp/pc"; mkdir -p "$pc/AppData/Roaming/Composer/vendor/bin"; printf '#!/bin/sh\n' > "$pc/AppData/Roaming/Composer/vendor/bin/phpcs"; chmod +x "$pc/AppData/Roaming/Composer/vendor/bin/phpcs"
-  [ "$(HOME="$pc"; COMPOSER_HOME=""; PATH="/usr/bin:/bin"; phpcs_path; command -v phpcs)" = "$pc/AppData/Roaming/Composer/vendor/bin/phpcs" ] || { echo "FAIL phpcs global Composer lookup"; fail=1; }
+  nodebin=$(dirname "$(command -v node)"); phpcsmod="$(cd "$(dirname "$0")/.." && pwd)/core/phpcs-cli.mjs"
+  [ "$(HOME="$pc" USERPROFILE="$pc" COMPOSER_HOME="" PATH="$nodebin" selftest_js "$phpcsmod" 'process.stdout.write(String(m.findExecutable("phpcs", m.searchPath())).replace(/\\/g, "/").endsWith("/AppData/Roaming/Composer/vendor/bin/phpcs") ? "found" : "missing")')" = found ] || { echo "FAIL phpcs global Composer lookup"; fail=1; }
   ps="$tmp/ps"; mkdir -p "$ps/.claude"; echo '{"phpcs_standard":"WordPress-Core"}' > "$ps/.claude/lean-gate.json"
-  [ "$(cd "$ps" && HOME="$ps" phpcs_standard)" = WordPress-Core ] || { echo "FAIL phpcs standard from the global file"; fail=1; }
+  [ "$(cd "$ps" && HOME="$ps" USERPROFILE="$ps" selftest_js "$phpcsmod" 'process.stdout.write(m.standard())')" = WordPress-Core ] || { echo "FAIL phpcs standard from the global file"; fail=1; }
   echo '{"phpcs_standard":"WordPress-Extra"}' > "$ps/.lean-gate.json"
-  [ "$(cd "$ps" && HOME="$ps" phpcs_standard)" = WordPress-Extra ] || { echo "FAIL phpcs standard from the project file"; fail=1; }
+  [ "$(cd "$ps" && HOME="$ps" USERPROFILE="$ps" selftest_js "$phpcsmod" 'process.stdout.write(m.standard())')" = WordPress-Extra ] || { echo "FAIL phpcs standard from the project file"; fail=1; }
   # stats: rows inside the window only, old rule ids under the new name, counts per rule and per project
   now=$(date -u +%Y-%m-%dT%H:%M:%S)
   printf '%s\tp1\tlean-project-first\twarn\tx\n%s\tp1\tlean-gate-first\tblock\tx\n%s\tp2\tno-em-dashes\twarn\tx\n2001-01-01T00:00:00\tp3\told-rule\twarn\tx\n' "$now" "$now" "$now" > "$tmp/v.tsv"
   out=$(LEAN_VIOLATIONS="$tmp/v.tsv" cmd_stats 7)
   echo "$out" | grep -q "last 7 days: 3 " && echo "$out" | grep -q '^ *2  lean-gate-first  (1 block, 1 warn)$' && echo "$out" | grep -q '^ *2  p1$' && ! echo "$out" | grep -q 'old-rule\|p3' || { echo "FAIL stats counts"; fail=1; }
   doc_coverage || fail=1
+  selftest_p8b4 "$tmp" "$self" || fail=1
 
   # health (4.0 P7): a small fake Claude home with the issues of 2026-12-16. The listing finds each one and writes nothing; each Fix
   # leaves a backup and says what it did; an archive is zipped, counted against the originals and only then removed (a zip with a
@@ -623,9 +693,12 @@ EOF
   hset() { hh="$1"; hwin=$(hw "$hh/home"); hws=$(hw "$hh/ws"); }
   hnode=$(command -v node)
   # The Claude home, the home folder and the PATH are the fake ones; the CLI is the real one.
-  hrun() { (cd "$hh" && HOME="$hwin" USERPROFILE="$hwin" CLAUDE_CONFIG_DIR="$hwin/.claude" PATH="${HPATH:-/usr/bin:/bin}" "$hnode" "$(dirname "$self")/../core/cli.mjs" health "$@" 2>&1); }
+  # The WordPress standards record is the plugin's own file and its age moves every day: these checks use a fresh scratch one (the
+  # standards finding has its own block, selftest_standards).
+  hstd="$(hw "$tmp")/hstd.json"; printf '{"updated":"%s","tools":{}}\n' "$(date +%F)" > "$hstd"
+  hrun() { (cd "$hh" && HOME="$hwin" USERPROFILE="$hwin" CLAUDE_CONFIG_DIR="$hwin/.claude" LEAN_WP_STANDARDS="$hstd" PATH="${HPATH:-/usr/bin:/bin}" "$hnode" "$(dirname "$self")/../core/cli.mjs" health "$@" 2>&1); }
   # The CLI module itself (process.argv[1]), for what the command line cannot reach: a zip that lies.
-  hmod() { (cd "$hh" && HOME="$hwin" USERPROFILE="$hwin" CLAUDE_CONFIG_DIR="$hwin/.claude" PATH="/usr/bin:/bin" "$hnode" --input-type=module -e "const m = await import((await import('node:url')).pathToFileURL(process.argv[1]).href); const env = m.makeEnv({ workspace: process.argv[2] }); $1" "$(dirname "$self")/../core/health-cli.mjs" "$hws" 2>&1); }
+  hmod() { (cd "$hh" && HOME="$hwin" USERPROFILE="$hwin" CLAUDE_CONFIG_DIR="$hwin/.claude" LEAN_WP_STANDARDS="$hstd" PATH="/usr/bin:/bin" "$hnode" --input-type=module -e "const m = await import((await import('node:url')).pathToFileURL(process.argv[1]).href); const env = m.makeEnv({ workspace: process.argv[2] }); $1" "$(dirname "$self")/../core/health-cli.mjs" "$hws" 2>&1); }
   hsum() { (cd "$hh" && find . -type f | sort | xargs md5sum); }
   hh="$tmp/hh"; mkdir -p "$hh"; hmk "$hh"; hset "$hh"
   cp "$hh/home/.claude/settings.json" "$hh/settings.orig"; cp "$hh/home/.local/bin/opencode" "$hh/opencode.orig"; hbefore=$(hsum)
@@ -685,10 +758,456 @@ EOF
   out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --with agents --with wp --with search --dry-run 2>&1)
   echo "$out" | grep -q 'Write\\,Grep\\,Glob\\,Agent $' && ! echo "$out" | grep -q -- '--disable-slash-commands' || { echo "FAIL start --with: $out"; fail=1; }
 
+  selftest_standards "$tmp" "$self" || fail=1
+  selftest_p6 "$tmp" "$self" || fail=1
+
   rm -rf "$tmp"
   [ $fail = 0 ] && echo "selftest ok" || { echo "selftest FAILED"; return 1; }
 }
 
+# 4.0 P7 (3.1 D14 to D16): the WordPress standards: the Health finding, the session-start nudge, status, and the update brief. The record
+# is the plugin's own file and its age moves every day, so every command here is pointed at a scratch one (LEAN_WP_STANDARDS) and the real
+# date never decides a result. Fake WordPress and Node folders, a fake Claude home and a scratch lean-gate repo, all under the selftest's
+# temp folder; nothing is fetched (the update only writes a brief). Returns 1 when a check fails.
+selftest_standards() {
+  local tmp="$1" self="$2" fail=0 st sw root core n out rc rp job md
+  st="$tmp/std"; root="$(cd "$(dirname "$self")/.." && pwd)"; core="$root/core"
+  mkdir -p "$st/cfg" "$st/home" "$st/data" "$st/ws" "$st/wp" "$st/site" "$st/node" "$st/lib" "$st/plain"
+  sw=$(cd "$st" && { pwd -W 2>/dev/null || pwd; })
+  # the date n days ago as the record writes it; a record of that age with one tool version in it; a record with a date that is none
+  ago() { node -e 'const d = new Date(); d.setDate(d.getDate() - Number(process.argv[1])); const p = n => String(n).padStart(2, "0"); console.log(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`)' "$1"; }
+  for n in 3 30 31 40; do printf '{\n  "updated": "%s",\n  "tools": { "wpcs": "9.1.0", "plugin-check": null }\n}\n' "$(ago "$n")" > "$st/r$n.json"; done
+  printf '{"updated":"2026-02-30"}\n' > "$st/bad.json"
+  printf '<?php\n/**\n * Plugin Name: Standards Demo\n */\n' > "$st/wp/demo.php"; : > "$st/site/wp-config.php"
+  printf '{"name":"x","version":"1.0.0"}\n' > "$st/node/package.json"
+  # a folder the old shell guess calls WordPress (composer.json says the word) and the project card does not
+  printf '{"name":"x/y","description":"a wordpress helper"}\n' > "$st/lib/composer.json"
+  # session start named $1, in folder $2, with the record $3 and the source $4 (startup when left out); its output goes to $st/out-$1.
+  # The Claude home is a scratch one and each start has its own plugin data folder, so the starts can run together: one takes seconds.
+  hk() { (cd "$st/$2" && printf '{"source":"%s"}' "${4:-startup}" | HOME="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" CLAUDE_PLUGIN_DATA="$sw/data-$1" CLAUDE_PLUGIN_ROOT="$root" LEAN_WP_STANDARDS="$sw/$3" bash "$root/scripts/session-start.sh" > "$st/out-$1" 2>&1); }
+  nudges() { grep -c '^lean-gate: WordPress standards last updated' "$st/out-$1"; }
+  # the CLI from folder $1 with the record $2
+  sc() { local d="$1" r="$2"; shift 2; (cd "$d" && HOME="$sw/home" USERPROFILE="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" LEAN_WP_STANDARDS="$sw/$r" node "$core/cli.mjs" "$@" 2>&1); }
+
+  # D14 nudge at session start: one line, in a WordPress folder only, once the suite is over 30 days old (30 is quiet, 31 speaks); a
+  # resumed or compacted conversation saw it when it started and a cleared one is a new start; the hook's startup_notes switch turns it off
+  mkdir -p "$st/wpoff"; cp "$st/wp/demo.php" "$st/wpoff/"; printf '{"helpers":{"startup_notes":false}}\n' > "$st/wpoff/.lean-gate.json"
+  hk a wp r40.json & hk b node r40.json & hk c lib r40.json & hk d wp r40.json resume & hk e wp r40.json compact & hk f wp r40.json clear &
+  hk g wp r30.json & hk h wp r31.json & hk i wp none.json & hk j wpoff r40.json &
+  wait
+  [ "$(nudges a)" = 1 ] && grep -qx 'lean-gate: WordPress standards last updated 40 days ago: run lean-gate standards update' "$st/out-a" || { echo "FAIL nudge in a WordPress folder: $(cat "$st/out-a")"; fail=1; }
+  [ "$(nudges g)" = 0 ] && [ "$(nudges h)" = 1 ] && grep -qx 'lean-gate: WordPress standards last updated 31 days ago: run lean-gate standards update' "$st/out-h" || { echo "FAIL nudge at 30 and at 31 days"; fail=1; }
+  [ "$(nudges i)" = 0 ] || { echo "FAIL nudge with no record"; fail=1; }
+  [ "$(nudges b)" = 0 ] && [ "$(nudges c)" = 0 ] || { echo "FAIL nudge outside a WordPress folder (a Node folder, or one only the old shell guess calls WordPress)"; fail=1; }
+  [ "$(nudges d)" = 0 ] && [ "$(nudges e)" = 0 ] && [ "$(nudges f)" = 1 ] || { echo "FAIL nudge on resume, compact and clear"; fail=1; }
+  [ ! -s "$st/out-j" ] || { echo "FAIL the startup_notes switch did not turn the nudge off: $(cat "$st/out-j")"; fail=1; }
+  # the hook counts the days itself, with no process: the same days as the calendar says, at the edges (a month, a year, a leap day)
+  eval "$(sed -n '/^civil_days() {/,/^}/p;/^wp_standards_age() {/,/^}/p' "$root/scripts/session-start.sh")"
+  for n in 0 1 29 30 31 59 60 61 365 366 367 800 1000 1100; do
+    printf '{"updated": "%s"}\n' "$(ago "$n")" > "$st/age.json"; wp_age=""; LEAN_WP_STANDARDS="$sw/age.json" wp_standards_age
+    [ "$wp_age" = "$n" ] || { echo "FAIL the hook counted $wp_age days for a record $n days old"; fail=1; }
+  done
+  wp_age=""; LEAN_WP_STANDARDS="$sw/none.json" wp_standards_age; [ -z "$wp_age" ] || { echo "FAIL the hook counted days for no record"; fail=1; }
+  for n in '{"updated":"soon"}' '{"updated":"2026-1-1"}' '{}'; do printf '%s\n' "$n" > "$st/age.json"; wp_age=""; LEAN_WP_STANDARDS="$sw/age.json" wp_standards_age; [ -z "$wp_age" ] || { echo "FAIL the hook counted days for $n"; fail=1; }; done
+  # the command the hook runs: a plugin header and wp-config.php are WordPress; Node, a composer.json that only says the word and a bare folder are not
+  for n in wp site; do [ "$(sc "$st/$n" r40.json standards nudge)" = 'lean-gate: WordPress standards last updated 40 days ago: run lean-gate standards update' ] || { echo "FAIL standards nudge in $n"; fail=1; }; done
+  for n in node lib plain; do [ -z "$(sc "$st/$n" r40.json standards nudge)" ] || { echo "FAIL standards nudge in $n"; fail=1; }; done
+  [ -z "$(sc "$st/wp" r30.json standards nudge)" ] && [ -z "$(sc "$st/wp" none.json standards nudge)" ] && [ -z "$(sc "$st/wp" bad.json standards nudge)" ] || { echo "FAIL standards nudge with a fresh, a missing or a bad record"; fail=1; }
+
+  # D16 status: the date, the age and the versions; a record that is missing or has no real date says so (exit 1)
+  out=$(sc "$st/wp" r3.json standards status)
+  echo "$out" | grep -qx "WordPress standards: last updated $(ago 3), 3 days ago." && echo "$out" | grep -qx 'Up to date: lean-gate asks for an update after 30 days.' && echo "$out" | grep -qx '  WPCS: 9.1.0' && echo "$out" | grep -qx '  Plugin Check: no version recorded yet' || { echo "FAIL standards status: $out"; fail=1; }
+  sc "$st/wp" r40.json standards status | grep -qx 'That is over 30 days: run lean-gate standards update.' || { echo "FAIL standards status of a stale record"; fail=1; }
+  out=$(sc "$st/wp" none.json standards status); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q 'is missing' || { echo "FAIL standards status with no record: rc $rc $out"; fail=1; }
+  out=$(sc "$st/wp" bad.json standards status); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q '"2026-02-30" is not a date like 2026-11-11' || { echo "FAIL standards status with a bad date: rc $rc $out"; fail=1; }
+  (cd "$st/wp" && HOME="$sw/home" USERPROFILE="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" LEAN_WP_STANDARDS="$sw/r40.json" bash "$self" standards status 2>&1) | grep -q '^WordPress standards: last updated' || { echo "FAIL lean-gate standards status through the launcher"; fail=1; }
+
+  # D14 in Health: a stale record is a finding whose fix is the update command; fresh adds none; a missing or bad record is its own finding
+  hl() { local r="$1"; shift; (cd "$st/home" && HOME="$sw/home" USERPROFILE="$sw/home" CLAUDE_CONFIG_DIR="$sw/cfg" LEAN_WP_STANDARDS="$sw/$r" node "$core/cli.mjs" health --workspace "$sw/ws" "$@" 2>&1); }
+  hids() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).findings.map(f=>f.id).join(" ")))'; }
+  [ "$(hl r40.json --json | hids)" = wp-standards-stale ] && [ -z "$(hl r30.json --json | hids)" ] && [ "$(hl none.json --json | hids)" = wp-standards-missing ] && [ "$(hl bad.json --json | hids)" = wp-standards-unreadable ] || { echo "FAIL health finding for the WordPress standards"; fail=1; }
+  hl r40.json --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const f=JSON.parse(s).findings[0];process.exit(f.title==="WordPress standards last updated 40 days ago"&&f.fix.kind==="owner"&&f.fix.command==="lean-gate standards update"?0:1)})' || { echo "FAIL health --json does not carry the standards finding"; fail=1; }
+  out=$(hl r40.json)
+  echo "$out" | grep -q '^Health: 1 thing to look at\.' && echo "$out" | grep -qx '1\. WordPress standards last updated 40 days ago' && echo "$out" | grep -qx '        lean-gate standards update' || { echo "FAIL health listing of the stale standards: $out"; fail=1; }
+  [ "$(hl r3.json)" = 'Health: nothing to fix.' ] || { echo "FAIL health lists fresh standards"; fail=1; }
+  out=$(sc "$st/home" r40.json health fix wp-standards-stale --workspace "$sw/ws"); rc=$?
+  [ "$rc" = 3 ] && echo "$out" | grep -qx '  lean-gate standards update' || { echo "FAIL health ran or hid the standards update: rc $rc $out"; fail=1; }
+
+  # D16 update, in a scratch lean-gate repo: a job holding the brief and nothing else (no guide edit, no commit, nothing fetched)
+  rp="$st/repo"; mkdir -p "$rp/.claude-plugin" "$rp/skills/lean-gate/reference"
+  printf '{"name":"lean-gate"}\n' > "$rp/.claude-plugin/plugin.json"; cp "$st/r40.json" "$rp/skills/lean-gate/reference/wp-standards.json"; printf '# guide\n' > "$rp/skills/lean-gate/WORDPRESS.md"
+  (cd "$rp" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm base) > /dev/null 2>&1
+  md=$(cd "$rp" && md5sum skills/lean-gate/WORDPRESS.md skills/lean-gate/reference/wp-standards.json)
+  # the repo's own record is the one read: the record named in the environment is not there
+  out=$(sc "$rp" none.json standards update); rc=$?
+  job="$rp/docs/jobs/$(ago 0)-wp-standards"
+  [ "$rc" = 0 ] && [ -f "$job/CONTEXT.md" ] && echo "$out" | grep -q '^Wrote the update brief as a job: ' && [ -z "$(ls -A "$job/output")" ] || { echo "FAIL standards update did not make the job: rc $rc $out"; fail=1; }
+  grep -qx "Last update: $(ago 40) (40 days ago). Read what the sources below changed since then, and bring the guide and the checks up to date." "$job/CONTEXT.md" && grep -q '^status: draft$' "$job/CONTEXT.md" \
+    && grep -q 'Make a branch in the lean-gate repo' "$job/CONTEXT.md" && grep -q 'Write the what-changed list' "$job/CONTEXT.md" && grep -q 'Run the selftest: `bash bin/lean-gate selftest`' "$job/CONTEXT.md" \
+    && grep -q 'Ask the owner before merging, and again before releasing' "$job/CONTEXT.md" && grep -q "set \`updated\` to that day's date" "$job/CONTEXT.md" && grep -qF -- '`skills/lean-gate/WORDPRESS.md`' "$job/CONTEXT.md" \
+    && grep -qF -- '`core/wporg-cli.mjs`' "$job/CONTEXT.md" || { echo "FAIL the update brief is missing a part"; fail=1; }
+  for n in https://developer.wordpress.org/plugins/ https://github.com/WordPress/plugin-check/releases https://make.wordpress.org/core/tag/dev-notes/ https://developer.woocommerce.com/blog/ https://patchstack.com/articles/ https://www.wordfence.com/blog/ https://wpscan.com/blog/; do
+    grep -qF -- "$n" "$job/CONTEXT.md" || { echo "FAIL the update brief lacks the source $n"; fail=1; }
+  done
+  [ "$(cd "$rp" && git status --porcelain)" = '?? docs/' ] && [ "$(cd "$rp" && git log --oneline | wc -l | tr -d ' ')" = 1 ] && [ "$(cd "$rp" && md5sum skills/lean-gate/WORDPRESS.md skills/lean-gate/reference/wp-standards.json)" = "$md" ] \
+    || { echo "FAIL standards update changed more than the job: $(cd "$rp" && git status --porcelain)"; fail=1; }
+  sc "$rp" none.json job list | grep -Eq '^[0-9-]+-wp-standards  draft  code  inputs:[1-9][0-9]*  outputs:0  check:none$' || { echo "FAIL the update job is not a job lean-gate job list reads"; fail=1; }
+  sc "$rp" none.json standards update > /dev/null; [ -f "$rp/docs/jobs/$(ago 0)-wp-standards-2/CONTEXT.md" ] || { echo "FAIL a second update did not get its own job"; fail=1; }
+  # a job that cannot be made (docs/jobs is a file here): the brief is printed all the same, the exit is 1, and nothing is written
+  mkdir -p "$st/repo2/.claude-plugin" "$st/repo2/skills/lean-gate/reference" "$st/repo2/docs"; printf '{"name":"lean-gate"}\n' > "$st/repo2/.claude-plugin/plugin.json"
+  cp "$st/r40.json" "$st/repo2/skills/lean-gate/reference/wp-standards.json"; : > "$st/repo2/docs/jobs"; git init -q "$st/repo2"
+  out=$(sc "$st/repo2" none.json standards update); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q 'no job was made' && echo "$out" | grep -qx "Last update: $(ago 40) (40 days ago). Read what the sources below changed since then, and bring the guide and the checks up to date." && [ -f "$st/repo2/docs/jobs" ] \
+    || { echo "FAIL standards update when the job cannot be made: rc $rc"; fail=1; }
+  # outside the lean-gate repo (a bare folder, another repo) the brief is printed and nothing is made
+  git init -q "$st/other"
+  for n in plain other; do
+    out=$(sc "$st/$n" r40.json standards update); rc=$?
+    [ "$rc" = 0 ] && echo "$out" | grep -q 'this folder is not the lean-gate repo, so no job was made' && echo "$out" | grep -qx "Last update: $(ago 40) (40 days ago). Read what the sources below changed since then, and bring the guide and the checks up to date." && [ ! -e "$st/$n/docs" ] || { echo "FAIL standards update in $n: rc $rc"; fail=1; }
+  done
+  # no record in the repo: no job, and it says why
+  mv "$rp/skills/lean-gate/reference/wp-standards.json" "$st/away.json"
+  out=$(sc "$rp" r40.json standards update); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q 'no update can start' && [ "$(ls "$rp/docs/jobs" | wc -l | tr -d ' ')" = 2 ] || { echo "FAIL standards update with no record: rc $rc $out"; fail=1; }
+  # nothing of the owner's was written
+  [ -z "$(ls -A "$st/cfg")" ] || { echo "FAIL the fake Claude home was written by the standards commands: $(ls -A "$st/cfg")"; fail=1; }
+  return $fail
+}
+
+# 4.0 P6 (D45 to D50, D14 to D16): templates with versions, the card (placeholders, shared folders, skill links), the two-read check,
+# the setup questions file and skill links by type. It runs the real CLI in scratch folders under the selftest's temp folder, with a
+# fake Claude home and a fake vault; no file of the owner is named. Returns 1 when a check fails.
+selftest_p6() {
+  local tmp="$1" self="$2" fail=0 p6 core v out rc b t
+  p6="$tmp/p6"; core="$(cd "$(dirname "$self")/.." && pwd)/core"; v="$p6/ws"
+  mkdir -p "$p6/cfg" "$p6/cfg2" "$v/_lean" "$v/_templates/draft" "$v/_templates/Bad_Name" "$p6/off/wp/wp-a" "$p6/off/wp/wp-b" "$p6/outside/docs"
+  printf 'a\n' > "$p6/off/wp/wp-a/SKILL.md"; printf 'b\n' > "$p6/off/wp/wp-b/SKILL.md"
+  pw() { (cd "$v" && CLAUDE_CONFIG_DIR="$p6/cfg" LEAN_SKILLS_OFF="$p6/off" node "$core/cli.mjs" "$@" 2>&1); }
+  # A link to a folder made by node (a junction on Windows, which needs no rights); only ever to a folder inside the temp folder.
+  mklink() { node -e "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "$1" "$2"; }
+  unlinkdir() { node -e "const fs = require('fs'); try { fs.rmdirSync(process.argv[1]) } catch { fs.unlinkSync(process.argv[1]) }" "$1"; }
+  # The wp-plugin template as version $1 has it.
+  tplv() {
+    t="$v/_templates/wp-plugin"; mkdir -p "$t/docs"
+    printf -- '---\ntype: wp-plugin\nversion: %s\n---\n# WordPress plugin\n' "$1" > "$t/TEMPLATE.md"
+    printf '@AGENTS.md\n' > "$t/CLAUDE.md"; printf '# Context\n\nRead `docs/PLAN.md` next.\n' > "$t/CONTEXT.md"; printf '# Keep\n' > "$t/docs/KEEP.md"
+    if [ "$1" = 1.0 ]; then
+      printf -- '---\ntype: project\n---\n# Plugin\n\nStart at `CONTEXT.md`.\n' > "$t/AGENTS.md"; printf '# Handoff\n\nold handoff\n' > "$t/docs/HANDOFF.md"
+      printf '<!-- needs-input -->\n# Plan\n\nold plan\n' > "$t/docs/PLAN.md"; printf '# Drop\n' > "$t/docs/DROP.md"; rm -f "$t/docs/NEW.md"
+    else
+      printf -- '---\ntype: project\n---\n# Plugin\n\nStart at `CONTEXT.md`. New in 1.1.\n' > "$t/AGENTS.md"; printf '# Handoff\n\nnew handoff\n' > "$t/docs/HANDOFF.md"
+      printf '<!-- needs-input -->\n# Plan\n\nnew plan\n' > "$t/docs/PLAN.md"; printf '# New\n' > "$t/docs/NEW.md"; rm -f "$t/docs/DROP.md"
+    fi
+  }
+  tplv 1.0
+
+  # D49 list: the vault's templates with their versions, a folder that is no template said so, the plugin's own after them, and a
+  # vault template hides a plugin one of the same name
+  out=$(pw template list)
+  echo "$out" | grep -qx '  wp-plugin 1.0' && echo "$out" | grep -qx '  draft: not usable: it has no TEMPLATE.md' && echo "$out" | grep -q '^  Bad_Name: not usable: the folder name is not lower-case' || { echo "FAIL template list: $out"; fail=1; }
+  mkdir -p "$p6/plug/core" "$p6/plug/_templates/node-app" "$p6/plug/_templates/wp-plugin"; cp "$core"/*.mjs "$p6/plug/core/"; cp -r "$core/dist" "$p6/plug/core/dist"
+  printf -- '---\ntype: node-app\nversion: 2.3\n---\n' > "$p6/plug/_templates/node-app/TEMPLATE.md"; printf '# node\n' > "$p6/plug/_templates/node-app/AGENTS.md"
+  printf -- '---\ntype: wp-plugin\nversion: 7.0\n---\n' > "$p6/plug/_templates/wp-plugin/TEMPLATE.md"
+  out=$(cd "$v" && CLAUDE_CONFIG_DIR="$p6/cfg" node "$p6/plug/core/cli.mjs" template list 2>&1)
+  echo "$out" | grep -qx '  node-app 2.3' && echo "$out" | grep -q '^in the plugin' && echo "$out" | grep -qx '  wp-plugin: not used, the vault has a template with this name' && ! echo "$out" | grep -q 'wp-plugin 7.0' || { echo "FAIL template list with the plugin's own: $out"; fail=1; }
+  # a project folder outside the vault still gets the vault's template (found from where the command runs), not the plugin's of that name
+  out=$(cd "$v" && CLAUDE_CONFIG_DIR="$p6/cfg" node "$p6/plug/core/cli.mjs" template new wp-plugin "$p6/elsewhere" 2>&1)
+  echo "$out" | grep -q 'from the wp-plugin template 1.0 (.* files; the vault)' && [ -f "$p6/elsewhere/AGENTS.md" ] || { echo "FAIL template new outside the vault did not use the vault's template: $out"; fail=1; }
+
+  # D49 new: copies the template (not TEMPLATE.md) into a new folder, fills nothing, stamps AGENTS.md, records what it gave
+  out=$(pw template new wp-plugin "$v/proj1"); rc=$?
+  [ "$rc" = 0 ] && ! echo "$out" | grep -q 'inside a git repository' && grep -qx 'template: wp-plugin@1.0' "$v/proj1/AGENTS.md" && diff <(grep -v '^template: ' "$v/proj1/AGENTS.md") "$t/AGENTS.md" > /dev/null && [ ! -e "$v/proj1/TEMPLATE.md" ] \
+    && cmp -s "$t/docs/HANDOFF.md" "$v/proj1/docs/HANDOFF.md" && cmp -s "$t/docs/PLAN.md" "$v/proj1/docs/PLAN.md" && grep -q '"template": "wp-plugin@1.0"' "$v/proj1/setup/template.json" || { echo "FAIL template new: rc $rc $out"; fail=1; }
+  pw template new wp-plugin "$v/proj1" > /dev/null && { echo "FAIL template new filled a folder that is not empty"; fail=1; }
+  # inside a git repository the new project still gets made, with a note that its files become part of the repository
+  git init -q "$p6/gitws"; out=$(pw template new wp-plugin "$p6/gitws/proj"); rc=$?
+  [ "$rc" = 0 ] && echo "$out" | grep -q "^note: .*/gitws/proj is inside a git repository" && [ -f "$p6/gitws/proj/AGENTS.md" ] || { echo "FAIL template new inside a git repository: rc $rc $out"; fail=1; }
+  pw template new ../x "$v/zz" > /dev/null && { echo "FAIL template new took a path as a template name"; fail=1; }
+  pw template new nope "$v/zz" > /dev/null && { echo "FAIL template new took a template that does not exist"; fail=1; }
+  [ ! -e "$v/zz" ] || { echo "FAIL a refused template new made its folder"; fail=1; }
+
+  # D45 status: the Markdown files that start with the mark are listed by title (a BOM, CRLF and capitals count); a file that has the
+  # mark below its first line, and node_modules, .git, vendor and _lean, do not; at most six folders down
+  mkdir -p "$v/proj1/notes" "$v/proj1/node_modules/x" "$v/proj1/.git" "$v/proj1/vendor" "$v/proj1/_lean" "$v/proj1/a/b/c/d/e/f/g"
+  printf '\xef\xbb\xbf<!-- NEEDS-INPUT -->\r\n# Brand colours\r\n' > "$v/proj1/notes/b.md"; printf 'body\n<!-- needs-input -->\n' > "$v/proj1/notes/not.md"
+  for f in node_modules/x .git vendor _lean; do printf '<!-- needs-input -->\n# Hidden\n' > "$v/proj1/$f/p.md"; done
+  printf '<!-- needs-input -->\n# Deep ok\n' > "$v/proj1/a/b/c/d/e/f/ok.md"; printf '<!-- needs-input -->\n# Too deep\n' > "$v/proj1/a/b/c/d/e/f/g/deep.md"
+  out=$(pw project status --path "$v/proj1")
+  echo "$out" | grep -qx 'waiting on you: 3 files start with <!-- needs-input -->' && echo "$out" | grep -qx '  docs/PLAN.md: Plan' && echo "$out" | grep -qx '  notes/b.md: Brand colours' && echo "$out" | grep -qx '  a/b/c/d/e/f/ok.md: Deep ok' \
+    && ! echo "$out" | grep -q 'Hidden\|Too deep\|not.md' && echo "$out" | grep -q 'folders more than 6 levels down' && echo "$out" | grep -qx 'template: wp-plugin 1.0 (up to date)' || { echo "FAIL status placeholders: $out"; fail=1; }
+  CLAUDE_CONFIG_DIR="$p6/cfg" bash "$self" status --path "$v/proj1" 2>&1 | grep -qx '  docs/PLAN.md: Plan' || { echo "FAIL lean-gate status is not project status"; fail=1; }
+  printf '# Plan\n\nmy own plan\n' > "$v/proj1/docs/PLAN.md"
+  pw project status --path "$v/proj1" | grep -qx 'waiting on you: 2 files start with <!-- needs-input -->' || { echo "FAIL a filled placeholder is still listed"; fail=1; }
+
+  # D49 upgrade: a dry run writes nothing and lists add, update, conflict and keep; --apply backs up what it changes, adds and updates,
+  # stamps the version and leaves the conflict and the kept files; --undo puts the project back byte for byte
+  tplv 1.1
+  pw project status --path "$v/proj1" | grep -q '^template: wp-plugin 1.0 (the template has 1.1: lean-gate template upgrade ' || { echo "FAIL status does not say there is a newer template"; fail=1; }
+  (cd "$v" && find proj1 -type f | sort | xargs md5sum) > "$p6/before.md5"
+  out=$(pw template upgrade --path "$v/proj1"); rc=$?
+  [ "$rc" = 0 ] && echo "$out" | grep -q '^template upgrade (dry run: nothing is written)' && echo "$out" | grep -q '^add (1):' && echo "$out" | grep -qx '  docs/NEW.md' && echo "$out" | grep -q '^update (2):' && echo "$out" | grep -qx '  docs/HANDOFF.md' \
+    && echo "$out" | grep -q '^conflict (1):' && echo "$out" | grep -qx '  docs/PLAN.md' && echo "$out" | grep -q '^keep (4):' && echo "$out" | grep -qx '  docs/DROP.md' && echo "$out" | grep -q -- '--apply$' \
+    && (cd "$v" && find proj1 -type f | sort | xargs md5sum) | cmp -s - "$p6/before.md5" && [ ! -e "$v/backups" ] || { echo "FAIL template upgrade dry run: rc $rc $out"; fail=1; }
+  out=$(pw template upgrade --path "$v/proj1" --apply); rc=$?; b=$(ls -d "$v"/backups/template-* 2> /dev/null | tail -n 1)
+  [ "$rc" = 0 ] && cmp -s "$t/docs/HANDOFF.md" "$v/proj1/docs/HANDOFF.md" && cmp -s "$t/docs/NEW.md" "$v/proj1/docs/NEW.md" && grep -qx 'my own plan' "$v/proj1/docs/PLAN.md" && ! grep -q 'new plan' "$v/proj1/docs/PLAN.md" \
+    && grep -qx 'template: wp-plugin@1.1' "$v/proj1/AGENTS.md" && grep -q 'New in 1.1' "$v/proj1/AGENTS.md" && [ -f "$v/proj1/docs/DROP.md" ] && grep -q 'old handoff' "$b/files/docs/HANDOFF.md" && grep -q 'wp-plugin@1.0' "$b/files/AGENTS.md" \
+    && [ ! -e "$b/files/docs/PLAN.md" ] && [ -f "$b/undo.json" ] && echo "$out" | grep -q -- '--undo$' || { echo "FAIL template upgrade --apply: rc $rc $out"; fail=1; }
+  pw template upgrade --path "$v/proj1" | grep -q '^up to date' || { echo "FAIL an upgraded project is not up to date"; fail=1; }
+  printf 'my edit\n' >> "$v/proj1/docs/HANDOFF.md"
+  pw template upgrade --path "$v/proj1" --undo > /dev/null && { echo "FAIL undo overwrote a file edited since the upgrade"; fail=1; }
+  grep -q 'my edit' "$v/proj1/docs/HANDOFF.md" && [ -f "$b/undo.json" ] || { echo "FAIL a refused undo changed something"; fail=1; }
+  cp "$t/docs/HANDOFF.md" "$v/proj1/docs/HANDOFF.md"
+  out=$(pw template upgrade --path "$v/proj1" --undo); rc=$?
+  [ "$rc" = 0 ] && (cd "$v" && find proj1 -type f | sort | xargs md5sum) | cmp -s - "$p6/before.md5" && [ ! -e "$v/proj1/docs/NEW.md" ] && [ -f "$b/undone/docs/NEW.md" ] && [ ! -e "$b/undo.json" ] || { echo "FAIL template upgrade --undo: rc $rc $out"; fail=1; }
+  pw template upgrade --path "$v/proj1" --undo > /dev/null && { echo "FAIL a second undo had something to undo"; fail=1; }
+  # refused with a reason: no template line, a version newer than the template's, a template that is not there
+  mkdir -p "$v/plain" "$v/newer" "$v/unk"; printf '# x\n' > "$v/plain/AGENTS.md"; printf -- '---\ntemplate: wp-plugin@9.0\n---\n' > "$v/newer/AGENTS.md"; printf -- '---\ntemplate: nope@1.0\n---\n' > "$v/unk/AGENTS.md"
+  for c in "plain:has no template:" "newer:newer than the template" "unk:is not in the vault"; do
+    out=$(pw template upgrade --path "$v/${c%%:*}"); rc=$?
+    [ "$rc" = 1 ] && echo "$out" | grep -q -- "${c#*:}" || { echo "FAIL template upgrade of ${c%%:*} was not refused for its reason: rc $rc $out"; fail=1; }
+  done
+  # a project with no record of what its template gave only gets what is missing; a link out of the project is never written through
+  mkdir -p "$v/lk"; printf -- '---\ntemplate: wp-plugin@1.0\n---\nmine\n' > "$v/lk/AGENTS.md"; printf 'OUTSIDE\n' > "$p6/outside/docs/HANDOFF.md"; mklink "$p6/outside/docs" "$v/lk/docs"
+  out=$(pw template upgrade --path "$v/lk")
+  echo "$out" | grep -q '^note: there is no setup/template.json' && echo "$out" | grep -q '^blocked (' && echo "$out" | grep -q 'docs/HANDOFF.md (docs is a link or not a folder)' || { echo "FAIL template upgrade of a project with a link: $out"; fail=1; }
+  pw template upgrade --path "$v/lk" --apply > /dev/null
+  [ "$(cat "$p6/outside/docs/HANDOFF.md")" = OUTSIDE ] && [ "$(ls "$p6/outside/docs")" = HANDOFF.md ] && [ -f "$v/lk/CONTEXT.md" ] || { echo "FAIL template upgrade wrote through a link"; fail=1; }
+  unlinkdir "$v/lk/docs"
+
+  # D47 check: the entry file (here CLAUDE.md importing AGENTS.md) names CONTEXT.md, which names what to read next; read only
+  out=$(pw project check --path "$v/proj1"); rc=$?
+  [ "$rc" = 0 ] && echo "$out" | grep -q '^two-read check: pass (CLAUDE.md, then CONTEXT.md)' || { echo "FAIL project check on a good folder: rc $rc $out"; fail=1; }
+  mkdir -p "$v/nostart"; printf '# Project\n\nRead `docs/PLAN.md`.\n' > "$v/nostart/AGENTS.md"
+  out=$(pw project check --path "$v/nostart"); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q '^two-read check: fail: the entry file names no CONTEXT.md or stage to start' || { echo "FAIL project check on a folder that names no start: rc $rc $out"; fail=1; }
+  pw project setup --path "$v/proj1" | grep -q '^note: two-read check passes (CLAUDE.md, then CONTEXT.md)' && pw project setup --path "$v/nostart" | grep -q '^note: two-read check fails: the entry file names no CONTEXT.md' || { echo "FAIL project setup does not say what the two-read check found"; fail=1; }
+
+  # D46 questions: one file lists what setup still asks, an answer ticks its line, a second run changes nothing and keeps the owner's
+  # own lines, setup resumes from the answer, and nothing of the owner's (lean-gate.json, the registry) is written
+  mkdir -p "$v/wpp"; printf '<?php\n/**\n * Plugin Name: My Plugin\n */\n' > "$v/wpp/my-plugin.php"; git init -q "$v/wpp"
+  out=$(pw project questions --path "$v/wpp"); rc=$?
+  [ "$rc" = 0 ] && grep -q '^- \[ \] mode: ' "$v/wpp/setup/questions.md" && grep -q '^status: open$' "$v/wpp/setup/questions.md" || { echo "FAIL project questions: rc $rc $out"; fail=1; }
+  printf -- '- [ ] brand: What are the brand colours?\n' >> "$v/wpp/setup/questions.md"; cp "$v/wpp/setup/questions.md" "$p6/q1.md"
+  pw project questions --path "$v/wpp" | grep -q 'is up to date' && cmp -s "$p6/q1.md" "$v/wpp/setup/questions.md" || { echo "FAIL project questions changed a file that was up to date"; fail=1; }
+  pw project answer mode quality --path "$v/wpp" > /dev/null; pw project answer brand blue and white --path "$v/wpp" > /dev/null
+  grep -q '^- \[x\] mode: .* Answer: Quality$' "$v/wpp/setup/questions.md" && grep -q '^- \[x\] brand: What are the brand colours? Answer: blue and white$' "$v/wpp/setup/questions.md" || { echo "FAIL project answer: $(cat "$v/wpp/setup/questions.md")"; fail=1; }
+  pw project answer mode nonsense --path "$v/wpp" > /dev/null && { echo "FAIL project answer took a mode that does not exist"; fail=1; }
+  pw project answer nope x --path "$v/wpp" > /dev/null && { echo "FAIL project answer took a question that is not there"; fail=1; }
+  out=$(pw project detect --path "$v/wpp")
+  ! echo "$out" | grep -q 'Which mode' && echo "$out" | grep -q '^answered in setup/questions.md: mode: Quality' || { echo "FAIL project detect asks an answered question: $out"; fail=1; }
+  out=$(pw project setup --path "$v/wpp")
+  echo "$out" | grep -q -- '--mode Quality --packs' && echo "$out" | grep -q '^note: mode Quality comes from the answer in setup/questions.md' && [ -z "$(ls -A "$p6/cfg")" ] && [ ! -e "$v/wpp/AGENTS.md" ] || { echo "FAIL project setup did not resume from the answer, or wrote: $out"; fail=1; }
+  # a setup folder that is a link out of the project is never written into
+  mkdir -p "$v/wpp2"; printf '<?php\n/**\n * Plugin Name: Two\n */\n' > "$v/wpp2/two.php"; mklink "$p6/outside/docs" "$v/wpp2/setup"
+  pw project questions --path "$v/wpp2" > /dev/null && { echo "FAIL project questions wrote through a link"; fail=1; }
+  [ "$(ls "$p6/outside/docs")" = HANDOFF.md ] || { echo "FAIL project questions wrote through a link: $(ls "$p6/outside/docs")"; fail=1; }
+  unlinkdir "$v/wpp2/setup"
+
+  # D50 shared: the card lists each folder AGENTS.md names under shared: and whether the vault has it
+  mkdir -p "$v/_lean/shared/alpha" "$v/shp"; printf -- '---\nshared: [alpha, beta]\n---\n# p\n' > "$v/shp/AGENTS.md"
+  out=$(pw project status --path "$v/shp")
+  echo "$out" | grep -qx 'shared: alpha, beta (listed in AGENTS.md)' && echo "$out" | grep -q '^  alpha: in the vault (' && echo "$out" | grep -q '^  beta: missing from the vault (' || { echo "FAIL status shared folders: $out"; fail=1; }
+
+  # D15 links: a dry run writes nothing; --apply links the parked wp set into a WordPress project and keeps the link out of git, also in a
+  # new worktree; other kinds of project and a real folder are left alone; with nothing parked it refuses
+  out=$(pw project links --path "$v/wpp"); rc=$?
+  [ "$rc" = 0 ] && [ ! -e "$v/wpp/.claude" ] && echo "$out" | grep -q 'would be linked' && echo "$out" | grep -q 'would add /.claude/skills' || { echo "FAIL project links dry run: rc $rc $out"; fail=1; }
+  out=$(pw project links --path "$v/wpp" --apply); rc=$?
+  [ "$rc" = 0 ] && [ -f "$v/wpp/.claude/skills/wp-a/SKILL.md" ] && grep -qx '/.claude/skills' "$v/wpp/.git/info/exclude" && ! git -C "$v/wpp" status --short | grep -q '\.claude' || { echo "FAIL project links --apply: rc $rc $out"; fail=1; }
+  pw project links --path "$v/wpp" --apply | grep -q 'already links to the wp skills' && [ "$(grep -c '^/.claude/skills$' "$v/wpp/.git/info/exclude")" = 1 ] || { echo "FAIL project links twice"; fail=1; }
+  pw project status --path "$v/wpp" | grep -qx 'skills: the wp set: linked' || { echo "FAIL status does not show the link"; fail=1; }
+  git -C "$v/wpp" add my-plugin.php; git -C "$v/wpp" -c user.email=t@t -c user.name=t commit -q -m a; git -C "$v/wpp" worktree add -q --detach "$p6/wt" > /dev/null 2>&1
+  pw project links --path "$p6/wt" --apply > /dev/null
+  [ -f "$p6/wt/.claude/skills/wp-b/SKILL.md" ] && ! git -C "$p6/wt" status --short | grep -q '\.claude' || { echo "FAIL project links in a worktree"; fail=1; }
+  mkdir -p "$v/nodep" "$v/wpreal/.claude/skills"; printf '{"name":"x","version":"1.0.0"}\n' > "$v/nodep/package.json"; printf '<?php\n/**\n * Plugin Name: Real\n */\n' > "$v/wpreal/real.php"
+  out=$(pw project links --path "$v/nodep" --apply); [ ! -e "$v/nodep/.claude" ] && echo "$out" | grep -q '^skills: none for this kind of project' || { echo "FAIL project links in a node project: $out"; fail=1; }
+  out=$(pw project links --path "$v/wpreal" --apply); [ -z "$(ls -A "$v/wpreal/.claude/skills")" ] && echo "$out" | grep -q 'is a real folder: left alone' || { echo "FAIL project links over a real folder: $out"; fail=1; }
+  out=$(cd "$v" && CLAUDE_CONFIG_DIR="$p6/cfg" LEAN_SKILLS_OFF="$p6/none" node "$core/cli.mjs" project links --path "$v/wpreal" --apply 2>&1); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q 'nothing is parked in' || { echo "FAIL project links with nothing parked: rc $rc $out"; fail=1; }
+  # D16 guards: shown with the entry to move, never written; one already in the project's own settings counts as attached
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write","hooks":[{"type":"command","command":"node \"$HOME/.claude/hooks/wp-guard.mjs\""}]},{"matcher":"Edit|Write","hooks":[{"type":"command","command":"node \"$HOME/.claude/hooks/laravel-guard.mjs\""}]}]}}' > "$p6/cfg2/settings.json"
+  rc=$(md5sum < "$p6/cfg2/settings.json"); out=$(cd "$v" && CLAUDE_CONFIG_DIR="$p6/cfg2" LEAN_SKILLS_OFF="$p6/off" node "$core/cli.mjs" project links --path "$v/wpp" 2>&1)
+  echo "$out" | grep -q 'wp-guard.mjs is for a wordpress-plugin project but sits in the global hooks' && echo "$out" | grep -q 'laravel-guard.mjs is for another kind of project' && echo "$out" | grep -q '{"hooks":{"PreToolUse"' && [ "$(md5sum < "$p6/cfg2/settings.json")" = "$rc" ] || { echo "FAIL project links guards: $out"; fail=1; }
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write","hooks":[{"type":"command","command":"node \"$HOME/.claude/hooks/wp-guard.mjs\""}]}]}}' > "$v/wpp/.claude/settings.local.json"
+  out=$(cd "$v" && CLAUDE_CONFIG_DIR="$p6/cfg2" LEAN_SKILLS_OFF="$p6/off" node "$core/cli.mjs" project links --path "$v/wpp" 2>&1)
+  echo "$out" | grep -q 'attached here: wp-guard.mjs' && ! echo "$out" | grep -q 'wp-guard.mjs is for a wordpress-plugin' || { echo "FAIL project links did not see an attached guard: $out"; fail=1; }
+  # the files of the owner were never written by any of it
+  [ -z "$(ls -A "$p6/cfg")" ] || { echo "FAIL the fake Claude home was written: $(ls -A "$p6/cfg")"; fail=1; }
+  unlinkdir "$v/wpp/.claude/skills"; unlinkdir "$p6/wt/.claude/skills"
+  return $fail
+}
+
+# 4.0 P8 batch 4: the board, the done gate, predict, handoff and the audits run in Node (core/board-cmd.mjs, check-cli.mjs,
+# predict-cli.mjs, handoff-cli.mjs, audit-cli.mjs, wporg-cli.mjs), and D31's job archive. Scratch folders under the selftest's temp
+# folder only, and the board is always a scratch one. The older board, gate, predict, handoff, waste, security and wporg checks above
+# run through the same Node code. Returns 1 when a check fails.
+selftest_p8b4() {
+  local tmp="$1" self="$2" fail=0 p core out rc rc1 rc2 n x x2
+  p="$tmp/p8b4"; core="$(cd "$(dirname "$self")/.." && pwd)/core"; mkdir -p "$p/b" "$p/conc"
+  lg() { bash "$self" "$@"; }
+  bd() { LEAN_BOARD="$p/b/BOARD.md" "$@"; }
+
+  # board: two writers at once never lose or cut a line (each line is one append): six notes each through the command, and 150 each
+  # of 250 bytes from two processes
+  conc() { local i; for i in 1 2 3 4 5 6; do LEAN_BOARD="$p/conc/BOARD.md" LEAN_AS="$1" cmd_board note C1 "line $i from $1" > /dev/null; done; }
+  conc wA & x=$!; conc wB & n=$!; wait "$x"; wait "$n"
+  [ "$(grep -c -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| w[AB] \| note \| C1 \| line [1-6] from w[AB]$' "$p/conc/BOARD.md")" = 12 ] || { echo "FAIL two board writers lost or cut a line: $(wc -l < "$p/conc/BOARD.md") lines"; fail=1; }
+  LEAN_BOARD="$p/conc/STRESS.md" selftest_js "$core/board-cmd.mjs" '
+    const { spawn } = await import("node:child_process")
+    const code =`import { boardAppend } from ${JSON.stringify(pathToFileURL(process.argv[1]).href)}; for (let i = 0; i < 150; i++) boardAppend("note", "S1", "stress " + i + " " + process.env.LEAN_AS + " " + "x".repeat(200))`
+    const run = who => new Promise(done => spawn(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, LEAN_AS: who }, stdio: "ignore" }).on("exit", done))
+    await Promise.all([run("sA"), run("sB")])' > /dev/null 2>&1
+  [ "$(grep -c -E '^- [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} \| s[AB] \| note \| S1 \| stress [0-9]+ s[AB] x{200}$' "$p/conc/STRESS.md")" = 300 ] || { echo "FAIL 300 board lines from two processes: $(wc -l < "$p/conc/STRESS.md") lines"; fail=1; }
+
+  # board: refusals leave nothing behind; a line break is a space, a pipe in the writer's name is dropped; the board is found from a worktree's main checkout
+  bd cmd_board add T1 'first card' > /dev/null
+  bd cmd_board add 'bad id' x > /dev/null 2>&1 && { echo "FAIL board took a card id with a space"; fail=1; }
+  bd cmd_board move T1 weird > /dev/null 2>&1 && { echo "FAIL board took an unknown status"; fail=1; }
+  bd cmd_board note T1 > /dev/null 2>&1 && { echo "FAIL board took a note with no text"; fail=1; }
+  [ "$(grep -c '^- ' "$p/b/BOARD.md")" = 1 ] || { echo "FAIL a refused board write left a line"; fail=1; }
+  bd cmd_board note T1 "two
+lines" > /dev/null; LEAN_AS='a|b' bd cmd_board note T1 'who' > /dev/null
+  grep -q '| lead | note | T1 | two lines$' "$p/b/BOARD.md" && grep -q '| ab | note | T1 | who$' "$p/b/BOARD.md" || { echo "FAIL board line text or writer name"; fail=1; }
+  # board view: the latest ten notes of many, the archive hint past 60 lines, and a files note keeps its tab in the view and shows a comma in export and history
+  { printf '%s\n' '# Board' ''; x=1; while [ $x -le 62 ]; do printf -- '- 2026-12-17 10:%02d | lead | note | N1 | note %s\n' "$((x % 60))" "$x"; x=$((x + 1)); done
+    printf -- '- 2026-12-17 11:00 | lead | add | N1 | Noisy\n- 2026-12-17 11:01 | lead | note | N1 | files: a b.php\tc.php\n'; } > "$p/nv.md"
+  out=$(LEAN_BOARD="$p/nv.md" cmd_board)
+  printf '%s\n' "$out" | grep -q '^NOTES (latest 10 of 63; one card in full: lean-gate board <id>)$' && [ "$(printf '%s\n' "$out" | grep -c '^  12-17 ')" = 10 ] \
+    && printf '%s\n' "$out" | grep -q "^  12-17 11:01 lead N1: files: a b.php$(printf '\t')c.php\$" && printf '%s\n' "$out" | grep -q '^Archive hint: the board is 66 lines\. Run lean-gate board archive' || { echo "FAIL board view of a long board: $out"; fail=1; }
+  [ "$(LEAN_BOARD="$p/nv.md" cmd_board export N1 | tail -n 1)" = '  - lead: files: a b.php, c.php' ] && [ "$(LEAN_BOARD="$p/nv.md" cmd_board N1 | tail -n 1)" = '  2026-12-17 11:01  lead  note  files: a b.php, c.php' ] || { echo "FAIL board export or history of a files note"; fail=1; }
+
+  # board verdict: only the lead, only a card with a run line, a fixed or redone one needs a why; the same why twice becomes a local rule
+  # (the shell version exited 1 there when no machine file was there to demote on)
+  printf '%s\n' '- 2026-12-17 10:00 | lead | add | D1 | read run: a.md' '- 2026-12-17 10:00 | lead | run | D1 | model ollama/qwen3:8b; kind read; brief a.md; output o.md; files none; tokens 5' \
+    '- 2026-12-17 10:01 | lead | add | D2 | code run: b.md' '- 2026-12-17 10:01 | lead | run | D2 | model claude/sonnet; kind code; brief b.md; output o2.md; files none; tokens 9' '- 2026-12-17 10:02 | lead | add | D3 | note only' > "$p/v.md"
+  vb() { (cd "$p" && LEAN_BOARD="$p/v.md" LESSONS_FILE="$p/L.md" CLAUDE_CONFIG_DIR="$p/cfg" "$@"); }
+  out=$(vb cmd_board verdict D1 accepted 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = 'verdict accepted on D1 (ollama/qwen3:8b, read)' ] && grep -q '| verdict | D1 | accepted$' "$p/v.md" && grep -q '| move | D1 | done accepted$' "$p/v.md" || { echo "FAIL board verdict accepted: rc $rc $out"; fail=1; }
+  vb cmd_board verdict D2 fixed short > /dev/null 2>&1 && { echo "FAIL board verdict took a short why"; fail=1; }
+  LEAN_AS=s1 vb cmd_board verdict D2 accepted > /dev/null 2>&1 && { echo "FAIL board verdict from a helper"; fail=1; }
+  vb cmd_board verdict D3 accepted > /dev/null 2>&1 && { echo "FAIL board verdict on a card with no run line"; fail=1; }
+  grep -q 'D2 | verdict\|D3 | verdict' "$p/v.md" && { echo "FAIL a refused verdict left a line"; fail=1; }
+  vb cmd_board verdict D2 fixed 'mended the title by hand' > "$p/v1.out" 2>&1; rc1=$?
+  vb cmd_board verdict D2 redone 'mended the title by hand' > "$p/v2.out" 2>&1; rc2=$?
+  [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && grep -q '^recorded' "$p/v1.out" && grep -q '^promoted to Local rules' "$p/v2.out" && grep -q '^- mended the title by hand$' "$p/L.md" || { echo "FAIL board verdict lessons: $rc1 $rc2 $(cat "$p/v1.out" "$p/v2.out")"; fail=1; }
+
+  # check gate with stand-in tools (no PHP needed): the messages, the rollback to todo, what phpcs is asked, an option-like file name
+  mkdir -p "$p/g"; for x in ok.php bad.php -odd.php n.txt; do printf 'x\n' > "$p/g/$x"; done
+  gt() { # gt <phpcs: ok|fail|notinstalled|absent> <card> <files...>; the stand-in phpcs prints its arguments on stderr
+    (cd "$p/g" && LEAN_BOARD="$p/g/BOARD.md" selftest_js "$core/check-cli.mjs" '
+      const mode = process.argv[2]
+      const tools = { php: true, hasConfig: false, standard: () => "WordPress-Extra",
+        lint: f => (f.endsWith("bad.php") ? { status: 255, out: "PHP Parse error: x\n\nParse error: bad in bad.php\nErrors parsing bad.php" } : { status: 0, out: "No syntax errors detected in " + f }),
+        phpcs: mode === "absent" ? undefined : args => { process.stderr.write("phpcs " + args.join(" ") + "\n"); return mode === "ok" ? { status: 0, out: "" } : mode === "fail" ? { status: 1, out: "FILE: a\nline2\nline3\nline4" } : { status: 1, out: "ERROR: the \"WordPress\" coding standard is not installed." } } }
+      process.exitCode = await m.checkGate(process.argv[3], process.argv.slice(4), tools)' "$@" 2> "$p/g/err"); }
+  gb() { LEAN_BOARD="$p/g/BOARD.md" "$@"; }
+  gb cmd_board add G1 gated > /dev/null
+  out=$(gt ok G1 ok.php n.txt); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = 'gate G1: passed' ] && [ "$(cat "$p/g/err")" = 'phpcs -n -q --standard=WordPress-Extra ok.php' ] || { echo "FAIL gate with a clean file: rc $rc $out $(cat "$p/g/err")"; fail=1; }
+  out=$(gt absent G1 ok.php); [ "$out" = 'gate G1: passed (phpcs not installed, coding standards not checked)' ] || { echo "FAIL gate without phpcs was: $out"; fail=1; }
+  out=$(gt notinstalled G1 ok.php); [ "$out" = 'gate G1: passed (WordPress coding standard not installed, coding standards not checked)' ] || { echo "FAIL gate without the standard was: $out"; fail=1; }
+  out=$(gt ok G1 n.txt); [ "$out" = 'gate G1: passed' ] && [ ! -s "$p/g/err" ] || { echo "FAIL gate asked phpcs about a file that is not PHP"; fail=1; }
+  out=$(gt ok G1 ./-odd.php); [ "$(cat "$p/g/err")" = 'phpcs -n -q --standard=WordPress-Extra ./-odd.php' ] || { echo "FAIL gate gave phpcs an option-like name: $(cat "$p/g/err")"; fail=1; }
+  out=$(gt fail G1 ok.php); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = 'gate G1: FAILED, card back to todo: phpcs: FILE: a line2 line3 ' ] || { echo "FAIL gate with a phpcs finding: rc $rc [$out]"; fail=1; }
+  out=$(gt ok G1 ok.php bad.php nosuch.php); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = 'gate G1: FAILED, card back to todo: missing file nosuch.php; PHP Parse error: x Parse error: bad in bad.php ' ] && [ ! -s "$p/g/err" ] || { echo "FAIL gate with a syntax error and a missing file: rc $rc [$out]"; fail=1; }
+  [ "$(gb cmd_board G1 | head -n 1)" = 'G1: gated [todo]' ] && gb cmd_board G1 | grep -q 'move  todo gate failed: missing file nosuch.php; PHP Parse error: x Parse error: bad in bad.php$' && gb cmd_board G1 | grep -q 'note  gate output: missing file' || { echo "FAIL gate left the card wrong: $(gb cmd_board G1)"; fail=1; }
+  out=$(gt ok G1); [ "$out" = 'gate G1: no files recorded (board files G1 <paths>), nothing checked' ] || { echo "FAIL gate with no files was: $out"; fail=1; }
+  out=$(cd "$p/g" && LEAN_BOARD="$p/g/BOARD.md" lg check gate 'bad id' ok.php 2>&1); rc=$?
+  [ "$rc" = 1 ] && echo "$out" | grep -q 'card id is letters, digits' && [ "$(grep -c 'bad id' "$p/g/BOARD.md")" = 0 ] || { echo "FAIL check gate took a card id with a space: rc $rc $out"; fail=1; }
+  (cd "$p/g" && LEAN_BOARD="$p/g/BOARD.md" lg check nogate G1) > /dev/null 2>&1 && { echo "FAIL check took a word other than gate"; fail=1; }
+
+  # predict: files that tie on commits come last name first, and a name with a letter beyond ASCII is found (git quotes it otherwise)
+  mkdir -p "$p/pr"; x=$(printf '\303\251.php')
+  (cd "$p/pr" && git init -q && echo a > a.php && echo b > b.php && echo c > c.php && echo e > "$x" && git add -A && git -c user.email=t@t -c user.name=t commit -qm one \
+    && echo a2 >> a.php && echo b2 >> b.php && echo c2 >> c.php && echo e2 >> "$x" && git add -A && git -c user.email=t@t -c user.name=t commit -qm two \
+    && echo a3 >> a.php && echo d > d.php && git add -A && git -c user.email=t@t -c user.name=t commit -qm three) 2> /dev/null
+  out=$(cd "$p/pr" && lg map predict a.php | tr '\t' '>' | grep -E '^  [0-9]>')
+  [ "$out" = "$(printf '  2>\303\251.php\n  2>c.php\n  2>b.php\n  1>d.php')" ] || { echo "FAIL predict order or non-ASCII name: $out"; fail=1; }
+  (cd "$p/pr" && lg map predict "$x") | grep -q '^CHANGED WITH .*\.php in the last 10 commits' || { echo "FAIL predict of a file with a letter beyond ASCII"; fail=1; }
+  (cd "$p" && lg map predict nosuch.php) > /dev/null 2>&1 && { echo "FAIL predict of a file that is not there"; fail=1; }
+
+  # handoff: the first three open tasks of a plan with CRLF lines, and the cards in flight, sorted
+  printf '%s\r\n' '- [ ] one' '- [x] done' '- [ ] two' '- [ ] three' '- [ ] four' > "$p/PLAN.md"
+  printf '%s\n' '- 2026-10-16 10:00 | lead | add | B1 | Second' '- 2026-10-16 10:01 | lead | move | B1 | blocked waiting' '- 2026-10-16 10:02 | lead | add | A2 | First | x' '- 2026-10-16 10:03 | lead | move | A2 | doing now' > "$p/HB.md"
+  out=$(cd "$p" && LEAN_BOARD="$p/HB.md" cmd_handoff PLAN.md)
+  [ "$(printf '%s' "$out" | tr -cd '\r' | wc -c)" = 0 ] && [ "$(printf '%s\n' "$out" | sed -n '/^Next tasks:/,/^In flight:/p' | grep -c '^  - ')" = 3 ] && ! printf '%s\n' "$out" | grep -q 'four' && [ "$(printf '%s\n' "$out" | sed -n '/^In flight:/,/^Gotchas/p')" = "$(printf '%s\n' 'In flight:' '  A2 [doing] First | x' '  B1 [blocked] Second' 'Gotchas: (uncommitted work, workarounds, caveats)')" ] || { echo "FAIL handoff of a CRLF plan or the cards in flight: $out"; fail=1; }
+
+  # audit waste: --apply outside a git repository changes nothing; a CRLF block is archived as it was; a second --apply finds nothing
+  mkdir -p "$p/nw"; { echo '<?php'; echo 'echo 1;'; x=1; while [ $x -le 9 ]; do echo "// n $x"; x=$((x + 1)); done; } > "$p/nw/a.php"; cp "$p/nw/a.php" "$p/nw/a.keep"
+  if ! git -C "$p/nw" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    out=$(lg audit waste "$p/nw" --apply 2>&1); rc=$?
+    [ "$rc" != 0 ] && echo "$out" | grep -q 'needs a git repository' && cmp -s "$p/nw/a.php" "$p/nw/a.keep" && [ ! -e "$p/nw/docs" ] || { echo "FAIL waste --apply outside git: rc $rc $out"; fail=1; }
+  fi
+  mkdir -p "$p/wc"; git init -q "$p/wc"; { printf 'const a = 1;\r\nconst z = 0;\r\n'; x=1; while [ $x -le 8 ]; do printf '// crlf %s\r\n' "$x"; x=$((x + 1)); done; printf 'const b = 2;\r\n'; } > "$p/wc/c.js"
+  lg audit waste "$p/wc" --apply > /dev/null 2>&1; out=$(lg audit waste "$p/wc" --apply 2>&1)
+  grep -qU "$(printf '// crlf 8\r')" "$p/wc/docs/ARCHIVE.md" && grep -q 'archived to docs/ARCHIVE.md (c.js, lines 3-10)' "$p/wc/c.js" && echo "$out" | grep -q '^TOTAL: 0 comment block' || { echo "FAIL waste --apply of a CRLF block: $out"; fail=1; }
+
+  # audit security: a list of files is judged as given (an unreadable one still counts), a folder in sorted order, a JS file by its own rule
+  mkdir -p "$p/sec"; printf 'el.innerHTML = x;\n// el.innerHTML = y;\n' > "$p/sec/a.js"; printf '<?php\necho $_GET["x"];\n' > "$p/sec/b.php"
+  want=$(printf '%s\n' 'a.js:1: HTML set from script: check the value is escaped or trusted' 'b.php:2: request data echoed without escaping')
+  out=$(cd "$p/sec" && lg audit security b.php a.js b.php nosuch.php notes.txt 2> /dev/null)
+  [ "$out" = "$want
+SECURITY AUDIT: 2 finding(s) in 3 file(s). Heuristic: read each line, do not trust it blindly. Fixes: skills/lean-gate/WORDPRESS.md, Fixes section." ] || { echo "FAIL audit security of a file list: $out"; fail=1; }
+  out=$(lg audit security "$p/sec"); [ "$out" = "$want
+SECURITY AUDIT: 2 finding(s) in 2 file(s). Heuristic: read each line, do not trust it blindly. Fixes: skills/lean-gate/WORDPRESS.md, Fixes section." ] || { echo "FAIL audit security of a folder: $out"; fail=1; }
+  lg audit security "$p/nosuchfolder" > /dev/null 2>&1 && { echo "FAIL audit security of a folder that is not there"; fail=1; }
+
+  # audit wporg of a release zip (written by bsdtar, which unpacks it too): the __MACOSX folder next to the plugin is skipped, a .git
+  # inside the zip is reported, a zip over the size cap is refused
+  x=""; for n in bsdtar "$(cygpath -u "${SYSTEMROOT:-/none}" 2>/dev/null)/System32/tar.exe" tar; do if "$n" --version 2> /dev/null | grep -q bsdtar; then x="$n"; break; fi; done
+  if [ -n "$x" ]; then
+    mkdir -p "$p/zd/zp/.git" "$p/zd/__MACOSX/zp"; echo x > "$p/zd/zp/.git/config"; echo x > "$p/zd/__MACOSX/zp/._a"; echo '{}' > "$p/zd/zp/composer.lock"
+    printf '%s\n' '=== ZP ===' 'Contributors: me' 'Tags: a' 'Requires at least: 6.5' 'Tested up to: 6.9' 'Requires PHP: 7.4' 'Stable tag: 1.0.0' 'License: GPLv2 or later' '' 'Short.' '' '== Changelog ==' '= 1.0.0 =' '* x' > "$p/zd/zp/readme.txt"
+    printf '%s\n' '<?php' '/* Plugin Name: ZP' ' * Version: 1.0.0' ' * License: GPLv2 or later' ' * Text Domain: zp */' "defined( 'ABSPATH' ) || exit;" > "$p/zd/zp/zp.php"
+    (cd "$p/zd" && "$x" --format zip -cf zp.zip zp __MACOSX)
+    out=$(lg audit wporg "$p/zd/zp.zip" 2>&1)
+    echo "$out" | grep -q 'no PHP file in the root' && { echo "FAIL audit wporg missed the plugin folder next to __MACOSX"; fail=1; }
+    echo "$out" | grep -q '^\.git: dev or hidden' && echo "$out" | grep -q '^WPORG AUDIT: ' || { echo "FAIL audit wporg of a zip did not report the .git inside it: $out"; fail=1; }
+    (WPORG_ZIP_MAX=10 lg audit wporg "$p/zd/zp.zip" 2>&1) | grep -q 'over the 100 MB limit' || { echo "FAIL audit wporg unpacked a zip over the size cap"; fail=1; }
+    lg audit wporg "$p/zd/zp.zip" > /dev/null 2>&1; [ -d "$p/zd/zp" ] && [ "$(LC_ALL=C ls "$p/zd" | tr '\n' ' ')" = '__MACOSX zp zp.zip ' ] || { echo "FAIL audit wporg of a zip left something beside it"; fail=1; }
+  else echo "note: no bsdtar here; the audit wporg zip checks of batch 4 were skipped"; fi
+
+  # D31 job archive: accepted jobs older than N days move to archive/jobs/ by one rename; every other job stays; a name taken there gets -2
+  mkdir -p "$p/ja"; git init -q "$p/ja"
+  jd() { node -p "const d = new Date(); d.setDate(d.getDate() - $1); d.toLocaleDateString('sv-SE')"; }
+  local d31 d30 d400 d0
+  d31=$(jd 31); d30=$(jd 30); d400=$(jd 400); d0=$(jd 0)
+  jmk() { mkdir -p "$p/ja/docs/jobs/$1/output"; printf -- '---\nbrief: %s\nproject: x\nkind: code\nstatus: %s\n---\n\n## Inputs\n- `a.md`\n\n## Process\nx\n\n## Outputs\nx\n\n## Check\nx\n' "$1" "$2" > "$p/ja/docs/jobs/$1/CONTEXT.md"; echo "answer $1" > "$p/ja/docs/jobs/$1/output/answer.md"; }
+  jmk "$d31-old" accepted; jmk "$d30-edge" accepted; jmk "$d400-ancient" accepted; jmk "$d400-failed" failed; jmk "$d400-waiting" waiting
+  jmk "$d400-running" running; jmk "$d400-draft" draft; jmk "$d400-fixed" fixed; jmk "$d0-today" accepted; mkdir -p "$p/ja/docs/jobs/$d400-nocontract"
+  mkdir -p "$p/ja/archive/jobs/$d400-ancient" "$p/ja/archive/jobs/$d400-ancient-2"; echo kept > "$p/ja/archive/jobs/$d400-ancient/marker"
+  x=0; ln "$p/ja/docs/jobs/$d31-old/output/answer.md" "$p/ja-link" 2> /dev/null && x=1
+  out=$(cd "$p/ja" && lg job archive 2>&1); rc=$?
+  [ "$rc" = 0 ] && echo "$out" | grep -q '^job archive: 2 accepted job(s) older than 30 days would move to archive/jobs/ (nothing changed' && [ -d "$p/ja/docs/jobs/$d31-old" ] && [ -d "$p/ja/docs/jobs/$d400-ancient" ] || { echo "FAIL job archive dry run: rc $rc $out"; fail=1; }
+  out=$(cd "$p/ja" && lg job archive --apply 2>&1); rc=$?
+  [ "$rc" = 0 ] && echo "$out" | grep -q "^  $d400-ancient -> archive/jobs/$d400-ancient-3\$" && echo "$out" | grep -q "^  $d31-old -> archive/jobs/$d31-old\$" \
+    && [ ! -e "$p/ja/docs/jobs/$d31-old" ] && [ ! -e "$p/ja/docs/jobs/$d400-ancient" ] && [ "$(cat "$p/ja/archive/jobs/$d31-old/output/answer.md")" = "answer $d31-old" ] \
+    && [ "$(cat "$p/ja/archive/jobs/$d400-ancient/marker")" = kept ] && [ -f "$p/ja/archive/jobs/$d400-ancient-3/CONTEXT.md" ] || { echo "FAIL job archive --apply: rc $rc $out"; fail=1; }
+  for n in edge failed waiting running draft fixed today nocontract; do x2=$(ls "$p/ja/docs/jobs" | grep -c -- "-$n\$"); [ "$x2" = 1 ] || { echo "FAIL job archive moved the $n job"; fail=1; }; done
+  [ "$x" = 0 ] || { echo more >> "$p/ja-link"; grep -q '^more$' "$p/ja/archive/jobs/$d31-old/output/answer.md" || { echo "FAIL job archive copied instead of renaming"; fail=1; }; }
+  out=$(cd "$p/ja" && lg job archive --apply 2>&1); echo "$out" | grep -q '^job archive: nothing to move' || { echo "FAIL a second job archive found something: $out"; fail=1; }
+  out=$(cd "$p/ja" && lg job archive --days 0 2>&1); echo "$out" | grep -q "^  $d30-edge -> " || { echo "FAIL job archive --days 0 missed a 30 day old job: $out"; fail=1; }
+  (cd "$p/ja" && lg job archive --days abc) > /dev/null 2>&1 && { echo "FAIL job archive took --days abc"; fail=1; }
+  (cd "$p/ja" && lg job archive --bogus) > /dev/null 2>&1 && { echo "FAIL job archive took an unknown option"; fail=1; }
+  [ "$(cd "$p/ja" && lg job list | grep -c "$d31-old")" = 0 ] || { echo "FAIL job list still shows an archived job"; fail=1; }
+
+  # a link (a junction on Windows) where the archive is written is never followed: waste --apply and job archive refuse and leave everything where it was
+  mklink() { node -e "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "$1" "$2"; }
+  mkdir -p "$p/lk/out1" "$p/lk/out2" "$p/lk/wp" "$p/lk/jp/docs/jobs/$d400-gone/output"; git init -q "$p/lk/wp"; git init -q "$p/lk/jp"
+  { echo '<?php'; echo 'echo 1;'; x=1; while [ $x -le 9 ]; do echo "// n $x"; x=$((x + 1)); done; } > "$p/lk/wp/a.php"; cp "$p/lk/wp/a.php" "$p/lk/a.keep"
+  printf -- '---\nbrief: x\nstatus: accepted\n---\n\n## Inputs\n- `a.md`\n' > "$p/lk/jp/docs/jobs/$d400-gone/CONTEXT.md"
+  if mklink "$p/lk/out1" "$p/lk/wp/docs" 2> /dev/null && mklink "$p/lk/out2" "$p/lk/jp/archive" 2> /dev/null; then
+    out=$(lg audit waste "$p/lk/wp" --apply 2>&1); rc=$?
+    [ "$rc" != 0 ] && echo "$out" | grep -q 'is a link' && cmp -s "$p/lk/wp/a.php" "$p/lk/a.keep" && [ -z "$(ls "$p/lk/out1")" ] || { echo "FAIL waste --apply wrote through a link: rc $rc $out"; fail=1; }
+    out=$(cd "$p/lk/jp" && lg job archive --apply 2>&1); rc=$?
+    [ "$rc" != 0 ] && echo "$out" | grep -q 'archive is not a plain folder' && [ -d "$p/lk/jp/docs/jobs/$d400-gone" ] && [ -z "$(ls "$p/lk/out2")" ] || { echo "FAIL job archive moved a job through a link: rc $rc $out"; fail=1; }
+  else echo "note: no link could be made here; the link checks of batch 4 were skipped"; fi
+  return $fail
+}
 
 # The manual (docs/MANUAL.md) names every rule, config key, CLI command and panel button, and every panel button has an
 # Explain line in hooks/text.ts. A new feature or fix that adds one of these fails here until the manual says what it does.

@@ -1,4 +1,4 @@
-// 4.0 P4 (D8, D9, D31, D48, D50): `lean-gate job new | list | stage | brief | set | verdict | check`, jobs as folders. bin/lib/jobs.sh
+// 4.0 P4 (D8, D9, D31, D48, D50): `lean-gate job new | list | stage | brief | set | verdict | check | archive`, jobs as folders. bin/lib/jobs.sh
 // runs the delegate around it; this does the file work and every check, with the pure rules in core/jobs.ts. A job is
 // <project>/docs/jobs/YYYY-MM-DD-short-name/ with CONTEXT.md (the contract), output/ and check.md. The project is the git top level,
 // else the current folder. A job is named on the command line by its folder name, or by its name after the date when only one job
@@ -22,6 +22,7 @@ const USAGE = [
   'lean-gate job stage <NN or name> [model]',
   'lean-gate job verdict <job> accepted|fixed|redone [why]',
   'lean-gate job check <job>',
+  'lean-gate job archive [--days 30] [--apply]',
   '<job> is the folder name (2026-12-17-fix-login), or the name after the date (fix-login) when only one job has it',
 ]
 
@@ -358,6 +359,88 @@ function runList() {
   }
 }
 
+// Days between two YYYY-MM-DD dates. A date is a calendar day, so no time zone or daylight saving moves it.
+const dayNumber = date => Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / 86400000
+
+// How many days old a job is on `now` (YYYY-MM-DD), by the date in its folder name; undefined when the name has no real date.
+export function jobAge(name, now) {
+  const date = J.JOB_DIR.exec(name)?.[1]
+  return date === undefined || !J.isDate(date) ? undefined : dayNumber(now) - dayNumber(date)
+}
+
+// The name a job takes in the archive: its own, or with -2, -3 and on while that name is taken there (names compare without case).
+export function archiveName(name, taken) {
+  const used = new Set(taken.map(t => t.toLowerCase()))
+  for (let n = 1; n <= 99; n++) {
+    const candidate = n === 1 ? name : `${name}-${n}`
+    if (!used.has(candidate.toLowerCase())) return candidate
+  }
+  return undefined
+}
+
+// job archive [--days N] [--apply] (D31): the accepted jobs older than N days (default 30, by the date in the folder name) move from
+// docs/jobs/ to archive/jobs/ of the project, under the same name, or with -2, -3 and on when that name is taken there. A dry run
+// unless --apply. The move is one rename, never a copy and a delete: a folder that cannot be renamed (a program holds it open)
+// stays where it is, and is named. Failed, open, waiting, running, fixed and redone jobs stay.
+function runArchive(args) {
+  let days = 30
+  let apply = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? ''
+    if (arg === '--apply') apply = true
+    else if (arg === '--days' && args[i + 1] !== undefined) {
+      const given = args[++i] ?? ''
+      if (!/^\d{1,5}$/.test(given)) return stop(1, 'job archive: --days is a whole number of days, like --days 30')
+      days = Number(given)
+    } else return usage()
+  }
+  const project = projectRoot()
+  const root = `${project}/docs/jobs`
+  const archive = `${project}/archive/jobs`
+  // Both ends are plain folders inside the project: a link at either (a cloned repo can hold one) could lead the jobs anywhere.
+  for (const dir of [`${project}/docs`, root, `${project}/archive`, archive]) {
+    if (lstat(dir) !== undefined && !lstat(dir)?.isDirectory()) return stop(1, `job archive: ${dir.slice(project.length + 1)} is not a plain folder`)
+  }
+  const now = today()
+  const old = J.jobNames(names(root)).filter(name => {
+    const age = jobAge(name, now)
+    if (age === undefined || age <= days || !lstat(`${root}/${name}`)?.isDirectory()) return false
+    const c = readPlain(`${root}/${name}/CONTEXT.md`, J.MAX_CONTRACT)
+    return c.text !== undefined && J.parseContract(c.text).contract.status === 'accepted'
+  })
+  if (old.length === 0) {
+    console.log(`job archive: nothing to move (no accepted job is older than ${days} days)`)
+    return
+  }
+  const taken = names(archive)
+  const plan = []
+  for (const name of old) {
+    const to = archiveName(name, taken)
+    if (to === undefined) {
+      stop(1, `job archive: ${name} stays: ${name}-2 to ${name}-99 are all taken in archive/jobs`)
+      continue
+    }
+    taken.push(to)
+    plan.push({ name, to })
+  }
+  const moved = []
+  if (apply && plan.length > 0) {
+    fs.mkdirSync(archive, { recursive: true })
+    for (const { name, to } of plan) {
+      try {
+        fs.renameSync(`${root}/${name}`, `${archive}/${to}`)
+        moved.push({ name, to })
+      } catch (error) {
+        stop(1, `job archive: ${name} stays where it is: ${error.code ?? error.message} (is a program using the folder?)`)
+      }
+    }
+  }
+  const shown = apply ? moved : plan
+  const what = `accepted job(s) older than ${days} days`
+  console.log(apply ? `job archive: moved ${moved.length} ${what} to archive/jobs/:` : `job archive: ${plan.length} ${what} would move to archive/jobs/ (nothing changed; --apply moves them):`)
+  for (const { name, to } of shown) console.log(`  ${name} -> archive/jobs/${to}`)
+}
+
 // The nearest _templates/brief/CONTEXT.md, walking up from the project, else the built-in copy.
 function findTemplate(project) {
   for (const dir of V.vaultCandidates(project)) {
@@ -459,7 +542,7 @@ function usage() {
 
 export function runJob(args) {
   const [cmd = '', ...rest] = args
-  const table = { new: runNew, list: runList, stage: runStage, brief: runBrief, set: runSet, verdict: runVerdict, check: runCheck }
+  const table = { new: runNew, list: runList, stage: runStage, brief: runBrief, set: runSet, verdict: runVerdict, check: runCheck, archive: runArchive }
   if (Object.hasOwn(table, cmd)) table[cmd](rest)
   else usage()
 }

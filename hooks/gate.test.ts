@@ -545,6 +545,9 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
   // 4.0 P7: a health Fix and housekeeping remove files under ~/.claude after zipping them; listing stays open to agents.
   for (const c of ['lean-gate health fix old-transcripts', 'lean-gate health housekeeping']) expect(B(c)).toBeDefined()
   for (const c of ['lean-gate health', 'lean-gate health --json', 'lean-gate health fix --help']) expect(B(c)).toBeUndefined()
+  // 4.0 P6: linking a skill set into a project changes what every session there loads; the dry run stays open.
+  expect(B('lean-gate project links --apply')).toBeDefined()
+  for (const c of ['lean-gate project links', 'lean-gate template upgrade --apply']) expect(B(c)).toBeUndefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
     expect(B(c)).toBeUndefined()
   }

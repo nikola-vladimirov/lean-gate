@@ -11,6 +11,7 @@ import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import * as H from './dist/health.js'
+import { standingNow } from './standards-cli.mjs'
 import { findVault } from './vault-cli.mjs'
 
 const WIN = process.platform === 'win32'
@@ -358,6 +359,8 @@ export function gather(env, only) {
     staleLaunchers: launcherFacts(env, tools.scanned),
     strayTools: tools.strayTools,
     movedTools: tools.movedTools,
+    // 3.1 D14 to D16: how old the WordPress standards are, from the record in the plugin.
+    standards: standingNow(env.date),
   }
   return { facts, plans, loose }
 }

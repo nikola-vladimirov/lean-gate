@@ -175,6 +175,8 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled (you can
 | `lean-gate selftest` | Check the tool on this machine |
 | `lean-gate setup [--yes]` | First-run setup on a machine: default mode, a tracker preset, the machine scan (a dry run without `--yes`; the owner runs it) |
 | `lean-gate project detect\|setup\|status` | Detect-first project setup: what the folder is, the few questions left, and the registration the owner runs with `--yes` |
+| `lean-gate project check\|questions\|answer\|links` and `lean-gate status` | The project card (4.0): files waiting on you, the two-read check, the setup questions file, shared folders, skill links by type |
+| `lean-gate template list\|new\|upgrade` | Project templates with versions (4.0): list them, start a project from one, upgrade it with a backup and a byte-for-byte undo |
 | `lean-gate mode show\|list\|use\|edit` | The folder's mode and why, the presets and your own modes, folder and remote mappings |
 | `lean-gate scan [status\|approve\|...]` | The machine scan: providers, models, toolchains; approving models and confirming tools |
 | `lean-gate rules show\|build\|check` and `lean-gate hooks install` | Rule layers, the generated block in `AGENTS.md`, and the git hooks that check changed lines |

@@ -383,6 +383,7 @@ function ownerVerb(a: string[]): string | undefined {
   if (s0 === 'settings' && (s1 === 'set' || a.includes('--web'))) return 'changing settings'
   if (s0 === 'migrate' && (a.includes('--apply') || a.includes('--undo'))) return 'the migration'
   if (s0 === 'move-to-vault' && (a.includes('--apply') || a.includes('--undo'))) return 'moving settings into _lean'
+  if (s0 === 'project' && s1 === 'links' && a.includes('--apply')) return 'linking a skill set into a project'
   if (s0 === 'health' && (s1 === 'fix' || s1 === 'housekeeping')) return 'a health fix (it archives and removes files under the Claude folder)'
   return undefined
 }

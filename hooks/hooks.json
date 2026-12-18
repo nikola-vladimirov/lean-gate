@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.sh\" ponytail ponytail/hooks/ponytail-activate.js",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.mjs\" ponytail ponytail/hooks/ponytail-activate.js",
             "timeout": 15
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-hint.sh\"",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-hint.mjs\"",
             "timeout": 5
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/context-check.sh\"",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/context-check.mjs\"",
             "timeout": 10
           }
         ]
@@ -59,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/pending-note.sh\"",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/pending-note.mjs\"",
             "timeout": 5
           }
         ]
@@ -68,7 +68,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.sh\" ponytail ponytail/hooks/ponytail-mode-tracker.js",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.mjs\" ponytail ponytail/hooks/ponytail-mode-tracker.js",
             "timeout": 15
           }
         ]
@@ -79,7 +79,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.sh\" ponytail ponytail/hooks/ponytail-subagent.js",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.mjs\" ponytail ponytail/hooks/ponytail-subagent.js",
             "timeout": 15
           }
         ]

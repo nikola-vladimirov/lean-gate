@@ -2,6 +2,7 @@
 // work; this file decides what is wrong, what to tell the owner, whether a Fix may run, and whether an archive may be removed.
 // Memory folders and the owner's own files are never part of an archive (archiveSkip).
 /* eslint-disable security/detect-object-injection -- indexes are array positions and keys come from this file's own tables */
+import { RECORD, STALE_DAYS, problemText } from './standards.js';
 export const DAY = 86_400_000;
 // D18: transcripts 30 days, rewind snapshots 14. The rest are this build's own guards: a stray config backup 14 days; a removed
 // worktree's chats and an old plugin version must also have been quiet (1 and 2 days), so a running session or an install in
@@ -382,6 +383,28 @@ export function findings(f) {
             lines: [`The scan recorded ${t.path}, which no longer exists (an update may have moved it).`],
             fix: { kind: 'owner', command: 'lean-gate scan', why: 'it writes machine.json, which is yours' },
             writes: [`${f.claudeDir}/lean-gate/machine.json`],
+        });
+    }
+    const s = f.standards;
+    if (s.state === 'stale') {
+        out.push({
+            id: 'wp-standards-stale',
+            title: `WordPress standards last updated ${s.age} days ago`,
+            lines: [
+                `The guide and its checks were last brought up to date on ${s.updated}; lean-gate asks for an update after ${STALE_DAYS} days.`,
+                'The update is read and written by the lead session, on a branch; nothing changes until you approve the merge.',
+            ],
+            fix: { kind: 'owner', command: 'lean-gate standards update', why: 'it starts the update: it only writes a brief, and the guide changes only after you approve the merge' },
+            writes: [],
+        });
+    }
+    else if (s.state === 'missing' || s.state === 'unreadable') {
+        out.push({
+            id: s.state === 'missing' ? 'wp-standards-missing' : 'wp-standards-unreadable',
+            title: s.state === 'missing' ? 'The record of when the WordPress standards were updated is missing' : 'The record of when the WordPress standards were updated cannot be used',
+            lines: [`${problemText(s, RECORD)}, so nothing can say how old the standards are.`],
+            fix: { kind: 'hand', steps: `The file ships with lean-gate. Update or reinstall the plugin; in the lean-gate repo, restore ${RECORD} from git, and a new update sets its date again.` },
+            writes: [],
         });
     }
     for (const kind of ARCHIVE_KINDS) {

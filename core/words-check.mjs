@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OLD = /\b(modes?|runners?|tiers?|providers?|routing|delegate chain|verdicts?|packs?|trials?|allowlist|register(s|ed)? (this|a) folder)\b|\bset to (warn|block)\b/i
-const FILES = ['hooks/gate.ts', 'hooks/register.tsx', 'scripts/session-start.sh', 'scripts/session-end.sh', 'scripts/context-check.sh', 'scripts/guard-hint.sh', 'scripts/pending-note.sh']
+const FILES = ['hooks/gate.ts', 'hooks/register.tsx', 'scripts/session-start.sh', 'scripts/session-end.sh', 'scripts/context-check.sh', 'scripts/guard-hint.sh', 'scripts/pending-note.sh', 'scripts/context-check.mjs', 'scripts/guard-hint.mjs', 'scripts/pending-note.mjs', 'scripts/gate-on.mjs']
 
 // The line with every `${...}` taken out, braces counted, so the quotes inside an expression never start a string.
 function noExpressions(line) {

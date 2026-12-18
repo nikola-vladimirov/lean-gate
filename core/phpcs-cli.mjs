@@ -18,10 +18,10 @@ const stat = p => {
     return undefined
   }
 }
-const isFile = p => stat(p)?.isFile() === true
+export const isFile = p => stat(p)?.isFile() === true
 const isDir = p => stat(p)?.isDirectory() === true
 
-function findExecutable(name, pathEnv) {
+export function findExecutable(name, pathEnv) {
   const exts = process.platform === 'win32' ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map(e => e.toLowerCase()) : []
   for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
     for (const candidate of [name, ...exts.map(e => `${name}${e}`)].map(n => join(dir, n))) if (isFile(candidate)) return candidate
@@ -51,7 +51,7 @@ const output = (command, args, pathEnv) => {
 }
 
 // Laragon's newest PHP when php is not on the PATH, then Composer's global bin when phpcs is not.
-function searchPath() {
+export function searchPath() {
   let pathEnv = process.env.PATH ?? ''
   if (process.platform === 'win32' && findExecutable('php', pathEnv) === undefined) {
     const base = join(process.env.SystemDrive || 'C:', 'laragon', 'bin', 'php')
@@ -72,7 +72,7 @@ function searchPath() {
 }
 
 // How to start the tool: itself when native, else `php <script>` (a .bat or .cmd maps to the script beside it).
-function launcher(name, pathEnv) {
+export function launcher(name, pathEnv) {
   const local = join(cwd, 'vendor', 'bin', name)
   const found = isFile(local) ? local : findExecutable(name, pathEnv)
   if (found === undefined) return undefined
@@ -82,7 +82,7 @@ function launcher(name, pathEnv) {
   return php !== undefined && isFile(script) ? { command: php, args: [script] } : undefined
 }
 
-function standard() {
+export function standard() {
   for (const file of [join(cwd, '.lean-gate.json'), join(homedir(), '.claude', 'lean-gate.json')]) {
     let text
     try {

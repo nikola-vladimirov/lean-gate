@@ -156,7 +156,7 @@ async function main() {
     return;
   }
   // 4.0 P8 batch 2: ported from bin/lib/{stats,packs,icm,phpcs}.sh; the bash functions now call these.
-  const ported = { stats: ['./stats-cli.mjs', 'runStats'], pack: ['./packs-cli.mjs', 'runPack'], icm: ['./icm-cli.mjs', 'runIcm'], phpcs: ['./phpcs-cli.mjs', 'runPhpcs'] };
+  const ported = { stats: ['./stats-cli.mjs', 'runStats'], pack: ['./packs-cli.mjs', 'runPack'], icm: ['./icm-cli.mjs', 'runIcm'], phpcs: ['./phpcs-cli.mjs', 'runPhpcs'], map: ['./map-cli.mjs', 'runMap'], toc: ['./toc-cli.mjs', 'runToc'], cost: ['./cost-cli.mjs', 'runCost'], ignore: ['./ignore-cli.mjs', 'runIgnore'], sessions: ['./sessions-cli.mjs', 'runSessions'], 'review-scope': ['./review-scope-cli.mjs', 'runReviewScope'], frontier: ['./frontier-cli.mjs', 'runFrontier'], lesson: ['./lessons-cli.mjs', 'runLesson'], lessons: ['./lessons-cli.mjs', 'runLessons'], template: ['./templates-cli.mjs', 'runTemplate'],'board-cmd': ['./board-cmd.mjs', 'runBoardCmd'], check: ['./check-cli.mjs', 'runCheck'], predict: ['./predict-cli.mjs', 'runPredict'], handoff: ['./handoff-cli.mjs', 'runHandoff'], audit: ['./audit-cli.mjs', 'runAudit'], standards: ['./standards-cli.mjs', 'runStandards'] };
   if (Object.hasOwn(ported, args[0] ?? '')) {
     const [file, name] = ported[args[0]];
     await (await import(file))[name](args.slice(1));

@@ -1,0 +1,8 @@
+{
+  "updated": "2026-11-11",
+  "tools": {
+    "wpcs": null,
+    "plugin-check": null,
+    "phpstan-wordpress": null
+  }
+}

@@ -7,6 +7,7 @@
 #   lean-gate job stage <NN or name> [model]                    a job for one stage of stages/NN_name/ (D48), run like job run; an accepted answer is handed on
 #   lean-gate job verdict <job> accepted|fixed|redone [why]     writes check.md and the status; the board card gets the same verdict
 #   lean-gate job check <job>                                   the first line of check.md, or none
+#   lean-gate job archive [--days 30] [--apply]                 accepted jobs older than N days move to archive/jobs/ (D31); a dry run without --apply
 # The node core does the checks and the files (core/jobs-cli.mjs, core/jobs.ts); this file runs the delegate and the board around it.
 
 # The plugin folder comes from this file's own place, not from $0, so it holds whatever folder the command runs in.
@@ -75,11 +76,11 @@ cmd_job() {
   local sub="${1:-}"
   [ $# -gt 0 ] && shift
   case "$sub" in
-    new|list|check) job_node "$sub" "$@" ;;
+    new|list|check|archive) job_node "$sub" "$@" ;;
     set) job_node set "$@" ;;
     run) job_run "$@" ;;
     stage) job_stage "$@" ;;
     verdict) job_verdict "$@" ;;
-    *) die "job: 'new <short-name> [--kind read|code|review]', 'list', 'run <job> [model]', 'stage <NN or name> [model]', 'verdict <job> accepted|fixed|redone [why]' or 'check <job>'" ;;
+    *) die "job: 'new <short-name> [--kind read|code|review]', 'list', 'run <job> [model]', 'stage <NN or name> [model]', 'verdict <job> accepted|fixed|redone [why]', 'check <job>' or 'archive [--days 30] [--apply]'" ;;
   esac
 }

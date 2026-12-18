@@ -13,6 +13,30 @@ state=${CLAUDE_PLUGIN_DATA:-${TMPDIR:-/tmp}/lean-gate}
 find "$state" -maxdepth 1 -type f \( -name 'guard-docs-*' -o -name 'guard-test-*' -o -name 'nudge-*' \) -mtime +7 -exec rm -f {} + 2>/dev/null
 drafts=${CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR:-$state/sessions}
 [ -d "$drafts" ] && find "$drafts" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*.md' -mtime +30 -exec sh -c 'mkdir -p "$0" && mv -n "$@" "$0"' "$drafts/archive" {} + 2>/dev/null
+# D14: days since the WordPress standards were last updated, in wp_age, from the date in wp-standards.json alone: no git, no network
+# and no process (the shell reads the file and counts the days itself). Empty when there is no file or no date shaped YYYY-MM-DD.
+# The rule is STALE_DAYS (30) of core/standards.ts: a nudge is for more than that. LEAN_WP_STANDARDS names another file (tests).
+wp_age=""
+# <year> <month> <day>: days since 1970-01-01 of a calendar date, in CIVIL (days_from_civil, shell integer arithmetic)
+civil_days() {
+  local y=$((10#$1)) m=$((10#$2)) d=$((10#$3)) era yoe doy
+  [ "$m" -le 2 ] && y=$((y - 1))
+  era=$((y / 400)); yoe=$((y - era * 400))
+  doy=$(( (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1 ))
+  CIVIL=$((era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468))
+}
+wp_standards_age() {
+  local file=${LEAN_WP_STANDARDS:-$root/skills/lean-gate/reference/wp-standards.json} text="" today was
+  local rec='"updated"[[:space:]]*:[[:space:]]*"([0-9]{4})-([0-9]{2})-([0-9]{2})"' day='^([0-9]{4})-([0-9]{2})-([0-9]{2})$'
+  [ -f "$file" ] || return 0
+  IFS= read -r -d '' -n 4096 text < "$file"
+  [[ $text =~ $rec ]] || return 0
+  civil_days "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"; was=$CIVIL
+  printf -v today '%(%Y-%m-%d)T' -1 2>/dev/null || today=$(date +%F)
+  [[ $today =~ $day ]] || return 0
+  civil_days "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+  wp_age=$((CIVIL - was))
+}
 # D28: everything below goes through main, so its size is recorded for lean-gate tokens and the panel.
 main() {
 cat <<'EOF'
@@ -33,6 +57,13 @@ grep -qs 'WooCommerce' ./*.php && woo=1
 grep -qs 'woocommerce' composer.json && woo=1
 if [ -n "$woo" ]; then
   echo "WooCommerce code detected. For order, product, checkout or payment code, read $root/skills/lean-gate/reference/guard-skills/woo-guard.md first."
+fi
+# D14: one line when the WordPress standards are over 30 days old, in a WordPress folder only. The age is counted above from the date
+# in the record (no process); only a stale suite starts node, which says WordPress by the project card's own detection, so the line
+# never shows outside such a folder. Not on resume or compact: that conversation saw it when it started.
+if [ "$src" != resume ] && [ "$src" != compact ]; then
+  wp_standards_age
+  if [ -n "$wp_age" ] && [ "$wp_age" -gt 30 ] && command -v node >/dev/null 2>&1; then node "$root/core/cli.mjs" standards nudge 2>/dev/null; fi
 fi
 # A chosen delegation runner that is down falls back on its own: show what work will use right now.
 if [ -f .lean-project ]; then

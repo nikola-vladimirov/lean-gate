@@ -18,7 +18,7 @@ export function compareVersions(a, b) {
         return pa[1] < pb[1] ? -1 : 1;
     return 0;
 }
-const TYPE = /^[a-z0-9][a-z0-9-]{0,40}$/;
+export const TYPE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 export function templateOf(agentsMd) {
     const raw = readFront(agentsMd).front.template;
     if (typeof raw !== 'string')
