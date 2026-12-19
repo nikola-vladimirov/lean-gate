@@ -10965,6 +10965,7 @@ var newState = () => ({
   tools: /* @__PURE__ */ new Map(),
   kids: /* @__PURE__ */ new Map(),
   modes: [],
+  config: [],
   turn: false,
   replay: false,
   cost: { kids: /* @__PURE__ */ new Map(), moved: false }
@@ -11084,6 +11085,82 @@ function commands(u) {
   }
   return [{ kind: "commands", commands: out }];
 }
+var MODEL_OPTION = "__model";
+var MAX_SETTINGS = 20;
+var MAX_CHOICES = 500;
+var isModel = (o) => o.category === "model" || o.id === "model";
+function choices(options) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (v) => {
+    const o = rec(v);
+    const id = str(o.value);
+    if (id === void 0 || id === "" || seen.has(id) || out.length >= MAX_CHOICES) return;
+    seen.add(id);
+    const description = clip(plain(str(o.description) ?? ""), 300);
+    out.push({ id, name: clip(plain(str(o.name) ?? ""), 120) || id, ...description === "" ? {} : { description } });
+  };
+  for (const item of list(options)) {
+    const inner = rec(item).options;
+    if (Array.isArray(inner)) inner.forEach((v) => add(v));
+    else add(item);
+  }
+  return out;
+}
+function selectOf(v) {
+  const o = rec(v);
+  const id = str(o.id);
+  const current = str(o.currentValue);
+  if (id === void 0 || id === "" || current === void 0 || o.type !== void 0 && o.type !== "select") return void 0;
+  const values = choices(o.options);
+  if (values.length === 0) return void 0;
+  if (current !== "" && !values.some((x) => x.id === current)) values.unshift({ id: current, name: clip(plain(current), 120) });
+  const category = str(o.category);
+  return { id, name: clip(plain(str(o.name) ?? ""), 80) || id, ...category === void 0 || category === "" ? {} : { category }, current, values };
+}
+function configOf(options) {
+  const out = [];
+  for (const item of list(options)) {
+    const o = selectOf(item);
+    if (o !== void 0 && out.length < MAX_SETTINGS && !out.some((x) => x.id === o.id)) out.push(o);
+  }
+  return out;
+}
+function settingsOf(answer) {
+  const a = rec(answer);
+  const options = configOf(a.configOptions);
+  if (options.some(isModel)) return options;
+  const models = rec(a.models);
+  const old = selectOf({
+    id: MODEL_OPTION,
+    name: "Model",
+    category: "model",
+    currentValue: models.currentModelId,
+    options: list(models.availableModels).map((m) => ({ value: rec(m).modelId, name: rec(m).name, description: rec(m).description }))
+  });
+  return old === void 0 ? options : [old, ...options];
+}
+function setting(s, next) {
+  const kept = next.some(isModel) ? [] : s.config.filter((o) => o.id === MODEL_OPTION);
+  s.config = [...kept, ...next];
+  return [{ kind: "config", options: [...s.config] }];
+}
+function startConfig(s, answer) {
+  s.config = settingsOf(answer);
+  return s.config.length === 0 ? [] : [{ kind: "config", options: [...s.config] }];
+}
+function changeOf(s, optionId, value) {
+  const option = s.config.find((o) => o.id === optionId);
+  if (option === void 0) return { problem: `${clip(plain(optionId), 40)} is not a setting of this chat agent.` };
+  if (!option.values.some((v) => v.id === value)) return { problem: `${clip(plain(value), 60)} is not a choice of ${option.name}.` };
+  return { route: optionId === MODEL_OPTION ? "model" : "config" };
+}
+function changed(s, answer, optionId, value) {
+  const next = configOf(rec(answer).configOptions);
+  if (next.length > 0) return setting(s, next);
+  s.config = s.config.map((o) => o.id === optionId ? { ...o, current: value } : o);
+  return [{ kind: "config", options: [...s.config] }];
+}
 function spentSince(before, total) {
   return before !== void 0 && total >= before ? micro(total - before) : total;
 }
@@ -11134,6 +11211,8 @@ function byKind(s, kind, u, sid, child) {
       const mode = str(u.currentModeId);
       return mode === void 0 ? [] : [{ kind: "mode", mode, modes: [...s.modes] }];
     }
+    case "config_option_update":
+      return child === void 0 && Array.isArray(u.configOptions) ? setting(s, configOf(u.configOptions)) : [];
     case "usage_update":
       return usage(s, u, sid);
     case "subagent_update":
@@ -11658,8 +11737,8 @@ function gitBashes(env) {
   const roots = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA === void 0 ? void 0 : `${env.LOCALAPPDATA}/Programs`, "C:/Program Files"];
   return [env.CLAUDE_CODE_GIT_BASH_PATH, ...roots.map((r) => r === void 0 || r === "" ? void 0 : `${r}/Git/bin/bash.exe`)].flatMap((p) => p === void 0 || p === "" ? [] : [slash2(p)]);
 }
-function findBash(setting, m) {
-  const given2 = slash2(setting.trim());
+function findBash(setting2, m) {
+  const given2 = slash2(setting2.trim());
   if (given2 !== "") return m.isFile(given2) ? given2 : void 0;
   if (m.platform !== "win32") return "bash";
   return gitBashes(m.env).find((p) => m.isFile(p));
@@ -11914,7 +11993,7 @@ function probe(url2, timeoutMs) {
 
 // chat.ts
 var WIN = process.platform === "win32";
-var WAIT = { init: 3e4, open: 9e4, replay: 6e5, quota: 8e3, list: 2e4 };
+var WAIT = { init: 3e4, open: 9e4, replay: 6e5, quota: 8e3, list: 2e4, config: 3e4 };
 var MAX_STDERR = 4096;
 var MAX_HELD = 2e4;
 var DROP_HELD = 2e3;
@@ -12023,7 +12102,7 @@ var AcpChat = class _AcpChat {
     // What the agent says before the first message (the start, the modes, the replay of a saved session) is kept, and every listener that
     // attaches is given it in order, so the host and the pane both see the start. It is dropped when the first message goes.
     this.held = [];
-    // The start and the latest mode and commands are kept apart from `held`, so a long replay that fills it never pushes them out.
+    // The start and the latest mode, commands and settings are kept apart from `held`, so a long replay that fills it never pushes them out.
     this.pinned = /* @__PURE__ */ new Map();
     this.busy = false;
     this.closed = false;
@@ -12070,6 +12149,7 @@ var AcpChat = class _AcpChat {
     this.map.root = made.sessionId;
     this.emit(this.started());
     this.emitModes(made);
+    this.emitSettings(made);
   }
   // A saved session: `started` goes first, so the pane is ready for the replay of the conversation that follows.
   async reopen(how, id) {
@@ -12081,6 +12161,7 @@ var AcpChat = class _AcpChat {
     try {
       const reply = how === "load" ? await this.agent.request(methods.agent.session.load, { sessionId: id, cwd: this.o.cwd, mcpServers: [] }, within(WAIT.replay)) : await this.agent.request(methods.agent.session.resume, { sessionId: id, cwd: this.o.cwd, mcpServers: [] }, within(WAIT.open));
       this.emitModes(reply);
+      this.emitSettings(reply);
     } finally {
       this.map.replay = false;
     }
@@ -12103,6 +12184,10 @@ var AcpChat = class _AcpChat {
     if (m === void 0) return;
     this.map.modes = m.modes;
     this.emit({ kind: "mode", mode: m.mode, modes: [...m.modes] });
+  }
+  // The settings the session offers (model, effort, ...), from the answer to session/new, load or resume.
+  emitSettings(answer) {
+    for (const e of startConfig(this.map, answer)) this.emit(e);
   }
   // The bars: asked once when the chat opens, and after a refusal; the agent pushes the rest.
   async refreshLimits() {
@@ -12127,7 +12212,7 @@ var AcpChat = class _AcpChat {
   }
   // Chunks of one message that are kept are joined, so a long replay is a few events, not thousands.
   hold(held, e) {
-    if (e.kind === "started" || e.kind === "mode" || e.kind === "commands") {
+    if (e.kind === "started" || e.kind === "mode" || e.kind === "commands" || e.kind === "config") {
       this.pinned.set(e.kind, e);
       return;
     }
@@ -12197,6 +12282,20 @@ var AcpChat = class _AcpChat {
     if (this.map.modes.length > 0 && !this.map.modes.includes(mode)) throw new Error(`${mode} is not a mode of this chat agent.`);
     await this.agent.request(methods.agent.session.setMode, { sessionId: this.sessionId, modeId: mode });
     this.emit({ kind: "mode", mode, modes: [...this.map.modes] });
+  }
+  // Changes a setting of the session (the model, the effort, ...) between turns. An option or value the agent did not offer is refused
+  // here, and what the agent refuses says why. Every listener is then told the settings as they are now.
+  async setConfig(optionId, value) {
+    if (this.closed || this.exited) throw new Error("This chat has ended.");
+    if (this.busy) throw new Error("A turn is running. Change this setting when it has ended, or stop it first.");
+    const change = changeOf(this.map, optionId, value);
+    if ("problem" in change) throw new Error(change.problem);
+    try {
+      const answer = change.route === "model" ? await this.agent.request("session/set_model", { sessionId: this.sessionId, modelId: value }, within(WAIT.config)) : await this.agent.request(methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: optionId, value }, within(WAIT.config));
+      for (const e of changed(this.map, answer, optionId, value)) this.emit(e);
+    } catch (error2) {
+      throw new Error(errorText(error2), { cause: error2 });
+    }
   }
   async stop() {
     this.cancelAsks();
@@ -12659,8 +12758,10 @@ var MAX_SELECTION = 2e4;
 var MAX_DETAIL2 = 4e3;
 var PAINT_MS = 120;
 var TICK_MS = 3e4;
+var APPLY_MS = 5e3;
 var BUSY_WORDS = "Wait for the answer, or press Stop.";
 var HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"];
+var CONFIG_ORDER = ["model", "thought_level", "speed"];
 async function shrink(file) {
   if (!/^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type)) throw new Error("Only PNG, JPEG, GIF, WebP and BMP images can be attached.");
   if (file.size > MAX_IMAGE_BYTES) throw new Error("That image is over 20 MB.");
@@ -12716,12 +12817,17 @@ var ChatView = class extends import_obsidian.ItemView {
     this.commands = [];
     this.mode = "";
     this.modes = [];
+    // The settings the agent offers for this session (model, effort, speed, ...), as it last said them; applying: what the owner chose
+    // before is being put in place for a new session.
+    this.config = [];
+    this.applying = Promise.resolve();
     this.counts = [];
     this.images = [];
     // What is drawn.
     this.agentSel = createEl("select");
     this.poolEl = createDiv();
     this.modeSel = createEl("select");
+    this.configEl = createDiv();
     this.costHead = createDiv();
     this.workEl = createDiv();
     this.stopBtn = createEl("button");
@@ -12830,6 +12936,7 @@ var ChatView = class extends import_obsidian.ItemView {
     this.poolEl = head.createDiv({ cls: "lgc-chat-pools", attr: { role: "group", "aria-label": "Paid from" } });
     this.modeSel = head.createEl("select", { cls: "dropdown", attr: { "aria-label": "Mode" } });
     this.modeSel.addEventListener("change", () => this.run(() => this.setMode(this.modeSel.value)));
+    this.configEl = head.createDiv({ cls: "lgc-chat-config" });
     head.createDiv({ cls: "lgc-chat-grow" });
     this.workEl = head.createSpan({ cls: "lean-gate-muted" });
     this.costHead = head.createSpan({ cls: "lean-gate-muted" });
@@ -12874,8 +12981,10 @@ var ChatView = class extends import_obsidian.ItemView {
       b.disabled = lock;
       b.addEventListener("click", () => this.run(() => this.pick(p)));
     }
+    this.drawConfig(lock);
     this.infoEl.empty();
-    this.infoEl.createDiv({ text: `Next turn: ${this.pool === "api" ? "API (from credits)" : "Account (on plan)"}` });
+    const model = this.modelName();
+    this.infoEl.createDiv({ text: `Next turn: ${this.pool === "api" ? "API (from credits)" : "Account (on plan)"}${model === "" ? "" : `, model ${model}`}` });
     if (this.cwd !== "") this.infoEl.createDiv({ text: `Folder: ${folderName(this.cwd)}`, attr: { title: this.cwd } });
     if (pools.includes("api") && !api.ok) this.infoEl.createDiv({ text: `API is off: ${api.why ?? "not allowed right now"}` });
   }
@@ -12899,7 +13008,76 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   drawCost() {
     const usd = this.sessionId === "" ? 0 : this.host.sessionUsd(this.sessionId);
-    this.costHead.setText(usd > 0 ? `Session ${money(usd)} ${this.pool === "api" ? "from credits" : "on plan"}` : "");
+    const model = this.modelName();
+    this.costHead.setText(usd > 0 ? `Session ${money(usd)} ${this.pool === "api" ? "from credits" : "on plan"}${model === "" ? "" : `, ${model}`}` : "");
+  }
+  // ---- The settings the agent offers (model, effort, speed, ...)
+  // The model in use, in the agent's own words ('' when it offers no model setting).
+  modelName() {
+    const o = this.config.find((x) => x.category === "model");
+    return o === void 0 ? "" : clip3(oneLine(o.values.find((v) => v.id === o.current)?.name ?? o.current), 40);
+  }
+  // All the settings, in the order the owner looks for them: model, effort, speed, then the rest as the agent gave them.
+  orderedConfig() {
+    const rank = (o) => {
+      const at = CONFIG_ORDER.indexOf(o.category ?? "");
+      return at < 0 ? CONFIG_ORDER.length : at;
+    };
+    return [...this.config].sort((a, b) => rank(a) - rank(b));
+  }
+  // One small dropdown for each setting, with its name in front; disabled while a turn runs. A mode setting is left to the mode
+  // dropdown while that one is drawn, so the mode is never there twice.
+  drawConfig(lock) {
+    const fresh = createDiv();
+    for (const o of this.orderedConfig()) {
+      if (o.category === "mode" && this.modes.length >= 2) continue;
+      const label = fresh.createEl("label", { cls: "lgc-chat-cfg" });
+      label.createSpan({ cls: "lgc-chat-cfg-name", text: clip3(oneLine(o.name), 24) });
+      const sel = label.createEl("select", { cls: "dropdown" });
+      if (!o.values.some((v) => v.id === o.current)) sel.createEl("option", { text: clip3(oneLine(o.current), 60), value: o.current });
+      for (const v of o.values) {
+        sel.createEl("option", { text: clip3(oneLine(v.name), 60), value: v.id, ...v.description === void 0 ? {} : { title: clip3(oneLine(v.description), 200) } });
+      }
+      sel.value = o.current;
+      sel.disabled = lock;
+      sel.addEventListener("change", () => this.run(() => this.setConfig(o, sel.value)));
+    }
+    this.configEl.replaceChildren(...Array.from(fresh.childNodes));
+  }
+  // The owner picked a value: the agent takes it, then it is remembered for this agent (the mode is not: a mode chosen once, such as
+  // one that skips questions, must not come back by itself in the next session).
+  async setConfig(o, value) {
+    const chat = this.chat;
+    if (chat === void 0) return;
+    try {
+      await chat.setConfig(o.id, value);
+    } catch (error2) {
+      this.syncHead();
+      throw error2;
+    }
+    this.config = this.config.map((x) => x.id === o.id ? { ...x, current: value } : x);
+    if (o.category !== "mode") this.host.rememberConfig(this.agentId, o.category ?? o.id, value);
+    this.syncHead();
+    this.drawCost();
+    this.input.focus();
+  }
+  // A new session starts with what the owner chose before for this agent (model, effort, speed), as far as the agent offers it: a value
+  // it does not offer, or will not take, is skipped without a word and the session goes on with its own. One at a time, in order, and
+  // each looked up again, because a new model can change the values the next setting offers. The first message waits for this (deliver).
+  async applyPreferred(chat) {
+    const wanted = new Map(Object.entries(this.host.preferredConfig(this.agentId)));
+    for (const id of this.orderedConfig().map((o) => o.id)) {
+      if (this.chat !== chat || this.busy) return;
+      const o = this.config.find((x) => x.id === id);
+      const value = o === void 0 ? void 0 : wanted.get(o.category ?? o.id);
+      if (o === void 0 || o.category === "mode" || value === void 0 || value === o.current || !o.values.some((v) => v.id === value)) continue;
+      try {
+        await chat.setConfig(o.id, value);
+        this.config = this.config.map((x) => x.id === o.id ? { ...x, current: value } : x);
+        this.syncHead();
+      } catch {
+      }
+    }
   }
   setLimits(l) {
     if (this.limits !== void 0 && l.at < this.limits.at) return;
@@ -12981,6 +13159,7 @@ var ChatView = class extends import_obsidian.ItemView {
     if (!keep) this.aim = void 0;
     this.mode = "";
     this.modes = [];
+    this.config = [];
     this.commands = [];
     this.lastId = "";
     for (const en of this.entries.values()) window.clearTimeout(en.timer);
@@ -13008,6 +13187,7 @@ var ChatView = class extends import_obsidian.ItemView {
     this.off = chat.on((e) => {
       if (chat === this.chat) this.handle(e);
     });
+    this.applying = resumed ? Promise.resolve() : this.applyPreferred(chat).catch(() => void 0);
     this.drawBusy();
     this.drawMode();
     this.drawCost();
@@ -13092,6 +13272,12 @@ var ChatView = class extends import_obsidian.ItemView {
         this.mode = e.mode;
         this.modes = e.modes;
         this.drawMode();
+        this.syncHead();
+        break;
+      case "config":
+        this.config = e.options;
+        this.syncHead();
+        this.drawCost();
         break;
       case "limits":
         this.setLimits(e.limits);
@@ -13379,8 +13565,9 @@ var ChatView = class extends import_obsidian.ItemView {
     const line2 = costLine(this.pool, e, this.resumed && !this.priced && this.agentId !== "claude-code");
     if (e.turnUsd !== void 0) this.priced = true;
     if (line2 !== "") {
+      const model = this.modelName();
       this.costRow ?? (this.costRow = this.turnBox().createDiv({ cls: "lean-gate-muted lgc-chat-cost" }));
-      this.costRow.setText(line2);
+      this.costRow.setText(model === "" ? line2 : `${line2}, ${model}`);
     }
     this.drawCost();
     this.pin();
@@ -13480,6 +13667,7 @@ var ChatView = class extends import_obsidian.ItemView {
     try {
       const chat = await this.ensure();
       if (chat === void 0) return false;
+      await Promise.race([this.applying, new Promise((done) => window.setTimeout(done, APPLY_MS))]);
       const api = this.pool === "api" ? this.host.apiAllowed(this.agentId) : { ok: true, why: void 0 };
       if (!api.ok) throw new Error(api.why ?? "API turns are not allowed right now.");
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`);
@@ -13889,6 +14077,9 @@ var MAX_SESSIONS = 5e3;
 var MAX_ASKED = 500;
 var MAX_ENTRIES2 = 200;
 var MAX_OWN = 1e3;
+var MAX_CONFIG_KEYS = 20;
+var CONFIG_KEY_CHARS = 100;
+var CONFIG_VALUE_CHARS = 200;
 var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var str2 = (v, max) => typeof v === "string" && v.length <= max ? v : void 0;
 var num3 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
@@ -13932,6 +14123,18 @@ function readAgents(v) {
 }
 function readCaps(v) {
   return Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([id, n]) => goodId(id) && typeof n === "number" && Number.isFinite(n) && n > 0 ? [[id, n]] : []) : []);
+}
+var plainText = (s) => !Array.from(s).some((c) => c.charCodeAt(0) < 32);
+var goodKey = (k) => k !== "" && k.length <= CONFIG_KEY_CHARS && !NOT_IDS.has(k) && plainText(k);
+var goodValue = (x) => x !== "" && x.length <= CONFIG_VALUE_CHARS && plainText(x);
+var readValues = (v) => Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([k, x]) => goodKey(k) && typeof x === "string" && goodValue(x) ? [[k, x]] : []).slice(0, MAX_CONFIG_KEYS) : []);
+function readConfig(v) {
+  const rows = [];
+  for (const [id, values] of isObj2(v) ? Object.entries(v) : []) {
+    const kept = readValues(values);
+    if (goodId(id) && Object.keys(kept).length > 0) rows.push([id, kept]);
+  }
+  return Object.fromEntries(rows.slice(0, MAX_AGENTS));
 }
 function readLedger(v) {
   const o = isObj2(v) ? v : {};
@@ -13983,7 +14186,8 @@ function readChat(raw, appRecordsDefault) {
       capUsd: readCaps(o.capUsd),
       noteDelaySec: delay === void 0 ? 15 : Math.min(3600, Math.max(0, delay)),
       appRecordsDir: str2(o.appRecordsDir, 500)?.trim() ?? appRecordsDefault,
-      claudeExe: str2(o.claudeExe, 500)?.trim() ?? ""
+      claudeExe: str2(o.claudeExe, 500)?.trim() ?? "",
+      chatConfig: readConfig(o.chatConfig)
     },
     data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) }
   };
@@ -13993,6 +14197,25 @@ var withCap = (caps, agentId, usd) => ({
   ...Object.fromEntries(Object.entries(caps).filter(([id]) => id !== agentId)),
   ...usd > 0 ? { [agentId]: usd } : {}
 });
+var configOf2 = (config2, agentId) => ({ ...Object.entries(config2).find(([id]) => id === agentId)?.[1] });
+function withConfig(config2, agentId, key, value) {
+  if (!goodId(agentId) || !goodKey(key) || !goodValue(value)) return config2;
+  const mine = Object.entries(configOf2(config2, agentId));
+  if (mine.some(([k, v]) => k === key && v === value)) return config2;
+  const set = [key, value];
+  const next = Object.fromEntries([...mine.filter(([k]) => k !== key), set].slice(-MAX_CONFIG_KEYS));
+  return { ...Object.fromEntries(Object.entries(config2).filter(([id]) => id !== agentId)), [agentId]: next };
+}
+function withoutConfig(config2, agentId, key) {
+  const rest = Object.entries(config2).filter(([id]) => id !== agentId);
+  const left = Object.entries(configOf2(config2, agentId)).filter(([k]) => key !== void 0 && k !== key);
+  const mine = left.length > 0 ? [[agentId, Object.fromEntries(left)]] : [];
+  return Object.fromEntries([...rest, ...mine]);
+}
+function configWords(values) {
+  const rows = Object.entries(values);
+  return [...rows.filter(([k]) => k === "model"), ...rows.filter(([k]) => k !== "model")].map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(", ");
+}
 var AGENT_CLIENT_IDS = /* @__PURE__ */ new Map([
   ["claude-code-acp", "claude-code"],
   ["codex-acp", "codex"],
@@ -14033,6 +14256,7 @@ function gated(chat, check) {
     },
     answer: (askId, optionId) => chat.answer(askId, optionId),
     setMode: (mode) => chat.setMode(mode),
+    setConfig: (optionId, value) => chat.setConfig(optionId, value),
     stop: () => chat.stop(),
     close: () => chat.close(),
     on: (listener) => chat.on(listener)
@@ -14215,6 +14439,19 @@ var Host = class {
     const want = this.s.defaultPool;
     if (agent === void 0 || agent.pools.includes(want)) return want;
     return agent.pools[0] ?? "account";
+  }
+  // What the owner picked in a chat for this agent (the model, the effort, the speed), as the value's id under the setting's category (or
+  // its id): the pane applies what the agent offers to a new session.
+  preferredConfig(agentId) {
+    return configOf2(this.s.chatConfig, agentId);
+  }
+  // A pick the owner made in a chat, kept for the next new chat of that agent. Only an agent in the settings is remembered.
+  rememberConfig(agentId, key, value) {
+    if (this.find(agentId) === void 0) return;
+    const next = withConfig(this.s.chatConfig, agentId, key, value);
+    if (next === this.s.chatConfig) return;
+    this.s.chatConfig = next;
+    this.b.persist();
   }
   // The claude.exe the adapter is told to use, only when that file is there: otherwise the adapter finds its own.
   exe() {
@@ -15826,6 +16063,15 @@ var LeanGateSettings = class extends import_obsidian5.PluginSettingTab {
       (text) => text.setValue(a.args.join(" ")).onChange((value) => {
         a.args = value.split(/\s+/).filter((x) => x !== "");
         save();
+      })
+    );
+    const kept = configOf2(s.chatConfig, a.id);
+    const none = Object.keys(kept).length === 0;
+    new import_obsidian5.Setting(containerEl).setName(`${a.name}: remembered model and settings`).setDesc(none ? "Nothing yet. Pick a model in the chat header, and the next new chat starts with it." : `New chats start with: ${configWords(kept)}. A session you resume keeps its own.`).addButton(
+      (button2) => button2.setButtonText("Forget").setDisabled(none).onClick(() => {
+        s.chatConfig = withoutConfig(s.chatConfig, a.id);
+        save();
+        this.display();
       })
     );
     if (a.keyVars.length === 0) return;

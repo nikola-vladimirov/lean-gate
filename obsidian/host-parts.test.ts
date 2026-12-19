@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
 import type { Chat, ChatAgent } from './chat-types'
-import { ANSWER_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, gated, keyId, mergeImported, poolName, readChat, withCap } from './host-parts'
+import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_CONFIG_KEYS, MAX_OWN, capOf, configOf, configWords, gated, keyId, mergeImported, poolName, readChat, withCap, withConfig, withoutConfig } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -15,7 +15,7 @@ const day = (ago: number): string => {
 
 test('host: nothing saved, or a data.json of an older version, gives the defaults', () => {
   expect(NOTHING.settings.chatAgents.map(a => a.id)).toEqual(PRESETS.map(a => a.id))
-  expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '' })
+  expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '', chatConfig: {} })
   expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
   expect(readChat(null, 'D:/records')).toEqual(NOTHING)
   expect(readChat('text', 'D:/records')).toEqual(NOTHING)
@@ -38,6 +38,7 @@ test('host: what was saved is read back as it was', () => {
     noteDelaySec: 30,
     appRecordsDir: 'E:/app',
     claudeExe: 'E:/bin/claude.exe',
+    chatConfig: { 'claude-code': { model: 'sonnet', thought_level: 'high' }, mine: { model: 'm-1' } },
   }
   expect(readChat(saved, 'D:/records').settings).toEqual({ ...saved, limitFallback: 'ask' })
 })
@@ -156,6 +157,77 @@ test('host: a cap is read by the agent id and changed without touching the other
   expect(caps).toEqual({ a: 5, b: 2 })
 })
 
+test('host: what is remembered for each agent is read back, and only well-formed values are kept', () => {
+  const kept = { 'claude-code': { model: 'sonnet', thought_level: 'high' }, opencode: { model: 'big-pickle' } }
+  expect(readChat({ chatConfig: kept }, 'x').settings.chatConfig).toEqual(kept)
+  // a data.json from before this was kept has none
+  expect(readChat({ chatAgents: [] }, 'x').settings.chatConfig).toEqual({})
+  expect(readChat({ chatConfig: 'junk' }, 'x').settings.chatConfig).toEqual({})
+  // an agent id as for a cap; a key and a value of one short line each; nothing that could reach the prototype
+  const damaged: unknown = JSON.parse(
+    `{"My Agent":{"model":"m1"},"a|b":{"model":"m2"},"__proto__":{"model":"m3"},"blank":{},"text":"model","list":["model"],"mixed":{"model":"ok","speed":5,"effort":"","":"x","__proto__":"y","long":"${'v'.repeat(CONFIG_VALUE_CHARS + 1)}","line":"a\\nb","thought_level":"low"}}`,
+  )
+  expect(readChat({ chatConfig: damaged }, 'x').settings.chatConfig).toEqual({ 'My Agent': { model: 'm1' }, mixed: { model: 'ok', thought_level: 'low' } })
+  // the bounds: 20 settings for an agent (the first 20 as saved), and no more agents than the agent list may hold
+  const many = Object.fromEntries(Array.from({ length: MAX_CONFIG_KEYS + 5 }, (_, i) => [`k${i}`, `v${i}`]))
+  const bounded = readChat({ chatConfig: { a: many } }, 'x').settings.chatConfig.a
+  expect(Object.keys(bounded ?? {}).length).toBe(MAX_CONFIG_KEYS)
+  expect(bounded?.k0).toBe('v0')
+  expect(bounded?.[`k${MAX_CONFIG_KEYS}`]).toBeUndefined()
+  const agents = Object.fromEntries(Array.from({ length: MAX_AGENTS + 5 }, (_, i) => [`agent-${i}`, { model: 'm' }]))
+  expect(Object.keys(readChat({ chatConfig: agents }, 'x').settings.chatConfig).length).toBe(MAX_AGENTS)
+})
+
+test('host: a remembered setting is set and replaced without touching the others or what came in, and an agent keeps its newest 20', () => {
+  const one = withConfig({}, 'claude-code', 'model', 'sonnet')
+  expect(one).toEqual({ 'claude-code': { model: 'sonnet' } })
+  const two = withConfig(one, 'claude-code', 'thought_level', 'high')
+  expect(two).toEqual({ 'claude-code': { model: 'sonnet', thought_level: 'high' } })
+  expect(one).toEqual({ 'claude-code': { model: 'sonnet' } })
+  // a replaced value is the newest of the agent's; another agent has its own
+  expect(Object.keys(configOf(withConfig(two, 'claude-code', 'model', 'opus'), 'claude-code'))).toEqual(['thought_level', 'model'])
+  expect(withConfig(two, 'opencode', 'model', 'free')).toEqual({ 'claude-code': { model: 'sonnet', thought_level: 'high' }, opencode: { model: 'free' } })
+  // nothing changes: the same object comes back, so the host does not save
+  expect(withConfig(two, 'claude-code', 'model', 'sonnet')).toBe(two)
+  const refused: [string, string, string][] = [
+    ['a|b', 'model', 'x'],
+    ['__proto__', 'model', 'x'],
+    ['a', '', 'x'],
+    ['a', '__proto__', 'x'],
+    ['a', 'model', ''],
+    ['a', 'model', 'v'.repeat(CONFIG_VALUE_CHARS + 1)],
+    ['a', 'model', 'two\nlines'],
+  ]
+  for (const [id, key, value] of refused) expect(withConfig(two, id, key, value)).toBe(two)
+  let full: Record<string, Record<string, string>> = {}
+  for (let i = 0; i < MAX_CONFIG_KEYS + 3; i++) full = withConfig(full, 'a', `k${i}`, `v${i}`)
+  const mine = configOf(full, 'a')
+  expect(Object.keys(mine).length).toBe(MAX_CONFIG_KEYS)
+  expect(mine.k2).toBeUndefined()
+  expect(mine.k3).toBe('v3')
+  expect(mine[`k${MAX_CONFIG_KEYS + 2}`]).toBe(`v${MAX_CONFIG_KEYS + 2}`)
+})
+
+test('host: what an agent remembers is handed out as a copy, forgotten one by one or all at once, and put in words', () => {
+  const config = { a: { model: 'm1', thought_level: 'high' }, b: { speed: 'fast' } }
+  expect(configOf(config, 'a')).toEqual({ model: 'm1', thought_level: 'high' })
+  configOf(config, 'a').model = 'changed'
+  expect(config.a.model).toBe('m1')
+  expect(configOf(config, 'none')).toEqual({})
+  expect(configOf({}, '__proto__')).toEqual({})
+  expect(withoutConfig(config, 'a', 'model')).toEqual({ a: { thought_level: 'high' }, b: { speed: 'fast' } })
+  expect(withoutConfig(config, 'a')).toEqual({ b: { speed: 'fast' } })
+  // the last one of an agent leaves no empty entry; a name that is not there changes nothing
+  expect(withoutConfig(config, 'b', 'speed')).toEqual({ a: { model: 'm1', thought_level: 'high' } })
+  expect(withoutConfig(config, 'a', 'unknown')).toEqual(config)
+  expect(withoutConfig(config, 'none')).toEqual(config)
+  expect(config).toEqual({ a: { model: 'm1', thought_level: 'high' }, b: { speed: 'fast' } })
+  // the model first, then the rest as they were set, with the underscores of an id taken out
+  expect(configWords({})).toBe('')
+  expect(configWords({ thought_level: 'high', model: 'opus' })).toBe('model opus, thought level high')
+  expect(configWords({ speed: 'fast' })).toBe('speed fast')
+})
+
 test('host: importing from Agent Client updates the agents this plugin knows under another id, and adds the others', () => {
   const ours = readChat(undefined, 'x').settings.chatAgents
   const theirs = (id: string, over: Partial<ChatAgent> = {}): ChatAgent => ({ id, name: id, command: `C:/their/${id}`, args: ['acp'], keyVars: [], enabled: false, pools: ['account'], ...over })
@@ -204,6 +276,7 @@ test('host: every turn of a gated chat passes the check first, and a refused tur
     },
     answer: () => undefined,
     setMode: async () => undefined,
+    setConfig: async () => undefined,
     stop: async () => undefined,
     close: () => undefined,
     on: () => () => undefined,

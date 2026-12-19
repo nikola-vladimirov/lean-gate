@@ -2,7 +2,7 @@
 // the agent, a tool or a note is untrusted: it is set as text, or parsed by parseMd() and drawn here with elements and text nodes only,
 // never as HTML and never through Obsidian's Markdown renderer (whose code block processors would run what the agent wrote).
 import { FileSystemAdapter, ItemView, MarkdownView, TFile, setIcon, type WorkspaceLeaf } from 'obsidian'
-import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, Limit, Limits, Pool, Turn } from './chat-types'
+import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ConfigOption, Limit, Limits, Pool, Turn } from './chat-types'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
 import { cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
@@ -66,8 +66,11 @@ const MAX_SELECTION = 20_000
 const MAX_DETAIL = 4_000
 const PAINT_MS = 120
 const TICK_MS = 30_000
+const APPLY_MS = 5_000 // the longest a first message waits for the settings chosen before to be put in place
 const BUSY_WORDS = 'Wait for the answer, or press Stop.'
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
+// The settings an agent offers are drawn in this order of category; the rest follow in the order the agent gave them.
+const CONFIG_ORDER = ['model', 'thought_level', 'speed']
 
 // A pasted or dropped picture, drawn again in a canvas: the long side is at most MAX_SIDE, and the copy carries no camera data.
 export async function shrink(file: Blob): Promise<Attachment> {
@@ -141,6 +144,10 @@ export class ChatView extends ItemView {
   private commands: Cmd[] = []
   private mode = ''
   private modes: string[] = []
+  // The settings the agent offers for this session (model, effort, speed, ...), as it last said them; applying: what the owner chose
+  // before is being put in place for a new session.
+  private config: ConfigOption[] = []
+  private applying: Promise<void> = Promise.resolve()
   private limits: Limits | undefined
   private counts: { el: HTMLElement; resetsAt: number }[] = []
   private images: Attachment[] = []
@@ -149,6 +156,7 @@ export class ChatView extends ItemView {
   private agentSel: HTMLSelectElement = createEl('select')
   private poolEl: HTMLElement = createDiv()
   private modeSel: HTMLSelectElement = createEl('select')
+  private configEl: HTMLElement = createDiv()
   private costHead: HTMLElement = createDiv()
   private workEl: HTMLElement = createDiv()
   private stopBtn: HTMLButtonElement = createEl('button')
@@ -273,6 +281,7 @@ export class ChatView extends ItemView {
     this.poolEl = head.createDiv({ cls: 'lgc-chat-pools', attr: { role: 'group', 'aria-label': 'Paid from' } })
     this.modeSel = head.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Mode' } })
     this.modeSel.addEventListener('change', () => this.run(() => this.setMode(this.modeSel.value)))
+    this.configEl = head.createDiv({ cls: 'lgc-chat-config' })
     head.createDiv({ cls: 'lgc-chat-grow' })
     this.workEl = head.createSpan({ cls: 'lean-gate-muted' })
     this.costHead = head.createSpan({ cls: 'lean-gate-muted' })
@@ -321,8 +330,10 @@ export class ChatView extends ItemView {
       b.disabled = lock
       b.addEventListener('click', () => this.run(() => this.pick(p)))
     }
+    this.drawConfig(lock)
     this.infoEl.empty()
-    this.infoEl.createDiv({ text: `Next turn: ${this.pool === 'api' ? 'API (from credits)' : 'Account (on plan)'}` })
+    const model = this.modelName()
+    this.infoEl.createDiv({ text: `Next turn: ${this.pool === 'api' ? 'API (from credits)' : 'Account (on plan)'}${model === '' ? '' : `, model ${model}`}` })
     if (this.cwd !== '') this.infoEl.createDiv({ text: `Folder: ${folderName(this.cwd)}`, attr: { title: this.cwd } })
     if (pools.includes('api') && !api.ok) this.infoEl.createDiv({ text: `API is off: ${api.why ?? 'not allowed right now'}` })
   }
@@ -350,7 +361,83 @@ export class ChatView extends ItemView {
 
   private drawCost(): void {
     const usd = this.sessionId === '' ? 0 : this.host.sessionUsd(this.sessionId)
-    this.costHead.setText(usd > 0 ? `Session ${money(usd)} ${this.pool === 'api' ? 'from credits' : 'on plan'}` : '')
+    const model = this.modelName()
+    this.costHead.setText(usd > 0 ? `Session ${money(usd)} ${this.pool === 'api' ? 'from credits' : 'on plan'}${model === '' ? '' : `, ${model}`}` : '')
+  }
+
+  // ---- The settings the agent offers (model, effort, speed, ...)
+
+  // The model in use, in the agent's own words ('' when it offers no model setting).
+  private modelName(): string {
+    const o = this.config.find(x => x.category === 'model')
+    return o === undefined ? '' : clip(oneLine(o.values.find(v => v.id === o.current)?.name ?? o.current), 40)
+  }
+
+  // All the settings, in the order the owner looks for them: model, effort, speed, then the rest as the agent gave them.
+  private orderedConfig(): ConfigOption[] {
+    const rank = (o: ConfigOption): number => {
+      const at = CONFIG_ORDER.indexOf(o.category ?? '')
+      return at < 0 ? CONFIG_ORDER.length : at
+    }
+    return [...this.config].sort((a, b) => rank(a) - rank(b))
+  }
+
+  // One small dropdown for each setting, with its name in front; disabled while a turn runs. A mode setting is left to the mode
+  // dropdown while that one is drawn, so the mode is never there twice.
+  private drawConfig(lock: boolean): void {
+    const fresh = createDiv()
+    for (const o of this.orderedConfig()) {
+      if (o.category === 'mode' && this.modes.length >= 2) continue
+      const label = fresh.createEl('label', { cls: 'lgc-chat-cfg' })
+      label.createSpan({ cls: 'lgc-chat-cfg-name', text: clip(oneLine(o.name), 24) })
+      const sel = label.createEl('select', { cls: 'dropdown' })
+      if (!o.values.some(v => v.id === o.current)) sel.createEl('option', { text: clip(oneLine(o.current), 60), value: o.current })
+      for (const v of o.values) {
+        sel.createEl('option', { text: clip(oneLine(v.name), 60), value: v.id, ...(v.description === undefined ? {} : { title: clip(oneLine(v.description), 200) }) })
+      }
+      sel.value = o.current
+      sel.disabled = lock
+      sel.addEventListener('change', () => this.run(() => this.setConfig(o, sel.value)))
+    }
+    this.configEl.replaceChildren(...Array.from(fresh.childNodes))
+  }
+
+  // The owner picked a value: the agent takes it, then it is remembered for this agent (the mode is not: a mode chosen once, such as
+  // one that skips questions, must not come back by itself in the next session).
+  private async setConfig(o: ConfigOption, value: string): Promise<void> {
+    const chat = this.chat
+    if (chat === undefined) return
+    try {
+      await chat.setConfig(o.id, value)
+    } catch (error) {
+      this.syncHead()
+      throw error
+    }
+    this.config = this.config.map(x => (x.id === o.id ? { ...x, current: value } : x))
+    if (o.category !== 'mode') this.host.rememberConfig(this.agentId, o.category ?? o.id, value)
+    this.syncHead()
+    this.drawCost()
+    this.input.focus()
+  }
+
+  // A new session starts with what the owner chose before for this agent (model, effort, speed), as far as the agent offers it: a value
+  // it does not offer, or will not take, is skipped without a word and the session goes on with its own. One at a time, in order, and
+  // each looked up again, because a new model can change the values the next setting offers. The first message waits for this (deliver).
+  private async applyPreferred(chat: Chat): Promise<void> {
+    const wanted = new Map(Object.entries(this.host.preferredConfig(this.agentId)))
+    for (const id of this.orderedConfig().map(o => o.id)) {
+      if (this.chat !== chat || this.busy) return
+      const o = this.config.find(x => x.id === id)
+      const value = o === undefined ? undefined : wanted.get(o.category ?? o.id)
+      if (o === undefined || o.category === 'mode' || value === undefined || value === o.current || !o.values.some(v => v.id === value)) continue
+      try {
+        await chat.setConfig(o.id, value)
+        this.config = this.config.map(x => (x.id === o.id ? { ...x, current: value } : x))
+        this.syncHead()
+      } catch {
+        // The agent would not take it: the session goes on with its own value.
+      }
+    }
   }
 
   private setLimits(l: Limits): void {
@@ -440,6 +527,7 @@ export class ChatView extends ItemView {
     if (!keep) this.aim = undefined
     this.mode = ''
     this.modes = []
+    this.config = []
     this.commands = []
     this.lastId = ''
     for (const en of this.entries.values()) window.clearTimeout(en.timer)
@@ -470,6 +558,8 @@ export class ChatView extends ItemView {
     this.off = chat.on(e => {
       if (chat === this.chat) this.handle(e)
     })
+    // A new session (not a reopened one) takes what the owner chose before for this agent, as far as the agent offers it.
+    this.applying = resumed ? Promise.resolve() : this.applyPreferred(chat).catch(() => undefined)
     this.drawBusy()
     this.drawMode()
     this.drawCost()
@@ -562,6 +652,12 @@ export class ChatView extends ItemView {
         this.mode = e.mode
         this.modes = e.modes
         this.drawMode()
+        this.syncHead()
+        break
+      case 'config':
+        this.config = e.options
+        this.syncHead()
+        this.drawCost()
         break
       case 'limits':
         this.setLimits(e.limits)
@@ -871,8 +967,9 @@ export class ChatView extends ItemView {
     const line = costLine(this.pool, e, this.resumed && !this.priced && this.agentId !== 'claude-code')
     if (e.turnUsd !== undefined) this.priced = true
     if (line !== '') {
+      const model = this.modelName()
       this.costRow ??= this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-cost' })
-      this.costRow.setText(line)
+      this.costRow.setText(model === '' ? line : `${line}, ${model}`)
     }
     this.drawCost()
     this.pin()
@@ -979,6 +1076,8 @@ export class ChatView extends ItemView {
     try {
       const chat = await this.ensure()
       if (chat === undefined) return false
+      // What the owner chose before (model, effort) is put in place first, so this turn already runs on it; a prompt never waits long.
+      await Promise.race([this.applying, new Promise<void>(done => window.setTimeout(done, APPLY_MS))])
       // Starting the session asked once about paying from the API; the host's gate looks at the cap again for every turn. This early
       // look only keeps a refused message off the screen.
       const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }

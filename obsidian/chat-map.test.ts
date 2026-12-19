@@ -1,8 +1,12 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
+  MODEL_OPTION,
   askOf,
   capsOf,
+  changeOf,
+  changed,
+  configOf,
   errorText,
   insideRoot,
   launchFor,
@@ -16,7 +20,9 @@ import {
   promptOf,
   resumeHow,
   rowsOf,
+  settingsOf,
   spentSince,
+  startConfig,
   startProblem,
   tokensOf,
   turnDone,
@@ -26,6 +32,7 @@ import {
   type LaunchHost,
   type MapState,
 } from './chat-map'
+import type { ChatEvent } from './chat-types'
 
 // The shapes below follow what claude-agent-acp 0.118.1 sends (read from its code) and what the protocol library types; the probe
 // card replaces them with captured lines.
@@ -85,6 +92,226 @@ test('S1: slash commands become a list; a command without a name is skipped and 
   expect(mapUpdate(s, note('root', update))).toEqual([
     { kind: 'commands', commands: [{ name: 'compact', description: 'Compact the chat', hint: 'what to keep' }, { name: 'init', description: 'Set up CLAUDE.md' }] },
   ])
+})
+
+// ---- Settings of the session (model, effort, speed, mode)
+
+// What claude-agent-acp 0.118.1 and OpenCode 2.6.3 answered to session/new on this PC (2026-12-19), with neutral names for the models.
+// Both send every setting as a select option; the boolean form only goes to a client that asks for it.
+const CLAUDE_SETTINGS = [
+  {
+    id: 'model',
+    name: 'Model',
+    description: 'AI model to use',
+    category: 'model',
+    type: 'select',
+    currentValue: 'big',
+    options: [
+      { value: 'default', name: 'Default (recommended)', description: 'Big 5' },
+      { value: 'big', name: 'Big 5', description: 'For complex work' },
+      { value: 'small', name: 'Small 5', description: 'Most efficient for simpler tasks' },
+    ],
+  },
+  {
+    id: 'effort',
+    name: 'Effort',
+    description: 'Available effort levels for this model',
+    category: 'thought_level',
+    type: 'select',
+    currentValue: 'medium',
+    options: [{ value: 'default', name: 'Default' }, { value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }],
+  },
+  { id: 'fast', name: 'Fast mode', category: 'speed', type: 'select', currentValue: 'off', options: [{ value: 'off', name: 'Off' }, { value: 'on', name: 'On' }] },
+  { id: 'ultracode', name: 'Ultracode', category: 'model_config', type: 'select', currentValue: 'off', options: [{ value: 'on', name: 'On' }, { value: 'off', name: 'Off' }] },
+  {
+    id: 'mode',
+    name: 'Mode',
+    category: 'mode',
+    type: 'select',
+    currentValue: 'auto',
+    options: [{ value: 'default', name: 'Manual', description: 'Always ask before making changes' }, { value: 'auto', name: 'Auto', description: 'The agent decides what to allow' }],
+  },
+]
+const OPENCODE_SETTINGS = [
+  {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    currentValue: 'maker-cloud/small-1',
+    options: [{ value: 'maker/big-1:latest', name: 'Maker / Big 1' }, { value: 'maker-cloud/small-1', name: 'Maker Cloud / Small 1' }],
+  },
+  { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'default', options: [{ value: 'low', name: 'low' }, { value: 'high', name: 'high' }, { value: 'default', name: 'default' }] },
+  { id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build', description: 'The default agent.' }, { value: 'plan', name: 'Plan' }] },
+]
+const OLD_MODELS = { currentModelId: 'm1', availableModels: [{ modelId: 'm1', name: 'M one' }, { modelId: 'm2', name: 'M two', description: 'the second' }, { name: 'no id' }] }
+// The ids of the settings in each config event, one text per event.
+const ids = (events: ChatEvent[]): string[] => events.flatMap(e => (e.kind === 'config' ? [e.options.map(o => o.id).join(',')] : []))
+
+test('S1: the settings of a session are its select options, in the agent\'s order, with the choices as the agent named them', () => {
+  const found = settingsOf({ sessionId: 's', configOptions: CLAUDE_SETTINGS })
+  expect(found.map(o => [o.id, o.category, o.current, o.values.length])).toEqual([
+    ['model', 'model', 'big', 3],
+    ['effort', 'thought_level', 'medium', 4],
+    ['fast', 'speed', 'off', 2],
+    ['ultracode', 'model_config', 'off', 2],
+    ['mode', 'mode', 'auto', 2],
+  ])
+  expect(found[0]).toEqual({
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    current: 'big',
+    values: [
+      { id: 'default', name: 'Default (recommended)', description: 'Big 5' },
+      { id: 'big', name: 'Big 5', description: 'For complex work' },
+      { id: 'small', name: 'Small 5', description: 'Most efficient for simpler tasks' },
+    ],
+  })
+  // A choice the agent gave no description for has none.
+  expect(found[1]?.values[0]).toEqual({ id: 'default', name: 'Default' })
+  expect(found[4]?.values[0]).toEqual({ id: 'default', name: 'Manual', description: 'Always ask before making changes' })
+})
+
+test('S1: an agent whose model ids hold slashes and colons, and whose mode is only a setting, is read the same way', () => {
+  const found = settingsOf({ sessionId: 's', configOptions: OPENCODE_SETTINGS })
+  expect(found.map(o => [o.id, o.category, o.name, o.current])).toEqual([
+    ['model', 'model', 'Model', 'maker-cloud/small-1'],
+    ['effort', 'thought_level', 'Effort', 'default'],
+    ['mode', 'mode', 'Session Mode', 'build'],
+  ])
+  expect(found[0]?.values).toEqual([{ id: 'maker/big-1:latest', name: 'Maker / Big 1' }, { id: 'maker-cloud/small-1', name: 'Maker Cloud / Small 1' }])
+})
+
+test('S1: a boolean option, an option with nothing to choose and a repeated id are left out, a group is flattened, and a value counts once', () => {
+  const options = [
+    { id: 'think', name: 'Think', type: 'boolean', currentValue: true },
+    { id: 'empty', name: 'Empty', type: 'select', currentValue: 'a', options: [] },
+    { id: 'nocurrent', name: 'No current', type: 'select', options: [{ value: 'a', name: 'A' }] },
+    {
+      id: 'grouped',
+      name: 'Grouped',
+      type: 'select',
+      category: 'model',
+      currentValue: 'b',
+      options: [
+        { group: 'one', name: 'One', options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] },
+        { group: 'two', name: 'Two', options: [{ value: 'b', name: 'B again' }, { value: 'c', name: 'C' }] },
+      ],
+    },
+    { id: 'grouped', name: 'Same id again', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'A' }] },
+    { id: 'plain', currentValue: 'x', options: [{ value: 'x' }] },
+    'junk',
+    null,
+    { id: '', currentValue: 'a', options: [{ value: 'a' }] },
+  ]
+  expect(configOf(options)).toEqual([
+    { id: 'grouped', name: 'Grouped', category: 'model', current: 'b', values: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }] },
+    { id: 'plain', name: 'plain', current: 'x', values: [{ id: 'x', name: 'x' }] },
+  ])
+  expect(configOf('junk')).toEqual([])
+  expect(configOf(undefined)).toEqual([])
+})
+
+test('S1: a value the agent runs but does not list is shown as the current choice, and names are one short line', () => {
+  const found = configOf([{ id: 'model', type: 'select', category: 'model', currentValue: 'old', options: [{ value: 'new', name: 'New\nname', description: 'two\nlines' }] }])
+  expect(found[0]?.current).toBe('old')
+  expect(found[0]?.values).toEqual([{ id: 'old', name: 'old' }, { id: 'new', name: 'New name', description: 'two lines' }])
+})
+
+test('S1: a very long list of models is cut at 500 choices, and a long list of options at 20', () => {
+  const many = Array.from({ length: 800 }, (_, i) => ({ value: `m${i}`, name: `Model ${i}` }))
+  expect(configOf([{ id: 'model', type: 'select', currentValue: 'm0', options: many }])[0]?.values.length).toBe(500)
+  const options = Array.from({ length: 30 }, (_, i) => ({ id: `o${i}`, type: 'select', currentValue: 'a', options: [{ value: 'a' }] }))
+  expect(configOf(options).length).toBe(20)
+})
+
+test('S1: the older models field becomes one model option, in front, unless the answer has a model option of its own', () => {
+  expect(settingsOf({ sessionId: 's', models: OLD_MODELS })).toEqual([
+    { id: MODEL_OPTION, name: 'Model', category: 'model', current: 'm1', values: [{ id: 'm1', name: 'M one' }, { id: 'm2', name: 'M two', description: 'the second' }] },
+  ])
+  const mode = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'A' }] }
+  expect(settingsOf({ models: OLD_MODELS, configOptions: [mode] }).map(o => o.id)).toEqual([MODEL_OPTION, 'mode'])
+  expect(settingsOf({ models: OLD_MODELS, configOptions: CLAUDE_SETTINGS }).map(o => o.id)).toEqual(['model', 'effort', 'fast', 'ultracode', 'mode'])
+  // No current model, no models, or nothing at all: nothing to choose.
+  expect(settingsOf({ models: { availableModels: [{ modelId: 'x' }] } })).toEqual([])
+  expect(settingsOf({ models: { currentModelId: 'x', availableModels: [] } })).toEqual([])
+  expect(settingsOf({ sessionId: 's' })).toEqual([])
+  expect(settingsOf(null)).toEqual([])
+})
+
+test('S1: the settings at the start are one event, none when the agent offers none, and they are kept as the state', () => {
+  const s = fresh()
+  expect(startConfig(s, { sessionId: 's' })).toEqual([])
+  const events = startConfig(s, { sessionId: 's', configOptions: CLAUDE_SETTINGS })
+  expect(events.length).toBe(1)
+  expect(events[0]?.kind).toBe('config')
+  expect(ids(events)).toEqual(['model,effort,fast,ultracode,mode'])
+  expect(s.config.map(o => o.id)).toEqual(['model', 'effort', 'fast', 'ultracode', 'mode'])
+})
+
+test('S1: a config_option_update is the whole list; a model without effort levels takes that option away', () => {
+  const s = fresh()
+  startConfig(s, { configOptions: CLAUDE_SETTINGS })
+  const next = CLAUDE_SETTINGS.filter(o => o.id !== 'effort').map(o => (o.id === 'model' ? { ...o, currentValue: 'small' } : o))
+  const events = mapUpdate(s, note('root', { sessionUpdate: 'config_option_update', configOptions: next }))
+  expect(ids(events)).toEqual(['model,fast,ultracode,mode'])
+  expect(s.config.map(o => [o.id, o.current])).toEqual([['model', 'small'], ['fast', 'off'], ['ultracode', 'off'], ['mode', 'auto']])
+})
+
+test('S1: a subagent\'s own settings and an update with no list change nothing', () => {
+  const s = fresh()
+  startConfig(s, { configOptions: CLAUDE_SETTINGS })
+  const fromChild = mapUpdate(s, note('kid1', { sessionUpdate: 'config_option_update', configOptions: [CLAUDE_SETTINGS[2]] }))
+  expect(fromChild.filter(e => e.kind === 'config')).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'config_option_update' }))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'config_option_update', configOptions: 'junk' }))).toEqual([])
+  expect(s.config.map(o => o.id)).toEqual(['model', 'effort', 'fast', 'ultracode', 'mode'])
+})
+
+test('S1: the option made from the older models field stays through an update that has no model, and goes when the update has one', () => {
+  const s = fresh()
+  const mode = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'a', options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] }
+  startConfig(s, { models: OLD_MODELS, configOptions: [mode] })
+  expect(ids(mapUpdate(s, note('root', { sessionUpdate: 'config_option_update', configOptions: [{ ...mode, currentValue: 'b' }] })))).toEqual([`${MODEL_OPTION},mode`])
+  expect(ids(mapUpdate(s, note('root', { sessionUpdate: 'config_option_update', configOptions: [CLAUDE_SETTINGS[0], mode] })))).toEqual(['model,mode'])
+})
+
+test('S1: a change is allowed only for an option the agent offered and a value it listed; the older models field has its own request', () => {
+  const s = fresh()
+  startConfig(s, { configOptions: CLAUDE_SETTINGS })
+  expect(changeOf(s, 'model', 'small')).toEqual({ route: 'config' })
+  expect(changeOf(s, 'effort', 'high')).toEqual({ route: 'config' })
+  expect(changeOf(s, 'nope', 'x')).toEqual({ problem: 'nope is not a setting of this chat agent.' })
+  expect(changeOf(s, 'model', 'huge')).toEqual({ problem: 'huge is not a choice of Model.' })
+  // A value of another option is not a value of this one.
+  expect(changeOf(s, 'fast', 'high')).toEqual({ problem: 'high is not a choice of Fast mode.' })
+  expect(changeOf(s, 'a\nb', 'x')).toEqual({ problem: 'a b is not a setting of this chat agent.' })
+  expect(changeOf(fresh(), 'model', 'm1')).toEqual({ problem: 'model is not a setting of this chat agent.' })
+  const old = fresh()
+  startConfig(old, { models: OLD_MODELS })
+  expect(changeOf(old, MODEL_OPTION, 'm2')).toEqual({ route: 'model' })
+  expect(changeOf(old, MODEL_OPTION, 'm9')).toEqual({ problem: 'm9 is not a choice of Model.' })
+})
+
+test('S1: after a change the list the agent answered with is the truth; without a list the old one gets the new value', () => {
+  const s = fresh()
+  startConfig(s, { configOptions: CLAUDE_SETTINGS })
+  const answer = { configOptions: CLAUDE_SETTINGS.filter(o => o.id !== 'effort').map(o => (o.id === 'model' ? { ...o, currentValue: 'small' } : o)) }
+  expect(ids(changed(s, answer, 'model', 'small'))).toEqual(['model,fast,ultracode,mode'])
+  expect(s.config.find(o => o.id === 'model')?.current).toBe('small')
+  // An answer with no list, or an empty one, only changes the value that was asked for.
+  const t = fresh()
+  startConfig(t, { configOptions: CLAUDE_SETTINGS })
+  expect(ids(changed(t, {}, 'effort', 'high'))).toEqual(['model,effort,fast,ultracode,mode'])
+  expect(t.config.map(o => [o.id, o.current])).toEqual([['model', 'big'], ['effort', 'high'], ['fast', 'off'], ['ultracode', 'off'], ['mode', 'auto']])
+  changed(t, { configOptions: [] }, 'fast', 'on')
+  expect(t.config.find(o => o.id === 'fast')?.current).toBe('on')
+  expect(t.config.length).toBe(5)
+  const old = fresh()
+  startConfig(old, { models: OLD_MODELS })
+  changed(old, {}, MODEL_OPTION, 'm2')
+  expect(old.config.map(o => [o.id, o.current])).toEqual([[MODEL_OPTION, 'm2']])
 })
 
 // ---- Text

@@ -15,7 +15,8 @@ import { crc32, deflateSync } from 'node:zlib'
 import { PRESETS, envFor } from './agents'
 import { readAppRecords } from './app-records'
 import { createEngine } from './chat'
-import type { Chat, ChatAgent, ChatEvent } from './chat-types'
+import { MODEL_OPTION } from './chat-map'
+import type { Chat, ChatAgent, ChatEvent, ConfigOption } from './chat-types'
 import { onPath } from './lean'
 import { isFile } from './run'
 
@@ -47,22 +48,53 @@ async function waitFor(what: string, ok: () => boolean, ms: number): Promise<voi
   }
 }
 
-// ---- A small agent of our own: initialize, session/new with two modes, and a prompt that answers in two pieces
+// ---- A small agent of our own: initialize, session/new with two modes, and a prompt that answers in two pieces. Its first argument picks
+// how it offers settings: 'config' (select options, and a boolean one that is to be left out) or 'models' (the older models field). What
+// it is asked to change it writes to calls.log in its folder.
 
 const FAKE_AGENT = `
+import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+const variant = process.argv[2] || ''
 const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const say = text => send({ method: 'session/update', params: { sessionId: 'fake-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+const calls = (m, p) => appendFileSync('calls.log', JSON.stringify({ m, p }) + '\\n')
+let model = 'small'
+let effort = 'low'
+// the big model has no effort levels, as with some real agents
+const options = () => [
+  { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'small', name: 'Small' }, { value: 'big', name: 'Big' }, { value: 'locked', name: 'Locked' }] },
+  ...(model === 'big' ? [] : [{ id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: effort, options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }]),
+  { id: 'fast', name: 'Fast', category: 'speed', type: 'boolean', currentValue: false },
+]
+const models = { currentModelId: 'm1', availableModels: [{ modelId: 'm1', name: 'M one' }, { modelId: 'm2', name: 'M two', description: 'the second' }, { modelId: 'm3', name: 'M three' }] }
 const waiting = new Map()
 createInterface({ input: process.stdin }).on('line', line => {
   let msg
   try { msg = JSON.parse(line) } catch { return }
   if (msg.method === undefined && waiting.has(msg.id)) return waiting.get(msg.id)(msg)
   if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } }, authMethods: [] } })
-  else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 'fake-1', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] } } })
-  else if (msg.method === 'session/prompt') {
+  else if (msg.method === 'session/new') {
+    const modes = { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] }
+    send({ id: msg.id, result: { sessionId: 'fake-1', modes, ...(variant === 'config' ? { configOptions: options() } : {}), ...(variant === 'models' ? { models } : {}) } })
+  } else if (msg.method === 'session/set_config_option') {
+    calls(msg.method, msg.params)
+    if (msg.params.value === 'locked') return send({ id: msg.id, error: { code: -32602, message: 'Invalid params', data: { details: 'Invalid value for config option ' + msg.params.configId + ': locked' } } })
+    if (msg.params.configId === 'model') model = msg.params.value
+    if (msg.params.configId === 'effort') effort = msg.params.value
+    send({ id: msg.id, result: { configOptions: options() } })
+  } else if (msg.method === 'session/set_model') {
+    calls(msg.method, msg.params)
+    if (msg.params.modelId === 'm3') return send({ id: msg.id, error: { code: -32602, message: 'Model not found' } })
+    send({ id: msg.id, result: {} })
+  } else if (msg.method === 'session/prompt') {
     const text = (msg.params.prompt.find(b => b.type === 'text') || {}).text || ''
     if (text === 'fail') return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (text === 'push') {
+      // the agent changes a setting on its own and says so
+      effort = 'low'
+      send({ method: 'session/update', params: { sessionId: 'fake-1', update: { sessionUpdate: 'config_option_update', configOptions: options() } } })
+    }
     if (text.startsWith('write ')) {
       // asks this side to write a file, and says what came back: ok, or the refusal's words
       const id = 'w' + msg.id
@@ -81,10 +113,10 @@ createInterface({ input: process.stdin }).on('line', line => {
 })
 `
 
-const fakeAgent = (dir: string): ChatAgent => {
+const fakeAgent = (dir: string, variant = ''): ChatAgent => {
   const script = join(dir, 'agent.mjs')
   writeFileSync(script, FAKE_AGENT)
-  return { id: 'fake', name: 'Fake', command: process.execPath, args: [script], keyVars: [], enabled: true, pools: ['account'] }
+  return { id: 'fake', name: 'Fake', command: process.execPath, args: variant === '' ? [script] : [script, variant], keyVars: [], enabled: true, pools: ['account'] }
 }
 
 test('the engine hands what it held back at the start to every listener that attaches before the first message, and keeps nothing after it', async () => {
@@ -184,6 +216,94 @@ test('start says in words when the folder is not there or the program cannot be 
     await assert.rejects(engine.start({ agent, pool: 'account', env, cwd: join(dir, 'not-there') }), /Fake could not start: The folder .* does not exist/)
     const missing: ChatAgent = { ...agent, id: 'missing', name: 'Missing', command: 'lean-gate-no-such-chat-agent', args: [] }
     await assert.rejects(engine.start({ agent: missing, pool: 'account', env, cwd: dir }), /Missing could not start/)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+// ---- Settings of the session: the model and the rest
+
+// What the agent was asked to change, as the fake agent wrote it down.
+const asked = (dir: string): { m: string; p: unknown }[] =>
+  readFileSync(join(dir, 'calls.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line) as { m: string; p: unknown })
+
+// The lists of settings the listener was told, oldest first.
+const configs = (seen: ChatEvent[]): ConfigOption[][] => seen.flatMap(e => (e.kind === 'config' ? [e.options] : []))
+
+// The settings as one line, for the report of a test: id (category) = current, of how many choices.
+const describeConfig = (options: ConfigOption[]): string => options.map(o => `${o.id} (${o.category ?? 'no category'}) = ${o.current} of ${o.values.length}`).join('; ')
+
+test('settings: every listener that attaches before the first message gets them, a change reaches all of them, and what cannot be changed is refused in words', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir, 'config')
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+    const host = listen(chat)
+    const pane = listen(chat)
+    assert.deepEqual(kinds(host), ['started', 'mode', 'config'])
+    assert.deepEqual(pane, host)
+    // the select options are kept with their category; the boolean one is left out
+    assert.deepEqual(configs(host)[0]?.map(o => [o.id, o.category, o.current]), [['model', 'model', 'small'], ['effort', 'thought_level', 'low']])
+    // a change reaches every listener, and the agent was asked as the protocol says
+    await chat.setConfig('effort', 'high')
+    assert.equal(configs(host).at(-1)?.find(o => o.id === 'effort')?.current, 'high')
+    assert.deepEqual(configs(pane), configs(host))
+    assert.deepEqual(asked(dir), [{ m: 'session/set_config_option', p: { sessionId: 'fake-1', configId: 'effort', value: 'high' } }])
+    // a setting the agent changes on its own is told to every listener too
+    await chat.send('push')
+    assert.equal(configs(host).at(-1)?.find(o => o.id === 'effort')?.current, 'low')
+    assert.deepEqual(configs(pane), configs(host))
+    // the agent's answer is the truth: the big model has no effort levels, so that setting goes
+    await chat.setConfig('model', 'big')
+    assert.deepEqual(configs(host).at(-1)?.map(o => o.id), ['model'])
+    // refused here: an option or a value the agent did not offer, and an option that went with the last change
+    await assert.rejects(chat.setConfig('nope', 'x'), /nope is not a setting of this chat agent/)
+    await assert.rejects(chat.setConfig('effort', 'high'), /effort is not a setting of this chat agent/)
+    await assert.rejects(chat.setConfig('model', 'huge'), /huge is not a choice of Model/)
+    // refused by the agent: its own words, and nothing changes
+    const before = host.length
+    await assert.rejects(chat.setConfig('model', 'locked'), /Invalid params: Invalid value for config option model: locked/)
+    assert.equal(host.length, before)
+    assert.equal(configs(host).at(-1)?.find(o => o.id === 'model')?.current, 'big')
+    // not while a turn runs; then it works again
+    const slow = chat.send('slow')
+    await assert.rejects(chat.setConfig('model', 'small'), /A turn is running/)
+    await slow
+    await chat.setConfig('model', 'small')
+    assert.equal(configs(host).at(-1)?.find(o => o.id === 'model')?.current, 'small')
+    chat.close()
+    await waitFor('the program to end', () => kinds(host).includes('exit'), 15_000)
+    await assert.rejects(chat.setConfig('model', 'big'), /This chat has ended/)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('settings: the older models field is one model option, changed with session/set_model, and a refusal leaves it as it was', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir, 'models')
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+    const host = listen(chat)
+    assert.deepEqual(kinds(host), ['started', 'mode', 'config'])
+    assert.deepEqual(
+      configs(host)[0]?.map(o => [o.id, o.category, o.current, o.values.map(v => v.id).join(',')]),
+      [[MODEL_OPTION, 'model', 'm1', 'm1,m2,m3']],
+    )
+    await chat.setConfig(MODEL_OPTION, 'm2')
+    assert.equal(configs(host).at(-1)?.[0]?.current, 'm2')
+    assert.deepEqual(asked(dir), [{ m: 'session/set_model', p: { sessionId: 'fake-1', modelId: 'm2' } }])
+    await assert.rejects(chat.setConfig(MODEL_OPTION, 'm3'), /Model not found/)
+    assert.equal(configs(host).at(-1)?.[0]?.current, 'm2')
+    chat.close()
+    await waitFor('the program to end', () => kinds(host).includes('exit'), 15_000)
   } finally {
     engine.stopAll()
     clean(dir)
@@ -381,6 +501,88 @@ test('opencode: one turn gives started, text and done', { timeout: 300_000 }, as
     if (cost?.kind === 'cost' && cost.turnUsd !== undefined) assert.ok(Number.isFinite(cost.turnUsd) && cost.turnUsd >= 0)
     assert.ok(seen.some(e => e.kind === 'done'))
     t.diagnostic(`opencode: ${Date.now() - began} ms`)
+    await ended(chat, seen)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+// The settings of a real session cost nothing: no turn is sent, so no tokens are spent.
+test('claude-code: the session offers a model option with more than one choice, and setConfig switches to another model', { timeout: 300_000 }, async t => {
+  const agent = PRESETS.find(a => a.id === 'claude-code')
+  const adapter = agent === undefined ? undefined : onThePath(agent.command)
+  const exe = onThePath(process.platform === 'win32' ? 'claude.exe' : 'claude') ?? [join(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')].find(isFile)
+  if (agent === undefined || adapter === undefined || exe === undefined) {
+    console.log('SKIP claude-code settings: the adapter or the native claude program was not found')
+    t.skip('claude-code is not installed')
+    return
+  }
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, exe), cwd: dir })
+    const seen = listen(chat)
+    const first = configs(seen)[0]
+    assert.ok(first !== undefined, 'the session sent its settings')
+    t.diagnostic(`claude-code settings: ${describeConfig(first)}`)
+    assert.ok(first.every(o => o.values.some(v => v.id === o.current)), 'every setting lists the value it has')
+    const model = first.find(o => o.category === 'model')
+    assert.ok(model !== undefined && model.values.length > 1, 'a model option with more than one choice')
+    // The other models, one after another until the agent takes one: a model this account may not use is refused in words, and that is
+    // the agent's answer, not a fault of the engine. The first four are tried.
+    const refused: string[] = []
+    let took: string | undefined
+    for (const other of model.values.filter(v => v.id !== model.current).slice(0, 4)) {
+      try {
+        await chat.setConfig(model.id, other.id)
+        took = other.id
+        break
+      } catch (error) {
+        refused.push(`${other.id}: ${error instanceof Error ? error.message : 'refused'}`)
+      }
+    }
+    assert.ok(took !== undefined, `the agent took none of the first four other models (${refused.join(' | ')})`)
+    assert.equal(configs(seen).at(-1)?.find(o => o.id === model.id)?.current, took)
+    t.diagnostic(`claude-code: model ${model.current} switched to ${took}${refused.length > 0 ? `, after refusals: ${refused.join(' | ')}` : ''}; settings now ${describeConfig(configs(seen).at(-1) ?? [])}`)
+    await ended(chat, seen)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('opencode: the session offers its settings, and a change of model is taken', { timeout: 300_000 }, async t => {
+  const agent = PRESETS.find(a => a.id === 'opencode')
+  if (agent === undefined || onThePath(agent.command) === undefined) {
+    console.log(`SKIP opencode settings: ${agent?.command ?? 'opencode'} was not found on the PATH`)
+    t.skip('opencode was not found on the PATH')
+    return
+  }
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+    const seen = listen(chat)
+    const first = configs(seen)[0]
+    assert.ok(first !== undefined && first.length > 0, 'the session sent its settings')
+    t.diagnostic(`opencode settings: ${describeConfig(first)}`)
+    assert.ok(first.every(o => o.values.some(v => v.id === o.current)), 'every setting lists the value it has')
+    const model = first.find(o => o.category === 'model')
+    const other = model?.values.find(v => v.id !== model.current)
+    if (model === undefined || other === undefined) {
+      t.diagnostic('opencode offers no second model')
+    } else {
+      // OpenCode keeps the model set through the protocol as the one every new session begins on, so the test puts the model back.
+      try {
+        await chat.setConfig(model.id, other.id)
+        assert.equal(configs(seen).at(-1)?.find(o => o.id === model.id)?.current, other.id)
+        t.diagnostic(`opencode: model switched to the next one; settings now ${describeConfig(configs(seen).at(-1) ?? [])}`)
+      } finally {
+        await chat.setConfig(model.id, model.current)
+      }
+      assert.equal(configs(seen).at(-1)?.find(o => o.id === model.id)?.current, model.current)
+    }
     await ended(chat, seen)
   } finally {
     engine.stopAll()

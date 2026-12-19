@@ -12,7 +12,7 @@ import type { Chat, ChatAgent, ChatEvent, ChatHost, Engine, Limits, Pool, Sessio
 import { CHAT_VIEW, ChatView } from './chat-view'
 import { safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
-import { ANSWER_CHARS, MAX_ASKED, MAX_OWN, QUESTION_CHARS, capOf, gated, importedAs, keyId, mergeImported, poolName, type ChatData, type ChatSettings } from './host-parts'
+import { ANSWER_CHARS, MAX_ASKED, MAX_OWN, QUESTION_CHARS, capOf, configOf, gated, importedAs, keyId, mergeImported, poolName, withConfig, type ChatData, type ChatSettings } from './host-parts'
 import { inFolder, onPath, oneLine } from './lean'
 import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
@@ -178,6 +178,21 @@ export class Host implements ChatHost {
     const want = this.s.defaultPool
     if (agent === undefined || agent.pools.includes(want)) return want
     return agent.pools[0] ?? 'account'
+  }
+
+  // What the owner picked in a chat for this agent (the model, the effort, the speed), as the value's id under the setting's category (or
+  // its id): the pane applies what the agent offers to a new session.
+  preferredConfig(agentId: string): Record<string, string> {
+    return configOf(this.s.chatConfig, agentId)
+  }
+
+  // A pick the owner made in a chat, kept for the next new chat of that agent. Only an agent in the settings is remembered.
+  rememberConfig(agentId: string, key: string, value: string): void {
+    if (this.find(agentId) === undefined) return
+    const next = withConfig(this.s.chatConfig, agentId, key, value)
+    if (next === this.s.chatConfig) return
+    this.s.chatConfig = next
+    this.b.persist()
   }
 
   // The claude.exe the adapter is told to use, only when that file is there: otherwise the adapter finds its own.

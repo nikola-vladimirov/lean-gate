@@ -19,6 +19,10 @@ export const MAX_SESSIONS = 5000
 export const MAX_ASKED = 500
 export const MAX_ENTRIES = 200
 export const MAX_OWN = 1000
+// What is remembered of an agent's settings (model, effort, speed): at most this many for an agent, with a key and a value up to these lengths.
+export const MAX_CONFIG_KEYS = 20
+export const CONFIG_KEY_CHARS = 100
+export const CONFIG_VALUE_CHARS = 200
 
 // ---- What is kept
 
@@ -35,6 +39,9 @@ export interface ChatSettings {
   appRecordsDir: string
   // Empty: look on the PATH, then in ~/.local/bin.
   claudeExe: string
+  // What the owner picked in a chat for each agent (the model, the effort, the speed), as the value's id under the setting's category (or
+  // its id when it has none): a new chat starts with them. Up to 20 settings for an agent.
+  chatConfig: Record<string, Record<string, string>>
 }
 
 export interface ChatData {
@@ -104,6 +111,25 @@ function readCaps(v: unknown): Record<string, number> {
   return Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([id, n]) => (goodId(id) && typeof n === 'number' && Number.isFinite(n) && n > 0 ? [[id, n] as [string, number]] : [])) : [])
 }
 
+const plainText = (s: string): boolean => !Array.from(s).some(c => c.charCodeAt(0) < 32)
+// A remembered setting's key (its category, or its id) and value (a value's id): short, one line, and a key that cannot reach the prototype.
+const goodKey = (k: string): boolean => k !== '' && k.length <= CONFIG_KEY_CHARS && !NOT_IDS.has(k) && plainText(k)
+const goodValue = (x: string): boolean => x !== '' && x.length <= CONFIG_VALUE_CHARS && plainText(x)
+
+// What one agent remembers: the first 20 settings that are well formed.
+const readValues = (v: unknown): Record<string, string> =>
+  Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([k, x]) => (goodKey(k) && typeof x === 'string' && goodValue(x) ? [[k, x] as [string, string]] : [])).slice(0, MAX_CONFIG_KEYS) : [])
+
+// What is remembered for each agent. An agent that keeps nothing well formed is left out.
+function readConfig(v: unknown): Record<string, Record<string, string>> {
+  const rows: [string, Record<string, string>][] = []
+  for (const [id, values] of isObj(v) ? Object.entries(v) : []) {
+    const kept = readValues(values)
+    if (goodId(id) && Object.keys(kept).length > 0) rows.push([id, kept])
+  }
+  return Object.fromEntries(rows.slice(0, MAX_AGENTS))
+}
+
 function readLedger(v: unknown): LedgerData {
   const o = isObj(v) ? v : {}
   const days = isObj(o.days) ? Object.entries(o.days).filter(([day, b]) => DAY.test(day) && isObj(b)).slice(-MAX_DAYS) : []
@@ -160,6 +186,7 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
       noteDelaySec: delay === undefined ? 15 : Math.min(3600, Math.max(0, delay)),
       appRecordsDir: str(o.appRecordsDir, 500)?.trim() ?? appRecordsDefault,
       claudeExe: str(o.claudeExe, 500)?.trim() ?? '',
+      chatConfig: readConfig(o.chatConfig),
     },
     data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) },
   }
@@ -172,6 +199,36 @@ export const withCap = (caps: Record<string, number>, agentId: string, usd: numb
   ...Object.fromEntries(Object.entries(caps).filter(([id]) => id !== agentId)),
   ...(usd > 0 ? { [agentId]: usd } : {}),
 })
+
+type Config = Record<string, Record<string, string>>
+
+// What is remembered for one agent, as a copy the caller may change.
+export const configOf = (config: Config, agentId: string): Record<string, string> => ({ ...Object.entries(config).find(([id]) => id === agentId)?.[1] })
+
+// The remembered settings with one value set for one agent. The same object comes back when nothing changes (the value is there
+// already, or the agent id, the key or the value is not one that is kept), so the caller need not save. An agent keeps its newest 20.
+export function withConfig(config: Config, agentId: string, key: string, value: string): Config {
+  if (!goodId(agentId) || !goodKey(key) || !goodValue(value)) return config
+  const mine = Object.entries(configOf(config, agentId))
+  if (mine.some(([k, v]) => k === key && v === value)) return config
+  const set: [string, string] = [key, value]
+  const next = Object.fromEntries([...mine.filter(([k]) => k !== key), set].slice(-MAX_CONFIG_KEYS))
+  return { ...Object.fromEntries(Object.entries(config).filter(([id]) => id !== agentId)), [agentId]: next }
+}
+
+// The remembered settings without one of an agent's (the key given), or without any of them. The last one leaves no empty entry.
+export function withoutConfig(config: Config, agentId: string, key?: string): Config {
+  const rest = Object.entries(config).filter(([id]) => id !== agentId)
+  const left = Object.entries(configOf(config, agentId)).filter(([k]) => key !== undefined && k !== key)
+  const mine: [string, Record<string, string>][] = left.length > 0 ? [[agentId, Object.fromEntries(left)]] : []
+  return Object.fromEntries([...rest, ...mine])
+}
+
+// What an agent remembers, in words for the settings page: the model first, then the others in the order they were set.
+export function configWords(values: Record<string, string>): string {
+  const rows = Object.entries(values)
+  return [...rows.filter(([k]) => k === 'model'), ...rows.filter(([k]) => k !== 'model')].map(([k, v]) => `${k.replace(/_/g, ' ')} ${v}`).join(', ')
+}
 
 // Agent Client's own ids for the agents this plugin knows under another id.
 const AGENT_CLIENT_IDS = new Map([
@@ -231,6 +288,7 @@ export function gated(chat: Chat, check: () => void): Chat {
     },
     answer: (askId, optionId) => chat.answer(askId, optionId),
     setMode: mode => chat.setMode(mode),
+    setConfig: (optionId, value) => chat.setConfig(optionId, value),
     stop: () => chat.stop(),
     close: () => chat.close(),
     on: listener => chat.on(listener),

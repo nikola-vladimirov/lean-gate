@@ -212,6 +212,27 @@
   cursor: not-allowed;
 }
 
+/* The settings the agent offers (model, effort, speed): one small dropdown each, with its name in front. The box itself takes no
+   room, so each dropdown wraps in the header like any other control. */
+.lgc-chat-config {
+  display: contents;
+}
+
+.lgc-chat-cfg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lgc-chat-cfg-name {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-chat-cfg select {
+  max-width: 12em;
+}
+
 /* The 5-hour and 7-day limit bars. The sessions pane draws the same markup, so these rules serve both panes. */
 .lgc-limits {
   display: flex;

@@ -103,24 +103,40 @@ test('pane: headings, lists, quotes, tables, rules, emphasis and line breaks', (
   expect(words(parseInline('see <https://example.com/a> and [docs](https://example.com/d "Title")'))).toBe('see <link https://example.com/a -> https://example.com/a> and <link docs -> https://example.com/d>')
 })
 
+// The time of `run` on a text of about 50 KB and of 500 KB (the best of three runs each). Linear work takes about 10 times as long on the
+// larger one and quadratic work about 100 times, so the ratio catches the second; a ratio, not a fixed time, so a slow or busy runner
+// does not fail it. The ceiling catches a hang.
+function linear(make: (size: number) => string, run: (text: string) => unknown): void {
+  const time = (text: string): number => {
+    let best = Number.POSITIVE_INFINITY
+    for (let k = 0; k < 3; k++) {
+      const t = performance.now()
+      run(text)
+      best = Math.min(best, performance.now() - t)
+    }
+    return best
+  }
+  const small = time(make(50_000))
+  const large = time(make(500_000))
+  expect(large).toBeLessThan(Math.max(small, 1) * 20)
+  expect(large).toBeLessThan(2000)
+}
+const times = (unit: string, size: number): string => unit.repeat(Math.ceil(size / unit.length))
+
 test('pane: deep nesting and long unclosed marks stay quick and end as text', () => {
   const deep = parseMd('>'.repeat(50) + ' x')
   expect(JSON.stringify(deep)).toContain('x')
-  const stars = '*a '.repeat(20000)
-  const t0 = Date.now()
-  parseInline(stars)
-  parseInline('['.repeat(20000))
-  parseInline('`'.repeat(3) + 'x'.repeat(5) + ' `` '.repeat(5000))
-  expect(Date.now() - t0).toBeLessThan(2000)
+  linear(n => times('*a ', n), parseInline)
+  linear(n => times('[', n), parseInline)
+  linear(n => `\`\`\`xxxxx${times(' `` ', n)}`, parseInline)
 })
 
 test('pane: the inputs review 2 timed take time in line with their size', () => {
-  const t0 = Date.now()
-  parseInline(`${'['.repeat(100_000)}](x)`)
-  parseInline(Array.from({ length: 600 }, (_, i) => `${'`'.repeat(i + 1)}x`).join(' '))
-  parseInline(`${'<https://a'.repeat(50_000)}>`)
-  parseInline('*a* '.repeat(50_000))
-  expect(Date.now() - t0).toBeLessThan(1000)
+  linear(n => `${times('[', n)}](x)`, parseInline)
+  // backtick runs of rising length: about sqrt(2n) runs make n characters
+  linear(n => Array.from({ length: Math.round(Math.sqrt(2 * n)) }, (_, i) => `${'`'.repeat(i + 1)}x`).join(' '), parseInline)
+  linear(n => `${times('<https://a', n)}>`, parseInline)
+  linear(n => times('*a* ', n), parseInline)
   // the links and code spans that matter still come out right
   expect(words(parseInline('[a [b] c](https://x.example/(1)) and `` a`b ``'))).toBe('<link a [b] c -> https://x.example/(1)> and <code> a`b </code>')
 })
@@ -165,15 +181,9 @@ test('pane: a message drawn piece by piece as it streams gives the same blocks a
   expect(finishedUpTo('a\r\rb\r\n', 0)).toBe(3)
   expect(finishedUpTo('a\n\r', 0)).toBe(0)
   // a long text with no \r, or with no \n (lone \r line ends, also inside an open fence where the cut never moves), is still read once
-  const t0 = Date.now()
-  finishedUpTo('line\n'.repeat(200_000), 0)
-  expect(Date.now() - t0).toBeLessThan(1000)
-  const crOnly = 'x\r'.repeat(250_000)
-  expect(crOnly.length).toBe(500_000)
-  const t1 = Date.now()
-  finishedUpTo(crOnly, 0)
-  finishedUpTo(`\`\`\`\r${crOnly}`, 0)
-  expect(Date.now() - t1).toBeLessThan(100)
+  linear(n => times('line\n', n), t => finishedUpTo(t, 0))
+  linear(n => times('x\r', n), t => finishedUpTo(t, 0))
+  linear(n => `\`\`\`\r${times('x\r', n)}`, t => finishedUpTo(t, 0))
   // all three line ends mixed: the cut lands on d, the start of the last block before the line still growing
   expect(finishedUpTo('a\r\rb\r\nc\n\nd\re', 0)).toBe(9)
 })

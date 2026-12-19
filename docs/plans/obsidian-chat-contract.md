@@ -203,3 +203,27 @@ What the fixes of `.lean-gate-briefs/chat/review-2.md` changed; where it differs
 - **Answer cache.** The entry is decided when the message is sent (`sentEntry`): no earlier turn, no summary along, not a reopened session, under the agent that answers it. After a cached hit the next message carries `cachedHandoff(question, answer)` in front.
 - **Writes.** On Windows only a part that can be the 8.3 short name of a barred folder is refused (`.obsidian`, the last part of each `noWrite` folder; the host now also names the plugin's own folder): its first five letters, up to four more, `~` and a number. Other `~digit` names are allowed.
 - **Streaming.** `finishedUpTo` ends a line at `\n`, `\r\n` or a lone `\r`, as `parseMd` does; a `\r` at the very end is not an end yet.
+
+## Addendum 2026-12-19: model and session settings picker (owner: "where is my model picker")
+
+Agents offer per-session settings through ACP `configOptions` (in the `session/new`, `session/load` or `session/resume` result, and pushed by `config_option_update`), set with `session/set_config_option`. claude-agent-acp offers categories `model`, `thought_level` (effort), `speed` and `mode`; other agents may offer `model` only, or the older `models` field (`availableModels`, `currentModelId`, set with `session/set_model`).
+
+`chat-types.ts` additions:
+
+```ts
+export interface ConfigValue { id: string; name: string; description?: string }
+export interface ConfigOption { id: string; name: string; category?: string; current: string; values: ConfigValue[] }
+// ChatEvent gains:
+//   | { kind: 'config'; options: ConfigOption[] }     // the full current list, sent on start and on every change
+// Chat gains:
+//   setConfig(optionId: string, value: string): Promise<void>
+// ChatHost gains:
+//   preferredConfig(agentId: string): Record<string, string>          // category (or option id) -> value id remembered for this agent
+//   rememberConfig(agentId: string, key: string, value: string): void // key = category when present, else option id
+```
+
+Engine: maps `configOptions` of select type to `ConfigOption` (other types ignored); maps the older `models` field to one option `{ id: '__model', name: 'Model', category: 'model', ... }` whose `setConfig` calls `session/set_model`; replays the latest `config` event to every listener like `started`; `setConfig` refuses an unknown option or value, and is allowed between turns only (a running turn rejects with a clear message).
+
+Pane: one compact dropdown per option in the header (model first, then thought_level, speed, others; mode stays where it is if the agent also sends it as a config option, no duplicate), disabled while a turn runs; a change calls `chat.setConfig` then `host.rememberConfig`. After a new session starts (not a resume), the pane applies `host.preferredConfig(agent)` values the agent offers, silently skipping ones it does not. The session price line and the "Next turn" line name the model in use.
+
+Host: stores `chatConfig: Record<agentId, Record<key, value>>` in settings (validated, bounded to 20 keys per agent, values up to 200 chars); settings tab shows the remembered model per agent with a "Forget" button.

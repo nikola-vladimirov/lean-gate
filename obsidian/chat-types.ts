@@ -16,6 +16,9 @@ export interface Option { id: string; name: string; kind: string }
 export interface Command { name: string; description: string; hint?: string }
 export interface Caps { images: boolean; load: boolean; list: boolean; subagents: boolean; quota: boolean }
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface ConfigValue { id: string; name: string; description?: string }
+// A setting of the session that the agent lets the owner choose (model, effort, speed, mode, ...): current is the id of one of values.
+export interface ConfigOption { id: string; name: string; category?: string; current: string; values: ConfigValue[] }
 
 export type ChatEvent =
   | { kind: 'started'; sessionId: string; agent: string; pool: Pool; caps: Caps }
@@ -26,6 +29,7 @@ export type ChatEvent =
   | { kind: 'commands'; commands: Command[] }
   | { kind: 'mode'; mode: string; modes: string[] }
   | { kind: 'limits'; limits: Limits }
+  | { kind: 'config'; options: ConfigOption[] }   // the full current list of settings, sent at the start and on every change
   | { kind: 'cost'; turnUsd?: number; sessionUsd?: number; tokens?: Tokens }
   | { kind: 'busy'; busy: boolean }             // a prompt turn began (true) or ended (false), whoever sent it
   | { kind: 'done'; stop: string }
@@ -41,6 +45,7 @@ export interface Chat {
   send(text: string, images?: Attachment[]): Promise<void>
   answer(askId: string, optionId: string | undefined): void   // undefined = cancelled
   setMode(mode: string): Promise<void>
+  setConfig(optionId: string, value: string): Promise<void>   // between turns only: a turn running rejects; an unknown option or value rejects
   stop(): Promise<void>
   close(): void
   on(listener: (e: ChatEvent) => void): () => void
@@ -96,4 +101,6 @@ export interface ChatHost {
   noteOpen(): string | undefined   // path of the open note in the vault, relative to the vault
   setChatReady(ready: boolean): void   // the pane: true while a chat is open and waiting for the owner (the note timer may speak), else false
   noteAsked(path: string): void   // the pane: the owner asked about this note, so the timer does not send its path as well
+  preferredConfig(agentId: string): Record<string, string>   // category (or option id) -> value id remembered for this agent
+  rememberConfig(agentId: string, key: string, value: string): void   // key = category when present, else option id
 }

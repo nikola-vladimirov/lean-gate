@@ -26,6 +26,9 @@ import {
 import {
   askOf,
   capsOf,
+  changeOf,
+  changed,
+  errorText,
   insideRoot,
   launchFor,
   limitsOf,
@@ -35,6 +38,7 @@ import {
   promptOf,
   resumeHow,
   rowsOf,
+  startConfig,
   startProblem,
   turnDone,
   turnFailed,
@@ -47,7 +51,7 @@ import { isFile, readHead } from './run'
 
 const WIN = process.platform === 'win32'
 // How long each step may take before the agent counts as not answering. A turn has no limit: the owner stops it.
-const WAIT = { init: 30_000, open: 90_000, replay: 600_000, quota: 8_000, list: 20_000 } as const
+const WAIT = { init: 30_000, open: 90_000, replay: 600_000, quota: 8_000, list: 20_000, config: 30_000 } as const
 const MAX_STDERR = 4096
 // Events kept for a listener that attaches later (the replay of an old session can be long); when full, the oldest DROP_HELD go at once.
 const MAX_HELD = 20_000
@@ -204,8 +208,8 @@ class AcpChat implements Chat {
   // What the agent says before the first message (the start, the modes, the replay of a saved session) is kept, and every listener that
   // attaches is given it in order, so the host and the pane both see the start. It is dropped when the first message goes.
   private held: ChatEvent[] | undefined = []
-  // The start and the latest mode and commands are kept apart from `held`, so a long replay that fills it never pushes them out.
-  private readonly pinned = new Map<'started' | 'mode' | 'commands', ChatEvent>()
+  // The start and the latest mode, commands and settings are kept apart from `held`, so a long replay that fills it never pushes them out.
+  private readonly pinned = new Map<'started' | 'mode' | 'commands' | 'config', ChatEvent>()
   private busy = false
   private closed = false
   private exited = false
@@ -258,6 +262,7 @@ class AcpChat implements Chat {
     this.map.root = made.sessionId
     this.emit(this.started())
     this.emitModes(made)
+    this.emitSettings(made)
   }
 
   // A saved session: `started` goes first, so the pane is ready for the replay of the conversation that follows.
@@ -273,6 +278,7 @@ class AcpChat implements Chat {
           ? await this.agent.request(methods.agent.session.load, { sessionId: id, cwd: this.o.cwd, mcpServers: [] }, within(WAIT.replay))
           : await this.agent.request(methods.agent.session.resume, { sessionId: id, cwd: this.o.cwd, mcpServers: [] }, within(WAIT.open))
       this.emitModes(reply)
+      this.emitSettings(reply)
     } finally {
       this.map.replay = false
     }
@@ -306,6 +312,11 @@ class AcpChat implements Chat {
     this.emit({ kind: 'mode', mode: m.mode, modes: [...m.modes] })
   }
 
+  // The settings the session offers (model, effort, ...), from the answer to session/new, load or resume.
+  private emitSettings(answer: unknown): void {
+    for (const e of startConfig(this.map, answer)) this.emit(e)
+  }
+
   // The bars: asked once when the chat opens, and after a refusal; the agent pushes the rest.
   private async refreshLimits(): Promise<void> {
     if (!this.caps.quota) return
@@ -335,7 +346,7 @@ class AcpChat implements Chat {
 
   // Chunks of one message that are kept are joined, so a long replay is a few events, not thousands.
   private hold(held: ChatEvent[], e: ChatEvent): void {
-    if (e.kind === 'started' || e.kind === 'mode' || e.kind === 'commands') {
+    if (e.kind === 'started' || e.kind === 'mode' || e.kind === 'commands' || e.kind === 'config') {
       this.pinned.set(e.kind, e)
       return
     }
@@ -416,6 +427,25 @@ class AcpChat implements Chat {
     if (this.map.modes.length > 0 && !this.map.modes.includes(mode)) throw new Error(`${mode} is not a mode of this chat agent.`)
     await this.agent.request(methods.agent.session.setMode, { sessionId: this.sessionId, modeId: mode })
     this.emit({ kind: 'mode', mode, modes: [...this.map.modes] })
+  }
+
+  // Changes a setting of the session (the model, the effort, ...) between turns. An option or value the agent did not offer is refused
+  // here, and what the agent refuses says why. Every listener is then told the settings as they are now.
+  async setConfig(optionId: string, value: string): Promise<void> {
+    if (this.closed || this.exited) throw new Error('This chat has ended.')
+    if (this.busy) throw new Error('A turn is running. Change this setting when it has ended, or stop it first.')
+    const change = changeOf(this.map, optionId, value)
+    if ('problem' in change) throw new Error(change.problem)
+    try {
+      // The older `models` field has its own request, which the protocol library does not know by name.
+      const answer =
+        change.route === 'model'
+          ? await this.agent.request<unknown, { sessionId: string; modelId: string }>('session/set_model', { sessionId: this.sessionId, modelId: value }, within(WAIT.config))
+          : await this.agent.request(methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: optionId, value }, within(WAIT.config))
+      for (const e of changed(this.map, answer, optionId, value)) this.emit(e)
+    } catch (error) {
+      throw new Error(errorText(error), { cause: error })
+    }
   }
 
   async stop(): Promise<void> {

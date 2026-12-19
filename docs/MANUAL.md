@@ -83,7 +83,7 @@ Contents table below: open only the section you need.
   - 1208-1211: Commands
   - 1212-1219: What it reads, and how much
   - 1220-1227: Not built yet (P5 as built)
-- 1228-1324: Chat in Obsidian (4.0)
+- 1228-1330: Chat in Obsidian (4.0)
   - 1232-1237: What it needs
   - 1238-1252: Chat agents and pools
   - 1253-1260: API keys and the daily limit
@@ -91,72 +91,72 @@ Contents table below: open only the section you need.
   - 1267-1273: Saving tokens
   - 1274-1281: The open note
   - 1282-1288: The Sessions pane
-  - 1289-1292: In the chat itself
-  - 1293-1306: Commands and settings
-  - 1307-1310: One rules file for the other agents
-  - 1311-1314: Health checks the adapter
-  - 1315-1320: What it does not do
-  - 1321-1324: Where its data is, and how it is tested
-- 1325-1386: Memory: three homes and layers
-  - 1327-1340: Homes and inboxes
-  - 1341-1360: Merging at session end and session start
-  - 1361-1370: Layered memory
-  - 1371-1386: Commands
-- 1387-1434: Tokens: session start, ledger and limits
-  - 1389-1394: What a fresh chat really costs
-  - 1395-1402: Session-start budget and the start card
-  - 1403-1410: The ledger and capped delegation output
-  - 1411-1418: Token-saving rules
-  - 1419-1424: AGENTS.md and MCP servers at start
-  - 1425-1434: Commands
-- 1435-1469: Text rules and end-of-turn rules
-  - 1437-1442: The text rules and banned phrases
-  - 1443-1450: Write-time prose rules
-  - 1451-1457: End-of-turn reply checks
-  - 1458-1469: Rule levels
-- 1470-1586: Releases
-  - 1472-1490: Recipes in `AGENTS.md`
-  - 1491-1514: The step library
-  - 1515-1530: The walk
-  - 1531-1547: Reviews and findings
-  - 1548-1561: Audits and checks
-  - 1562-1571: Release rules
-  - 1572-1586: Commands
-- 1587-1649: Settings repo, setup and other apps
-  - 1591-1600: The settings repo (D9)
-  - 1601-1620: First-run setup and tracker presets (D13)
-  - 1621-1624: Other agent apps (D49)
-  - 1625-1634: Settings views (D51)
-  - 1635-1649: Commands
-- 1650-1682: Project setup and the mandatory gate
-  - 1654-1666: Detect first (D14)
-  - 1667-1670: The mandatory gate (D8, D65 G4)
-  - 1671-1682: Commands
-- 1683-1722: Project templates (4.0)
-- 1723-1762: The project card (4.0)
-  - 1738-1741: Waiting on you (D45)
-  - 1742-1747: Setup questions (D46)
-  - 1748-1751: Two-read check (D47)
-  - 1752-1755: Shared folders on the card (D50)
-  - 1756-1762: Skill links and guards by type (D15, D16)
-- 1763-1815: Health and housekeeping (4.0)
-  - 1785-1791: Every Fix
-  - 1792-1799: Archives (D18)
-  - 1800-1803: The PATH and the launchers (D19)
-  - 1804-1807: Housekeeping (D18, Q6)
-  - 1808-1815: Commands
-- 1816-1879: WordPress standards updates (4.0)
-  - 1820-1837: The record
-  - 1838-1846: Where it shows
-  - 1847-1856: The nudge at session start (D14)
-  - 1857-1871: The update (D15, D16)
-  - 1872-1879: Commands
-- 1880-1998: Configuration
-  - 1937-1975: Trackers
-  - 1976-1998: Files
-- 1999-2049: CLI reference
-- 2050-2078: Hooks and helpers
-- 2079-2108: Skills and vendored tools
+  - 1289-1298: In the chat itself
+  - 1299-1312: Commands and settings
+  - 1313-1316: One rules file for the other agents
+  - 1317-1320: Health checks the adapter
+  - 1321-1326: What it does not do
+  - 1327-1330: Where its data is, and how it is tested
+- 1331-1392: Memory: three homes and layers
+  - 1333-1346: Homes and inboxes
+  - 1347-1366: Merging at session end and session start
+  - 1367-1376: Layered memory
+  - 1377-1392: Commands
+- 1393-1440: Tokens: session start, ledger and limits
+  - 1395-1400: What a fresh chat really costs
+  - 1401-1408: Session-start budget and the start card
+  - 1409-1416: The ledger and capped delegation output
+  - 1417-1424: Token-saving rules
+  - 1425-1430: AGENTS.md and MCP servers at start
+  - 1431-1440: Commands
+- 1441-1475: Text rules and end-of-turn rules
+  - 1443-1448: The text rules and banned phrases
+  - 1449-1456: Write-time prose rules
+  - 1457-1463: End-of-turn reply checks
+  - 1464-1475: Rule levels
+- 1476-1592: Releases
+  - 1478-1496: Recipes in `AGENTS.md`
+  - 1497-1520: The step library
+  - 1521-1536: The walk
+  - 1537-1553: Reviews and findings
+  - 1554-1567: Audits and checks
+  - 1568-1577: Release rules
+  - 1578-1592: Commands
+- 1593-1655: Settings repo, setup and other apps
+  - 1597-1606: The settings repo (D9)
+  - 1607-1626: First-run setup and tracker presets (D13)
+  - 1627-1630: Other agent apps (D49)
+  - 1631-1640: Settings views (D51)
+  - 1641-1655: Commands
+- 1656-1688: Project setup and the mandatory gate
+  - 1660-1672: Detect first (D14)
+  - 1673-1676: The mandatory gate (D8, D65 G4)
+  - 1677-1688: Commands
+- 1689-1728: Project templates (4.0)
+- 1729-1768: The project card (4.0)
+  - 1744-1747: Waiting on you (D45)
+  - 1748-1753: Setup questions (D46)
+  - 1754-1757: Two-read check (D47)
+  - 1758-1761: Shared folders on the card (D50)
+  - 1762-1768: Skill links and guards by type (D15, D16)
+- 1769-1821: Health and housekeeping (4.0)
+  - 1791-1797: Every Fix
+  - 1798-1805: Archives (D18)
+  - 1806-1809: The PATH and the launchers (D19)
+  - 1810-1813: Housekeeping (D18, Q6)
+  - 1814-1821: Commands
+- 1822-1885: WordPress standards updates (4.0)
+  - 1826-1843: The record
+  - 1844-1852: Where it shows
+  - 1853-1862: The nudge at session start (D14)
+  - 1863-1877: The update (D15, D16)
+  - 1878-1885: Commands
+- 1886-2004: Configuration
+  - 1943-1981: Trackers
+  - 1982-2004: Files
+- 2005-2055: CLI reference
+- 2056-2084: Hooks and helpers
+- 2085-2114: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the panel, the rules, the settings, the command line, the hooks and the bundled tools. Version 2.1.0. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -1290,6 +1290,8 @@ One list of sessions: those of every enabled agent that can list its own (asked 
 
 The agent's own permission options show as buttons, and Stop cancels the turn. Working and Stop follow the turn as the agent reports it, also for the turn the open note timer sends; text the agent writes with no turn running is shown and never locks the message box. Opening another session or a new chat while a turn runs asks first. A mode picker appears when the agent has modes (such as plan), and the agent's slash commands are offered while you type `/`. A picture pasted or dropped on the pane is sent to agents that take pictures, scaled to 1,568 pixels on the long side; a note dragged from the file list goes in as its path only. A Claude Code subagent shows as a card with its steps, under the tool call that started it.
 
+**Model and settings.** When the agent offers settings for a session, the header has one dropdown for each, the model first: Claude Code offers the model, the effort (thought level) and the speed, and another agent may offer the model only. A dropdown is dimmed while a turn runs, and a change applies to the session you are in. What you pick is remembered for that agent, and a new chat starts with it where the agent still offers it; a session you resume keeps its own. The price line and the Next turn line name the model in use. Under each agent, Settings has a row for what is remembered, with a Forget button, so a new chat starts with the agent's own choices again.
+
 Text from the agent is drawn by the pane itself, a finished block once and only the block still growing again while the answer streams in, never as HTML and never through Obsidian's own Markdown renderer (whose code block processors, such as Dataview's JavaScript queries, would run what an agent wrote). Paragraphs, headings, lists, quotes, bold, italic, code and rules look as usual; a code block is plain text with its language as a label; a table is plain text rows. A picture, HTML, an embed (`![[...]]`) or a wikilink stays text and is never loaded. A link shows its words and its address, and opens only when you click it, only for an `http` or `https` address, after a window that names the site.
 
 The agent's file requests stay inside the chat's folder, and never reach a `.obsidian` folder or the vault's settings folder, even when the chat's folder is the vault: Obsidian's settings and every plugin's code live there. Both the path as written and its real path (a link or junction followed) are checked, without case and without the dots and spaces Windows drops from the end of a name, and on Windows a name that can be the short 8.3 name of `.obsidian`, the vault's settings folder or this plugin's folder (such as `OBSIDI~1` or `LEAN-G~1`) is refused. Any other name with a `~` and a digit, such as a vault called `Notes~2024`, is an ordinary name. A program is never looked up in a relative PATH folder (such as `.`, or `\tools`, which is relative to a drive), which could be the chat's own folder.
@@ -1306,7 +1308,7 @@ Commands: New chat, Open sessions, and Ask about this note (also in the editor a
 | Claude app sessions folder | Where the app's session records are read from. Empty leaves them out. |
 | Path to claude.exe | The native program the Claude Code chat runs. Empty looks on the PATH, then in `.local/bin`. |
 | Import from Agent Client | Copies the command, arguments and switch of its agents. |
-| For each agent | The switch; Command; Arguments; Pays with (Account only, API key only, or both, for an agent that has a key variable); Daily API limit (USD); Set API key. |
+| For each agent | The switch; Command; Arguments; Pays with (Account only, API key only, or both, for an agent that has a key variable); Remembered model and settings (with Forget); Daily API limit (USD); Set API key. |
 
 ### One rules file for the other agents
 

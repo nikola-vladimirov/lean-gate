@@ -9,7 +9,7 @@ import { createEngine } from './chat'
 import type { ChatAgent, Engine } from './chat-types'
 import { CHAT_VIEW, ChatView } from './chat-view'
 import { Host, ask, defaultClaudeExe, type HostBacking } from './host'
-import { capOf, readChat, withCap, type ChatData, type ChatSettings } from './host-parts'
+import { capOf, configOf, configWords, readChat, withCap, withoutConfig, type ChatData, type ChatSettings } from './host-parts'
 import {
   DEFAULT_SETTINGS,
   LIST_HEALTH,
@@ -625,6 +625,22 @@ class LeanGateSettings extends PluginSettingTab {
           a.args = value.split(/\s+/).filter(x => x !== '')
           save()
         }),
+      )
+    // The model, the effort and the speed are picked in the chat header; the pick is kept for this agent, and a new chat starts with it.
+    const kept = configOf(s.chatConfig, a.id)
+    const none = Object.keys(kept).length === 0
+    new Setting(containerEl)
+      .setName(`${a.name}: remembered model and settings`)
+      .setDesc(none ? 'Nothing yet. Pick a model in the chat header, and the next new chat starts with it.' : `New chats start with: ${configWords(kept)}. A session you resume keeps its own.`)
+      .addButton(button =>
+        button
+          .setButtonText('Forget')
+          .setDisabled(none)
+          .onClick(() => {
+            s.chatConfig = withoutConfig(s.chatConfig, a.id)
+            save()
+            this.display()
+          }),
       )
     // An agent without a key variable has no API pool to offer.
     if (a.keyVars.length === 0) return

@@ -2,7 +2,7 @@
 // its quota and cost reports become bars and prices, how a limit refusal is told from other errors, how a program is started on
 // Windows, and which files an agent may touch. Everything here comes from another program, so each value is narrowed before it is
 // used and a shape that does not fit is skipped, never guessed at. No obsidian and no node imports, so `claude plugin test .` runs it.
-import type { Attachment, Caps, ChatEvent, Command, Limit, Limits, Option, SessionRow, Tokens } from './chat-types'
+import type { Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, Limit, Limits, Option, SessionRow, Tokens } from './chat-types'
 
 type Rec = Record<string, unknown>
 const isObj = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -65,6 +65,8 @@ export interface MapState {
   tools: Map<string, { title: string; status: string; detail?: string; toolKind?: string }>
   kids: Map<string, { name: string; state: string; parentTool?: string }>
   modes: string[]
+  // The settings the session offers now (model, effort, ...), as the pane was last told.
+  config: ConfigOption[]
   turn: boolean
   // True while an agent replays a saved session: the cost it reports then is history, not spending.
   replay: boolean
@@ -85,6 +87,7 @@ export const newState = (): MapState => ({
   tools: new Map(),
   kids: new Map(),
   modes: [],
+  config: [],
   turn: false,
   replay: false,
   cost: { kids: new Map(), moved: false },
@@ -232,6 +235,109 @@ function commands(u: Rec): ChatEvent[] {
   return [{ kind: 'commands', commands: out }]
 }
 
+// ---- The settings a session offers (model, effort, speed, mode, ...): the `configOptions` of select type, or the older `models` field
+
+// The id of the option made from the older `models` field of an answer: it is set with `session/set_model`, not `session/set_config_option`.
+export const MODEL_OPTION = '__model'
+const MAX_SETTINGS = 20
+// A model list can be long: an agent that offers every model of every provider lists some hundreds.
+const MAX_CHOICES = 500
+
+const isModel = (o: ConfigOption): boolean => o.category === 'model' || o.id === 'model'
+
+// The choices of a select option: its values, or the values inside its groups, each once.
+function choices(options: unknown): ConfigValue[] {
+  const out: ConfigValue[] = []
+  const seen = new Set<string>()
+  const add = (v: unknown): void => {
+    const o = rec(v)
+    const id = str(o.value)
+    if (id === undefined || id === '' || seen.has(id) || out.length >= MAX_CHOICES) return
+    seen.add(id)
+    const description = clip(plain(str(o.description) ?? ''), 300)
+    out.push({ id, name: clip(plain(str(o.name) ?? ''), 120) || id, ...(description === '' ? {} : { description }) })
+  }
+  for (const item of list(options)) {
+    const inner = rec(item).options
+    if (Array.isArray(inner)) inner.forEach(v => add(v))
+    else add(item)
+  }
+  return out
+}
+
+function selectOf(v: unknown): ConfigOption | undefined {
+  const o = rec(v)
+  const id = str(o.id)
+  const current = str(o.currentValue)
+  // A boolean option (and a type this plugin does not know) is left out, as is one with nothing to choose.
+  if (id === undefined || id === '' || current === undefined || (o.type !== undefined && o.type !== 'select')) return undefined
+  const values = choices(o.options)
+  if (values.length === 0) return undefined
+  // An agent can run a value it does not list: the owner still sees what is chosen.
+  if (current !== '' && !values.some(x => x.id === current)) values.unshift({ id: current, name: clip(plain(current), 120) })
+  const category = str(o.category)
+  return { id, name: clip(plain(str(o.name) ?? ''), 80) || id, ...(category === undefined || category === '' ? {} : { category }), current, values }
+}
+
+// The select options of a `configOptions` list, in the agent's order.
+export function configOf(options: unknown): ConfigOption[] {
+  const out: ConfigOption[] = []
+  for (const item of list(options)) {
+    const o = selectOf(item)
+    if (o !== undefined && out.length < MAX_SETTINGS && !out.some(x => x.id === o.id)) out.push(o)
+  }
+  return out
+}
+
+// What an answer (to session/new, load or resume) lets the owner choose: its `configOptions`, and, when none of them is the model, the
+// older `models` field as one option of its own.
+export function settingsOf(answer: unknown): ConfigOption[] {
+  const a = rec(answer)
+  const options = configOf(a.configOptions)
+  if (options.some(isModel)) return options
+  const models = rec(a.models)
+  const old = selectOf({
+    id: MODEL_OPTION,
+    name: 'Model',
+    category: 'model',
+    currentValue: models.currentModelId,
+    options: list(models.availableModels).map(m => ({ value: rec(m).modelId, name: rec(m).name, description: rec(m).description })),
+  })
+  return old === undefined ? options : [old, ...options]
+}
+
+// A new list of settings from the agent: the option made from `models` stays unless the list has a model of its own.
+function setting(s: MapState, next: ConfigOption[]): ChatEvent[] {
+  const kept = next.some(isModel) ? [] : s.config.filter(o => o.id === MODEL_OPTION)
+  s.config = [...kept, ...next]
+  return [{ kind: 'config', options: [...s.config] }]
+}
+
+// The settings at the start of a session: an event only when there are any.
+export function startConfig(s: MapState, answer: unknown): ChatEvent[] {
+  s.config = settingsOf(answer)
+  return s.config.length === 0 ? [] : [{ kind: 'config', options: [...s.config] }]
+}
+
+// Which request makes a change, or why it is refused: an option the agent did not offer, or a value it did not list.
+export type Change = { route: 'config' | 'model' } | { problem: string }
+
+export function changeOf(s: MapState, optionId: string, value: string): Change {
+  const option = s.config.find(o => o.id === optionId)
+  if (option === undefined) return { problem: `${clip(plain(optionId), 40)} is not a setting of this chat agent.` }
+  if (!option.values.some(v => v.id === value)) return { problem: `${clip(plain(value), 60)} is not a choice of ${option.name}.` }
+  return { route: optionId === MODEL_OPTION ? 'model' : 'config' }
+}
+
+// The settings after the agent took a change: the full list it answered with (a change can add or take away other settings, as a model
+// without effort levels does), else the list it had with the new value in place.
+export function changed(s: MapState, answer: unknown, optionId: string, value: string): ChatEvent[] {
+  const next = configOf(rec(answer).configOptions)
+  if (next.length > 0) return setting(s, next)
+  s.config = s.config.map(o => (o.id === optionId ? { ...o, current: value } : o))
+  return [{ kind: 'config', options: [...s.config] }]
+}
+
 // What a running total spent since the highest one before it: the difference, or the whole total when there is none or the counter went
 // back (it started again). Counting too much is the safe side for a spending cap.
 export function spentSince(before: number | undefined, total: number): number {
@@ -293,6 +399,9 @@ function byKind(s: MapState, kind: string | undefined, u: Rec, sid: string, chil
       const mode = str(u.currentModeId)
       return mode === undefined ? [] : [{ kind: 'mode', mode, modes: [...s.modes] }]
     }
+    case 'config_option_update':
+      // A subagent's own settings are not the chat's.
+      return child === undefined && Array.isArray(u.configOptions) ? setting(s, configOf(u.configOptions)) : []
     case 'usage_update':
       return usage(s, u, sid)
     case 'subagent_update':
