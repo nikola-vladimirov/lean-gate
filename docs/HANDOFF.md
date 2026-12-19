@@ -1,12 +1,12 @@
 # lean-gate hub: handoff
 
-Updated 2026-12-02 (3.0.0 released with tag `v3.0.0`; 3.0.1 pushed to `main` and `hub` and installed here, not tagged yet; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Work continues on `hub`; release by fast-forwarding `main`.
+Updated 2026-12-02 (3.0.0 released with tag `v3.0.0`; 3.0.1 pushed to `main` and `hub` and installed here, not tagged yet; see below). `2.0.0` released (tag `v2.0.0` on `main` and `hub`, GitHub release page, full review recorded at v2.0.0, installed as lean-gate@lean-gate 2.0.0; see "2.0.0" below). Repo `nikola-vladimirov/lean-gate` (renamed from lean-project 2026-11-08). The local folder stays `E:\Claude Sessions\lean-project` (sessions and memory are keyed by it). Since 2026-12-19 (4.1.0) only `main` exists, locally and on GitHub (owner: "this is the final version, I want just main to remain"); `hub` and the build branches are gone, unmerged ones kept as `archive/*` tags.
 
 Guides: `docs/HUB.md` (start here), `docs/MANUAL.md` (every button, rule, setting and command; update it with every feature or fix, `lean-gate selftest` checks it), `skills/lean-gate/STRUCTURE.md` (project layout), `CHANGELOG.md` (every version), `docs/PLAN-2.0.md` (the 2.0 spec), `docs/PLAN-3.0.md` (the 3.0 plan), `docs/GLOSSARY.md` (terms).
 
 History (verbatim in `docs/HANDOFF-ARCHIVE.md`): the rename and betas, **1.0.0** full review and release, **1.0.1** macOS CI and the migration race, **1.1.0** WordPress.org review safeguards (`audit wporg`). **1.1.1**: end-of-turn misses reach Claude via `scripts/pending-note.sh`, clearer release-block message.
 
-Release steps: commit on `hub`, `git fetch . hub:main` (fast-forward, no branch switch: other sessions share the folder), Reviewed mark, tag, `lean-gate review-scope --full-done` only after a full review, push `main`, `hub` and the tag (needs the user's OK), `gh release create` with the CHANGELOG entry, `claude plugin marketplace update lean-gate` and `claude plugin update lean-gate`.
+Release steps: commit on `main`, Reviewed mark (the button is in the Claude Code panel, which is off since D43: `"panel": true` in `~/.claude/lean-gate.json` brings it back; no CLI replaces it yet), tag, `lean-gate review-scope --full-done` only after a full review, push `main` and the tag (needs the user's OK), `gh release create` with the CHANGELOG entry, `claude plugin marketplace update lean-gate` and `claude plugin update lean-gate`.
 
 Contents table below: open only the section you need.
 
