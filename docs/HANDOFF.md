@@ -606,4 +606,4 @@ Phase gates, in order. Commands: `claude plugin test .`, `bash bin/lean-gate sel
 
 ## Latest lean-gate memory state
 
-- 2026-12-09: D36 and D37 built 2026-12-09: real fresh-chat size ~83k in the desktop app; lean-gate start not yet measured logged in
+- 2026-12-19: 2026-12-19: 4.1.0 released (tag v4.1.0, GitHub release); only main remains locally and on GitHub; unmerged branches kept as archive/* tags; plugin updated to 4.1.0. Gap: no CLI for the Reviewed mark since the panel was retired (D43).
