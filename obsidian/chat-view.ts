@@ -128,8 +128,9 @@ export class ChatView extends ItemView {
   // How many turns have begun in this pane (busy true from the engine), so deliver can tell whether its prompt was taken.
   private begun = 0
   private starting = false
-  // The start in progress (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile waits for it.
-  private starts: Promise<void> = Promise.resolve()
+  // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
+  // waits for it.
+  private starts: Promise<boolean> = Promise.resolve(true)
   // What failed to start and with which options, for the Retry button and for the next message, which tries again.
   private again: { o: Start; keep: boolean } | undefined
   private warmTimer: number | undefined
@@ -274,11 +275,15 @@ export class ChatView extends ItemView {
 
   // The session starts as soon as the pane is open, so the model and effort pickers and the limit bars are there before the first
   // message (starting a session costs no tokens, and it reaches the session list only with the first message). A pane the plugin opens
-  // for a chat of its own is told what to start within a moment (startWith) and does not start this one.
+  // for a chat of its own is told what to start within a moment (startWith) and does not start this one. Only when no window would ask
+  // anything (the folder is known without asking, and the pool is Account, which needs no yes): otherwise the first message starts it.
+  // With keep: the page is empty anyway, and a note "Ask about this note" set meanwhile stays for the question typed next.
   private warm(): void {
     this.warmTimer = undefined
-    if (this.closed || this.chat !== undefined || this.starting) return
-    this.run(() => this.begin({}, false))
+    if (this.closed || this.chat !== undefined || this.starting || this.pool !== 'account') return
+    const cwd = given(this.cwd) ?? given(this.host.projectFolder(this.host.noteOpen()))
+    if (cwd === undefined) return
+    this.run(() => this.begin({ cwd }, true))
   }
 
   // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
@@ -527,7 +532,10 @@ export class ChatView extends ItemView {
   // The start in progress is kept in `starts`, which a message typed meanwhile waits for.
   private begin(o: Start, keep: boolean): Promise<void> {
     const work = this.open(o, keep)
-    this.starts = work.catch(() => undefined)
+    this.starts = work.then(
+      () => true,
+      () => false,
+    )
     return work
   }
 
@@ -662,8 +670,11 @@ export class ChatView extends ItemView {
   }
 
   // The chat for a message: the one being started is waited for, and a start that failed is tried again as it was asked.
+  // A start that was under way and failed (a switch to another agent or pool) stops the message: it never falls back on the chat that
+  // was there, which runs on the agent or pool the owner just left. The typed text stays in the box and the reason on the status line.
   private async ensure(): Promise<Chat | undefined> {
-    await this.starts
+    const waiting = this.starting
+    if (!(await this.starts) && waiting) return undefined
     if (this.chat === undefined) await this.begin(this.again?.o ?? {}, this.again?.keep ?? true)
     return this.chat
   }

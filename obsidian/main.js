@@ -13079,8 +13079,9 @@ var ChatView = class extends import_obsidian.ItemView {
     // How many turns have begun in this pane (busy true from the engine), so deliver can tell whether its prompt was taken.
     this.begun = 0;
     this.starting = false;
-    // The start in progress (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile waits for it.
-    this.starts = Promise.resolve();
+    // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
+    // waits for it.
+    this.starts = Promise.resolve(true);
     this.idle = false;
     this.resumed = false;
     // A price came in this program (the first one after a resume may over-count, costLine).
@@ -13196,11 +13197,15 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   // The session starts as soon as the pane is open, so the model and effort pickers and the limit bars are there before the first
   // message (starting a session costs no tokens, and it reaches the session list only with the first message). A pane the plugin opens
-  // for a chat of its own is told what to start within a moment (startWith) and does not start this one.
+  // for a chat of its own is told what to start within a moment (startWith) and does not start this one. Only when no window would ask
+  // anything (the folder is known without asking, and the pool is Account, which needs no yes): otherwise the first message starts it.
+  // With keep: the page is empty anyway, and a note "Ask about this note" set meanwhile stays for the question typed next.
   warm() {
     this.warmTimer = void 0;
-    if (this.closed || this.chat !== void 0 || this.starting) return;
-    this.run(() => this.begin({}, false));
+    if (this.closed || this.chat !== void 0 || this.starting || this.pool !== "account") return;
+    const cwd = given(this.cwd) ?? given(this.host.projectFolder(this.host.noteOpen()));
+    if (cwd === void 0) return;
+    this.run(() => this.begin({ cwd }, true));
   }
   // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
   async askAbout(path, selection = "") {
@@ -13424,7 +13429,10 @@ var ChatView = class extends import_obsidian.ItemView {
   // The start in progress is kept in `starts`, which a message typed meanwhile waits for.
   begin(o, keep) {
     const work = this.open(o, keep);
-    this.starts = work.catch(() => void 0);
+    this.starts = work.then(
+      () => true,
+      () => false
+    );
     return work;
   }
   async open(o, keep) {
@@ -13545,8 +13553,11 @@ var ChatView = class extends import_obsidian.ItemView {
     await this.switchTo({ pool: p });
   }
   // The chat for a message: the one being started is waited for, and a start that failed is tried again as it was asked.
+  // A start that was under way and failed (a switch to another agent or pool) stops the message: it never falls back on the chat that
+  // was there, which runs on the agent or pool the owner just left. The typed text stays in the box and the reason on the status line.
   async ensure() {
-    await this.starts;
+    const waiting = this.starting;
+    if (!await this.starts && waiting) return void 0;
     if (this.chat === void 0) await this.begin(this.again?.o ?? {}, this.again?.keep ?? true);
     return this.chat;
   }
@@ -15166,9 +15177,11 @@ var SessionsView = class extends import_obsidian3.ItemView {
     const fresh = createDiv();
     const countdowns = [];
     const limits = this.limits;
+    this.asOfEl = void 0;
     if (limits !== void 0 && (limits.fiveHour !== void 0 || limits.sevenDay !== void 0)) {
       const bar = fresh.createDiv({ cls: "lgc-limits" });
       this.drawLimits(bar, limits, countdowns);
+      this.asOfEl = fresh.createDiv({ cls: "lean-gate-muted lgc-limits-asof", text: asOf(limits.at, Date.now()) });
     }
     this.limitsEl.replaceChildren(...Array.from(fresh.childNodes));
     this.countdowns = countdowns;
@@ -15200,6 +15213,7 @@ var SessionsView = class extends import_obsidian3.ItemView {
     for (const c of this.countdowns) {
       c.el.setText(until(c.resetsAt, now));
     }
+    if (this.asOfEl !== void 0 && this.limits !== void 0) this.asOfEl.setText(asOf(this.limits.at, now));
   }
   say(text, bad = false) {
     this.note.setText(text);

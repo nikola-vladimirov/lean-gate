@@ -1,6 +1,6 @@
 import { ItemView, Menu, Modal, Notice, type App, type WorkspaceLeaf } from 'obsidian'
 import type { ChatHost, Limit, Limits, SessionRow } from './chat-types'
-import { until } from './chat-view-parts'
+import { asOf, until } from './chat-view-parts'
 import { money } from './ledger'
 import { folderName, relativeTime } from './sessions'
 
@@ -99,6 +99,7 @@ export class SessionsView extends ItemView {
   private showArchived = false
   private limits: Limits | undefined
   private countdowns: { el: HTMLElement; resetsAt: number }[] = []
+  private asOfEl: HTMLElement | undefined
   private note: HTMLElement = createDiv()
   private limitsEl: HTMLElement = createDiv()
   private body: HTMLElement = createDiv()
@@ -300,9 +301,12 @@ export class SessionsView extends ItemView {
     const fresh = createDiv()
     const countdowns: { el: HTMLElement; resetsAt: number }[] = []
     const limits = this.limits
+    this.asOfEl = undefined
     if (limits !== undefined && (limits.fiveHour !== undefined || limits.sevenDay !== undefined)) {
       const bar = fresh.createDiv({ cls: 'lgc-limits' })
       this.drawLimits(bar, limits, countdowns)
+      // Limits kept from an earlier report say when they were read, as in the chat pane.
+      this.asOfEl = fresh.createDiv({ cls: 'lean-gate-muted lgc-limits-asof', text: asOf(limits.at, Date.now()) })
     }
     this.limitsEl.replaceChildren(...Array.from(fresh.childNodes))
     this.countdowns = countdowns
@@ -337,6 +341,7 @@ export class SessionsView extends ItemView {
     for (const c of this.countdowns) {
       c.el.setText(until(c.resetsAt, now))
     }
+    if (this.asOfEl !== undefined && this.limits !== undefined) this.asOfEl.setText(asOf(this.limits.at, now))
   }
 
   private say(text: string, bad = false): void {

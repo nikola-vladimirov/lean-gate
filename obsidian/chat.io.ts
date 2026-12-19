@@ -480,6 +480,38 @@ test('claude-code resume: the running cost total of a resumed session, in a seco
   }
 })
 
+// The pane starts a session when it opens, and on each switch and New chat; a session that never got a message must not fill the
+// agent's own list (and so the Sessions pane) with empty rows.
+test('claude-code: a session closed before its first message is not in the agent\'s own session list', { timeout: 120_000 }, async t => {
+  const agent = PRESETS.find(a => a.id === 'claude-code')
+  const adapter = agent === undefined ? undefined : onThePath(agent.command)
+  const exe = onThePath(process.platform === 'win32' ? 'claude.exe' : 'claude') ?? [join(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')].find(isFile)
+  if (agent === undefined || adapter === undefined || exe === undefined) {
+    console.log('SKIP claude-code empty session: the adapter or the native claude program was not found')
+    t.skip('claude-code is not installed')
+    return
+  }
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const env = envFor(process.env, agent, 'account', undefined, exe)
+    const chat = await engine.start({ agent, pool: 'account', env, cwd: dir })
+    const seen = listen(chat)
+    if (!chat.caps.list) {
+      t.skip('the adapter cannot list its sessions')
+      return
+    }
+    const id = chat.sessionId
+    await ended(chat, seen)
+    const rows = await engine.list(agent, env, dir)
+    t.diagnostic(`claude-code empty session: ${rows.length} rows listed for the folder, the unsent session ${rows.some(r => r.id === id) ? 'is' : 'is not'} among them`)
+    assert.equal(rows.some(r => r.id === id), false)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
 test('opencode: one turn gives started, text and done', { timeout: 300_000 }, async t => {
   const agent = PRESETS.find(a => a.id === 'opencode')
   if (agent === undefined || onThePath(agent.command) === undefined) {
