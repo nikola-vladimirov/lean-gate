@@ -6,6 +6,7 @@ import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ConfigOption, Li
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
 import { cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { nextPreferred, prefKey } from './host-parts'
 import { folderName, sessionTitle } from './sessions'
 
 export const CHAT_VIEW = 'lean-gate-chat'
@@ -402,19 +403,21 @@ export class ChatView extends ItemView {
     this.configEl.replaceChildren(...Array.from(fresh.childNodes))
   }
 
-  // The owner picked a value: the agent takes it, then it is remembered for this agent (the mode is not: a mode chosen once, such as
-  // one that skips questions, must not come back by itself in the next session).
+  // The owner picked a value: the agent takes it, then it is remembered for this agent (only the model, the effort and the speed:
+  // prefKey). The change joins `applying`, so the next message waits for it. What the agent put in place comes in its config event.
   private async setConfig(o: ConfigOption, value: string): Promise<void> {
     const chat = this.chat
     if (chat === undefined) return
+    const change = this.applying.then(() => chat.setConfig(o.id, value))
+    this.applying = change.catch(() => undefined)
     try {
-      await chat.setConfig(o.id, value)
+      await change
     } catch (error) {
       this.syncHead()
       throw error
     }
-    this.config = this.config.map(x => (x.id === o.id ? { ...x, current: value } : x))
-    if (o.category !== 'mode') this.host.rememberConfig(this.agentId, o.category ?? o.id, value)
+    const key = prefKey(o)
+    if (key !== undefined) this.host.rememberConfig(this.agentId, key, this.config.find(x => x.id === o.id)?.current ?? value)
     this.syncHead()
     this.drawCost()
     this.input.focus()
@@ -422,17 +425,17 @@ export class ChatView extends ItemView {
 
   // A new session starts with what the owner chose before for this agent (model, effort, speed), as far as the agent offers it: a value
   // it does not offer, or will not take, is skipped without a word and the session goes on with its own. One at a time, in order, and
-  // each looked up again, because a new model can change the values the next setting offers. The first message waits for this (deliver).
+  // the list walked again after each change (nextPreferred), because a new model can bring settings and values it did not have. The
+  // first message waits for this (deliver).
   private async applyPreferred(chat: Chat): Promise<void> {
-    const wanted = new Map(Object.entries(this.host.preferredConfig(this.agentId)))
-    for (const id of this.orderedConfig().map(o => o.id)) {
+    const wanted = this.host.preferredConfig(this.agentId)
+    const done = new Set<string>()
+    for (;;) {
       if (this.chat !== chat || this.busy) return
-      const o = this.config.find(x => x.id === id)
-      const value = o === undefined ? undefined : wanted.get(o.category ?? o.id)
-      if (o === undefined || o.category === 'mode' || value === undefined || value === o.current || !o.values.some(v => v.id === value)) continue
+      const next = nextPreferred(this.orderedConfig(), done, wanted)
+      if (next === undefined) return
       try {
-        await chat.setConfig(o.id, value)
-        this.config = this.config.map(x => (x.id === o.id ? { ...x, current: value } : x))
+        await chat.setConfig(next.id, next.value)
         this.syncHead()
       } catch {
         // The agent would not take it: the session goes on with its own value.

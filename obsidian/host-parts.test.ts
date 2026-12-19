@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
 import type { Chat, ChatAgent } from './chat-types'
-import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_CONFIG_KEYS, MAX_OWN, capOf, configOf, configWords, gated, keyId, mergeImported, poolName, readChat, withCap, withConfig, withoutConfig } from './host-parts'
+import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, configOf, configWords, gated, keyId, mergeImported, nextPreferred, poolName, prefKey, readChat, withCap, withConfig, withoutConfig } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -15,7 +15,10 @@ const day = (ago: number): string => {
 
 test('host: nothing saved, or a data.json of an older version, gives the defaults', () => {
   expect(NOTHING.settings.chatAgents.map(a => a.id)).toEqual(PRESETS.map(a => a.id))
-  expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '', chatConfig: {} })
+  expect(NOTHING.settings).toMatchObject({ defaultAgent: 'claude-code', defaultPool: 'account', limitFallback: 'ask', capUsd: {}, noteDelaySec: 15, appRecordsDir: 'D:/records', claudeExe: '', chatConfig: {}, openCodeModelTold: false })
+  // the OpenCode notice is shown once: whether it was is kept
+  expect(readChat({ openCodeModelTold: true }, 'D:/records').settings.openCodeModelTold).toBe(true)
+  expect(readChat({ openCodeModelTold: 'yes' }, 'D:/records').settings.openCodeModelTold).toBe(false)
   expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
   expect(readChat(null, 'D:/records')).toEqual(NOTHING)
   expect(readChat('text', 'D:/records')).toEqual(NOTHING)
@@ -39,6 +42,7 @@ test('host: what was saved is read back as it was', () => {
     appRecordsDir: 'E:/app',
     claudeExe: 'E:/bin/claude.exe',
     chatConfig: { 'claude-code': { model: 'sonnet', thought_level: 'high' }, mine: { model: 'm-1' } },
+    openCodeModelTold: true,
   }
   expect(readChat(saved, 'D:/records').settings).toEqual({ ...saved, limitFallback: 'ask' })
 })
@@ -168,17 +172,15 @@ test('host: what is remembered for each agent is read back, and only well-formed
     `{"My Agent":{"model":"m1"},"a|b":{"model":"m2"},"__proto__":{"model":"m3"},"blank":{},"text":"model","list":["model"],"mixed":{"model":"ok","speed":5,"effort":"","":"x","__proto__":"y","long":"${'v'.repeat(CONFIG_VALUE_CHARS + 1)}","line":"a\\nb","thought_level":"low"}}`,
   )
   expect(readChat({ chatConfig: damaged }, 'x').settings.chatConfig).toEqual({ 'My Agent': { model: 'm1' }, mixed: { model: 'ok', thought_level: 'low' } })
-  // the bounds: 20 settings for an agent (the first 20 as saved), and no more agents than the agent list may hold
-  const many = Object.fromEntries(Array.from({ length: MAX_CONFIG_KEYS + 5 }, (_, i) => [`k${i}`, `v${i}`]))
-  const bounded = readChat({ chatConfig: { a: many } }, 'x').settings.chatConfig.a
-  expect(Object.keys(bounded ?? {}).length).toBe(MAX_CONFIG_KEYS)
-  expect(bounded?.k0).toBe('v0')
-  expect(bounded?.[`k${MAX_CONFIG_KEYS}`]).toBeUndefined()
+  // only the model, the effort and the speed are kept: a mode or any other setting saved by hand is dropped
+  const other = readChat({ chatConfig: { a: { model: 'm', mode: 'bypassPermissions', approval_policy: 'never', speed: 'fast', k0: 'v0' } } }, 'x').settings.chatConfig.a
+  expect(other).toEqual({ model: 'm', speed: 'fast' })
+  // no more agents than the agent list may hold
   const agents = Object.fromEntries(Array.from({ length: MAX_AGENTS + 5 }, (_, i) => [`agent-${i}`, { model: 'm' }]))
   expect(Object.keys(readChat({ chatConfig: agents }, 'x').settings.chatConfig).length).toBe(MAX_AGENTS)
 })
 
-test('host: a remembered setting is set and replaced without touching the others or what came in, and an agent keeps its newest 20', () => {
+test('host: a remembered setting is set and replaced without touching the others or what came in, and only the three kept keys', () => {
   const one = withConfig({}, 'claude-code', 'model', 'sonnet')
   expect(one).toEqual({ 'claude-code': { model: 'sonnet' } })
   const two = withConfig(one, 'claude-code', 'thought_level', 'high')
@@ -197,15 +199,40 @@ test('host: a remembered setting is set and replaced without touching the others
     ['a', 'model', ''],
     ['a', 'model', 'v'.repeat(CONFIG_VALUE_CHARS + 1)],
     ['a', 'model', 'two\nlines'],
+    ['a', 'mode', 'bypassPermissions'],
+    ['a', 'approval_policy', 'never'],
+    ['a', 'effort', 'high'],
   ]
   for (const [id, key, value] of refused) expect(withConfig(two, id, key, value)).toBe(two)
-  let full: Record<string, Record<string, string>> = {}
-  for (let i = 0; i < MAX_CONFIG_KEYS + 3; i++) full = withConfig(full, 'a', `k${i}`, `v${i}`)
-  const mine = configOf(full, 'a')
-  expect(Object.keys(mine).length).toBe(MAX_CONFIG_KEYS)
-  expect(mine.k2).toBeUndefined()
-  expect(mine.k3).toBe('v3')
-  expect(mine[`k${MAX_CONFIG_KEYS + 2}`]).toBe(`v${MAX_CONFIG_KEYS + 2}`)
+})
+
+test('host: only the model, the effort and the speed are remembered: by category, or by id when there is no category', () => {
+  expect(prefKey({ id: 'x', category: 'model' })).toBe('model')
+  expect(prefKey({ id: 'effort', category: 'thought_level' })).toBe('thought_level')
+  expect(prefKey({ id: 'speed' })).toBe('speed')
+  expect(prefKey({ id: 'model' })).toBe('model')
+  // a mode, an approval setting, an option an agent names its own way: never
+  expect(prefKey({ id: 'mode', category: 'mode' })).toBeUndefined()
+  expect(prefKey({ id: 'mode' })).toBeUndefined()
+  expect(prefKey({ id: 'approval_policy' })).toBeUndefined()
+  expect(prefKey({ id: 'model', category: 'something_else' })).toBeUndefined()
+})
+
+test('host: a new session takes the remembered settings one at a time, walking the list again after each, so a setting a new model brings is set too', () => {
+  const select = (id: string, category: string | undefined, current: string, values: string[]) => ({ id, name: id, ...(category === undefined ? {} : { category }), current, values: values.map(v => ({ id: v, name: v })) })
+  const wanted = { model: 'opus', thought_level: 'high', speed: 'fast' }
+  const done = new Set<string>()
+  // the agent's default model has no effort setting
+  let options = [select('model', 'model', 'small', ['small', 'opus']), select('mode', 'mode', 'default', ['default', 'bypassPermissions'])]
+  expect(nextPreferred(options, done, wanted)).toEqual({ id: 'model', value: 'opus' })
+  // the agent answers with a list that now has an effort setting
+  options = [select('model', 'model', 'opus', ['small', 'opus']), select('effort', 'thought_level', 'low', ['low', 'high']), select('mode', 'mode', 'default', ['default', 'bypassPermissions'])]
+  expect(nextPreferred(options, done, wanted)).toEqual({ id: 'effort', value: 'high' })
+  // nothing more: the mode is never set, a speed it does not offer is skipped, and nothing is set twice
+  expect(nextPreferred(options, done, wanted)).toBeUndefined()
+  // a value already in place, or one the option does not offer, is not set
+  expect(nextPreferred([select('model', 'model', 'opus', ['opus'])], new Set(), wanted)).toBeUndefined()
+  expect(nextPreferred([select('model', 'model', 'small', ['small'])], new Set(), wanted)).toBeUndefined()
 })
 
 test('host: what an agent remembers is handed out as a copy, forgotten one by one or all at once, and put in words', () => {

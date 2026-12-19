@@ -2,7 +2,7 @@
 // Obsidian, no disk, so the tests run it. host.ts joins it to the plugin.
 import { PRESETS } from './agents'
 import { fitCache, type CacheData } from './answer-cache'
-import type { Chat, ChatAgent, Pool } from './chat-types'
+import type { Chat, ChatAgent, ConfigOption, Pool } from './chat-types'
 import { prune, type LedgerData } from './ledger'
 import type { OwnSession } from './sessions'
 
@@ -19,10 +19,30 @@ export const MAX_SESSIONS = 5000
 export const MAX_ASKED = 500
 export const MAX_ENTRIES = 200
 export const MAX_OWN = 1000
-// What is remembered of an agent's settings (model, effort, speed): at most this many for an agent, with a key and a value up to these lengths.
-export const MAX_CONFIG_KEYS = 20
-export const CONFIG_KEY_CHARS = 100
+// What is remembered of an agent's settings: only the model, the effort and the speed, each a value up to this length. Anything else (a
+// mode, an approval setting, an option an agent names its own way) is never remembered or set again by itself, so a choice that skips
+// questions cannot come back in the next session.
+export const PREF_KEYS: readonly string[] = ['model', 'thought_level', 'speed']
 export const CONFIG_VALUE_CHARS = 200
+
+// The key a setting is remembered under: its category when that is one of PREF_KEYS, or, with no category, its id when that is one;
+// undefined for anything else (a category of its own wins over the id).
+export const prefKey = (o: { id: string; category?: string }): string | undefined =>
+  o.category !== undefined ? PREF_KEYS.find(k => k === o.category) : PREF_KEYS.find(k => k === o.id)
+
+// The next remembered setting to put in place in a new session: the first option (in the order given) not looked at yet whose key is
+// remembered with a value the option offers and does not hold now. Every option looked at goes into `done`, so a list the agent sends
+// back after a change (a new model can bring an effort setting it did not have) is walked again from the top without repeats.
+export function nextPreferred(options: readonly ConfigOption[], done: Set<string>, wanted: Record<string, string>): { id: string; value: string } | undefined {
+  for (const o of options) {
+    if (done.has(o.id)) continue
+    done.add(o.id)
+    const key = prefKey(o)
+    const value = key === undefined ? undefined : Object.entries(wanted).find(([k]) => k === key)?.[1]
+    if (value !== undefined && value !== o.current && o.values.some(v => v.id === value)) return { id: o.id, value }
+  }
+  return undefined
+}
 
 // ---- What is kept
 
@@ -40,8 +60,10 @@ export interface ChatSettings {
   // Empty: look on the PATH, then in ~/.local/bin.
   claudeExe: string
   // What the owner picked in a chat for each agent (the model, the effort, the speed), as the value's id under the setting's category (or
-  // its id when it has none): a new chat starts with them. Up to 20 settings for an agent.
+  // its id when it has none): a new chat starts with them. Only the keys of PREF_KEYS.
   chatConfig: Record<string, Record<string, string>>
+  // The owner was told once that a model picked in an OpenCode chat becomes OpenCode's own default everywhere.
+  openCodeModelTold: boolean
 }
 
 export interface ChatData {
@@ -113,12 +135,12 @@ function readCaps(v: unknown): Record<string, number> {
 
 const plainText = (s: string): boolean => !Array.from(s).some(c => c.charCodeAt(0) < 32)
 // A remembered setting's key (its category, or its id) and value (a value's id): short, one line, and a key that cannot reach the prototype.
-const goodKey = (k: string): boolean => k !== '' && k.length <= CONFIG_KEY_CHARS && !NOT_IDS.has(k) && plainText(k)
+const goodKey = (k: string): boolean => PREF_KEYS.includes(k)
 const goodValue = (x: string): boolean => x !== '' && x.length <= CONFIG_VALUE_CHARS && plainText(x)
 
-// What one agent remembers: the first 20 settings that are well formed.
+// What one agent remembers: the settings of PREF_KEYS that are well formed.
 const readValues = (v: unknown): Record<string, string> =>
-  Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([k, x]) => (goodKey(k) && typeof x === 'string' && goodValue(x) ? [[k, x] as [string, string]] : [])).slice(0, MAX_CONFIG_KEYS) : [])
+  Object.fromEntries(isObj(v) ? Object.entries(v).flatMap(([k, x]) => (goodKey(k) && typeof x === 'string' && goodValue(x) ? [[k, x] as [string, string]] : [])) : [])
 
 // What is remembered for each agent. An agent that keeps nothing well formed is left out.
 function readConfig(v: unknown): Record<string, Record<string, string>> {
@@ -187,6 +209,7 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
       appRecordsDir: str(o.appRecordsDir, 500)?.trim() ?? appRecordsDefault,
       claudeExe: str(o.claudeExe, 500)?.trim() ?? '',
       chatConfig: readConfig(o.chatConfig),
+      openCodeModelTold: o.openCodeModelTold === true,
     },
     data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) },
   }
@@ -206,13 +229,13 @@ type Config = Record<string, Record<string, string>>
 export const configOf = (config: Config, agentId: string): Record<string, string> => ({ ...Object.entries(config).find(([id]) => id === agentId)?.[1] })
 
 // The remembered settings with one value set for one agent. The same object comes back when nothing changes (the value is there
-// already, or the agent id, the key or the value is not one that is kept), so the caller need not save. An agent keeps its newest 20.
+// already, or the agent id, the key or the value is not one that is kept), so the caller need not save.
 export function withConfig(config: Config, agentId: string, key: string, value: string): Config {
   if (!goodId(agentId) || !goodKey(key) || !goodValue(value)) return config
   const mine = Object.entries(configOf(config, agentId))
   if (mine.some(([k, v]) => k === key && v === value)) return config
   const set: [string, string] = [key, value]
-  const next = Object.fromEntries([...mine.filter(([k]) => k !== key), set].slice(-MAX_CONFIG_KEYS))
+  const next = Object.fromEntries([...mine.filter(([k]) => k !== key), set])
   return { ...Object.fromEntries(Object.entries(config).filter(([id]) => id !== agentId)), [agentId]: next }
 }
 

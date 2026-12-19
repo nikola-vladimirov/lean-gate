@@ -1,7 +1,7 @@
 // The glue of the chat panes: it starts a chat (daily cap, API key, environment), keeps the cost ledger, the answer cache and the sessions
 // of this plugin in the plugin's data, and answers what the two panes ask of ChatHost. The rules are in agents.ts, ledger.ts,
 // answer-cache.ts, handoff.ts, sessions.ts, note-context.ts and host-parts.ts; this file joins them to Obsidian, the vault and the disk.
-import { Modal, TFile, type App, type WorkspaceLeaf } from 'obsidian'
+import { Modal, Notice, TFile, type App, type WorkspaceLeaf } from 'obsidian'
 import { statSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join, normalize, resolve } from 'path'
@@ -189,6 +189,12 @@ export class Host implements ChatHost {
   // A pick the owner made in a chat, kept for the next new chat of that agent. Only an agent in the settings is remembered.
   rememberConfig(agentId: string, key: string, value: string): void {
     if (this.find(agentId) === undefined) return
+    // OpenCode keeps the last model set over ACP as its own default, also outside Obsidian: told once, the first time.
+    if (agentId === 'opencode' && key === 'model' && !this.s.openCodeModelTold) {
+      new Notice('OpenCode keeps this model as its default for new sessions everywhere (the terminal and its app too), not only in this chat.', 15000)
+      this.s.openCodeModelTold = true
+      this.b.persist()
+    }
     const next = withConfig(this.s.chatConfig, agentId, key, value)
     if (next === this.s.chatConfig) return
     this.s.chatConfig = next

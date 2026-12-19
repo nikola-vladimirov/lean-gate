@@ -12748,6 +12748,245 @@ function parseInline(s, depth = 0) {
   return out;
 }
 
+// answer-cache.ts
+var cacheKey = (question, notePath, noteMtime, agentId) => JSON.stringify([question.trim(), notePath, noteMtime, agentId]);
+var DAY_MS = 24 * 60 * 60 * 1e3;
+var MAX_ENTRIES = 200;
+var MAX_CACHE_BYTES = 1e6;
+var bytes = (s) => new TextEncoder().encode(s).length;
+function fitCache(d) {
+  const rows = Object.entries(d.entries).map(([k, v]) => ({ k, at: v.at, size: bytes(JSON.stringify(k)) + bytes(JSON.stringify(v)) + 2 }));
+  let total = rows.reduce((sum, r) => sum + r.size, 2);
+  let count2 = rows.length;
+  if (count2 <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) return;
+  rows.sort((a, b) => a.at - b.at);
+  for (const r of rows) {
+    if (count2 <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) break;
+    delete d.entries[r.k];
+    total -= r.size;
+    count2--;
+  }
+}
+function getAnswer(d, key, now) {
+  const e = d.entries[key];
+  if (e === void 0) return void 0;
+  if (now - e.at >= DAY_MS) return void 0;
+  return e.answer;
+}
+function putAnswer(d, key, answer, now) {
+  d.entries[key] = { answer, at: now };
+  fitCache(d);
+}
+
+// host-parts.ts
+var LEDGER_DAYS = 60;
+var QUESTION_CHARS = 2e3;
+var ANSWER_CHARS = 2e4;
+var KEY_CHARS = 8e3;
+var MAX_AGENTS = 50;
+var MAX_DAYS = 400;
+var MAX_SESSIONS = 5e3;
+var MAX_ASKED = 500;
+var MAX_ENTRIES2 = 200;
+var MAX_OWN = 1e3;
+var PREF_KEYS = ["model", "thought_level", "speed"];
+var CONFIG_VALUE_CHARS = 200;
+var prefKey = (o) => o.category !== void 0 ? PREF_KEYS.find((k) => k === o.category) : PREF_KEYS.find((k) => k === o.id);
+function nextPreferred(options, done, wanted) {
+  for (const o of options) {
+    if (done.has(o.id)) continue;
+    done.add(o.id);
+    const key = prefKey(o);
+    const value = key === void 0 ? void 0 : Object.entries(wanted).find(([k]) => k === key)?.[1];
+    if (value !== void 0 && value !== o.current && o.values.some((v) => v.id === value)) return { id: o.id, value };
+  }
+  return void 0;
+}
+var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var str2 = (v, max) => typeof v === "string" && v.length <= max ? v : void 0;
+var num3 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+var strings = (v, items, max) => Array.isArray(v) && v.length <= items && v.every((x) => typeof x === "string" && x.length <= max) ? v : void 0;
+var sums = (v, max) => Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([k, n]) => k.length <= 100 && typeof n === "number" && Number.isFinite(n) && n >= 0 ? [[k, n]] : []).slice(-max) : []);
+var POOLS = ["account", "api"];
+var NOT_IDS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var goodId = (id) => id.length <= 64 && id.trim() !== "" && !id.includes("|") && !NOT_IDS.has(id) && !Array.from(id).some((c) => c.charCodeAt(0) < 32);
+var VAR = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+var DAY = /^\d{4}-\d{2}-\d{2}$/;
+var copyAgent2 = (a) => ({ ...a, args: [...a.args], keyVars: [...a.keyVars], pools: [...a.pools] });
+function readAgent(v) {
+  if (!isObj2(v)) return void 0;
+  const id = str2(v.id, 64);
+  const command = str2(v.command, 500)?.trim();
+  if (id === void 0 || !goodId(id) || command === void 0 || command === "") return void 0;
+  const preset = PRESETS.find((p) => p.id === id);
+  const args = v.args === void 0 ? preset?.args ?? [] : strings(v.args, 50, 500);
+  const keyVars = v.keyVars === void 0 ? preset?.keyVars ?? [] : strings(v.keyVars, 8, 64);
+  if (args === void 0 || keyVars === void 0 || !keyVars.every((k) => VAR.test(k))) return void 0;
+  const given2 = Array.isArray(v.pools) ? v.pools : preset?.pools ?? [];
+  const pools = POOLS.filter((p) => given2.includes(p) && (p === "account" || keyVars.length > 0));
+  const name = str2(v.name, 80)?.trim();
+  return {
+    id,
+    name: name === void 0 || name === "" ? preset?.name ?? id : name,
+    command,
+    args: [...args],
+    keyVars: [...keyVars],
+    enabled: typeof v.enabled === "boolean" ? v.enabled : preset?.enabled ?? false,
+    pools: pools.length > 0 ? pools : ["account"]
+  };
+}
+function readAgents(v) {
+  const out = [];
+  for (const item of Array.isArray(v) ? v.slice(0, MAX_AGENTS) : []) {
+    const agent = readAgent(item);
+    if (agent !== void 0 && !out.some((a) => a.id === agent.id)) out.push(agent);
+  }
+  return out.length > 0 ? out : PRESETS.map(copyAgent2);
+}
+function readCaps(v) {
+  return Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([id, n]) => goodId(id) && typeof n === "number" && Number.isFinite(n) && n > 0 ? [[id, n]] : []) : []);
+}
+var plainText = (s) => !Array.from(s).some((c) => c.charCodeAt(0) < 32);
+var goodKey = (k) => PREF_KEYS.includes(k);
+var goodValue = (x) => x !== "" && x.length <= CONFIG_VALUE_CHARS && plainText(x);
+var readValues = (v) => Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([k, x]) => goodKey(k) && typeof x === "string" && goodValue(x) ? [[k, x]] : []) : []);
+function readConfig(v) {
+  const rows = [];
+  for (const [id, values] of isObj2(v) ? Object.entries(v) : []) {
+    const kept = readValues(values);
+    if (goodId(id) && Object.keys(kept).length > 0) rows.push([id, kept]);
+  }
+  return Object.fromEntries(rows.slice(0, MAX_AGENTS));
+}
+function readLedger(v) {
+  const o = isObj2(v) ? v : {};
+  const days = isObj2(o.days) ? Object.entries(o.days).filter(([day, b]) => DAY.test(day) && isObj2(b)).slice(-MAX_DAYS) : [];
+  return {
+    days: Object.fromEntries(days.map(([day, b]) => [day, sums(b, 100)])),
+    sessions: sums(o.sessions, MAX_SESSIONS),
+    firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? []
+  };
+}
+function readAnswers(v) {
+  const rows = [];
+  for (const [key, e] of Object.entries(isObj2(v) && isObj2(v.entries) ? v.entries : {})) {
+    const at = isObj2(e) ? num3(e.at) : void 0;
+    if (isObj2(e) && typeof e.answer === "string" && e.answer.length <= ANSWER_CHARS && at !== void 0 && key.length <= KEY_CHARS) rows.push([key, { answer: e.answer, at }]);
+  }
+  const answers = { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES2)) };
+  fitCache(answers);
+  return answers;
+}
+function readOwn(v) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const s of Array.isArray(v) ? v : []) {
+    if (!isObj2(s)) continue;
+    const id = str2(s.id, 200);
+    const agent = str2(s.agent, 64);
+    const title = str2(s.title, 300);
+    const cwd = str2(s.cwd, 1e3);
+    const created = num3(s.created);
+    const lastActivity = num3(s.lastActivity);
+    if (id === void 0 || id === "" || seen.has(id) || agent === void 0 || title === void 0 || cwd === void 0 || created === void 0 || lastActivity === void 0) continue;
+    seen.add(id);
+    out.push({ id, agent, title, cwd, created, lastActivity, archived: s.archived === true });
+  }
+  return out.slice(-MAX_OWN);
+}
+function readChat(raw, appRecordsDefault) {
+  const o = isObj2(raw) ? raw : {};
+  const ledger = readLedger(o.ledger);
+  prune(ledger, /* @__PURE__ */ new Date(), LEDGER_DAYS);
+  const delay = num3(o.noteDelaySec);
+  return {
+    settings: {
+      chatAgents: readAgents(o.chatAgents),
+      defaultAgent: str2(o.defaultAgent, 64) ?? "claude-code",
+      defaultPool: o.defaultPool === "api" ? "api" : "account",
+      limitFallback: "ask",
+      capUsd: readCaps(o.capUsd),
+      noteDelaySec: delay === void 0 ? 15 : Math.min(3600, Math.max(0, delay)),
+      appRecordsDir: str2(o.appRecordsDir, 500)?.trim() ?? appRecordsDefault,
+      claudeExe: str2(o.claudeExe, 500)?.trim() ?? "",
+      chatConfig: readConfig(o.chatConfig),
+      openCodeModelTold: o.openCodeModelTold === true
+    },
+    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) }
+  };
+}
+var capOf = (caps, agentId) => Object.entries(caps).find(([id]) => id === agentId)?.[1];
+var withCap = (caps, agentId, usd) => ({
+  ...Object.fromEntries(Object.entries(caps).filter(([id]) => id !== agentId)),
+  ...usd > 0 ? { [agentId]: usd } : {}
+});
+var configOf2 = (config2, agentId) => ({ ...Object.entries(config2).find(([id]) => id === agentId)?.[1] });
+function withConfig(config2, agentId, key, value) {
+  if (!goodId(agentId) || !goodKey(key) || !goodValue(value)) return config2;
+  const mine = Object.entries(configOf2(config2, agentId));
+  if (mine.some(([k, v]) => k === key && v === value)) return config2;
+  const set = [key, value];
+  const next = Object.fromEntries([...mine.filter(([k]) => k !== key), set]);
+  return { ...Object.fromEntries(Object.entries(config2).filter(([id]) => id !== agentId)), [agentId]: next };
+}
+function withoutConfig(config2, agentId, key) {
+  const rest = Object.entries(config2).filter(([id]) => id !== agentId);
+  const left = Object.entries(configOf2(config2, agentId)).filter(([k]) => key !== void 0 && k !== key);
+  const mine = left.length > 0 ? [[agentId, Object.fromEntries(left)]] : [];
+  return Object.fromEntries([...rest, ...mine]);
+}
+function configWords(values) {
+  const rows = Object.entries(values);
+  return [...rows.filter(([k]) => k === "model"), ...rows.filter(([k]) => k !== "model")].map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(", ");
+}
+var AGENT_CLIENT_IDS = /* @__PURE__ */ new Map([
+  ["claude-code-acp", "claude-code"],
+  ["codex-acp", "codex"],
+  ["gemini-cli", "gemini"],
+  ["kiro-cli", "kiro"],
+  ["hermes-agent", "hermes"],
+  ["pi-acp", "pi"],
+  ["grok-build", "grok"]
+]);
+var importedAs = (imp) => readAgent({ ...imp, id: AGENT_CLIENT_IDS.get(imp.id) ?? imp.id });
+function mergeImported(current, imported) {
+  const out = current.map(copyAgent2);
+  for (const raw of imported) {
+    const imp = importedAs(raw);
+    if (imp === void 0) continue;
+    const id = imp.id;
+    const known = out.find((a) => a.id === id);
+    if (known !== void 0) {
+      known.command = imp.command;
+      known.args = [...imp.args];
+      known.enabled = imp.enabled;
+    } else if (out.length < MAX_AGENTS) out.push(copyAgent2(imp));
+  }
+  return out;
+}
+var keyId = (agentId) => /^[a-z0-9-]+$/.test(agentId) && !agentId.startsWith("-") && !agentId.endsWith("-") && !agentId.includes("--") ? `lean-gate-key-${agentId}` : `lean-gate-key-x--${Array.from(new TextEncoder().encode(agentId), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+function gated(chat, check) {
+  return {
+    get sessionId() {
+      return chat.sessionId;
+    },
+    get caps() {
+      return chat.caps;
+    },
+    send: async (text, images) => {
+      check();
+      await chat.send(text, images);
+    },
+    answer: (askId, optionId) => chat.answer(askId, optionId),
+    setMode: (mode) => chat.setMode(mode),
+    setConfig: (optionId, value) => chat.setConfig(optionId, value),
+    stop: () => chat.stop(),
+    close: () => chat.close(),
+    on: (listener) => chat.on(listener)
+  };
+}
+var poolName = (pool) => pool === "api" ? "API key" : "account";
+
 // chat-view.ts
 var CHAT_VIEW = "lean-gate-chat";
 var MAX_SIDE = 1568;
@@ -13044,36 +13283,38 @@ var ChatView = class extends import_obsidian.ItemView {
     }
     this.configEl.replaceChildren(...Array.from(fresh.childNodes));
   }
-  // The owner picked a value: the agent takes it, then it is remembered for this agent (the mode is not: a mode chosen once, such as
-  // one that skips questions, must not come back by itself in the next session).
+  // The owner picked a value: the agent takes it, then it is remembered for this agent (only the model, the effort and the speed:
+  // prefKey). The change joins `applying`, so the next message waits for it. What the agent put in place comes in its config event.
   async setConfig(o, value) {
     const chat = this.chat;
     if (chat === void 0) return;
+    const change = this.applying.then(() => chat.setConfig(o.id, value));
+    this.applying = change.catch(() => void 0);
     try {
-      await chat.setConfig(o.id, value);
+      await change;
     } catch (error2) {
       this.syncHead();
       throw error2;
     }
-    this.config = this.config.map((x) => x.id === o.id ? { ...x, current: value } : x);
-    if (o.category !== "mode") this.host.rememberConfig(this.agentId, o.category ?? o.id, value);
+    const key = prefKey(o);
+    if (key !== void 0) this.host.rememberConfig(this.agentId, key, this.config.find((x) => x.id === o.id)?.current ?? value);
     this.syncHead();
     this.drawCost();
     this.input.focus();
   }
   // A new session starts with what the owner chose before for this agent (model, effort, speed), as far as the agent offers it: a value
   // it does not offer, or will not take, is skipped without a word and the session goes on with its own. One at a time, in order, and
-  // each looked up again, because a new model can change the values the next setting offers. The first message waits for this (deliver).
+  // the list walked again after each change (nextPreferred), because a new model can bring settings and values it did not have. The
+  // first message waits for this (deliver).
   async applyPreferred(chat) {
-    const wanted = new Map(Object.entries(this.host.preferredConfig(this.agentId)));
-    for (const id of this.orderedConfig().map((o) => o.id)) {
+    const wanted = this.host.preferredConfig(this.agentId);
+    const done = /* @__PURE__ */ new Set();
+    for (; ; ) {
       if (this.chat !== chat || this.busy) return;
-      const o = this.config.find((x) => x.id === id);
-      const value = o === void 0 ? void 0 : wanted.get(o.category ?? o.id);
-      if (o === void 0 || o.category === "mode" || value === void 0 || value === o.current || !o.values.some((v) => v.id === value)) continue;
+      const next = nextPreferred(this.orderedConfig(), done, wanted);
+      if (next === void 0) return;
       try {
-        await chat.setConfig(o.id, value);
-        this.config = this.config.map((x) => x.id === o.id ? { ...x, current: value } : x);
+        await chat.setConfig(next.id, next.value);
         this.syncHead();
       } catch {
       }
@@ -14009,36 +14250,6 @@ var import_fs2 = require("fs");
 var import_os2 = require("os");
 var import_path3 = require("path");
 
-// answer-cache.ts
-var cacheKey = (question, notePath, noteMtime, agentId) => JSON.stringify([question.trim(), notePath, noteMtime, agentId]);
-var DAY_MS = 24 * 60 * 60 * 1e3;
-var MAX_ENTRIES = 200;
-var MAX_CACHE_BYTES = 1e6;
-var bytes = (s) => new TextEncoder().encode(s).length;
-function fitCache(d) {
-  const rows = Object.entries(d.entries).map(([k, v]) => ({ k, at: v.at, size: bytes(JSON.stringify(k)) + bytes(JSON.stringify(v)) + 2 }));
-  let total = rows.reduce((sum, r) => sum + r.size, 2);
-  let count2 = rows.length;
-  if (count2 <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) return;
-  rows.sort((a, b) => a.at - b.at);
-  for (const r of rows) {
-    if (count2 <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) break;
-    delete d.entries[r.k];
-    total -= r.size;
-    count2--;
-  }
-}
-function getAnswer(d, key, now) {
-  const e = d.entries[key];
-  if (e === void 0) return void 0;
-  if (now - e.at >= DAY_MS) return void 0;
-  return e.answer;
-}
-function putAnswer(d, key, answer, now) {
-  d.entries[key] = { answer, at: now };
-  fitCache(d);
-}
-
 // handoff.ts
 var HEADER = "Continuing a conversation from another agent.";
 var line = (t) => `${t.role === "user" ? "User" : "Agent"}: ${t.text.trim()}`;
@@ -14065,204 +14276,6 @@ function handoffText(turns, maxChars) {
   }
   return [...lines2, ...recent].join("\n");
 }
-
-// host-parts.ts
-var LEDGER_DAYS = 60;
-var QUESTION_CHARS = 2e3;
-var ANSWER_CHARS = 2e4;
-var KEY_CHARS = 8e3;
-var MAX_AGENTS = 50;
-var MAX_DAYS = 400;
-var MAX_SESSIONS = 5e3;
-var MAX_ASKED = 500;
-var MAX_ENTRIES2 = 200;
-var MAX_OWN = 1e3;
-var MAX_CONFIG_KEYS = 20;
-var CONFIG_KEY_CHARS = 100;
-var CONFIG_VALUE_CHARS = 200;
-var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var str2 = (v, max) => typeof v === "string" && v.length <= max ? v : void 0;
-var num3 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
-var strings = (v, items, max) => Array.isArray(v) && v.length <= items && v.every((x) => typeof x === "string" && x.length <= max) ? v : void 0;
-var sums = (v, max) => Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([k, n]) => k.length <= 100 && typeof n === "number" && Number.isFinite(n) && n >= 0 ? [[k, n]] : []).slice(-max) : []);
-var POOLS = ["account", "api"];
-var NOT_IDS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
-var goodId = (id) => id.length <= 64 && id.trim() !== "" && !id.includes("|") && !NOT_IDS.has(id) && !Array.from(id).some((c) => c.charCodeAt(0) < 32);
-var VAR = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-var DAY = /^\d{4}-\d{2}-\d{2}$/;
-var copyAgent2 = (a) => ({ ...a, args: [...a.args], keyVars: [...a.keyVars], pools: [...a.pools] });
-function readAgent(v) {
-  if (!isObj2(v)) return void 0;
-  const id = str2(v.id, 64);
-  const command = str2(v.command, 500)?.trim();
-  if (id === void 0 || !goodId(id) || command === void 0 || command === "") return void 0;
-  const preset = PRESETS.find((p) => p.id === id);
-  const args = v.args === void 0 ? preset?.args ?? [] : strings(v.args, 50, 500);
-  const keyVars = v.keyVars === void 0 ? preset?.keyVars ?? [] : strings(v.keyVars, 8, 64);
-  if (args === void 0 || keyVars === void 0 || !keyVars.every((k) => VAR.test(k))) return void 0;
-  const given2 = Array.isArray(v.pools) ? v.pools : preset?.pools ?? [];
-  const pools = POOLS.filter((p) => given2.includes(p) && (p === "account" || keyVars.length > 0));
-  const name = str2(v.name, 80)?.trim();
-  return {
-    id,
-    name: name === void 0 || name === "" ? preset?.name ?? id : name,
-    command,
-    args: [...args],
-    keyVars: [...keyVars],
-    enabled: typeof v.enabled === "boolean" ? v.enabled : preset?.enabled ?? false,
-    pools: pools.length > 0 ? pools : ["account"]
-  };
-}
-function readAgents(v) {
-  const out = [];
-  for (const item of Array.isArray(v) ? v.slice(0, MAX_AGENTS) : []) {
-    const agent = readAgent(item);
-    if (agent !== void 0 && !out.some((a) => a.id === agent.id)) out.push(agent);
-  }
-  return out.length > 0 ? out : PRESETS.map(copyAgent2);
-}
-function readCaps(v) {
-  return Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([id, n]) => goodId(id) && typeof n === "number" && Number.isFinite(n) && n > 0 ? [[id, n]] : []) : []);
-}
-var plainText = (s) => !Array.from(s).some((c) => c.charCodeAt(0) < 32);
-var goodKey = (k) => k !== "" && k.length <= CONFIG_KEY_CHARS && !NOT_IDS.has(k) && plainText(k);
-var goodValue = (x) => x !== "" && x.length <= CONFIG_VALUE_CHARS && plainText(x);
-var readValues = (v) => Object.fromEntries(isObj2(v) ? Object.entries(v).flatMap(([k, x]) => goodKey(k) && typeof x === "string" && goodValue(x) ? [[k, x]] : []).slice(0, MAX_CONFIG_KEYS) : []);
-function readConfig(v) {
-  const rows = [];
-  for (const [id, values] of isObj2(v) ? Object.entries(v) : []) {
-    const kept = readValues(values);
-    if (goodId(id) && Object.keys(kept).length > 0) rows.push([id, kept]);
-  }
-  return Object.fromEntries(rows.slice(0, MAX_AGENTS));
-}
-function readLedger(v) {
-  const o = isObj2(v) ? v : {};
-  const days = isObj2(o.days) ? Object.entries(o.days).filter(([day, b]) => DAY.test(day) && isObj2(b)).slice(-MAX_DAYS) : [];
-  return {
-    days: Object.fromEntries(days.map(([day, b]) => [day, sums(b, 100)])),
-    sessions: sums(o.sessions, MAX_SESSIONS),
-    firstApiAsked: strings(o.firstApiAsked, MAX_ASKED, 200) ?? []
-  };
-}
-function readAnswers(v) {
-  const rows = [];
-  for (const [key, e] of Object.entries(isObj2(v) && isObj2(v.entries) ? v.entries : {})) {
-    const at = isObj2(e) ? num3(e.at) : void 0;
-    if (isObj2(e) && typeof e.answer === "string" && e.answer.length <= ANSWER_CHARS && at !== void 0 && key.length <= KEY_CHARS) rows.push([key, { answer: e.answer, at }]);
-  }
-  const answers = { entries: Object.fromEntries(rows.slice(-MAX_ENTRIES2)) };
-  fitCache(answers);
-  return answers;
-}
-function readOwn(v) {
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const s of Array.isArray(v) ? v : []) {
-    if (!isObj2(s)) continue;
-    const id = str2(s.id, 200);
-    const agent = str2(s.agent, 64);
-    const title = str2(s.title, 300);
-    const cwd = str2(s.cwd, 1e3);
-    const created = num3(s.created);
-    const lastActivity = num3(s.lastActivity);
-    if (id === void 0 || id === "" || seen.has(id) || agent === void 0 || title === void 0 || cwd === void 0 || created === void 0 || lastActivity === void 0) continue;
-    seen.add(id);
-    out.push({ id, agent, title, cwd, created, lastActivity, archived: s.archived === true });
-  }
-  return out.slice(-MAX_OWN);
-}
-function readChat(raw, appRecordsDefault) {
-  const o = isObj2(raw) ? raw : {};
-  const ledger = readLedger(o.ledger);
-  prune(ledger, /* @__PURE__ */ new Date(), LEDGER_DAYS);
-  const delay = num3(o.noteDelaySec);
-  return {
-    settings: {
-      chatAgents: readAgents(o.chatAgents),
-      defaultAgent: str2(o.defaultAgent, 64) ?? "claude-code",
-      defaultPool: o.defaultPool === "api" ? "api" : "account",
-      limitFallback: "ask",
-      capUsd: readCaps(o.capUsd),
-      noteDelaySec: delay === void 0 ? 15 : Math.min(3600, Math.max(0, delay)),
-      appRecordsDir: str2(o.appRecordsDir, 500)?.trim() ?? appRecordsDefault,
-      claudeExe: str2(o.claudeExe, 500)?.trim() ?? "",
-      chatConfig: readConfig(o.chatConfig)
-    },
-    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) }
-  };
-}
-var capOf = (caps, agentId) => Object.entries(caps).find(([id]) => id === agentId)?.[1];
-var withCap = (caps, agentId, usd) => ({
-  ...Object.fromEntries(Object.entries(caps).filter(([id]) => id !== agentId)),
-  ...usd > 0 ? { [agentId]: usd } : {}
-});
-var configOf2 = (config2, agentId) => ({ ...Object.entries(config2).find(([id]) => id === agentId)?.[1] });
-function withConfig(config2, agentId, key, value) {
-  if (!goodId(agentId) || !goodKey(key) || !goodValue(value)) return config2;
-  const mine = Object.entries(configOf2(config2, agentId));
-  if (mine.some(([k, v]) => k === key && v === value)) return config2;
-  const set = [key, value];
-  const next = Object.fromEntries([...mine.filter(([k]) => k !== key), set].slice(-MAX_CONFIG_KEYS));
-  return { ...Object.fromEntries(Object.entries(config2).filter(([id]) => id !== agentId)), [agentId]: next };
-}
-function withoutConfig(config2, agentId, key) {
-  const rest = Object.entries(config2).filter(([id]) => id !== agentId);
-  const left = Object.entries(configOf2(config2, agentId)).filter(([k]) => key !== void 0 && k !== key);
-  const mine = left.length > 0 ? [[agentId, Object.fromEntries(left)]] : [];
-  return Object.fromEntries([...rest, ...mine]);
-}
-function configWords(values) {
-  const rows = Object.entries(values);
-  return [...rows.filter(([k]) => k === "model"), ...rows.filter(([k]) => k !== "model")].map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(", ");
-}
-var AGENT_CLIENT_IDS = /* @__PURE__ */ new Map([
-  ["claude-code-acp", "claude-code"],
-  ["codex-acp", "codex"],
-  ["gemini-cli", "gemini"],
-  ["kiro-cli", "kiro"],
-  ["hermes-agent", "hermes"],
-  ["pi-acp", "pi"],
-  ["grok-build", "grok"]
-]);
-var importedAs = (imp) => readAgent({ ...imp, id: AGENT_CLIENT_IDS.get(imp.id) ?? imp.id });
-function mergeImported(current, imported) {
-  const out = current.map(copyAgent2);
-  for (const raw of imported) {
-    const imp = importedAs(raw);
-    if (imp === void 0) continue;
-    const id = imp.id;
-    const known = out.find((a) => a.id === id);
-    if (known !== void 0) {
-      known.command = imp.command;
-      known.args = [...imp.args];
-      known.enabled = imp.enabled;
-    } else if (out.length < MAX_AGENTS) out.push(copyAgent2(imp));
-  }
-  return out;
-}
-var keyId = (agentId) => /^[a-z0-9-]+$/.test(agentId) && !agentId.startsWith("-") && !agentId.endsWith("-") && !agentId.includes("--") ? `lean-gate-key-${agentId}` : `lean-gate-key-x--${Array.from(new TextEncoder().encode(agentId), (b) => b.toString(16).padStart(2, "0")).join("")}`;
-function gated(chat, check) {
-  return {
-    get sessionId() {
-      return chat.sessionId;
-    },
-    get caps() {
-      return chat.caps;
-    },
-    send: async (text, images) => {
-      check();
-      await chat.send(text, images);
-    },
-    answer: (askId, optionId) => chat.answer(askId, optionId),
-    setMode: (mode) => chat.setMode(mode),
-    setConfig: (optionId, value) => chat.setConfig(optionId, value),
-    stop: () => chat.stop(),
-    close: () => chat.close(),
-    on: (listener) => chat.on(listener)
-  };
-}
-var poolName = (pool) => pool === "api" ? "API key" : "account";
 
 // note-context.ts
 var realTimers = {
@@ -14448,6 +14461,11 @@ var Host = class {
   // A pick the owner made in a chat, kept for the next new chat of that agent. Only an agent in the settings is remembered.
   rememberConfig(agentId, key, value) {
     if (this.find(agentId) === void 0) return;
+    if (agentId === "opencode" && key === "model" && !this.s.openCodeModelTold) {
+      new import_obsidian2.Notice("OpenCode keeps this model as its default for new sessions everywhere (the terminal and its app too), not only in this chat.", 15e3);
+      this.s.openCodeModelTold = true;
+      this.b.persist();
+    }
     const next = withConfig(this.s.chatConfig, agentId, key, value);
     if (next === this.s.chatConfig) return;
     this.s.chatConfig = next;
