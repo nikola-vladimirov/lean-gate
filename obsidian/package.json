@@ -1,6 +1,6 @@
 {
   "name": "lean-gate-obsidian",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "lean-gate's Obsidian plugin: its own dev dependencies only; Obsidian loads main.js, manifest.json and styles.css.",
   "main": "main.js",
