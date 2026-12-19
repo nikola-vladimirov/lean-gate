@@ -185,3 +185,36 @@ export function adapterLines(r) {
         out.push(`fix: ${r.commands.join('; ')}`);
     return out;
 }
+// ---- D7: pointer lines in the other agents' global rules files.
+// The marker lets a later run find the line it wrote, so it can tell the current path from an old one.
+const POINTER_MARKER = '<!-- lean-gate: workspace rules -->';
+// Each chat agent's own global rules file, relative to the home folder; its parent folder is the install check.
+export const RULE_POINTER_FILES = [
+    { id: 'opencode', file: '.config/opencode/AGENTS.md' },
+    { id: 'codex', file: '.codex/AGENTS.md' },
+    { id: 'gemini', file: '.gemini/GEMINI.md' },
+];
+// One line: the instruction, then the marker hidden in an HTML comment so it never shows in the rendered rules.
+export function pointerLine(workspaceRules) {
+    return `Also follow the workspace rules in ${workspaceRules} (read it at the start of a task). ${POINTER_MARKER}`;
+}
+// The text with the pointer line at the end, or undefined when it is already there with the same path. A marker line with
+// an old path is replaced in place; other lines stay. The file's line ending style is kept.
+export function withPointer(text, line) {
+    const eol = text !== undefined && text.includes('\r\n') ? '\r\n' : '\n';
+    if (text === undefined)
+        return `${line}${eol}`;
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const at = lines.findIndex(l => l.includes(POINTER_MARKER));
+    if (at >= 0) {
+        const current = lines[at] ?? '';
+        if (current.trim() === line.trim())
+            return undefined;
+        lines[at] = line;
+        return lines.join(eol);
+    }
+    while (lines.length > 0 && lines[lines.length - 1] === '')
+        lines.pop();
+    lines.push(line);
+    return `${lines.join(eol)}${eol}`;
+}

@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.1.0 (2026-12-19)
+
+Added:
+- A chat pane in the Obsidian plugin that runs Claude Code, OpenCode or any other agent speaking the Agent Client Protocol (Codex, Gemini CLI and the rest of Agent Client's list), with a chat agent picker per chat.
+- Account or API key per chat agent. Account chats start with every known API key variable removed, so a key set in Windows never pays silently. Keys live in Obsidian's secret storage, never in `data.json`. The first API turn of a session asks once.
+- Prices: each turn's cost, the session total, today's total per agent and pool, and a daily API spend cap per agent that stops API turns past it.
+- Model, effort, speed and mode dropdowns from what each agent offers; model, effort and speed are remembered per agent.
+- 5-hour and 7-day limit bars with reset countdowns, shown as soon as the pane opens (last reading marked "as of" when old).
+- Subagents as live cards, permission buttons, Stop, slash-command suggestions, pasted or dropped images (scaled down first).
+- A session list with Obsidian and Claude desktop app sessions (the app's records are read only), resume, rename and archive for Obsidian sessions.
+- Token savers: an answer cache for the first question about an unchanged note (24 hours), a summary hand-off when switching agent, and resuming instead of restarting.
+- "Ask about this note" (button, command and right-click menus); otherwise a note's path is sent only after it has been open 15 seconds (setting, or never).
+- `lean-gate setup rule-pointers <rules file> [--yes]`: points OpenCode, Codex and Gemini at the workspace rules, with a backup first.
+- Health warns when the Claude chat adapter (`claude-agent-acp`) is older than the tested version.
+
+Notes:
+- Agent replies are drawn as plain text by the plugin's own renderer (no images, HTML or embeds), so agent text cannot load anything remote.
+- A model picked in an OpenCode chat becomes OpenCode's default for new sessions everywhere; the chat says so once.
+- Remote Control and the desktop app listing Obsidian sessions are not supported.
+
 ## 4.0.0 (2026-12-18)
 
 Added:

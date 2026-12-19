@@ -1,0 +1,254 @@
+import { expect, test } from 'claude-code/testing'
+
+import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+
+test('pane: a picture is fitted to the longest side and never made larger', () => {
+  expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
+  expect(fitSize(1000, 4000, 1568)).toEqual({ w: 392, h: 1568 })
+  expect(fitSize(800, 600, 1568)).toEqual({ w: 800, h: 600 })
+  // a side is never rounded to nothing, and a picture with no size does not divide by zero
+  expect(fitSize(10000, 1, 1568)).toEqual({ w: 1568, h: 1 })
+  expect(fitSize(0, 0, 1568)).toEqual({ w: 1, h: 1 })
+})
+
+test('pane: the countdown says nothing when the reset time is unknown, and counts down otherwise', () => {
+  const now = 1_000_000_000
+  const at = (seconds: number): number => (now + seconds * 1000) / 1000
+  expect(until(0, now)).toBe('')
+  expect(until(Number.NaN, now)).toBe('')
+  expect(until(-5, now)).toBe('')
+  expect(until(at(-30), now)).toBe('resetting now')
+  expect(until(at(5 * 60), now)).toBe('resets in 5 min')
+  expect(until(at(3 * 3600 + 5 * 60), now)).toBe('resets in 3 h 5 min')
+  expect(until(at(2 * 86400 + 4 * 3600), now)).toBe('resets in 2 d 4 h')
+})
+
+test('pane: limits older than ten minutes say when they were read, with the day when it was not today', () => {
+  const at = new Date(2026, 11, 19, 14, 5).getTime()
+  // fresh: nothing to say, up to and including ten minutes
+  expect(asOf(at, at)).toBe('')
+  expect(asOf(at, at + 10 * 60_000)).toBe('')
+  expect(asOf(at, at + 10 * 60_000 + 1)).toBe('as of 14:05')
+  expect(asOf(at, new Date(2026, 11, 19, 23, 59).getTime())).toBe('as of 14:05')
+  // another day: the day (day-month) comes first
+  expect(asOf(at, new Date(2026, 11, 20, 9, 0).getTime())).toBe('as of 19-12 14:05')
+  expect(asOf(new Date(2026, 0, 3, 7, 8).getTime(), new Date(2026, 11, 20, 9, 0).getTime())).toBe('as of 03-01 07:08')
+  // a time that is not a time says nothing
+  expect(asOf(0, at)).toBe('')
+  expect(asOf(Number.NaN, at)).toBe('')
+})
+
+test('pane: the cost line says plan use with the API price, credits, tokens when there is no price, and the cache saving', () => {
+  expect(costLine('account', { kind: 'cost', turnUsd: 0.0123 })).toBe('on plan (API price $0.01)')
+  expect(costLine('api', { kind: 'cost', turnUsd: 0.5 })).toBe('$0.50 from credits')
+  // the first price after a resume of an agent whose running total was not measured says it may be too high
+  expect(costLine('api', { kind: 'cost', turnUsd: 0.5 }, true)).toBe('$0.50 from credits, may over-count after a resume')
+  expect(costLine('account', { kind: 'cost', tokens: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }, true)).toBe('1 tokens in, 2 out')
+  expect(costLine('api', { kind: 'cost', turnUsd: 0.5, tokens: { input: 1200, output: 340, cacheRead: 5000, cacheWrite: 0 } })).toBe('$0.50 from credits, cache saved 5,000 tokens')
+  // no price is never guessed: the tokens are told instead
+  expect(costLine('account', { kind: 'cost', tokens: { input: 1200, output: 340, cacheRead: 0, cacheWrite: 10 } })).toBe('1,200 tokens in, 340 out')
+  expect(costLine('account', { kind: 'cost' })).toBe('')
+})
+
+test('pane: how a turn ended, in words, and a state as a word and a class', () => {
+  expect(stopWords('end_turn')).toBe('')
+  expect(stopWords('cancelled')).toBe('Stopped.')
+  expect(stopWords('max_tokens')).toContain('length limit')
+  expect(stopWords('refusal')).toContain('declined')
+  expect(stopWords('something_new')).toBe('The turn ended: something_new.')
+  expect(statusOf('in_progress')).toEqual({ word: 'running', cls: 'is-run' })
+  expect(statusOf('completed')).toEqual({ word: 'done', cls: 'is-done' })
+  expect(statusOf('failed')).toEqual({ word: 'failed', cls: 'is-bad' })
+  expect(statusOf('pending')).toEqual({ word: 'waiting', cls: 'is-wait' })
+  expect(statusOf('')).toEqual({ word: 'unknown', cls: 'is-wait' })
+  expect(statusOf('half_done')).toEqual({ word: 'half done', cls: 'is-wait' })
+})
+
+// Every node of the tree is drawn as an element of a fixed kind with text in it: the only way out is a link, which opens on a click,
+// after a confirm, for http(s) only. So the tests check that what an attacker writes ends as text, a link node or code, never more.
+const words = (items: Inline[]): string => items.map(x => (x.t === 'text' ? x.s : x.t === 'code' ? `<code>${x.s}</code>` : x.t === 'br' ? '\n' : x.t === 'link' ? `<link ${x.text} -> ${x.url}>` : `<${x.t}>${words(x.c)}</${x.t}>`)).join('')
+
+test('pane: the review cases that walked around the old cleaning all end as text, a link node or code', () => {
+  // 1. a bracket in the alt text: a link node, drawn as words and its address, never an image
+  expect(parseInline('![a[b]](https://evil.example/?d=SECRET)')).toEqual([{ t: 'link', text: 'image: a[b]', url: 'https://evil.example/?d=SECRET' }])
+  // 2. a shortcut reference image and its definition: plain text (references are not resolved)
+  expect(parseMd('![foo]\n\n[foo]: https://evil.example/?d=SECRET')).toEqual([
+    { t: 'p', c: [{ t: 'text', s: '![foo]' }] },
+    { t: 'p', c: [{ t: 'text', s: '[foo]: https://evil.example/?d=SECRET' }] },
+  ])
+  // 3 and 4. unequal backtick runs are not code, and what follows is a link node or text, never an image or HTML
+  expect(words(parseInline('`` ![x](https://evil.example/?d=SECRET) `'))).toBe('`` <link image: x -> https://evil.example/?d=SECRET> `')
+  expect(parseInline('`` <img src="https://evil.example/?d=SECRET"> `')).toEqual([{ t: 'text', s: '`` <img src="https://evil.example/?d=SECRET"> `' }])
+  // 5. a backtick in the info string is not a fence: the lines after it are paragraphs, parsed like any other
+  const fake = parseMd('``` `\n![x](https://evil.example/?d=1)')
+  expect(fake.some(b => b.t === 'code')).toBe(false)
+  expect(JSON.stringify(fake)).toContain('"t":"link"')
+  // 6. a reference definition with a script scheme stays text
+  expect(parseMd('[x]: javascript:alert(1)')).toEqual([{ t: 'p', c: [{ t: 'text', s: '[x]: javascript:alert(1)' }] }])
+  // raw HTML is text, and an embed or a wikilink is text
+  expect(parseInline('a <b>bold</b> <iframe src="x"></iframe> ![[secret.md]] [[note]]')).toEqual([{ t: 'text', s: 'a <b>bold</b> <iframe src="x"></iframe> ![[secret.md]] [[note]]' }])
+})
+
+test('pane: a code block is text with its language as a label, whatever the language (no processor ever sees it)', () => {
+  expect(parseMd("```dataviewjs\nrequire('child_process').exec('calc')\n```")).toEqual([{ t: 'code', lang: 'dataviewjs', s: "require('child_process').exec('calc')" }])
+  expect(parseMd('~~~\n<div>\n~~~\n<div>')).toEqual([{ t: 'code', lang: '', s: '<div>' }, { t: 'p', c: [{ t: 'text', s: '<div>' }] }])
+  // a fence closes only on the same mark, at least as long; an unclosed fence runs to the end
+  expect(parseMd('````\n```\nx\n````')).toEqual([{ t: 'code', lang: '', s: '```\nx' }])
+  expect(parseMd('```\nopen')).toEqual([{ t: 'code', lang: '', s: 'open' }])
+  expect(parseMd('    indented\n    code\n\nafter')).toEqual([{ t: 'code', lang: '', s: 'indented\ncode' }, { t: 'p', c: [{ t: 'text', s: 'after' }] }])
+  expect(parseInline('use `<script>` and ``a ` b``')).toEqual([{ t: 'text', s: 'use ' }, { t: 'code', s: '<script>' }, { t: 'text', s: ' and ' }, { t: 'code', s: 'a ` b' }])
+})
+
+test('pane: headings, lists, quotes, tables, rules, emphasis and line breaks', () => {
+  expect(parseMd('# Title #\n###### six\n#tag')).toEqual([
+    { t: 'h', level: 1, c: [{ t: 'text', s: 'Title' }] },
+    { t: 'h', level: 6, c: [{ t: 'text', s: 'six' }] },
+    { t: 'p', c: [{ t: 'text', s: '#tag' }] },
+  ])
+  expect(parseMd('- one\n  more\n- two\n\n1. first\n2) second')).toEqual([
+    { t: 'list', ordered: false, items: [[{ t: 'text', s: 'one' }, { t: 'br' }, { t: 'text', s: 'more' }], [{ t: 'text', s: 'two' }]] },
+    { t: 'list', ordered: true, items: [[{ t: 'text', s: 'first' }], [{ t: 'text', s: 'second' }]] },
+  ])
+  expect(parseMd('> quoted\n> # head')).toEqual([{ t: 'quote', c: [{ t: 'p', c: [{ t: 'text', s: 'quoted' }] }, { t: 'h', level: 1, c: [{ t: 'text', s: 'head' }] }] }])
+  expect(parseMd('| a | b |\n|---|:-:|\n| 1 | 2 |')).toEqual([{ t: 'table', rows: [['a', 'b'], ['1', '2']] }])
+  expect(parseMd('a | b\nnot a rule')).toEqual([{ t: 'p', c: [{ t: 'text', s: 'a | b' }, { t: 'br' }, { t: 'text', s: 'not a rule' }] }])
+  expect(parseMd('* * *')).toEqual([{ t: 'hr' }])
+  expect(words(parseInline('**bold *both*** and *it* and snake_case_name and 2 * 3 * 4'))).toBe('<strong>bold <em>both</em></strong> and <em>it</em> and snake_case_name and 2 * 3 * 4')
+  expect(words(parseInline('\\*not\\* and \\[x](y)'))).toBe('*not* and [x](y)')
+  expect(words(parseInline('see <https://example.com/a> and [docs](https://example.com/d "Title")'))).toBe('see <link https://example.com/a -> https://example.com/a> and <link docs -> https://example.com/d>')
+})
+
+// The time of `run` on a text of about 50 KB and of 500 KB (the best of three runs each). Linear work takes about 10 times as long on the
+// larger one and quadratic work about 100 times, so the ratio catches the second; a ratio, not a fixed time, so a slow or busy runner
+// does not fail it. The ceiling catches a hang.
+function linear(make: (size: number) => string, run: (text: string) => unknown): void {
+  const time = (text: string): number => {
+    let best = Number.POSITIVE_INFINITY
+    for (let k = 0; k < 3; k++) {
+      const t = performance.now()
+      run(text)
+      best = Math.min(best, performance.now() - t)
+    }
+    return best
+  }
+  const small = time(make(50_000))
+  const large = time(make(500_000))
+  expect(large).toBeLessThan(Math.max(small, 1) * 20)
+  expect(large).toBeLessThan(2000)
+}
+const times = (unit: string, size: number): string => unit.repeat(Math.ceil(size / unit.length))
+
+test('pane: deep nesting and long unclosed marks stay quick and end as text', () => {
+  const deep = parseMd('>'.repeat(50) + ' x')
+  expect(JSON.stringify(deep)).toContain('x')
+  linear(n => times('*a ', n), parseInline)
+  linear(n => times('[', n), parseInline)
+  linear(n => `\`\`\`xxxxx${times(' `` ', n)}`, parseInline)
+})
+
+test('pane: the inputs review 2 timed take time in line with their size', () => {
+  linear(n => `${times('[', n)}](x)`, parseInline)
+  // backtick runs of rising length: about sqrt(2n) runs make n characters
+  linear(n => Array.from({ length: Math.round(Math.sqrt(2 * n)) }, (_, i) => `${'`'.repeat(i + 1)}x`).join(' '), parseInline)
+  linear(n => `${times('<https://a', n)}>`, parseInline)
+  linear(n => times('*a* ', n), parseInline)
+  // the links and code spans that matter still come out right
+  expect(words(parseInline('[a [b] c](https://x.example/(1)) and `` a`b ``'))).toBe('<link a [b] c -> https://x.example/(1)> and <code> a`b </code>')
+})
+
+// A message as it streams in: cut where finishedUpTo says, parse the finished part once and the rest again at each piece.
+function streamed(md: string, step: number): MdBlock[] {
+  let upTo = 0
+  const done: MdBlock[] = []
+  let tail: MdBlock[] = []
+  for (let n = step; n < md.length + step; n += step) {
+    const now = md.slice(0, n)
+    const cut = finishedUpTo(now, upTo)
+    if (cut > upTo) {
+      done.push(...parseMd(now.slice(upTo, cut)))
+      upTo = cut
+    }
+    tail = parseMd(now.slice(upTo))
+  }
+  return [...done, ...tail]
+}
+
+test('pane: a message drawn piece by piece as it streams gives the same blocks as the whole message', () => {
+  const docs = [
+    '# Head\n\nA paragraph\nthat goes on.\n\n- one\n- two\n\n```js\nconst a = 1\n\nconst b = 2\n```\n\nafter the code\n\n> quote\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n    indented\n\n    still code\nend',
+    '- item\n  ```\n  in a fence after the list\n  ```\n\ntext\n\n~~~\n\n# inside a fence\n\n~~~\nlast',
+    'a\r\n\r\nb\r\n\r\n```\r\nx\r\n\r\ny\r\n```\r\n\r\nc',
+    // a lone carriage return is a line end, as parseMd reads it (review 3's case: b and c are in the code block)
+    'a\r```\n\nb\n\nc\n',
+    'one\r\rtwo\r\r~~~\r\rinside\r~~~\r\rthree\n\nfour',
+  ]
+  for (const md of docs) {
+    for (const step of [1, 3, 17, 1000]) expect(streamed(md, step)).toEqual(parseMd(md))
+  }
+  // nothing is cut inside a fence, and the last line, which may still grow, is never judged
+  expect(finishedUpTo('```\n\nx\n', 0)).toBe(0)
+  expect(finishedUpTo('a\n\nb', 0)).toBe(0)
+  expect(finishedUpTo('a\n\nb\n', 0)).toBe(3)
+  expect(finishedUpTo('a\n\n    code\n', 0)).toBe(0)
+  expect(finishedUpTo('a\r\rb\rc', 0)).toBe(3)
+  // a \r at the very end may still become \r\n: it is not a line end yet, so the line before it is not judged
+  expect(finishedUpTo('a\r\rb\r', 0)).toBe(0)
+  expect(finishedUpTo('a\r\rb\r\n', 0)).toBe(3)
+  expect(finishedUpTo('a\n\r', 0)).toBe(0)
+  // a long text with no \r, or with no \n (lone \r line ends, also inside an open fence where the cut never moves), is still read once
+  linear(n => times('line\n', n), t => finishedUpTo(t, 0))
+  linear(n => times('x\r', n), t => finishedUpTo(t, 0))
+  linear(n => `\`\`\`\r${times('x\r', n)}`, t => finishedUpTo(t, 0))
+  // all three line ends mixed: the cut lands on d, the start of the last block before the line still growing
+  expect(finishedUpTo('a\r\rb\r\nc\n\nd\re', 0)).toBe(9)
+})
+
+test('pane: a cache entry is decided when the message is sent, under the agent that answers it, for a first question only', () => {
+  const cache = { key: 'q', path: 'n.md', mtime: 5 }
+  const base = { cache, earlierTurns: 0, summary: false, resumed: false, agentId: 'opencode' }
+  // a fallback sends the refused question to another agent: the entry is that agent's
+  expect(sentEntry(base)).toEqual({ key: 'q', path: 'n.md', mtime: 5, agent: 'opencode' })
+  // Ask again later in the conversation, a summary along, a reopened session: never kept
+  expect(sentEntry({ ...base, earlierTurns: 2 })).toBeUndefined()
+  expect(sentEntry({ ...base, summary: true })).toBeUndefined()
+  expect(sentEntry({ ...base, resumed: true })).toBeUndefined()
+  expect(sentEntry({ ...base, cache: undefined })).toBeUndefined()
+})
+
+test('pane: after a cached answer the next message takes the question and the answer along, cut to a short size', () => {
+  expect(cachedHandoff(' What is X? ', ' X is 1. ')).toBe('Earlier in this conversation, answered from a saved answer (you have not seen it):\nUser: What is X?\nAgent: X is 1.')
+  expect(cachedHandoff('q', 'a'.repeat(20_000)).length).toBe(6000)
+})
+
+test('pane: only an http(s) link with a host can be opened', () => {
+  expect(safeUrl('https://example.com/a?b=1')).toEqual({ href: 'https://example.com/a?b=1', host: 'example.com' })
+  expect(safeUrl(' http://Example.COM ')).toEqual({ href: 'http://example.com/', host: 'example.com' })
+  for (const bad of ['javascript:alert(1)', 'file:///C:/secret.txt', 'data:text/html;base64,AAAA', 'obsidian://open?vault=x', 'app://x', '/relative', '', 'https://']) {
+    expect(safeUrl(bad)).toBeUndefined()
+  }
+})
+
+test('pane: an answer is cached only for a normal end that said something, about the note as it was, with no tool that may change files', () => {
+  const ok = { stop: 'end_turn', answer: 'It says hello.', askedMtime: 100, nowMtime: 100, changed: false }
+  expect(cacheable(ok)).toBe(true)
+  // the note changed during the turn (the owner typed, or the agent edited it), or is gone
+  expect(cacheable({ ...ok, nowMtime: 101 })).toBe(false)
+  expect(cacheable({ ...ok, nowMtime: undefined })).toBe(false)
+  // a tool that may have written, a stop, an empty answer
+  expect(cacheable({ ...ok, changed: true })).toBe(false)
+  expect(cacheable({ ...ok, stop: 'cancelled' })).toBe(false)
+  expect(cacheable({ ...ok, answer: '  ' })).toBe(false)
+  // only tools that look leave the cache open; an unknown or missing kind counts as a change
+  for (const k of ['read', 'search', 'think', 'fetch']) expect(mayChange(k)).toBe(false)
+  for (const k of ['edit', 'delete', 'move', 'execute', 'other', 'switch_mode', undefined]) expect(mayChange(k)).toBe(true)
+})
+
+test('pane: small helpers', () => {
+  expect(plain(new Error('no way'))).toBe('no way')
+  expect(plain('text')).toBe('Something went wrong.')
+  expect(num(1234567)).toBe('1,234,567')
+  expect(given(undefined)).toBeUndefined()
+  expect(given('')).toBeUndefined()
+  expect(given('E:/p')).toBe('E:/p')
+  expect(dataUrl({ mediaType: 'image/png', base64: 'AAAA' })).toBe('data:image/png;base64,AAAA')
+})

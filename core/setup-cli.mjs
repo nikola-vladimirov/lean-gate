@@ -31,6 +31,7 @@ function usage(message) {
   for (const line of [
     'lean-gate setup [--mode <Lean|Balanced|Quality|Local>] [--tracker none|planka|github|linear] [--path <folder>] [--yes]',
     'lean-gate setup status',
+    'lean-gate setup rule-pointers <workspace rules file> [--yes]',
     'lean-gate adapters [--json]',
   ]) console.error(line)
   process.exitCode = 2
@@ -125,12 +126,82 @@ function showStatus(paths) {
   for (const line of S.statusLines(rows)) console.log(line)
 }
 
+// D7: one pointer line per other agent's global rules file, so OpenCode, Codex and Gemini read the owner's workspace rules.
+function runRulePointers(args) {
+  let yes = false
+  const files = []
+  for (const a of args) {
+    if (a === '--yes') yes = true
+    else if (a.startsWith('--')) {
+      usage()
+      return
+    } else files.push(a)
+  }
+  if (files.length !== 1) {
+    usage()
+    return
+  }
+  // A pointer to a file that is not there, or a path that would break the marker line, would mislead every agent: refused.
+  if (/[\r\n]/.test(files[0]) || files[0].includes('-->') || !isFile(path.resolve(files[0]))) {
+    console.error(`lean-gate setup rule-pointers: ${files[0].replace(/[\r\n]/g, ' ')} is not an existing rules file (or its path holds a line break or -->).`)
+    process.exitCode = 1
+    return
+  }
+  const rules = slash(path.resolve(files[0]))
+  const line = S.pointerLine(rules)
+  const home = os.homedir()
+  console.log(yes ? 'lean-gate setup rule-pointers' : 'lean-gate setup rule-pointers (dry run: nothing is written, add --yes to do it)')
+  console.log(`workspace rules: ${rules}`)
+  const now = new Date()
+  for (const f of S.RULE_POINTER_FILES) {
+    const file = join(home, f.file)
+    const folder = path.dirname(file)
+    if (!isDir(folder)) {
+      console.log(`${f.id}: skip (agent not installed) ${file}`)
+      continue
+    }
+    let current
+    try {
+      current = read(file)
+    } catch (error) {
+      // One file that cannot be read is told, and the other agents still get their pointer.
+      console.error(`lean-gate setup rule-pointers: ${f.id}: cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+      continue
+    }
+    const next = S.withPointer(current, line)
+    if (next === undefined) {
+      console.log(`${f.id}: ok ${file}`)
+      continue
+    }
+    console.log(`${f.id}: ${current === undefined ? 'add' : 'update'} ${file}`)
+    if (!yes) continue
+    try {
+      if (current !== undefined) {
+        const backup = `${file}.lean-gate-${stamp(now)}.bak`
+        fs.copyFileSync(file, backup)
+        console.log(`  backup ${backup}`)
+      }
+      fs.mkdirSync(folder, { recursive: true })
+      fs.writeFileSync(file, next, 'utf8')
+      console.log(`  wrote ${file}`)
+    } catch (error) {
+      console.error(`lean-gate setup rule-pointers: ${file}: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+    }
+  }
+}
+
 export async function runSetup(args = []) {
   process.exitCode = 0
   const paths = claudePaths()
   if (args[0] === 'status') {
     if (args.length === 1) showStatus(paths)
     else usage()
+    return
+  }
+  if (args[0] === 'rule-pointers') {
+    runRulePointers(args.slice(1))
     return
   }
   const opts = parseSetupArgs(args)

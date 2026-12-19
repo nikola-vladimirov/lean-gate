@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
+  ACP_TESTED,
   AGE_DAYS,
   DAY,
   archiveCheck,
@@ -18,6 +19,7 @@ import {
   isOwnerFile,
   looseBackup,
   oldPluginVersion,
+  olderVersion,
   parseShim,
   pathCommand,
   pickTarget,
@@ -407,4 +409,45 @@ test('D14: the standards finding sits after the PATH findings and before the arc
   // what --json prints for a finding: id, title, lines and fix
   const [f] = findings(withStandards(`{"updated":"${ago(37)}"}`))
   expect(JSON.parse(JSON.stringify({ id: f?.id, title: f?.title, lines: f?.lines, fix: f?.fix }))).toMatchObject({ id: 'wp-standards-stale', fix: { kind: 'owner', command: 'lean-gate standards update' } })
+})
+
+// ---- D8: the Claude chat adapter's version
+
+test('D8: olderVersion compares dot parts as numbers, ignores a pre-release suffix, and never calls a version Health cannot read older', () => {
+  expect(ACP_TESTED).toBe('0.118.1')
+  expect(olderVersion('0.117.9', '0.118.1')).toBe(true)
+  expect(olderVersion('0.118.1', '0.118.1')).toBe(false)
+  expect(olderVersion('1.0.0', '0.118.1')).toBe(false)
+  expect(olderVersion('0.118.1-beta.2', '0.118.1')).toBe(false)
+  expect(olderVersion('garbage', '0.118.1')).toBe(false)
+  // the other side being malformed is also not older, and a shorter version counts as zeros in the missing places
+  expect(olderVersion('0.118.1', 'garbage')).toBe(false)
+  expect(olderVersion('0.118', '0.118.1')).toBe(true)
+  expect(olderVersion('0.118.1', '0.118')).toBe(false)
+  // dot parts compare as numbers, not as text: 9 is older than 118, not newer
+  expect(olderVersion('0.9.0', '0.118.1')).toBe(true)
+  expect(olderVersion('0.119.0', '0.118.1')).toBe(false)
+})
+
+test('D8: Health warns only when the chat adapter is installed and older, and its fix is the npm update command the owner runs', () => {
+  const old = findings({ ...CLEAN, acpVersion: '0.117.9' })
+  expect(old.map(f => f.id)).toEqual(['chat-adapter-old'])
+  const f = old[0]
+  if (f === undefined) return
+  expect(f.title).toContain('0.117.9')
+  expect(f.title).toContain(ACP_TESTED)
+  expect(f.lines.join(' ')).toContain('The Obsidian chat may miss agent cards, limits or session lists')
+  expect(f.fix).toEqual({ kind: 'owner', command: 'npm install -g @agentclientprotocol/claude-agent-acp@latest', why: 'it installs a global npm package' })
+  // no auto-fix: it is the owner's to run, and it writes no file of its own
+  expect(f.writes).toEqual([])
+  const text = render(old, CLEAN, true).join('\n')
+  expect(text).toContain('Fix (yours to run, it installs a global npm package):')
+  expect(text).toContain('npm install -g @agentclientprotocol/claude-agent-acp@latest')
+  for (const d of DASHES) expect(text).not.toContain(d)
+  // equal, newer, not installed (null), not checked (undefined) and unreadable versions all give no finding
+  expect(findings({ ...CLEAN, acpVersion: '0.118.1' })).toEqual([])
+  expect(findings({ ...CLEAN, acpVersion: '0.119.0' })).toEqual([])
+  expect(findings({ ...CLEAN, acpVersion: null })).toEqual([])
+  expect(findings(CLEAN)).toEqual([])
+  expect(findings({ ...CLEAN, acpVersion: 'garbage' })).toEqual([])
 })

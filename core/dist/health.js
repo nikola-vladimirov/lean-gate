@@ -11,8 +11,33 @@ export const AGE_DAYS = { transcripts: 30, snapshots: 14, backups: 14, worktrees
 export const ARCHIVE_KINDS = ['old-transcripts', 'removed-worktrees', 'old-snapshots', 'old-plugin-versions', 'old-claude-copy'];
 // What the monthly housekeeping runs (D18's four); the stale copy of the Claude folder is the owner's call.
 export const HOUSEKEEPING_KINDS = ['old-transcripts', 'removed-worktrees', 'old-snapshots', 'old-plugin-versions'];
+// The version of the chat adapter (@agentclientprotocol/claude-agent-acp) the Obsidian chat was built and tried against.
+export const ACP_TESTED = '0.118.1';
 const norm = (p) => p.replace(/\\/g, '/');
 export const isOlder = (newestMs, nowMs, days) => nowMs - newestMs > days * DAY;
+// The numbers of a version such as 0.118.1 (a pre-release suffix like -beta.2 is left off), or undefined when it is not one.
+function versionParts(v) {
+    const m = /^(\d+(?:\.\d+)*)(?:-[0-9A-Za-z.-]+)?$/.exec(v.trim());
+    if (m === null)
+        return undefined;
+    const parts = (m[1] ?? '').split('.').map(Number);
+    return parts.every(Number.isSafeInteger) ? parts : undefined;
+}
+// Whether `have` is an older version than `want`, comparing the dot parts as numbers (a missing part counts as 0). A version Health
+// cannot read is never called older, so nothing is said about it.
+export function olderVersion(have, want) {
+    const a = versionParts(have);
+    const b = versionParts(want);
+    if (a === undefined || b === undefined)
+        return false;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const x = a[i] ?? 0;
+        const y = b[i] ?? 0;
+        if (x !== y)
+            return x < y;
+    }
+    return false;
+}
 // ---- Who owns what
 // Mirrors the gate's owner-only list (hooks/gate.ts OWNER_FILES and the _lean folder): a name alone decides, wherever the file is.
 const OWNER_NAMES = ['lean-projects.json', 'lean-gate.json', 'machine.json', 'setup-done', 'migrated-3.0'];
@@ -383,6 +408,16 @@ export function findings(f) {
             lines: [`The scan recorded ${t.path}, which no longer exists (an update may have moved it).`],
             fix: { kind: 'owner', command: 'lean-gate scan', why: 'it writes machine.json, which is yours' },
             writes: [`${f.claudeDir}/lean-gate/machine.json`],
+        });
+    }
+    // D8: the Claude chat adapter is older than the one the Obsidian chat was built against.
+    if (typeof f.acpVersion === 'string' && olderVersion(f.acpVersion, ACP_TESTED)) {
+        out.push({
+            id: 'chat-adapter-old',
+            title: `The Claude chat adapter is version ${f.acpVersion}, older than the ${ACP_TESTED} the chat was built against`,
+            lines: ['The Obsidian chat may miss agent cards, limits or session lists.'],
+            fix: { kind: 'owner', command: 'npm install -g @agentclientprotocol/claude-agent-acp@latest', why: 'it installs a global npm package' },
+            writes: [],
         });
     }
     const s = f.standards;
