@@ -252,7 +252,6 @@ class AcpChat implements Chat {
     this.caps = capsOf(init)
     if (o.resume === undefined) await this.fresh()
     else await this.reopen(resumeHow(init), o.resume)
-    void this.refreshLimits()
   }
 
   private async fresh(): Promise<void> {
@@ -317,7 +316,7 @@ class AcpChat implements Chat {
     for (const e of startConfig(this.map, answer)) this.emit(e)
   }
 
-  // The bars: asked once when the chat opens, and after a refusal; the agent pushes the rest.
+  // The bars: asked by the pane right after the chat opens (refreshQuota) and by the engine after a refusal; the agent pushes the rest.
   private async refreshLimits(): Promise<void> {
     if (!this.caps.quota) return
     try {
@@ -421,6 +420,13 @@ class AcpChat implements Chat {
 
   private cancelAsks(): void {
     for (const id of [...this.asks.keys()]) this.answer(id, undefined)
+  }
+
+  // Asks the agent for its limits now (`quota/status`, which the adapter answers after reading the account's usage): they come to every
+  // listener as a `limits` event. Never fails: a chat that has ended, an agent with no limits and an answer that does not come do nothing.
+  async refreshQuota(): Promise<void> {
+    if (this.closed || this.exited) return
+    await this.refreshLimits()
   }
 
   async setMode(mode: string): Promise<void> {

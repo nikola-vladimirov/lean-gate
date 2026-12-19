@@ -11260,8 +11260,8 @@ var LIMIT_TEXT = /\b(?:quota exceeded|usage limit|limit reached|out of (?:credit
 function when(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return clip(plain(iso), 40);
-  const two2 = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two2(d.getMonth() + 1)}-${two2(d.getDate())} ${two2(d.getHours())}:${two2(d.getMinutes())}`;
+  const two3 = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two3(d.getMonth() + 1)}-${two3(d.getDate())} ${two3(d.getHours())}:${two3(d.getMinutes())}`;
 }
 function limitRefusal(error2) {
   const e = rec(error2);
@@ -12140,7 +12140,6 @@ var AcpChat = class _AcpChat {
     this.caps = capsOf(init);
     if (o.resume === void 0) await this.fresh();
     else await this.reopen(resumeHow(init), o.resume);
-    void this.refreshLimits();
   }
   async fresh() {
     const made = await this.agent.request(methods.agent.session.new, { cwd: this.o.cwd, mcpServers: [] }, within(WAIT.open));
@@ -12189,7 +12188,7 @@ var AcpChat = class _AcpChat {
   emitSettings(answer) {
     for (const e of startConfig(this.map, answer)) this.emit(e);
   }
-  // The bars: asked once when the chat opens, and after a refusal; the agent pushes the rest.
+  // The bars: asked by the pane right after the chat opens (refreshQuota) and by the engine after a refusal; the agent pushes the rest.
   async refreshLimits() {
     if (!this.caps.quota) return;
     try {
@@ -12277,6 +12276,12 @@ var AcpChat = class _AcpChat {
   }
   cancelAsks() {
     for (const id of [...this.asks.keys()]) this.answer(id, void 0);
+  }
+  // Asks the agent for its limits now (`quota/status`, which the adapter answers after reading the account's usage): they come to every
+  // listener as a `limits` event. Never fails: a chat that has ended, an agent with no limits and an answer that does not come do nothing.
+  async refreshQuota() {
+    if (this.closed || this.exited) return;
+    await this.refreshLimits();
   }
   async setMode(mode) {
     if (this.map.modes.length > 0 && !this.map.modes.includes(mode)) throw new Error(`${mode} is not a mode of this chat agent.`);
@@ -12445,6 +12450,15 @@ function until(resetsAt, now) {
   if (min < 60) return `resets in ${min} min`;
   const h = Math.floor(min / 60);
   return h < 24 ? `resets in ${h} h ${min % 60} min` : `resets in ${Math.floor(h / 24)} d ${h % 24} h`;
+}
+var LIMITS_STALE_MS = 10 * 6e4;
+var two2 = (n) => String(n).padStart(2, "0");
+function asOf(at, now) {
+  if (!Number.isFinite(at) || at <= 0 || now - at <= LIMITS_STALE_MS) return "";
+  const read = new Date(at);
+  const today = new Date(now);
+  const sameDay = read.getFullYear() === today.getFullYear() && read.getMonth() === today.getMonth() && read.getDate() === today.getDate();
+  return `as of ${sameDay ? "" : `${two2(read.getDate())}-${two2(read.getMonth() + 1)} `}${two2(read.getHours())}:${two2(read.getMinutes())}`;
 }
 function costLine(pool, c, maybeHigh = false) {
   const parts = [];
@@ -12877,6 +12891,22 @@ function readAnswers(v) {
   fitCache(answers);
   return answers;
 }
+function readLimit(v) {
+  if (!isObj2(v)) return void 0;
+  const used = num3(v.used);
+  const resetsAt = num3(v.resetsAt);
+  if (used === void 0 || used < 0 || resetsAt === void 0 || resetsAt < 0 || resetsAt > 1e11) return void 0;
+  return { used: Math.min(1, used), resetsAt, status: str2(v.status, 40) ?? "" };
+}
+function readLimits(v, now) {
+  if (!isObj2(v)) return void 0;
+  const at = num3(v.at);
+  const fiveHour = readLimit(v.fiveHour);
+  const sevenDay = readLimit(v.sevenDay);
+  if (at === void 0 || at <= 0 || at > now + 3e5 || fiveHour === void 0 && sevenDay === void 0) return void 0;
+  const agent = str2(v.agent, 64);
+  return { ...fiveHour === void 0 ? {} : { fiveHour }, ...sevenDay === void 0 ? {} : { sevenDay }, at, ...agent !== void 0 && goodId(agent) ? { agent } : {} };
+}
 function readOwn(v) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -12899,6 +12929,7 @@ function readChat(raw, appRecordsDefault) {
   const ledger = readLedger(o.ledger);
   prune(ledger, /* @__PURE__ */ new Date(), LEDGER_DAYS);
   const delay = num3(o.noteDelaySec);
+  const limits = readLimits(o.limits, Date.now());
   return {
     settings: {
       chatAgents: readAgents(o.chatAgents),
@@ -12912,7 +12943,7 @@ function readChat(raw, appRecordsDefault) {
       chatConfig: readConfig(o.chatConfig),
       openCodeModelTold: o.openCodeModelTold === true
     },
-    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) }
+    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions), ...limits === void 0 ? {} : { limits } }
   };
 }
 var capOf = (caps, agentId) => Object.entries(caps).find(([id]) => id === agentId)?.[1];
@@ -12980,6 +13011,7 @@ function gated(chat, check) {
     answer: (askId, optionId) => chat.answer(askId, optionId),
     setMode: (mode) => chat.setMode(mode),
     setConfig: (optionId, value) => chat.setConfig(optionId, value),
+    refreshQuota: () => chat.refreshQuota(),
     stop: () => chat.stop(),
     close: () => chat.close(),
     on: (listener) => chat.on(listener)
@@ -12998,7 +13030,9 @@ var MAX_DETAIL2 = 4e3;
 var PAINT_MS = 120;
 var TICK_MS = 3e4;
 var APPLY_MS = 5e3;
+var WARM_MS = 400;
 var BUSY_WORDS = "Wait for the answer, or press Stop.";
+var STARTING_WORDS = "The chat is starting, one moment.";
 var HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"];
 var CONFIG_ORDER = ["model", "thought_level", "speed"];
 async function shrink(file) {
@@ -13045,6 +13079,8 @@ var ChatView = class extends import_obsidian.ItemView {
     // How many turns have begun in this pane (busy true from the engine), so deliver can tell whether its prompt was taken.
     this.begun = 0;
     this.starting = false;
+    // The start in progress (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile waits for it.
+    this.starts = Promise.resolve();
     this.idle = false;
     this.resumed = false;
     // A price came in this program (the first one after a resume may over-count, costLine).
@@ -13073,6 +13109,7 @@ var ChatView = class extends import_obsidian.ItemView {
     this.infoEl = createDiv();
     this.limitsEl = createDiv();
     this.noteEl = createDiv();
+    this.retryEl = createDiv();
     this.list = createDiv();
     this.emptyEl = createDiv();
     this.thumbsEl = createDiv();
@@ -13107,6 +13144,7 @@ var ChatView = class extends import_obsidian.ItemView {
     this.buildHead(root);
     this.limitsEl = root.createDiv({ cls: "lgc-limits-wrap" });
     this.noteEl = root.createDiv({ cls: "lean-gate-note", attr: { role: "status", "aria-live": "polite" } });
+    this.retryEl = root.createDiv({ cls: "lgc-chat-retry" });
     this.list = root.createDiv({ cls: "lgc-chat-list", attr: { role: "log", "aria-live": "polite", "aria-label": "Conversation", tabindex: 0 } });
     this.list.addEventListener("scroll", () => {
       this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48;
@@ -13125,10 +13163,12 @@ var ChatView = class extends import_obsidian.ItemView {
     this.drawBusy();
     this.drawMode();
     if (agents.length === 0) this.say("No chat agent is enabled. Turn one on in the lean-gate settings.", true);
+    else this.warmTimer = window.setTimeout(() => this.warm(), WARM_MS);
     this.release();
   }
   async onClose() {
     this.closed = true;
+    window.clearTimeout(this.warmTimer);
     this.gen++;
     this.off?.();
     this.offLimits?.();
@@ -13142,6 +13182,7 @@ var ChatView = class extends import_obsidian.ItemView {
   // Starts a session now (a new chat, or a session picked from the list). A failure is told in the pane, not thrown.
   async startWith(o) {
     await this.ready;
+    window.clearTimeout(this.warmTimer);
     if (this.busy || this.sending) {
       const go = await this.host.confirm({ title: "Stop the running turn?", lines: ["The agent is still working. Opening another chat ends this turn and clears the conversation on screen."], yes: "Stop and open" });
       if (!go) return;
@@ -13152,6 +13193,14 @@ var ChatView = class extends import_obsidian.ItemView {
     } catch (error2) {
       this.say(plain2(error2), true);
     }
+  }
+  // The session starts as soon as the pane is open, so the model and effort pickers and the limit bars are there before the first
+  // message (starting a session costs no tokens, and it reaches the session list only with the first message). A pane the plugin opens
+  // for a chat of its own is told what to start within a moment (startWith) and does not start this one.
+  warm() {
+    this.warmTimer = void 0;
+    if (this.closed || this.chat !== void 0 || this.starting) return;
+    this.run(() => this.begin({}, false));
   }
   // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
   async askAbout(path, selection = "") {
@@ -13229,7 +13278,7 @@ var ChatView = class extends import_obsidian.ItemView {
   }
   drawBusy() {
     this.stopBtn.disabled = !this.busy;
-    this.sendBtn.disabled = this.busy || this.sending || this.starting;
+    this.sendBtn.disabled = this.busy || this.sending;
     this.list.setAttribute("aria-busy", String(this.busy));
     this.workEl.setText(this.starting ? "Starting..." : this.busy ? "Working..." : "");
     this.syncHead();
@@ -13320,20 +13369,29 @@ var ChatView = class extends import_obsidian.ItemView {
       }
     }
   }
+  // Limits come from the host (the last ones it kept, then each fresh report) and from this chat's own events. A report with no bar in
+  // it leaves the last one as it was.
   setLimits(l) {
+    if (l.fiveHour === void 0 && l.sevenDay === void 0) return;
     if (this.limits !== void 0 && l.at < this.limits.at) return;
     this.limits = l;
     this.drawLimits();
   }
-  // The same markup as the sessions pane, so one set of rules in styles.css serves both.
+  // An Account chat shows the bars of the agent that reported them (they are the plan's limits, so a chat of an agent that reports none
+  // has no bars), and says when they were read once that is over ten minutes ago. An API chat shows what the key has cost today instead.
+  // The bars use the same markup as the sessions pane, so one set of rules in styles.css serves both.
   drawLimits() {
     const fresh = createDiv();
     this.counts = [];
+    this.asOfEl = void 0;
     const l = this.limits;
-    if (l !== void 0 && (l.fiveHour !== void 0 || l.sevenDay !== void 0)) {
+    if (this.pool === "api") {
+      fresh.createDiv({ cls: "lean-gate-muted", text: `Spent with the API key today: ${money(this.host.todayUsd(this.agentId, "api"))}.` });
+    } else if (l !== void 0 && (l.agent === void 0 || l.agent === this.agentId)) {
       const box = fresh.createDiv({ cls: "lgc-limits" });
       this.bar(box, "5-hour", l.fiveHour);
       this.bar(box, "7-day", l.sevenDay);
+      this.asOfEl = fresh.createDiv({ cls: "lean-gate-muted lgc-limits-asof", text: asOf(l.at, Date.now()) });
     }
     this.limitsEl.replaceChildren(...Array.from(fresh.childNodes));
   }
@@ -13358,11 +13416,18 @@ var ChatView = class extends import_obsidian.ItemView {
   tick() {
     const now = Date.now();
     for (const c of this.counts) c.el.setText(until(c.resetsAt, now));
+    if (this.asOfEl !== void 0 && this.limits !== void 0) this.asOfEl.setText(asOf(this.limits.at, now));
   }
   // ---- Starting, switching and ending a session
   // A session with the chat agent and pool asked for. The old one stays until the new one is up; a failure leaves it alone.
   // keep: the conversation on screen goes on (a switch), else the page starts empty (a new chat, or one picked from the list).
-  async begin(o, keep) {
+  // The start in progress is kept in `starts`, which a message typed meanwhile waits for.
+  begin(o, keep) {
+    const work = this.open(o, keep);
+    this.starts = work.catch(() => void 0);
+    return work;
+  }
+  async open(o, keep) {
     const agent = this.agentFor(o.agentId);
     const pool = this.poolFor(agent, keep ? o.pool ?? this.pool : o.pool);
     const gen = ++this.gen;
@@ -13377,12 +13442,28 @@ var ChatView = class extends import_obsidian.ItemView {
         return;
       }
       this.install(chat, agent, pool, cwd, keep, o.resume !== void 0);
+    } catch (error2) {
+      if (gen === this.gen && this.chat === void 0) this.failed(o, keep, error2);
+      throw error2;
     } finally {
       if (gen === this.gen) {
         this.starting = false;
         this.drawBusy();
       }
     }
+  }
+  failed(o, keep, error2) {
+    this.again = { o, keep };
+    this.say(plain2(error2), true);
+    this.retryEl.empty();
+    this.btn(this.retryEl, "Retry", () => this.retry());
+  }
+  // The same start again. The button goes while it tries, and comes back with the reason if it fails again.
+  async retry() {
+    const again = this.again;
+    this.retryEl.empty();
+    await this.begin(again?.o ?? {}, again?.keep ?? true);
+    this.input.focus();
   }
   install(chat, agent, pool, cwd, keep, resumed) {
     const had = this.turns.length > 0;
@@ -13397,6 +13478,8 @@ var ChatView = class extends import_obsidian.ItemView {
     this.resumed = resumed;
     this.priced = false;
     this.saved = void 0;
+    this.again = void 0;
+    this.retryEl.empty();
     if (!keep) this.aim = void 0;
     this.mode = "";
     this.modes = [];
@@ -13429,9 +13512,11 @@ var ChatView = class extends import_obsidian.ItemView {
       if (chat === this.chat) this.handle(e);
     });
     this.applying = resumed ? Promise.resolve() : this.applyPreferred(chat).catch(() => void 0);
+    if (pool === "account" && chat.caps.quota) void chat.refreshQuota().catch(() => void 0);
     this.drawBusy();
     this.drawMode();
     this.drawCost();
+    this.drawLimits();
     this.suggest();
   }
   // The header's agent or pool changed: a new session, and the conversation so far goes along as a summary.
@@ -13442,14 +13527,8 @@ var ChatView = class extends import_obsidian.ItemView {
       return;
     }
     try {
-      if (this.chat === void 0) {
-        const agent = this.agentFor(o.agentId);
-        this.agentId = agent.id;
-        this.pool = this.poolFor(agent, o.pool ?? this.pool);
-      } else {
-        await this.begin(o, true);
-        this.input.focus();
-      }
+      await this.begin(o, true);
+      this.input.focus();
     } finally {
       this.syncHead();
     }
@@ -13465,8 +13544,10 @@ var ChatView = class extends import_obsidian.ItemView {
     }
     await this.switchTo({ pool: p });
   }
+  // The chat for a message: the one being started is waited for, and a start that failed is tried again as it was asked.
   async ensure() {
-    if (this.chat === void 0) await this.begin({}, true);
+    await this.starts;
+    if (this.chat === void 0) await this.begin(this.again?.o ?? {}, this.again?.keep ?? true);
     return this.chat;
   }
   async setMode(mode) {
@@ -13521,7 +13602,7 @@ var ChatView = class extends import_obsidian.ItemView {
         this.drawCost();
         break;
       case "limits":
-        this.setLimits(e.limits);
+        if (this.pool === "account") this.setLimits({ ...e.limits, agent: this.agentId });
         break;
       case "cost":
         this.cost(e);
@@ -13811,6 +13892,7 @@ var ChatView = class extends import_obsidian.ItemView {
       this.costRow.setText(model === "" ? line2 : `${line2}, ${model}`);
     }
     this.drawCost();
+    if (this.pool === "api") this.drawLimits();
     this.pin();
   }
   // Every way a turn ends: what is still being drawn is finished, open questions are withdrawn, and the next cost line is a new one.
@@ -13895,7 +13977,7 @@ var ChatView = class extends import_obsidian.ItemView {
   // ---- Sending
   // True once the prompt was handed to the agent (its turn began), whatever happens to the turn after; false when it never went.
   async deliver(m, o) {
-    if (this.busy || this.sending || this.starting) {
+    if (this.busy || this.sending) {
       this.say(BUSY_WORDS);
       return false;
     }
@@ -13987,7 +14069,7 @@ ${m.text}`;
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   async askNote() {
     if (this.busy || this.sending || this.starting) {
-      this.say(BUSY_WORDS);
+      this.say(this.starting ? STARTING_WORDS : BUSY_WORDS);
       return;
     }
     const aim = this.aim;
@@ -14230,7 +14312,7 @@ ${sel}`, path, mtime };
     this.pin();
   }
   showEmpty() {
-    this.emptyEl = this.list.createDiv({ cls: "lean-gate-muted lgc-chat-empty", text: "Ask anything. A new session starts with your first message." });
+    this.emptyEl = this.list.createDiv({ cls: "lean-gate-muted lgc-chat-empty", text: "Ask anything." });
   }
   // Follows the newest text, unless the owner has scrolled up to read.
   pin(force = false) {
@@ -14428,7 +14510,6 @@ var Host = class {
     this.chats = [];
     this.limitListeners = /* @__PURE__ */ new Set();
     this.listed = /* @__PURE__ */ new Map();
-    this.limitsAgent = "";
     this.timer = new NoteTimer(b.chatSettings.noteDelaySec * 1e3, (path) => this.noteContext(path));
   }
   get s() {
@@ -14564,12 +14645,12 @@ var Host = class {
     return chat;
   }
   // The host listens first (the engine hands what it held back to every listener): cost goes to the ledger, limits to the shared
-  // limits, and a chat whose program ended is no longer live.
+  // limits (only an Account chat's: they are the plan's limits), and a chat whose program ended is no longer live.
   track(chat, agent, pool) {
     this.chats.push(chat);
     chat.on((e) => {
       if (e.kind === "cost") this.record(chat.sessionId, agent.id, pool, e);
-      else if (e.kind === "limits") this.setLimits(e.limits, agent.id);
+      else if (e.kind === "limits" && pool === "account") this.setLimits(e.limits, agent.id);
       else if (e.kind === "exit") this.drop(chat);
     });
   }
@@ -14597,8 +14678,8 @@ var Host = class {
   // The shared limits come from the chat agent that reported them last; its account is out of room while one of its bars is full.
   // A reset time of 0 is unknown, and the bar then counts as still full.
   accountFull(agentId) {
-    const l = this.lastLimits;
-    if (l === void 0 || agentId !== this.limitsAgent) return false;
+    const l = this.d.limits;
+    if (l === void 0 || agentId !== l.agent) return false;
     return [l.fiveHour, l.sevenDay].some((x) => x !== void 0 && x.used >= 1 && (x.resetsAt === 0 || x.resetsAt * 1e3 > Date.now()));
   }
   fallbacks(exceptAgentId, exceptPool) {
@@ -14640,11 +14721,12 @@ var Host = class {
     return handoffText(turns, HANDOFF_CHARS);
   }
   // ---- Where a chat starts
-  // The nearest folder above the note (the vault's own top included) that holds an AGENTS.md or a CLAUDE.md, as a path on disk.
+  // The nearest folder above the note (the vault's own top included) that holds an AGENTS.md or a CLAUDE.md, as a path on disk. With no
+  // note open only the vault's top is looked at, so a chat that starts when the pane opens does not have to ask.
   projectFolder(notePath) {
     const base = this.b.vaultPath();
-    if (notePath === void 0 || base === void 0) return void 0;
-    const folders = notePath.split("/").slice(0, -1);
+    if (base === void 0) return void 0;
+    const folders = notePath === void 0 ? [] : notePath.split("/").slice(0, -1);
     for (let n = folders.length; n >= 0; n--) {
       const dir = folders.slice(0, n).join("/");
       if (["AGENTS.md", "CLAUDE.md"].some((f) => this.b.app.vault.getAbstractFileByPath(inFolder(dir, f)) instanceof import_obsidian2.TFile)) return (0, import_path3.join)(base, dir);
@@ -14670,19 +14752,23 @@ var Host = class {
     return base === void 0 ? notePath : (0, import_path3.join)(base, notePath);
   }
   // ---- Limits
+  // The last limits an Account chat agent reported, kept in data.json with the time they were read and the agent that said them, so the
+  // bars are there at once when Obsidian starts (the panes mark their age).
   limits() {
-    return this.lastLimits;
+    return this.d.limits;
   }
   onLimits(cb) {
     this.limitListeners.add(cb);
     return () => this.limitListeners.delete(cb);
   }
   setLimits(l, agentId) {
-    this.lastLimits = l;
-    this.limitsAgent = agentId;
+    if (l.fiveHour === void 0 && l.sevenDay === void 0) return;
+    const kept = { ...l, agent: agentId };
+    this.d.limits = kept;
+    this.b.persist();
     for (const cb of [...this.limitListeners]) {
       try {
-        cb(l);
+        cb(kept);
       } catch {
       }
     }
@@ -15738,7 +15824,7 @@ var LeanGatePlugin = class extends import_obsidian5.Plugin {
   flush() {
     window.clearTimeout(this.saving);
     this.saving = void 0;
-    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions })).catch(() => {
+    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits })).catch(() => {
       new import_obsidian5.Notice("lean-gate could not save its settings.");
     });
     return this.writes;

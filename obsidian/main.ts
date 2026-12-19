@@ -205,7 +205,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     window.clearTimeout(this.saving)
     this.saving = undefined
     this.writes = this.writes
-      .then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions }))
+      .then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits }))
       .catch(() => {
         new Notice('lean-gate could not save its settings.')
       })

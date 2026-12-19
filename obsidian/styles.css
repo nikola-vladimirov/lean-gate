@@ -279,6 +279,22 @@
   background: var(--text-error);
 }
 
+/* When the bars were read, once that is over ten minutes ago. Empty (and then not there) while they are fresh. */
+.lgc-limits-asof:empty {
+  display: none;
+}
+
+/* A chat that could not start: the reason is on the status line above, and this holds the Retry button. */
+.lgc-chat-retry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lgc-chat-retry:empty {
+  display: none;
+}
+
 /* The conversation: one block per turn (the owner's message, then what the agent did), newest at the bottom. */
 .lgc-chat-list {
   flex: 1 1 auto;

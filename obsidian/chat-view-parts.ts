@@ -26,6 +26,21 @@ export function until(resetsAt: number, now: number): string {
   return h < 24 ? `resets in ${h} h ${min % 60} min` : `resets in ${Math.floor(h / 24)} d ${h % 24} h`
 }
 
+// How old limits may be, in milliseconds, before the bars say when they were read.
+export const LIMITS_STALE_MS = 10 * 60_000
+
+const two = (n: number): string => String(n).padStart(2, '0')
+
+// "as of 14:05" for limits read more than ten minutes ago (with the day, "as of 18-12 14:05", when it was not today); '' while they are
+// fresh, or when the time is not a time.
+export function asOf(at: number, now: number): string {
+  if (!Number.isFinite(at) || at <= 0 || now - at <= LIMITS_STALE_MS) return ''
+  const read = new Date(at)
+  const today = new Date(now)
+  const sameDay = read.getFullYear() === today.getFullYear() && read.getMonth() === today.getMonth() && read.getDate() === today.getDate()
+  return `as of ${sameDay ? '' : `${two(read.getDate())}-${two(read.getMonth() + 1)} `}${two(read.getHours())}:${two(read.getMinutes())}`
+}
+
 // The cost line of one turn: account turns are labelled as plan use with the API price, API turns as credits; tokens only when
 // there is no price; the cache saving whenever it is known. maybeHigh: the first price after a resume of an agent whose running total
 // was not measured (only Claude Code's is known to start again with each program), which may hold the cost of earlier programs too.

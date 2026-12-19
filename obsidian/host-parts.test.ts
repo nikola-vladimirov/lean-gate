@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
 import type { Chat, ChatAgent } from './chat-types'
-import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, configOf, configWords, gated, keyId, mergeImported, nextPreferred, poolName, prefKey, readChat, withCap, withConfig, withoutConfig } from './host-parts'
+import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, configOf, configWords, gated, keyId, mergeImported, nextPreferred, poolName, prefKey, readChat, readLimits, withCap, withConfig, withoutConfig } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -116,6 +116,41 @@ test('host: the ledger keeps well-formed days and numbers, and only the last 60 
   expect(readChat({ ledger }, 'x').data.ledger).toEqual({ days: { [day(0)]: { 'claude-code|api': 1.5 }, [day(59)]: { 'a|api': 2 } }, sessions: { s1: 3 }, firstApiAsked: [] })
   expect(readChat({ ledger: { firstApiAsked: ['s1', 's2'] } }, 'x').data.ledger.firstApiAsked).toEqual(['s1', 's2'])
   expect(readChat({ ledger: 'junk' }, 'x').data.ledger).toEqual(NOTHING.data.ledger)
+})
+
+test('host: the last limits are kept when they are well formed, not from the future and with a bar, and nothing else is', () => {
+  const now = Date.now()
+  const at = now - 3_600_000
+  const five = { used: 0.42, resetsAt: 1_800_000_000, status: 'allowed' }
+  const seven = { used: 1, resetsAt: 0, status: 'rejected' }
+  const good = { fiveHour: five, sevenDay: seven, at, agent: 'claude-code' }
+  expect(readLimits(good, now)).toEqual(good)
+  // saved with the rest, read back with the rest; with nothing saved the key is not there at all
+  expect(readChat({ limits: good }, 'x').data.limits).toEqual(good)
+  expect('limits' in NOTHING.data).toBe(false)
+  // one bar is enough, a bar that is not one is left out, and a field that is not known is dropped
+  expect(readLimits({ sevenDay: seven, at, extra: 'x', __proto__: { y: 1 } }, now)).toEqual({ sevenDay: seven, at })
+  expect(readLimits({ fiveHour: five, sevenDay: 'junk', at }, now)).toEqual({ fiveHour: five, at })
+  // a bar is held to what it can mean: used is 0 to 1 (more is a full bar, less is no bar), the status is a short text, the reset time is
+  // seconds from 0 (0 is unknown), and one in milliseconds by mistake is no bar
+  expect(readLimits({ fiveHour: { ...five, used: 7, status: 'x'.repeat(41) }, at }, now)?.fiveHour).toEqual({ used: 1, resetsAt: five.resetsAt, status: '' })
+  expect(readLimits({ fiveHour: { ...five, used: -0.1 }, at }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: { ...five, resetsAt: -1 }, at }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: { ...five, resetsAt: now }, at }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: { ...five, used: '0.5' }, at }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: { ...five, status: 5 }, at }, now)?.fiveHour?.status).toBe('')
+  // no bar, no time, a time that is not positive or is in the future (a few minutes of clock difference are allowed), not an object
+  expect(readLimits({ at }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: five }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: five, at: 0 }, now)).toBeUndefined()
+  expect(readLimits({ fiveHour: five, at: now + 299_000 }, now)?.at).toBe(now + 299_000)
+  expect(readLimits({ fiveHour: five, at: now + 301_000 }, now)).toBeUndefined()
+  for (const junk of [null, undefined, 'text', 5, [good]]) expect(readLimits(junk, now)).toBeUndefined()
+  // the agent is kept only as a good agent id
+  expect(readLimits({ ...good, agent: 'a|b' }, now)?.agent).toBeUndefined()
+  expect(readLimits({ ...good, agent: 5 }, now)?.agent).toBeUndefined()
+  expect(readLimits({ ...good, agent: 'My Agent' }, now)?.agent).toBe('My Agent')
+  expect(readChat({ limits: 'junk' }, 'x').data).toEqual(NOTHING.data)
 })
 
 test('host: a kept answer needs text and a time and fits the bounds', () => {
@@ -295,6 +330,7 @@ test('host: a secret is named by a safe id, and a pool by its words', () => {
 
 test('host: every turn of a gated chat passes the check first, and a refused turn never reaches the agent', async () => {
   const sent: string[] = []
+  let asked = 0
   const inner: Chat = {
     sessionId: 's1',
     caps: { images: true, load: true, list: false, subagents: false, quota: false },
@@ -304,6 +340,9 @@ test('host: every turn of a gated chat passes the check first, and a refused tur
     answer: () => undefined,
     setMode: async () => undefined,
     setConfig: async () => undefined,
+    refreshQuota: async () => {
+      asked++
+    },
     stop: async () => undefined,
     close: () => undefined,
     on: () => () => undefined,
@@ -326,4 +365,8 @@ test('host: every turn of a gated chat passes the check first, and a refused tur
   capReached = false
   await chat.send('again')
   expect(sent).toEqual(['first', 'again'])
+  // asking for the limits is not a turn: it goes through whatever the cap says
+  capReached = true
+  await chat.refreshQuota()
+  expect(asked).toBe(1)
 })

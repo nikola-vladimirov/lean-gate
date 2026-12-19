@@ -144,8 +144,6 @@ export class Host implements ChatHost {
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
   private readonly timer: NoteTimer
-  private lastLimits: Limits | undefined
-  private limitsAgent = ''
 
   constructor(private readonly b: HostBacking) {
     this.timer = new NoteTimer(b.chatSettings.noteDelaySec * 1000, path => this.noteContext(path))
@@ -310,12 +308,12 @@ export class Host implements ChatHost {
   }
 
   // The host listens first (the engine hands what it held back to every listener): cost goes to the ledger, limits to the shared
-  // limits, and a chat whose program ended is no longer live.
+  // limits (only an Account chat's: they are the plan's limits), and a chat whose program ended is no longer live.
   private track(chat: Chat, agent: ChatAgent, pool: Pool): void {
     this.chats.push(chat)
     chat.on(e => {
       if (e.kind === 'cost') this.record(chat.sessionId, agent.id, pool, e)
-      else if (e.kind === 'limits') this.setLimits(e.limits, agent.id)
+      else if (e.kind === 'limits' && pool === 'account') this.setLimits(e.limits, agent.id)
       else if (e.kind === 'exit') this.drop(chat)
     })
   }
@@ -350,8 +348,8 @@ export class Host implements ChatHost {
   // The shared limits come from the chat agent that reported them last; its account is out of room while one of its bars is full.
   // A reset time of 0 is unknown, and the bar then counts as still full.
   private accountFull(agentId: string): boolean {
-    const l = this.lastLimits
-    if (l === undefined || agentId !== this.limitsAgent) return false
+    const l = this.d.limits
+    if (l === undefined || agentId !== l.agent) return false
     return [l.fiveHour, l.sevenDay].some(x => x !== undefined && x.used >= 1 && (x.resetsAt === 0 || x.resetsAt * 1000 > Date.now()))
   }
 
@@ -403,11 +401,12 @@ export class Host implements ChatHost {
 
   // ---- Where a chat starts
 
-  // The nearest folder above the note (the vault's own top included) that holds an AGENTS.md or a CLAUDE.md, as a path on disk.
+  // The nearest folder above the note (the vault's own top included) that holds an AGENTS.md or a CLAUDE.md, as a path on disk. With no
+  // note open only the vault's top is looked at, so a chat that starts when the pane opens does not have to ask.
   projectFolder(notePath: string | undefined): string | undefined {
     const base = this.b.vaultPath()
-    if (notePath === undefined || base === undefined) return undefined
-    const folders = notePath.split('/').slice(0, -1)
+    if (base === undefined) return undefined
+    const folders = notePath === undefined ? [] : notePath.split('/').slice(0, -1)
     for (let n = folders.length; n >= 0; n--) {
       const dir = folders.slice(0, n).join('/')
       if (['AGENTS.md', 'CLAUDE.md'].some(f => this.b.app.vault.getAbstractFileByPath(inFolder(dir, f)) instanceof TFile)) return join(base, dir)
@@ -438,8 +437,10 @@ export class Host implements ChatHost {
 
   // ---- Limits
 
+  // The last limits an Account chat agent reported, kept in data.json with the time they were read and the agent that said them, so the
+  // bars are there at once when Obsidian starts (the panes mark their age).
   limits(): Limits | undefined {
-    return this.lastLimits
+    return this.d.limits
   }
 
   onLimits(cb: (l: Limits) => void): () => void {
@@ -448,11 +449,14 @@ export class Host implements ChatHost {
   }
 
   private setLimits(l: Limits, agentId: string): void {
-    this.lastLimits = l
-    this.limitsAgent = agentId
+    // A report with no bar in it (a login whose plan the agent cannot read) leaves the last good one as it was.
+    if (l.fiveHour === undefined && l.sevenDay === undefined) return
+    const kept: Limits = { ...l, agent: agentId }
+    this.d.limits = kept
+    this.b.persist()
     for (const cb of [...this.limitListeners]) {
       try {
-        cb(l)
+        cb(kept)
       } catch {
         // A pane that fails to draw must not stop the others.
       }

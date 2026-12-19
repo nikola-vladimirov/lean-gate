@@ -409,6 +409,8 @@ test('claude-code on the account pool: one turn with a picture gives started, te
     const chat = await engine.start({ agent, pool: 'account', env, cwd: dir })
     const seen = listen(chat)
     assert.equal(chat.caps.images, true)
+    // the bars: the pane asks for them right after the start (refreshQuota), so they are there before the first message
+    if (chat.caps.quota) await chat.refreshQuota()
     const picture = png(16, 16, [255, 0, 0]).toString('base64')
     await chat.send('What colour is the picture? Answer with one word.', [{ mediaType: 'image/png', base64: picture }])
     if (noRoom(t, 'claude-code', seen)) return
@@ -416,7 +418,7 @@ test('claude-code on the account pool: one turn with a picture gives started, te
     const started = seen.find(e => e.kind === 'started')
     assert.ok(started?.kind === 'started' && started.sessionId !== '' && started.agent === 'claude-code' && started.pool === 'account')
     assert.match(said(seen), /red/i)
-    // the bars: asked once when the chat opens, so they are there by the end of the turn when the adapter offers them
+    // the bars, when the adapter offers them
     if (chat.caps.quota) await waitFor('the limits', () => kinds(seen).includes('limits'), 20_000)
     const limits = seen.find(e => e.kind === 'limits')
     if (chat.caps.quota) assert.ok(limits?.kind === 'limits' && (limits.limits.fiveHour !== undefined || limits.limits.sevenDay !== undefined))
@@ -501,6 +503,47 @@ test('opencode: one turn gives started, text and done', { timeout: 300_000 }, as
     if (cost?.kind === 'cost' && cost.turnUsd !== undefined) assert.ok(Number.isFinite(cost.turnUsd) && cost.turnUsd >= 0)
     assert.ok(seen.some(e => e.kind === 'done'))
     t.diagnostic(`opencode: ${Date.now() - began} ms`)
+    await ended(chat, seen)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+// What the pane needs when it opens: a fresh session's settings come with its start, and its limits come when they are asked for (the pane
+// asks right after the start, with refreshQuota). No message is sent, so no tokens are spent.
+test('claude-code: a fresh session reports its settings and its limits before any prompt', { timeout: 120_000 }, async t => {
+  const agent = PRESETS.find(a => a.id === 'claude-code')
+  const adapter = agent === undefined ? undefined : onThePath(agent.command)
+  const exe = onThePath(process.platform === 'win32' ? 'claude.exe' : 'claude') ?? [join(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')].find(isFile)
+  if (agent === undefined || adapter === undefined || exe === undefined) {
+    console.log('SKIP claude-code fresh session: the adapter or the native claude program was not found')
+    t.skip('claude-code is not installed')
+    return
+  }
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, exe), cwd: dir })
+    const seen = listen(chat)
+    const first = configs(seen)[0]
+    assert.ok(first !== undefined && first.length > 0, 'the session sent its settings before any prompt')
+    assert.ok(first.some(o => o.category === 'model' && o.values.length > 1), 'a model setting with more than one choice')
+    assert.ok(first.every(o => o.values.some(v => v.id === o.current)), 'every setting lists the value it has')
+    if (chat.caps.quota) {
+      await chat.refreshQuota()
+      const limits = seen.find(e => e.kind === 'limits')
+      assert.ok(limits?.kind === 'limits', 'the limits came before any prompt')
+      const bars = [limits.limits.fiveHour, limits.limits.sevenDay].filter(b => b !== undefined)
+      assert.ok(bars.length > 0, 'at least one of the 5-hour and 7-day bars')
+      assert.ok(bars.every(b => b.used >= 0 && b.used <= 1 && b.resetsAt >= 0), 'each bar has its use (0 to 1) and its reset time')
+      assert.ok(Math.abs(Date.now() - limits.limits.at) < 60_000, 'the limits were read just now')
+      t.diagnostic(`claude-code: settings ${describeConfig(first)}; limits ${bars.map(b => `${Math.round(b.used * 100)}% resets at ${b.resetsAt}`).join(', ')}`)
+    } else {
+      t.diagnostic(`claude-code: settings ${describeConfig(first)}; the adapter offers no limits`)
+    }
+    // nothing was sent to the model: no turn began
+    assert.equal(kinds(seen).includes('busy'), false, 'no turn ran')
     await ended(chat, seen)
   } finally {
     engine.stopAll()

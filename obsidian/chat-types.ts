@@ -11,7 +11,7 @@ export interface ChatAgent {
 }
 
 export interface Limit { used: number; resetsAt: number; status: string }   // used 0..1, resetsAt unix seconds
-export interface Limits { fiveHour?: Limit; sevenDay?: Limit; at: number }  // at: ms when read
+export interface Limits { fiveHour?: Limit; sevenDay?: Limit; at: number; agent?: string }  // at: ms when read; agent: the chat agent that reported them (the host sets it)
 export interface Option { id: string; name: string; kind: string }
 export interface Command { name: string; description: string; hint?: string }
 export interface Caps { images: boolean; load: boolean; list: boolean; subagents: boolean; quota: boolean }
@@ -46,6 +46,7 @@ export interface Chat {
   answer(askId: string, optionId: string | undefined): void   // undefined = cancelled
   setMode(mode: string): Promise<void>
   setConfig(optionId: string, value: string): Promise<void>   // between turns only: a turn running rejects; an unknown option or value rejects
+  refreshQuota(): Promise<void>   // asks the agent for its limits now: they come as a 'limits' event. Never rejects; an agent with no limits does nothing
   stop(): Promise<void>
   close(): void
   on(listener: (e: ChatEvent) => void): () => void

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -21,6 +21,21 @@ test('pane: the countdown says nothing when the reset time is unknown, and count
   expect(until(at(5 * 60), now)).toBe('resets in 5 min')
   expect(until(at(3 * 3600 + 5 * 60), now)).toBe('resets in 3 h 5 min')
   expect(until(at(2 * 86400 + 4 * 3600), now)).toBe('resets in 2 d 4 h')
+})
+
+test('pane: limits older than ten minutes say when they were read, with the day when it was not today', () => {
+  const at = new Date(2026, 11, 19, 14, 5).getTime()
+  // fresh: nothing to say, up to and including ten minutes
+  expect(asOf(at, at)).toBe('')
+  expect(asOf(at, at + 10 * 60_000)).toBe('')
+  expect(asOf(at, at + 10 * 60_000 + 1)).toBe('as of 14:05')
+  expect(asOf(at, new Date(2026, 11, 19, 23, 59).getTime())).toBe('as of 14:05')
+  // another day: the day (day-month) comes first
+  expect(asOf(at, new Date(2026, 11, 20, 9, 0).getTime())).toBe('as of 19-12 14:05')
+  expect(asOf(new Date(2026, 0, 3, 7, 8).getTime(), new Date(2026, 11, 20, 9, 0).getTime())).toBe('as of 03-01 07:08')
+  // a time that is not a time says nothing
+  expect(asOf(0, at)).toBe('')
+  expect(asOf(Number.NaN, at)).toBe('')
 })
 
 test('pane: the cost line says plan use with the API price, credits, tokens when there is no price, and the cache saving', () => {

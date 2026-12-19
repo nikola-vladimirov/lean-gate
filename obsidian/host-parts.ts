@@ -2,7 +2,7 @@
 // Obsidian, no disk, so the tests run it. host.ts joins it to the plugin.
 import { PRESETS } from './agents'
 import { fitCache, type CacheData } from './answer-cache'
-import type { Chat, ChatAgent, ConfigOption, Pool } from './chat-types'
+import type { Chat, ChatAgent, ConfigOption, Limit, Limits, Pool } from './chat-types'
 import { prune, type LedgerData } from './ledger'
 import type { OwnSession } from './sessions'
 
@@ -70,6 +70,9 @@ export interface ChatData {
   ledger: LedgerData
   answers: CacheData
   ownSessions: OwnSession[]
+  // The last limits an Account chat agent reported (with when they were read and which agent said them), so the bars show at once when
+  // Obsidian starts, marked with their age, until fresh ones come. Left out of data.json until there are some.
+  limits?: Limits
 }
 
 // Every reader below takes what data.json holds, which may be old, hand-edited or damaged, and returns something safe to use.
@@ -173,6 +176,28 @@ function readAnswers(v: unknown): CacheData {
   return answers
 }
 
+// One bar of the limits: how much is used (0 to 1), when it resets (unix seconds, 0 when unknown) and a short status word.
+function readLimit(v: unknown): Limit | undefined {
+  if (!isObj(v)) return undefined
+  const used = num(v.used)
+  const resetsAt = num(v.resetsAt)
+  // A reset time past year 5000 in seconds is a time in milliseconds by mistake.
+  if (used === undefined || used < 0 || resetsAt === undefined || resetsAt < 0 || resetsAt > 1e11) return undefined
+  return { used: Math.min(1, used), resetsAt, status: str(v.status, 40) ?? '' }
+}
+
+// The limits that were kept: at least one bar, a time they were read that is not in the future (a clock gone wrong would make old
+// numbers pass for fresh), and only the fields below.
+export function readLimits(v: unknown, now: number): Limits | undefined {
+  if (!isObj(v)) return undefined
+  const at = num(v.at)
+  const fiveHour = readLimit(v.fiveHour)
+  const sevenDay = readLimit(v.sevenDay)
+  if (at === undefined || at <= 0 || at > now + 300_000 || (fiveHour === undefined && sevenDay === undefined)) return undefined
+  const agent = str(v.agent, 64)
+  return { ...(fiveHour === undefined ? {} : { fiveHour }), ...(sevenDay === undefined ? {} : { sevenDay }), at, ...(agent !== undefined && goodId(agent) ? { agent } : {}) }
+}
+
 function readOwn(v: unknown): OwnSession[] {
   const out: OwnSession[] = []
   const seen = new Set<string>()
@@ -198,6 +223,7 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
   const ledger = readLedger(o.ledger)
   prune(ledger, new Date(), LEDGER_DAYS)
   const delay = num(o.noteDelaySec)
+  const limits = readLimits(o.limits, Date.now())
   return {
     settings: {
       chatAgents: readAgents(o.chatAgents),
@@ -211,7 +237,7 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
       chatConfig: readConfig(o.chatConfig),
       openCodeModelTold: o.openCodeModelTold === true,
     },
-    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions) },
+    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions), ...(limits === undefined ? {} : { limits }) },
   }
 }
 
@@ -312,6 +338,7 @@ export function gated(chat: Chat, check: () => void): Chat {
     answer: (askId, optionId) => chat.answer(askId, optionId),
     setMode: mode => chat.setMode(mode),
     setConfig: (optionId, value) => chat.setConfig(optionId, value),
+    refreshQuota: () => chat.refreshQuota(),
     stop: () => chat.stop(),
     close: () => chat.close(),
     on: listener => chat.on(listener),

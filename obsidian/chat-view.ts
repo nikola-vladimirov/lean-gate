@@ -5,7 +5,7 @@ import { FileSystemAdapter, ItemView, MarkdownView, TFile, setIcon, type Workspa
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ConfigOption, Limit, Limits, Pool, Turn } from './chat-types'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
-import { cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
 import { folderName, sessionTitle } from './sessions'
 
@@ -68,7 +68,9 @@ const MAX_DETAIL = 4_000
 const PAINT_MS = 120
 const TICK_MS = 30_000
 const APPLY_MS = 5_000 // the longest a first message waits for the settings chosen before to be put in place
+const WARM_MS = 400 // how long a pane that has just opened waits for the plugin to tell it what to start before it starts a chat of its own
 const BUSY_WORDS = 'Wait for the answer, or press Stop.'
+const STARTING_WORDS = 'The chat is starting, one moment.'
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
 // The settings an agent offers are drawn in this order of category; the rest follow in the order the agent gave them.
 const CONFIG_ORDER = ['model', 'thought_level', 'speed']
@@ -126,6 +128,11 @@ export class ChatView extends ItemView {
   // How many turns have begun in this pane (busy true from the engine), so deliver can tell whether its prompt was taken.
   private begun = 0
   private starting = false
+  // The start in progress (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile waits for it.
+  private starts: Promise<void> = Promise.resolve()
+  // What failed to start and with which options, for the Retry button and for the next message, which tries again.
+  private again: { o: Start; keep: boolean } | undefined
+  private warmTimer: number | undefined
   private idle = false
   private resumed = false
   // A price came in this program (the first one after a resume may over-count, costLine).
@@ -151,6 +158,8 @@ export class ChatView extends ItemView {
   private applying: Promise<void> = Promise.resolve()
   private limits: Limits | undefined
   private counts: { el: HTMLElement; resetsAt: number }[] = []
+  // The line that says when the bars were read, once they are over ten minutes old.
+  private asOfEl: HTMLElement | undefined
   private images: Attachment[] = []
 
   // What is drawn.
@@ -164,6 +173,7 @@ export class ChatView extends ItemView {
   private infoEl: HTMLElement = createDiv()
   private limitsEl: HTMLElement = createDiv()
   private noteEl: HTMLElement = createDiv()
+  private retryEl: HTMLElement = createDiv()
   private list: HTMLElement = createDiv()
   private emptyEl: HTMLElement = createDiv()
   private thumbsEl: HTMLElement = createDiv()
@@ -207,6 +217,7 @@ export class ChatView extends ItemView {
     this.buildHead(root)
     this.limitsEl = root.createDiv({ cls: 'lgc-limits-wrap' })
     this.noteEl = root.createDiv({ cls: 'lean-gate-note', attr: { role: 'status', 'aria-live': 'polite' } })
+    this.retryEl = root.createDiv({ cls: 'lgc-chat-retry' })
     this.list = root.createDiv({ cls: 'lgc-chat-list', attr: { role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation', tabindex: 0 } })
     this.list.addEventListener('scroll', () => {
       this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48
@@ -225,11 +236,13 @@ export class ChatView extends ItemView {
     this.drawBusy()
     this.drawMode()
     if (agents.length === 0) this.say('No chat agent is enabled. Turn one on in the lean-gate settings.', true)
+    else this.warmTimer = window.setTimeout(() => this.warm(), WARM_MS)
     this.release()
   }
 
   override async onClose(): Promise<void> {
     this.closed = true
+    window.clearTimeout(this.warmTimer)
     this.gen++
     this.off?.()
     this.offLimits?.()
@@ -245,6 +258,8 @@ export class ChatView extends ItemView {
   // Starts a session now (a new chat, or a session picked from the list). A failure is told in the pane, not thrown.
   async startWith(o: Start): Promise<void> {
     await this.ready
+    // The plugin says what to start: the start the pane would have made of its own is not needed.
+    window.clearTimeout(this.warmTimer)
     if (this.busy || this.sending) {
       const go = await this.host.confirm({ title: 'Stop the running turn?', lines: ['The agent is still working. Opening another chat ends this turn and clears the conversation on screen.'], yes: 'Stop and open' })
       if (!go) return
@@ -255,6 +270,15 @@ export class ChatView extends ItemView {
     } catch (error) {
       this.say(plain(error), true)
     }
+  }
+
+  // The session starts as soon as the pane is open, so the model and effort pickers and the limit bars are there before the first
+  // message (starting a session costs no tokens, and it reaches the session list only with the first message). A pane the plugin opens
+  // for a chat of its own is told what to start within a moment (startWith) and does not start this one.
+  private warm(): void {
+    this.warmTimer = undefined
+    if (this.closed || this.chat !== undefined || this.starting) return
+    this.run(() => this.begin({}, false))
   }
 
   // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
@@ -341,7 +365,7 @@ export class ChatView extends ItemView {
 
   private drawBusy(): void {
     this.stopBtn.disabled = !this.busy
-    this.sendBtn.disabled = this.busy || this.sending || this.starting
+    this.sendBtn.disabled = this.busy || this.sending
     this.list.setAttribute('aria-busy', String(this.busy))
     this.workEl.setText(this.starting ? 'Starting...' : this.busy ? 'Working...' : '')
     this.syncHead()
@@ -443,21 +467,30 @@ export class ChatView extends ItemView {
     }
   }
 
+  // Limits come from the host (the last ones it kept, then each fresh report) and from this chat's own events. A report with no bar in
+  // it leaves the last one as it was.
   private setLimits(l: Limits): void {
+    if (l.fiveHour === undefined && l.sevenDay === undefined) return
     if (this.limits !== undefined && l.at < this.limits.at) return
     this.limits = l
     this.drawLimits()
   }
 
-  // The same markup as the sessions pane, so one set of rules in styles.css serves both.
+  // An Account chat shows the bars of the agent that reported them (they are the plan's limits, so a chat of an agent that reports none
+  // has no bars), and says when they were read once that is over ten minutes ago. An API chat shows what the key has cost today instead.
+  // The bars use the same markup as the sessions pane, so one set of rules in styles.css serves both.
   private drawLimits(): void {
     const fresh = createDiv()
     this.counts = []
+    this.asOfEl = undefined
     const l = this.limits
-    if (l !== undefined && (l.fiveHour !== undefined || l.sevenDay !== undefined)) {
+    if (this.pool === 'api') {
+      fresh.createDiv({ cls: 'lean-gate-muted', text: `Spent with the API key today: ${money(this.host.todayUsd(this.agentId, 'api'))}.` })
+    } else if (l !== undefined && (l.agent === undefined || l.agent === this.agentId)) {
       const box = fresh.createDiv({ cls: 'lgc-limits' })
       this.bar(box, '5-hour', l.fiveHour)
       this.bar(box, '7-day', l.sevenDay)
+      this.asOfEl = fresh.createDiv({ cls: 'lean-gate-muted lgc-limits-asof', text: asOf(l.at, Date.now()) })
     }
     this.limitsEl.replaceChildren(...Array.from(fresh.childNodes))
   }
@@ -484,13 +517,21 @@ export class ChatView extends ItemView {
   private tick(): void {
     const now = Date.now()
     for (const c of this.counts) c.el.setText(until(c.resetsAt, now))
+    if (this.asOfEl !== undefined && this.limits !== undefined) this.asOfEl.setText(asOf(this.limits.at, now))
   }
 
   // ---- Starting, switching and ending a session
 
   // A session with the chat agent and pool asked for. The old one stays until the new one is up; a failure leaves it alone.
   // keep: the conversation on screen goes on (a switch), else the page starts empty (a new chat, or one picked from the list).
-  private async begin(o: Start, keep: boolean): Promise<void> {
+  // The start in progress is kept in `starts`, which a message typed meanwhile waits for.
+  private begin(o: Start, keep: boolean): Promise<void> {
+    const work = this.open(o, keep)
+    this.starts = work.catch(() => undefined)
+    return work
+  }
+
+  private async open(o: Start, keep: boolean): Promise<void> {
     const agent = this.agentFor(o.agentId)
     const pool = this.poolFor(agent, keep ? (o.pool ?? this.pool) : o.pool)
     const gen = ++this.gen
@@ -506,12 +547,31 @@ export class ChatView extends ItemView {
         return
       }
       this.install(chat, agent, pool, cwd, keep, o.resume !== undefined)
+    } catch (error) {
+      // With no chat to fall back on, the reason stays on the page with a Retry button, and the next message tries again.
+      if (gen === this.gen && this.chat === undefined) this.failed(o, keep, error)
+      throw error
     } finally {
       if (gen === this.gen) {
         this.starting = false
         this.drawBusy()
       }
     }
+  }
+
+  private failed(o: Start, keep: boolean, error: unknown): void {
+    this.again = { o, keep }
+    this.say(plain(error), true)
+    this.retryEl.empty()
+    this.btn(this.retryEl, 'Retry', () => this.retry())
+  }
+
+  // The same start again. The button goes while it tries, and comes back with the reason if it fails again.
+  private async retry(): Promise<void> {
+    const again = this.again
+    this.retryEl.empty()
+    await this.begin(again?.o ?? {}, again?.keep ?? true)
+    this.input.focus()
   }
 
   private install(chat: Chat, agent: ChatAgent, pool: Pool, cwd: string, keep: boolean, resumed: boolean): void {
@@ -527,6 +587,8 @@ export class ChatView extends ItemView {
     this.resumed = resumed
     this.priced = false
     this.saved = undefined
+    this.again = undefined
+    this.retryEl.empty()
     if (!keep) this.aim = undefined
     this.mode = ''
     this.modes = []
@@ -563,9 +625,12 @@ export class ChatView extends ItemView {
     })
     // A new session (not a reopened one) takes what the owner chose before for this agent, as far as the agent offers it.
     this.applying = resumed ? Promise.resolve() : this.applyPreferred(chat).catch(() => undefined)
+    // The limits are asked for at once, so the bars are fresh before the first message (only an Account chat has plan limits to show).
+    if (pool === 'account' && chat.caps.quota) void chat.refreshQuota().catch(() => undefined)
     this.drawBusy()
     this.drawMode()
     this.drawCost()
+    this.drawLimits()
     this.suggest()
   }
 
@@ -577,15 +642,8 @@ export class ChatView extends ItemView {
       return
     }
     try {
-      if (this.chat === undefined) {
-        // Nothing is running (a restored pane, or the agent exited): only the choice changes, and the next message starts the session.
-        const agent = this.agentFor(o.agentId)
-        this.agentId = agent.id
-        this.pool = this.poolFor(agent, o.pool ?? this.pool)
-      } else {
-        await this.begin(o, true)
-        this.input.focus()
-      }
+      await this.begin(o, true)
+      this.input.focus()
     } finally {
       this.syncHead()
     }
@@ -603,8 +661,10 @@ export class ChatView extends ItemView {
     await this.switchTo({ pool: p })
   }
 
+  // The chat for a message: the one being started is waited for, and a start that failed is tried again as it was asked.
   private async ensure(): Promise<Chat | undefined> {
-    if (this.chat === undefined) await this.begin({}, true)
+    await this.starts
+    if (this.chat === undefined) await this.begin(this.again?.o ?? {}, this.again?.keep ?? true)
     return this.chat
   }
 
@@ -663,7 +723,8 @@ export class ChatView extends ItemView {
         this.drawCost()
         break
       case 'limits':
-        this.setLimits(e.limits)
+        // The limits of an API chat are not the plan's: only an Account chat's count.
+        if (this.pool === 'account') this.setLimits({ ...e.limits, agent: this.agentId })
         break
       case 'cost':
         this.cost(e)
@@ -975,6 +1036,8 @@ export class ChatView extends ItemView {
       this.costRow.setText(model === '' ? line : `${line}, ${model}`)
     }
     this.drawCost()
+    // An API chat's spend for the day is on the bars' line: it has just grown.
+    if (this.pool === 'api') this.drawLimits()
     this.pin()
   }
 
@@ -1066,7 +1129,8 @@ export class ChatView extends ItemView {
 
   // True once the prompt was handed to the agent (its turn began), whatever happens to the turn after; false when it never went.
   private async deliver(m: Msg, o: Send): Promise<boolean> {
-    if (this.busy || this.sending || this.starting) {
+    // A chat that is still starting is not a reason to refuse: ensure() waits for it.
+    if (this.busy || this.sending) {
       this.say(BUSY_WORDS)
       return false
     }
@@ -1167,7 +1231,7 @@ export class ChatView extends ItemView {
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   private async askNote(): Promise<void> {
     if (this.busy || this.sending || this.starting) {
-      this.say(BUSY_WORDS)
+      this.say(this.starting ? STARTING_WORDS : BUSY_WORDS)
       return
     }
     const aim = this.aim
@@ -1437,7 +1501,7 @@ export class ChatView extends ItemView {
   }
 
   private showEmpty(): void {
-    this.emptyEl = this.list.createDiv({ cls: 'lean-gate-muted lgc-chat-empty', text: 'Ask anything. A new session starts with your first message.' })
+    this.emptyEl = this.list.createDiv({ cls: 'lean-gate-muted lgc-chat-empty', text: 'Ask anything.' })
   }
 
   // Follows the newest text, unless the owner has scrolled up to read.
