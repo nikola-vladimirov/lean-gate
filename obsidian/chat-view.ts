@@ -531,7 +531,7 @@ export class ChatView extends ItemView {
   // keep: the conversation on screen goes on (a switch), else the page starts empty (a new chat, or one picked from the list).
   // The start in progress is kept in `starts`, which a message typed meanwhile waits for.
   private begin(o: Start, keep: boolean): Promise<void> {
-    const work = this.open(o, keep)
+    const work = this.startSession(o, keep)
     this.starts = work.then(
       () => true,
       () => false,
@@ -539,7 +539,8 @@ export class ChatView extends ItemView {
     return work
   }
 
-  private async open(o: Start, keep: boolean): Promise<void> {
+  // Not named open: Obsidian calls a view's open(containerEl) to attach it and run onOpen, so a method of that name here replaces it.
+  private async startSession(o: Start, keep: boolean): Promise<void> {
     const agent = this.agentFor(o.agentId)
     const pool = this.poolFor(agent, keep ? (o.pool ?? this.pool) : o.pool)
     const gen = ++this.gen

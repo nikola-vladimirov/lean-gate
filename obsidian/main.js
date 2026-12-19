@@ -13446,14 +13446,15 @@ var ChatView = class extends import_obsidian.ItemView {
   // keep: the conversation on screen goes on (a switch), else the page starts empty (a new chat, or one picked from the list).
   // The start in progress is kept in `starts`, which a message typed meanwhile waits for.
   begin(o, keep) {
-    const work = this.open(o, keep);
+    const work = this.startSession(o, keep);
     this.starts = work.then(
       () => true,
       () => false
     );
     return work;
   }
-  async open(o, keep) {
+  // Not named open: Obsidian calls a view's open(containerEl) to attach it and run onOpen, so a method of that name here replaces it.
+  async startSession(o, keep) {
     const agent = this.agentFor(o.agentId);
     const pool = this.poolFor(agent, keep ? o.pool ?? this.pool : o.pool);
     const gen = ++this.gen;
@@ -15144,7 +15145,7 @@ var SessionsView = class extends import_obsidian3.ItemView {
     const li = ul.createEl("li", { cls: "lgc-session" });
     const main = li.createEl("button", { cls: "lgc-session-button" });
     main.addEventListener("click", () => {
-      void this.open(row2);
+      void this.resumeRow(row2);
     });
     main.createDiv({ cls: "lgc-session-title", text: row2.title });
     const meta2 = main.createDiv({ cls: "lgc-session-meta" });
@@ -15185,7 +15186,8 @@ var SessionsView = class extends import_obsidian3.ItemView {
       }
     }).open();
   }
-  async open(row2) {
+  // Not named open: Obsidian calls a view's open(containerEl) to attach it and run onOpen.
+  async resumeRow(row2) {
     if (row2.recentInApp) {
       const yes = await new Promise((resolve2) => {
         new ConfirmModal(this.app, resolve2).open();

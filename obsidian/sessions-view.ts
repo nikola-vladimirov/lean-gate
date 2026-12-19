@@ -238,7 +238,7 @@ export class SessionsView extends ItemView {
     const li = ul.createEl('li', { cls: 'lgc-session' })
     const main = li.createEl('button', { cls: 'lgc-session-button' })
     main.addEventListener('click', () => {
-      void this.open(row)
+      void this.resumeRow(row)
     })
     main.createDiv({ cls: 'lgc-session-title', text: row.title })
     const meta = main.createDiv({ cls: 'lgc-session-meta' })
@@ -283,7 +283,8 @@ export class SessionsView extends ItemView {
     }).open()
   }
 
-  private async open(row: SessionRow): Promise<void> {
+  // Not named open: Obsidian calls a view's open(containerEl) to attach it and run onOpen.
+  private async resumeRow(row: SessionRow): Promise<void> {
     if (row.recentInApp) {
       const yes = await new Promise<boolean>(resolve => {
         new ConfirmModal(this.app, resolve).open()
