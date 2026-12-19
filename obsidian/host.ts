@@ -12,7 +12,7 @@ import type { Chat, ChatAgent, ChatEvent, ChatHost, Engine, Limits, Pool, Sessio
 import { CHAT_VIEW, ChatView } from './chat-view'
 import { safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
-import { ANSWER_CHARS, MAX_ASKED, MAX_OWN, QUESTION_CHARS, capOf, configOf, gated, importedAs, keyId, mergeImported, poolName, withConfig, type ChatData, type ChatSettings } from './host-parts'
+import { ANSWER_CHARS, capOf, configOf, gated, importedAs, keyId, MAX_ASKED, MAX_OWN, mergeImported, noteSent, noteUnsent, poolName, QUESTION_CHARS, withConfig, type ChatData, type ChatSettings } from './host-parts'
 import { inFolder, onPath, oneLine } from './lean'
 import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
@@ -303,6 +303,11 @@ export class Host implements ChatHost {
     // Every turn of an API chat passes the cap, whoever sends it: the pane, the note timer or a fallback.
     const chat = o.pool === 'api' ? gated(raw, () => this.mustAllowApi(agent.id)) : raw
     this.track(chat, agent, o.pool)
+    // A new session is unsent until its first turn begins (track); one picked from the list was sent to before.
+    if (o.resume === undefined) {
+      noteUnsent(this.d.unsent, chat.sessionId)
+      this.b.persist()
+    }
     if (o.pool === 'api') this.rememberApi(chat.sessionId)
     return chat
   }
@@ -315,6 +320,7 @@ export class Host implements ChatHost {
       if (e.kind === 'cost') this.record(chat.sessionId, agent.id, pool, e)
       else if (e.kind === 'limits' && pool === 'account') this.setLimits(e.limits, agent.id)
       else if (e.kind === 'exit') this.drop(chat)
+      else if (e.kind === 'busy' && e.busy && noteSent(this.d.unsent, chat.sessionId)) this.b.persist()
     })
   }
 
@@ -520,7 +526,10 @@ export class Host implements ChatHost {
     const on = new Set(this.agents().map(a => a.id))
     const live = new Set(this.chats.map(c => c.sessionId))
     // A session of a chat agent that is switched off cannot be resumed, so it is not listed.
-    return mergeSessions(lists.flat(), app, this.d.ownSessions, live, Date.now()).filter(r => on.has(r.agent))
+    // A session started here and never sent to is not listed, though an agent (OpenCode) keeps it in its own list.
+    const unsent = new Set(this.d.unsent)
+    const listed = lists.flat().filter(r => !unsent.has(r.id))
+    return mergeSessions(listed, app, this.d.ownSessions, live, Date.now()).filter(r => on.has(r.agent))
   }
 
   // ---- Panes

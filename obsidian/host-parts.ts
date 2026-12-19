@@ -73,6 +73,26 @@ export interface ChatData {
   // The last limits an Account chat agent reported (with when they were read and which agent said them), so the bars show at once when
   // Obsidian starts, marked with their age, until fresh ones come. Left out of data.json until there are some.
   limits?: Limits
+  // Sessions this plugin started and never sent a message to (the newest MAX_UNSENT). OpenCode lists such a session in its own list
+  // (measured in chat.io.ts), so the Sessions pane leaves them out.
+  unsent: string[]
+}
+
+export const MAX_UNSENT = 500
+
+// A session started with no message yet: kept (once, the newest MAX_UNSENT) until its first turn begins (sent).
+export function noteUnsent(unsent: string[], id: string): void {
+  if (id === '' || unsent.includes(id)) return
+  unsent.push(id)
+  if (unsent.length > MAX_UNSENT) unsent.splice(0, unsent.length - MAX_UNSENT)
+}
+
+// Its first turn began: no longer an unsent session. True when it was one.
+export function noteSent(unsent: string[], id: string): boolean {
+  const at = unsent.indexOf(id)
+  if (at < 0) return false
+  unsent.splice(at, 1)
+  return true
 }
 
 // Every reader below takes what data.json holds, which may be old, hand-edited or damaged, and returns something safe to use.
@@ -237,7 +257,13 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
       chatConfig: readConfig(o.chatConfig),
       openCodeModelTold: o.openCodeModelTold === true,
     },
-    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions), ...(limits === undefined ? {} : { limits }) },
+    data: {
+      ledger,
+      answers: readAnswers(o.answers),
+      ownSessions: readOwn(o.ownSessions),
+      ...(limits === undefined ? {} : { limits }),
+      unsent: (strings(o.unsent, MAX_UNSENT * 2, 200) ?? []).filter(id => id !== '').slice(-MAX_UNSENT),
+    },
   }
 }
 

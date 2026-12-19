@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
 import type { Chat, ChatAgent } from './chat-types'
-import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, capOf, configOf, configWords, gated, keyId, mergeImported, nextPreferred, poolName, prefKey, readChat, readLimits, withCap, withConfig, withoutConfig } from './host-parts'
+import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, MAX_UNSENT, capOf, configOf, configWords, gated, keyId, mergeImported, nextPreferred, noteSent, noteUnsent, poolName, prefKey, readChat, readLimits, withCap, withConfig, withoutConfig } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -19,7 +19,7 @@ test('host: nothing saved, or a data.json of an older version, gives the default
   // the OpenCode notice is shown once: whether it was is kept
   expect(readChat({ openCodeModelTold: true }, 'D:/records').settings.openCodeModelTold).toBe(true)
   expect(readChat({ openCodeModelTold: 'yes' }, 'D:/records').settings.openCodeModelTold).toBe(false)
-  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [] })
+  expect(NOTHING.data).toEqual({ ledger: { days: {}, sessions: {}, firstApiAsked: [] }, answers: { entries: {} }, ownSessions: [], unsent: [] })
   expect(readChat(null, 'D:/records')).toEqual(NOTHING)
   expect(readChat('text', 'D:/records')).toEqual(NOTHING)
   // the file of the version before the chat: the two lean-gate paths and nothing else
@@ -369,4 +369,21 @@ test('host: every turn of a gated chat passes the check first, and a refused tur
   capReached = true
   await chat.refreshQuota()
   expect(asked).toBe(1)
+})
+
+test('unsent sessions: kept once, newest MAX_UNSENT, dropped at their first turn, read back from data.json', () => {
+  const u: string[] = []
+  noteUnsent(u, 's1')
+  noteUnsent(u, 's1')
+  noteUnsent(u, '')
+  expect(u).toEqual(['s1'])
+  expect(noteSent(u, 's2')).toBe(false)
+  expect(noteSent(u, 's1')).toBe(true)
+  expect(u).toEqual([])
+  for (let i = 0; i < MAX_UNSENT + 3; i++) noteUnsent(u, `s${i}`)
+  expect(u.length).toBe(MAX_UNSENT)
+  expect(u[0]).toBe('s3')
+  expect(readChat({ unsent: ['a', '', 'b'] }, 'x').data.unsent).toEqual(['a', 'b'])
+  expect(readChat({ unsent: 'junk' }, 'x').data.unsent).toEqual([])
+  expect(readChat({ unsent: ['a', 5] }, 'x').data.unsent).toEqual([])
 })

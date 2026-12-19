@@ -12816,6 +12816,18 @@ function nextPreferred(options, done, wanted) {
   }
   return void 0;
 }
+var MAX_UNSENT = 500;
+function noteUnsent(unsent, id) {
+  if (id === "" || unsent.includes(id)) return;
+  unsent.push(id);
+  if (unsent.length > MAX_UNSENT) unsent.splice(0, unsent.length - MAX_UNSENT);
+}
+function noteSent(unsent, id) {
+  const at = unsent.indexOf(id);
+  if (at < 0) return false;
+  unsent.splice(at, 1);
+  return true;
+}
 var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var str2 = (v, max) => typeof v === "string" && v.length <= max ? v : void 0;
 var num3 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
@@ -12943,7 +12955,13 @@ function readChat(raw, appRecordsDefault) {
       chatConfig: readConfig(o.chatConfig),
       openCodeModelTold: o.openCodeModelTold === true
     },
-    data: { ledger, answers: readAnswers(o.answers), ownSessions: readOwn(o.ownSessions), ...limits === void 0 ? {} : { limits } }
+    data: {
+      ledger,
+      answers: readAnswers(o.answers),
+      ownSessions: readOwn(o.ownSessions),
+      ...limits === void 0 ? {} : { limits },
+      unsent: (strings(o.unsent, MAX_UNSENT * 2, 200) ?? []).filter((id) => id !== "").slice(-MAX_UNSENT)
+    }
   };
 }
 var capOf = (caps, agentId) => Object.entries(caps).find(([id]) => id === agentId)?.[1];
@@ -14652,6 +14670,10 @@ var Host = class {
     });
     const chat = o.pool === "api" ? gated(raw, () => this.mustAllowApi(agent.id)) : raw;
     this.track(chat, agent, o.pool);
+    if (o.resume === void 0) {
+      noteUnsent(this.d.unsent, chat.sessionId);
+      this.b.persist();
+    }
     if (o.pool === "api") this.rememberApi(chat.sessionId);
     return chat;
   }
@@ -14663,6 +14685,7 @@ var Host = class {
       if (e.kind === "cost") this.record(chat.sessionId, agent.id, pool, e);
       else if (e.kind === "limits" && pool === "account") this.setLimits(e.limits, agent.id);
       else if (e.kind === "exit") this.drop(chat);
+      else if (e.kind === "busy" && e.busy && noteSent(this.d.unsent, chat.sessionId)) this.b.persist();
     });
   }
   drop(chat) {
@@ -14834,7 +14857,9 @@ var Host = class {
     const [lists, app] = await Promise.all([Promise.all(this.agents().map((a) => this.listFor(a).catch(() => []))), this.appRecords()]);
     const on = new Set(this.agents().map((a) => a.id));
     const live = new Set(this.chats.map((c) => c.sessionId));
-    return mergeSessions(lists.flat(), app, this.d.ownSessions, live, Date.now()).filter((r) => on.has(r.agent));
+    const unsent = new Set(this.d.unsent);
+    const listed = lists.flat().filter((r) => !unsent.has(r.id));
+    return mergeSessions(listed, app, this.d.ownSessions, live, Date.now()).filter((r) => on.has(r.agent));
   }
   // ---- Panes
   // Shows the chat pane (a new one in the right sidebar when there is none) and starts a chat in it.
@@ -15838,7 +15863,7 @@ var LeanGatePlugin = class extends import_obsidian5.Plugin {
   flush() {
     window.clearTimeout(this.saving);
     this.saving = void 0;
-    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits })).catch(() => {
+    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent })).catch(() => {
       new import_obsidian5.Notice("lean-gate could not save its settings.");
     });
     return this.writes;

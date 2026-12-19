@@ -512,6 +512,36 @@ test('claude-code: a session closed before its first message is not in the agent
   }
 })
 
+// OpenCode keeps a session from session/new alone, so Host.sessions() leaves out the ids it records as unsent (ChatData.unsent).
+// If this starts failing, OpenCode stopped listing them and that filter can go.
+test('opencode: a session closed before its first message is still in the agent\'s own session list', { timeout: 120_000 }, async t => {
+  const agent = PRESETS.find(a => a.id === 'opencode')
+  if (agent === undefined || onThePath(agent.command) === undefined) {
+    console.log('SKIP opencode empty session: opencode was not found on the PATH')
+    t.skip('opencode was not found on the PATH')
+    return
+  }
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const env = envFor(process.env, agent, 'account', undefined, undefined)
+    const chat = await engine.start({ agent, pool: 'account', env, cwd: dir })
+    const seen = listen(chat)
+    if (!chat.caps.list) {
+      t.skip('opencode does not list its sessions')
+      return
+    }
+    const id = chat.sessionId
+    await ended(chat, seen)
+    const rows = await engine.list(agent, env, dir)
+    t.diagnostic(`opencode empty session: ${rows.length} rows listed for the folder, the unsent session ${rows.some(r => r.id === id) ? 'is' : 'is not'} among them`)
+    assert.equal(rows.some(r => r.id === id), true)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
 test('opencode: one turn gives started, text and done', { timeout: 300_000 }, async t => {
   const agent = PRESETS.find(a => a.id === 'opencode')
   if (agent === undefined || onThePath(agent.command) === undefined) {
