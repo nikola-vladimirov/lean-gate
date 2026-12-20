@@ -467,3 +467,10 @@ The owner uses several agent tools and many models: OpenCode, Claude Code (also 
 - `docs/PLAN-3.1.md`, `docs/HANDOFF.md` "Next": open 3.0 and 3.1 items.
 - `vendor/icm/skills/icm-architect/`: the ICM method: invariants, contracts, walk test, `scripts/links.py`.
 - The ICM trial (the TEST copy of the workspace) and the Clief Notes principles index behind W4 and W5: paths in the private note.
+
+
+## Decisions folded from the lean-gate inbox (20-12-2026)
+
+- 18-12-2026 2026-12-18: obsidian-chat plan v2: engine is an ACP client (like Agent Client); Claude Code via installed claude-agent-acp 0.118.1 (has subagents, quota/status, session list/load), OpenCode via opencode acp; provider picker per chat. Plan: docs/plans/obsidian-chat.md, Q1-Q8. (key lean-project)
+- 18-12-2026 2026-12-18 owner: obsidian-chat gets NO per-card reviews; one review at the review setting of the whole product when complete, then one fix round. Account/API/both applies to every provider; show price per turn/session/day; add a chat cache. (key lean-project)
+- 18-12-2026 2026-12-18 owner: obsidian-chat review loop: the review setting reviews the whole product, the fix setting fixes, repeat until the review finds nothing important. (key lean-project)
