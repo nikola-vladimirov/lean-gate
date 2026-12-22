@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, goneModel, levelCommand, levelWords, ownWords, ownsPonytail, plainWords, skillOf, typedCommand, withWords, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, goneModel, grillWhen, levelCommand, levelWords, LeanChat, ownWords, ownsPonytail, plainWords, skillOf, typedCommand, withWords, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -312,10 +312,10 @@ test('ponytail and grill: only the whole command word counts as one of ours', ()
 test('ponytail and grill: the level text goes once a session, then each change and off are one line', () => {
   const s = skillOf('---\nname: ponytail\n---\nThe rules (AskUserQuestion).')
   const first = levelWords('full', 'off', false, s, false)
-  expect(first).toEqual({ words: 'The rules.\n\nThe level for this chat: full.', line: 'ponytail full, sent with this message' })
+  expect(first).toEqual({ words: 'The rules.\n\nThe level for this chat: full.', label: 'ponytail full' })
   expect(levelWords('full', 'full', true, s, false)).toBeUndefined()
-  expect(levelWords('lite', 'full', true, s, false)).toEqual({ words: 'The ponytail level is now lite.', line: 'ponytail lite, sent with this message' })
-  expect(levelWords('off', 'full', true, s, false)).toEqual({ words: 'Stop ponytail now: answer in your usual way.', line: 'ponytail off, sent with this message' })
+  expect(levelWords('lite', 'full', true, s, false)).toEqual({ words: 'The ponytail level is now lite.', label: 'ponytail lite' })
+  expect(levelWords('off', 'full', true, s, false)).toEqual({ words: 'Stop ponytail now: answer in your usual way.', label: 'ponytail off' })
   expect(levelWords('full', 'off', true, s, false)?.words).toBe('The ponytail level is now full.')
   expect(levelWords('off', 'off', false, s, false)).toBeUndefined()
 })
@@ -342,4 +342,71 @@ test('models: a pick remembered from before that the agent no longer offers is n
   expect(goneModel([model(['a', 'b'])], { model: 'b' })).toBeUndefined()
   expect(goneModel([model(['a'])], {})).toBeUndefined()
   expect(goneModel([], { model: 'a' })).toBeUndefined()
+})
+
+const SKILLS = {
+  ponytail: skillOf('---\nname: ponytail\n---\nPONY'),
+  'ponytail-review': skillOf('REVIEW'),
+  'ponytail-audit': skillOf('AUDIT'),
+  grill: skillOf('GRILL'),
+}
+type Style = ConstructorParameters<typeof LeanChat>[0]
+const style = (when: Style['grill']['when'], ponytail: Style['ponytail'] = 'off', docs = true): Style => ({ ponytail, grill: { when, docs } })
+const cmds = (...names: string[]) => names.map(name => ({ name }))
+// a message as the chat sends it, and marked handed to the agent
+const send = (lean: LeanChat, text: string, commands: { name: string }[], now: Style) => {
+  const made = lean.compose(text, commands, false, now)
+  if ('say' in made) throw new Error(`only for the chat: ${made.say}`)
+  made.done()
+  return made
+}
+
+test('grilling: fuzzy and plans say when to ask first in our words, the others say nothing', () => {
+  expect(grillWhen({ when: 'off', docs: true })).toBeUndefined()
+  expect(grillWhen({ when: 'asked', docs: true })).toBeUndefined()
+  expect(grillWhen({ when: 'fuzzy', docs: false })).toEqual({ words: 'When a request is loose, first ask me rounds of short questions, each with a recommended answer, until it is settled; when it is clear, just start.', label: 'grilling for loose requests' })
+  expect(grillWhen({ when: 'plans', docs: true })).toEqual({ words: 'Before every plan, first ask me rounds of short questions, each with a recommended answer, until it is settled. Settled answers go into the plan.', label: 'grilling before plans' })
+})
+
+test('grilling: an agent without lean-gate hears it once a new session, in one line with the level', () => {
+  const lean = new LeanChat(style('fuzzy', 'full'), SKILLS)
+  lean.session(style('fuzzy', 'full'), { keep: false, resumed: false })
+  expect(lean.waits('do x')).toBe(true)
+  const first = send(lean, 'do x', cmds('compact'), style('fuzzy', 'full'))
+  expect(first.lines).toEqual(['ponytail full and grilling for loose requests, sent with this message'])
+  expect(first.words.length).toBe(2)
+  expect(first.words[1]).toContain('When a request is loose')
+  expect(send(lean, 'again', cmds('compact'), style('fuzzy', 'full')).words).toEqual([])
+  // a command of the agent does not take it; the next plain message does
+  lean.session(style('plans'), { keep: false, resumed: false })
+  expect(send(lean, '/compact', cmds('compact'), style('plans')).words).toEqual([])
+  expect(send(lean, 'plan it', cmds('compact'), style('plans')).lines).toEqual(['grilling before plans, sent with this message'])
+  // another agent mid-chat hears it too; a saved session reopened does not
+  lean.session(style('plans'), { keep: true, resumed: false })
+  expect(send(lean, 'go on', [], style('plans')).words.length).toBe(1)
+  lean.session(style('plans'), { keep: false, resumed: true })
+  expect(send(lean, 'go on', [], style('plans')).words).toEqual([])
+})
+
+test('grilling: an agent with lean-gate\'s own grilling is left alone, one with only its ponytail hears it beside the command', () => {
+  const lean = new LeanChat(style('fuzzy', 'full'), SKILLS)
+  lean.session(style('fuzzy', 'full'), { keep: false, resumed: false })
+  expect(send(lean, 'do x', cmds('lean-gate:grill', 'lean-gate:ponytail'), style('fuzzy', 'full')).words).toEqual([])
+  lean.session(style('fuzzy', 'full'), { keep: false, resumed: false })
+  lean.pick('lite', cmds('lean-gate:ponytail'))
+  const old = send(lean, 'do x', cmds('lean-gate:ponytail'), style('fuzzy', 'full'))
+  expect(old.text).toBe('/lean-gate:ponytail lite do x')
+  expect(old.words.length).toBe(1)
+  expect(old.lines).toEqual(['ponytail lite and grilling for loose requests, sent with this message'])
+})
+
+test('grilling: a changed setting counts from the next chat, and /grill is refused while it is off', () => {
+  const lean = new LeanChat(style('off'), SKILLS)
+  for (const [when, label] of [['off', ''], ['fuzzy', 'grilling for loose requests'], ['asked', ''], ['plans', 'grilling before plans']] as const) {
+    lean.session(style(when), { keep: false, resumed: false })
+    expect(send(lean, 'do x', [], style(when)).lines).toEqual(label === '' ? [] : [`${label}, sent with this message`])
+  }
+  const refused = lean.compose('/grill x', [], false, style('off'))
+  expect('say' in refused && refused.clear).toBe(false)
+  expect(send(lean, '/grill x', [], style('asked')).words).toContain('GRILL')
 })

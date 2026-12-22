@@ -495,12 +495,23 @@ export function typedCommand(text: string): { name: SkillName; args: string } | 
 
 // What goes with a message to an agent without a ponytail of its own, so it works at this chat's level: the skill's text once a
 // session (it says what every level means), then one line at each change. heard: the level the agent has ('off' in a new session).
-export function levelWords(level: Level, heard: Level, hasText: boolean, skill: Skill, cards: boolean): { words: string; line: string } | undefined {
+export function levelWords(level: Level, heard: Level, hasText: boolean, skill: Skill, cards: boolean): { words: string; label: string } | undefined {
   if (level === heard) return undefined
-  if (level === 'off') return { words: 'Stop ponytail now: answer in your usual way.', line: 'ponytail off, sent with this message' }
+  if (level === 'off') return { words: 'Stop ponytail now: answer in your usual way.', label: 'ponytail off' }
   const words = hasText ? `The ponytail level is now ${level}.` : `${plainWords(skill.body, cards)}\n\nThe level for this chat: ${level}.`
-  return { words, line: `ponytail ${level}, sent with this message` }
+  return { words, label: `ponytail ${level}` }
 }
+
+// When to grill, for an agent without lean-gate's grilling (grill.when fuzzy or plans), in a few words of ours. /grill sends it all.
+export function grillWhen({ when, docs }: WorkStyle['grill']): { words: string; label: string } | undefined {
+  if (when !== 'fuzzy' && when !== 'plans') return undefined
+  const ask = 'first ask me rounds of short questions, each with a recommended answer, until it is settled'
+  const words = when === 'fuzzy' ? `When a request is loose, ${ask}; when it is clear, just start.` : `Before every plan, ${ask}.`
+  return { words: docs ? `${words} Settled answers go into the plan.` : words, label: when === 'fuzzy' ? 'grilling for loose requests' : 'grilling before plans' }
+}
+
+// What lean-gate adds in one line under the message.
+export const sentLine = (labels: readonly string[]): string => `${labels.join(' and ')}, sent with this message`
 
 // One of our commands as a request and the skill's text, for an agent without that command.
 export function commandWords(name: Exclude<SkillName, 'ponytail'>, args: string, skill: Skill, cards: boolean, keepInChat = false): { message: string; words: string; line: string } {
@@ -528,4 +539,151 @@ export function goneModel(options: readonly ConfigOption[], wanted: Record<strin
 export function ownWords(text: string): { own: string; added: boolean } {
   const at = text.indexOf(WORDS_MARK)
   return at < 0 ? { own: text, added: false } : { own: text.slice(0, at), added: true }
+}
+
+// A message with what lean-gate adds to it: the text that goes as the message, the skills' words after it, the lines that say so, and
+// what holds once it has reached the agent. command: the text is a command of the agent, so nothing may go in front of it.
+export interface Part {
+  text: string
+  words: string[]
+  lines: string[]
+  command: boolean
+  done(): void
+}
+
+// What a message becomes: what goes to the agent, or what to say when it was only for the chat (clear: the box is emptied).
+export type Composed = Part | { say: string; clear: boolean }
+
+type Named = readonly { name: string }[]
+
+// lean-gate's own for one chat: its ponytail level, what its session has heard of it, and whether the session still has to hear when to
+// grill. Pure, so the tests run it against an agent; the chat keeps one and shows what it says.
+export class LeanChat {
+  level: Level
+  style: WorkStyle // the owner's settings as read when the chat started
+  private readonly skills: Record<SkillName, Skill>
+  private heard: Level | undefined // the level the session has; undefined: a new one, not decided yet
+  private hasText = false // the session has had the ponytail skill's text
+  private opening = false // a new session hears when to grill with its first message
+
+  constructor(style: WorkStyle, skills: Record<SkillName, Skill>) {
+    this.style = style
+    this.skills = skills
+    this.level = style.ponytail
+  }
+
+  // Another session is in place. A new chat starts at the owner's level and one that goes on in a new session (keep) keeps its own; a
+  // saved session reopened has had its level, and when to grill, already.
+  session(style: WorkStyle, o: { keep: boolean; resumed: boolean }): void {
+    this.style = style
+    if (!o.keep) this.level = style.ponytail
+    this.heard = o.resumed ? this.level : undefined
+    this.hasText = false
+    this.opening = !o.resumed
+  }
+
+  // A level picked for this chat goes with the next message, and the session hears it once. What to tell the owner, '' for nothing.
+  pick(level: Level, commands: Named): string {
+    this.level = level
+    return level === this.heardLevel(commands) ? '' : `ponytail ${level}: it goes with your next message.`
+  }
+
+  // Whether what goes with this message depends on the agent's commands, so that they are worth a moment's wait.
+  waits(text: string): boolean {
+    if (typedCommand(text) !== undefined || (this.opening && grillWhen(this.style.grill) !== undefined)) return true
+    return this.heard === undefined && (this.level !== 'off' || this.style.ponytail !== 'off')
+  }
+
+  // What goes with this message. An agent with a command of lean-gate's gets that command; any other gets the text after the message.
+  // current: the owner's settings as they are now.
+  compose(text: string, commands: Named, cards: boolean, current: WorkStyle): Composed {
+    const typed = typedCommand(text)
+    const part: Part = { text, words: [], lines: [], command: false, done: () => undefined }
+    if (/^(stop ponytail|normal mode)[.!]?$/i.test(text.trim())) {
+      const lines = this.heardLevel(commands) === 'off' ? [] : ['ponytail off for this chat']
+      this.level = 'off'
+      return { ...part, lines, done: () => (this.heard = 'off') }
+    }
+    if (typed?.name === 'ponytail') return this.ponytail(part, typed.args, commands, cards, current)
+    if (typed !== undefined) return this.skill(part, typed.name, typed.args, commands, cards, current)
+    // Another command of the agent goes as it is: what is added would become its arguments. It waits for a plain message.
+    return text.startsWith('/') ? part : this.add(part, commands, cards, current)
+  }
+
+  // The level the session has: a new one with a ponytail of its own starts at the owner's level by itself.
+  private heardLevel(commands: Named): Level {
+    return this.heard ?? (ownsPonytail(commands) ? this.style.ponytail : 'off')
+  }
+
+  // `/ponytail [level] [message]`. With the agent's own command it goes as typed; else a level alone stays here and goes with the next
+  // message. A bare one turns it on again when it is off.
+  private ponytail(part: Part, args: string, commands: Named, cards: boolean, current: WorkStyle): Composed {
+    const [, first = '', rest = ''] = /^(\S*)\s*([\s\S]*)$/.exec(args) ?? []
+    const picked = isLevel(first) ? first : undefined
+    const level = picked ?? (this.level !== 'off' ? this.level : this.style.ponytail !== 'off' ? this.style.ponytail : 'full')
+    const own = levelCommand(commands)
+    if (own !== undefined) {
+      const done = (): void => {
+        this.level = level
+        this.heard = level
+      }
+      return { ...part, text: `/${own}${args === '' ? '' : ` ${args}`}`, command: true, lines: own === 'ponytail' ? [] : [`sent as /${own}`], done }
+    }
+    this.level = level
+    const message = picked === undefined ? args : rest
+    if (message !== '') return this.add({ ...part, text: message }, commands, cards, current)
+    return { say: level === this.heardLevel(commands) ? `ponytail ${level} in this chat.` : `ponytail ${level}: it goes with your next message.`, clear: true }
+  }
+
+  // `/grill` and the reviews: the agent's own command when it has one, else a request with the skill's text.
+  private skill(part: Part, name: Exclude<SkillName, 'ponytail'>, args: string, commands: Named, cards: boolean, current: WorkStyle): Composed {
+    const own = agentsOwn(commands, name)
+    if (own !== undefined) return { ...part, text: `/${own}${args === '' ? '' : ` ${args}`}`, command: true, lines: own === name ? [] : [`sent as /${own}`] }
+    if (name === 'grill' && current.grill.when === 'off') return { say: 'Grilling is off (grill.when). Turn it on in the lean-gate settings, under How Claude works.', clear: false }
+    const c = commandWords(name, args, this.skills[name], cards, name === 'grill' && !current.grill.docs)
+    return this.add({ ...part, text: c.message, words: [c.words], lines: [c.line] }, commands, cards, current)
+  }
+
+  // What the session has not heard yet goes with this message: the chat's level, and in a new one without lean-gate's grilling, when to
+  // grill. Both are said in one line.
+  private add(part: Part, commands: Named, cards: boolean, current: WorkStyle): Part {
+    const level = this.level
+    const heard = this.heardLevel(commands)
+    const own = levelCommand(commands)
+    let { text, command } = part
+    const words = [...part.words]
+    const labels: string[] = []
+    let told = level === heard
+    let textSent = false
+    if (!told && own !== undefined) {
+      // An agent with a ponytail of its own takes a change only through its command (its hook records it, and it has the rules
+      // already), so beside another skill's text the change waits for a message that can be the command's argument.
+      if (words.length === 0) {
+        text = `/${own} ${level} ${text}`
+        command = true
+        labels.push(`ponytail ${level}`)
+        told = true
+      }
+    } else if (!told) {
+      const change = levelWords(level, heard, this.hasText, this.skills.ponytail, cards)
+      if (change !== undefined) {
+        words.push(change.words)
+        labels.push(change.label)
+        textSent = level !== 'off'
+      }
+      told = true
+    }
+    const grill = this.opening && !commands.some(c => c.name === 'lean-gate:grill') ? grillWhen(current.grill) : undefined
+    if (grill !== undefined) {
+      words.push(grill.words)
+      labels.push(grill.label)
+    }
+    const done = (): void => {
+      if (told) this.heard = level
+      this.hasText ||= textSent
+      this.opening = false
+      part.done()
+    }
+    return { text, command, words, lines: [...(labels.length === 0 ? [] : [sentLine(labels)]), ...part.lines], done }
+  }
 }

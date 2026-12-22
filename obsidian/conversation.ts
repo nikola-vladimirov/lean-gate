@@ -13,8 +13,8 @@ import ponytailSkill from '../skills/ponytail/SKILL.md'
 
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
-import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn, WorkStyle } from './chat-types'
-import { LEVELS, agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, levelCommand, levelWords, limitLine, limitWarning, mayChange, num, ownWords, ownsPonytail, parseMd, plain, safeUrl, sentEntry, skillOf, statusOf, stopWords, typedCommand, until, withWords, type Inline, type Level, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
+import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
+import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
@@ -42,15 +42,6 @@ interface Msg {
 interface Send {
   composer: boolean
   echo: boolean
-}
-// A message with what lean-gate adds to it (E15): the text that goes as the message, the skills' words after it, the lines that say so,
-// and what holds once it has reached the agent. command: the text is a command of the agent, so nothing may go in front of it.
-interface Part {
-  text: string
-  words: string[]
-  lines: string[]
-  command: boolean
-  done(): void
 }
 // A piece of text being drawn: agent text as Markdown, everything else as plain text. upTo: how much of the Markdown is drawn for good
 // (finishedUpTo); tail: the nodes of the rest, drawn again at each paint.
@@ -205,12 +196,7 @@ export class Conversation implements ConversationApi {
   private commandsKnown = false
   private commandsCame: Promise<void> = Promise.resolve()
   private gotCommands: () => void = () => undefined
-  // lean-gate's own (E15): the ponytail level of this chat, the one the session has heard (undefined: a new session, not decided yet),
-  // whether it has had the skill's text, and the owner's settings as read when the chat started.
-  private level: Level
-  private heard: Level | undefined
-  private hasText = false
-  private style: WorkStyle
+  private lean: LeanChat // the ponytail level of this chat and what goes with its messages (E15)
   private claudeCode = '' // Claude Code's version, once the agent says it (E16)
   private mode = ''
   private modes: string[] = []
@@ -281,8 +267,7 @@ export class Conversation implements ConversationApi {
     this.host = host
     this.key = key
     this.el = parent.createDiv({ cls: 'lgc-chat' })
-    this.style = host.workStyle()
-    this.level = this.style.ponytail
+    this.lean = new LeanChat(host.workStyle(), SKILLS)
     this.build()
     const agents = this.enabled()
     const first = agents.find(a => a.id === host.defaultAgentId()) ?? agents[0]
@@ -584,8 +569,8 @@ export class Conversation implements ConversationApi {
       b.addEventListener('click', () => this.run(() => this.pick(p)))
     }
     this.drawConfig(lock)
-    this.leanSel.value = this.level
-    this.grillBtn.toggleClass('lgc-chat-off', this.style.grill.when === 'off')
+    this.leanSel.value = this.lean.level
+    this.grillBtn.toggleClass('lgc-chat-off', this.lean.style.grill.when === 'off')
     this.infoEl.empty()
     const model = this.modelName()
     this.infoEl.createDiv({ text: `Next turn: ${this.pool === 'api' ? 'API (from credits)' : 'Account (on plan)'}${model === '' ? '' : `, model ${model}`}` })
@@ -731,16 +716,9 @@ export class Conversation implements ConversationApi {
     this.commandsKnown = true
   }
 
-  // The level the session has: a new one with a ponytail of its own starts at the owner's level by itself.
-  private heardLevel(): Level {
-    return this.heard ?? (ownsPonytail(this.commands) ? this.style.ponytail : 'off')
-  }
-
-  // A level picked for this chat goes with the next message, and the session hears it once (lean()).
+  // A level picked for this chat goes with the next message (LeanChat).
   private pickLevel(value: string): void {
-    if (!isLevel(value)) return
-    this.level = value
-    this.say(value === this.heardLevel() ? '' : `ponytail ${value}: it goes with your next message.`)
+    if (isLevel(value)) this.say(this.lean.pick(value, this.commands))
   }
 
   // The Grill entry: /grill with what is typed as its topic.
@@ -748,85 +726,6 @@ export class Conversation implements ConversationApi {
     const topic = this.input.value.trim().replace(/^\/grill\b\s*/, '')
     const text = topic === '' ? '/grill' : `/grill ${topic}`
     await this.deliver({ text, shown: text, images: this.images.slice() }, { composer: true, echo: true })
-  }
-
-  // What lean-gate adds to a message: its commands and the level of this chat. An agent that has a command of that name (Claude with
-  // lean-gate) gets that one; any other gets the skill's text after the message. Undefined: the message was only for the chat.
-  private async lean(text: string, chat: Chat): Promise<Part | undefined> {
-    const typed = typedCommand(text)
-    const part: Part = { text, words: [], lines: [], command: false, done: () => undefined }
-    if (typed !== undefined || (this.heard === undefined && (this.level !== 'off' || this.style.ponytail !== 'off'))) await this.knowCommands()
-    if (this.chat !== chat) return part
-    const cards = this.agentId === 'claude-code'
-    if (/^(stop ponytail|normal mode)[.!]?$/i.test(text.trim())) {
-      const lines = this.heardLevel() === 'off' ? [] : ['ponytail off for this chat']
-      this.level = 'off'
-      return { ...part, lines, done: () => (this.heard = 'off') }
-    }
-    if (typed?.name === 'ponytail') return this.ponytailTyped(part, typed.args, cards)
-    if (typed !== undefined) return this.skillTyped(part, typed.name, typed.args, cards)
-    // Another command of the agent goes as it is: what is added would become its arguments. The level waits for a plain message.
-    return text.startsWith('/') ? part : this.withLevel(part, levelCommand(this.commands), cards)
-  }
-
-  // `/ponytail [level] [message]`. With the agent's own command it goes as typed; else a level alone stays here and goes with the next
-  // message. A bare one turns it on again when it is off.
-  private ponytailTyped(part: Part, args: string, cards: boolean): Part | undefined {
-    const [, first = '', rest = ''] = /^(\S*)\s*([\s\S]*)$/.exec(args) ?? []
-    const picked = isLevel(first) ? first : undefined
-    const level = picked ?? (this.level !== 'off' ? this.level : this.style.ponytail !== 'off' ? this.style.ponytail : 'full')
-    const own = levelCommand(this.commands)
-    if (own !== undefined) {
-      const done = (): void => {
-        this.level = level
-        this.heard = level
-      }
-      return { ...part, text: `/${own}${args === '' ? '' : ` ${args}`}`, command: true, lines: own === 'ponytail' ? [] : [`sent as /${own}`], done }
-    }
-    this.level = level
-    const message = picked === undefined ? args : rest
-    if (message !== '') return this.withLevel({ ...part, text: message }, undefined, cards)
-    this.say(level === this.heardLevel() ? `ponytail ${level} in this chat.` : `ponytail ${level}: it goes with your next message.`)
-    this.syncSettings()
-    return undefined
-  }
-
-  // `/grill` and the reviews: the agent's own command when it has one, else a request with the skill's text.
-  private skillTyped(part: Part, name: Exclude<SkillName, 'ponytail'>, args: string, cards: boolean): Part | undefined {
-    const own = agentsOwn(this.commands, name)
-    if (own !== undefined) return { ...part, text: `/${own}${args === '' ? '' : ` ${args}`}`, command: true, lines: own === name ? [] : [`sent as /${own}`] }
-    const { grill } = this.host.workStyle()
-    if (name === 'grill' && grill.when === 'off') {
-      this.say('Grilling is off (grill.when). Turn it on in the lean-gate settings, under How Claude works.')
-      return undefined
-    }
-    const c = commandWords(name, args, SKILLS[name], cards, name === 'grill' && !grill.docs)
-    return this.withLevel({ ...part, text: c.message, words: [c.words], lines: [c.line] }, levelCommand(this.commands), cards)
-  }
-
-  // The chat's level goes with this message unless the session has it: through the agent's own command where the message can be its
-  // argument, else as words after the message.
-  private withLevel(part: Part, own: string | undefined, cards: boolean): Part {
-    const level = this.level
-    const heard = this.heardLevel()
-    const done = (): void => {
-      this.heard = level
-      part.done()
-    }
-    if (level === heard) return { ...part, done }
-    // An agent with a ponytail of its own takes a change only through its command (its hook records it, and it has the rules already),
-    // so beside another skill's text the change waits for a message that can be the command's argument.
-    if (own !== undefined) {
-      if (part.words.length > 0) return part
-      return { ...part, text: `/${own} ${level} ${part.text}`, command: true, lines: [...part.lines, `ponytail ${level}, sent with this message`], done }
-    }
-    const words = levelWords(level, heard, this.hasText, SKILLS.ponytail, cards)
-    if (words === undefined) return { ...part, done }
-    const sent = (): void => {
-      this.hasText ||= level !== 'off'
-      done()
-    }
-    return { ...part, words: [words.words, ...part.words], lines: [words.line, ...part.lines], done: sent }
   }
 
   // Limits come from the host (the last ones it kept, then each fresh report) and from this chat's own events. A report with no bar in
@@ -984,14 +883,7 @@ export class Conversation implements ConversationApi {
     this.commandsKnown = false
     this.commandsCame = new Promise(resolve => (this.gotCommands = resolve))
     this.claudeCode = ''
-    if (!same) {
-      this.style = this.host.workStyle()
-      // A new chat starts at the owner's level. A session picked from the list has had its level already; a new one is told with its
-      // first message, unless it sets one itself.
-      if (!keep) this.level = this.style.ponytail
-      this.heard = resumed ? this.level : undefined
-      this.hasText = false
-    }
+    if (!same) this.lean.session(this.host.workStyle(), { keep, resumed })
     this.lastId = ''
     this.tasks.set([])
     for (const en of this.entries.values()) window.clearTimeout(en.timer)
@@ -1630,13 +1522,16 @@ export class Conversation implements ConversationApi {
       const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }
       if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
-      const part = await this.lean(m.text, chat)
-      if (part === undefined) {
+      if (this.lean.waits(m.text)) await this.knowCommands()
+      const part = this.lean.compose(m.text, this.commands, this.agentId === 'claude-code', this.host.workStyle())
+      if ('say' in part) {
         // Only for the chat: a level picked by a command is done, so the box is cleared; a refused grill stays in it.
-        if (o.composer && typedCommand(m.text)?.name === 'ponytail') {
+        this.say(part.say)
+        if (part.clear && o.composer) {
           this.input.value = ''
           this.suggest()
         }
+        this.syncSettings()
         return false
       }
       held = this.handoff
@@ -1888,7 +1783,7 @@ export class Conversation implements ConversationApi {
     const word = (typing[1] ?? '').toLowerCase()
     // lean-gate's own commands first, then the agent's; one the agent has under the very same name is the agent's.
     const ours = (Object.keys(SKILLS) as SkillName[])
-      .filter(n => (n !== 'grill' || this.style.grill.when !== 'off') && !this.commands.some(c => c.name === n))
+      .filter(n => (n !== 'grill' || this.lean.style.grill.when !== 'off') && !this.commands.some(c => c.name === n))
       .map(n => ({ name: n, description: SKILLS[n].description, hint: SKILLS[n].hint }))
     // Command names have no slash: it is added here.
     for (const c of [...ours, ...this.commands].filter(x => x.name.toLowerCase().startsWith(word)).slice(0, 8)) {

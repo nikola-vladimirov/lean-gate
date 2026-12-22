@@ -16,7 +16,7 @@ import { PRESETS, envFor } from './agents'
 import { readAppRecords } from './app-records'
 import { createEngine } from './chat'
 import { MODEL_OPTION } from './chat-map'
-import { goneModel } from './chat-view-parts'
+import { LeanChat, goneModel, skillOf, withWords, type Skill, type SkillName } from './chat-view-parts'
 import type { Chat, ChatAgent, ChatEvent, ConfigOption } from './chat-types'
 import { onPath } from './lean'
 import { isFile } from './run'
@@ -52,8 +52,8 @@ async function waitFor(what: string, ok: () => boolean, ms: number): Promise<voi
 // ---- A small agent of our own: initialize, session/new with two modes, and a prompt that answers in two pieces. Its first argument picks
 // how it offers settings: 'config' (select options, and a boolean one that is to be left out) or 'models' (the older models field), or
 // 'cards': it asks questions and permissions, sends a task list and an edit, and takes HTTP tool servers; 'version': like 'config', and at
-// each prompt it forwards Claude Code's start messages as the adapter does. What it is asked to change (and, for 'cards' and 'version',
-// what it was started with and answered) it writes to calls.log in its folder.
+// each prompt it forwards Claude Code's start messages as the adapter does; 'words': it logs each prompt. What it is asked to change (and,
+// for 'cards' and 'version', what it was started with and answered) it writes to calls.log in its folder.
 
 const FAKE_AGENT = `
 import { appendFileSync } from 'node:fs'
@@ -95,6 +95,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   } else if (msg.method === 'session/prompt') {
     const text = (msg.params.prompt.find(b => b.type === 'text') || {}).text || ''
     if (text === 'fail') return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (variant === 'words') calls(msg.method, msg.params)
     if (variant === 'version') {
       const raw = message => send({ method: '_claude/sdkMessage', params: { sessionId: 'fake-1', message } })
       raw({ type: 'system', subtype: 'status', claude_code_version: '9.9.9' })
@@ -386,6 +387,43 @@ test('5.0: the Claude Code behind a chat is told once, from the start message th
     const options = configs(seen)[0] ?? []
     assert.equal(goneModel(options, { model: 'gone' }), 'gone')
     assert.equal(goneModel(options, { model: 'big' }), undefined)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('5.0: an agent without lean-gate hears when to grill once, with the first message of each new chat; a changed setting counts from the next', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir, 'words')
+    // the real skills, from the folder the test runs in (obsidian/)
+    const skills = Object.fromEntries((['ponytail', 'ponytail-review', 'ponytail-audit', 'grill'] as const).map(n => [n, skillOf(readFileSync(join('..', 'skills', n, 'SKILL.md'), 'utf8'))])) as Record<SkillName, Skill>
+    const lean = new LeanChat({ ponytail: 'off', grill: { when: 'fuzzy', docs: true } }, skills)
+    // a new chat with the given setting and two messages; what the agent got
+    const chatTurns = async (when: 'off' | 'asked' | 'fuzzy' | 'plans'): Promise<string[]> => {
+      const now = { ponytail: 'off' as const, grill: { when, docs: true } }
+      const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+      lean.session(now, { keep: false, resumed: false })
+      const before = isFile(join(dir, 'calls.log')) ? asked(dir).length : 0
+      for (const text of ['make me a photo tool', 'and again']) {
+        const made = lean.compose(text, [], false, now)
+        assert.ok('text' in made)
+        await chat.send(withWords(made.text, made.words))
+        made.done()
+      }
+      chat.close()
+      return asked(dir).slice(before).map(c => (c.p as { prompt: { text: string }[] }).prompt[0]?.text ?? '')
+    }
+    const fuzzy = withWords('make me a photo tool', ['When a request is loose, first ask me rounds of short questions, each with a recommended answer, until it is settled; when it is clear, just start. Settled answers go into the plan.'])
+    const plans = withWords('make me a photo tool', ['Before every plan, first ask me rounds of short questions, each with a recommended answer, until it is settled. Settled answers go into the plan.'])
+    // the setting changes between chats, each way
+    assert.deepEqual(await chatTurns('off'), ['make me a photo tool', 'and again'])
+    assert.deepEqual(await chatTurns('fuzzy'), [fuzzy, 'and again'])
+    assert.deepEqual(await chatTurns('asked'), ['make me a photo tool', 'and again'])
+    assert.deepEqual(await chatTurns('plans'), [plans, 'and again'])
+    assert.deepEqual(await chatTurns('off'), ['make me a photo tool', 'and again'])
   } finally {
     engine.stopAll()
     clean(dir)
