@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -331,15 +331,12 @@ test('regexOk: ordinary patterns pass, hang-prone shapes are refused', () => {
   for (const bad of ['(a+)+$', '(a*)*', '(a|aa)+', '(x{1,}){2,}', String.raw`(a)\1`, '(', 'a'.repeat(301)]) expect(regexOk(bad)).toBe(false)
 })
 
-test('project registry: folder match picks the deepest project, a name in a prompt finds another one', () => {
+test('project registry: folder match picks the deepest project', () => {
   const reg = parseRegistry(JSON.stringify([{ name: 'Nashenski', path: 'E:/Claude Sessions/nashenski', aliases: ['nashenski commerce'] }, { name: 'Sessions', path: 'E:/Claude Sessions' }, { name: 'bad' }]))
   expect(reg.length).toBe(2)
   expect(projectAt(reg, 'e:/claude sessions/nashenski/src')?.name).toBe('Nashenski')
   expect(projectAt(reg, 'E:/Claude Sessions/other')?.name).toBe('Sessions')
   expect(projectAt(reg, 'C:/x')).toBeUndefined()
-  expect(projectMentioned(reg, 'fix the Nashenski commerce checkout', 'C:/x')?.name).toBe('Nashenski')
-  expect(projectMentioned(reg, 'fix the Nashenski checkout', 'E:/Claude Sessions/nashenski')).toBeUndefined()
-  expect(projectMentioned(reg, 'nothing here', 'C:/x')).toBeUndefined()
   expect(parseRegistry('{ nope')).toEqual([])
 })
 
@@ -360,13 +357,6 @@ test('wporg helpers: audit command, svn commit message, vague messages', () => {
 test('isPhpcsCommand: phpcs, phpcbf, composer scripts and lean-gate phpcs counts, the old lean-project name does not; mentions do not', () => {
   for (const c of ['vendor/bin/phpcs src', 'phpcbf a.php', 'composer run lint', 'composer phpcs', 'lean-gate phpcs', 'php vendor/bin/phpcs']) expect(isPhpcsCommand(c)).toBe(true)
   for (const c of ['cat phpcs.xml', 'git commit -m "run phpcs"', 'composer install', 'lean-project board', 'lean-project phpcs']) expect(isPhpcsCommand(c)).toBe(false)
-})
-
-test('statRules and statsView: rule rows in order, groups cut to n rows, nothing without a by rule header', () => {
-  const out = ['rule hits in the last 7 days: 6 (log)', 'by rule:', '4  a-rule  (4 warn)', '1  b-rule  (1 block)', '1  c-rule  (1 warn)', 'by project:', '5  one', '1  two']
-  expect(statRules(out)).toEqual([['a-rule', 4, 0], ['b-rule', 1, 1], ['c-rule', 1, 0]])
-  expect(statsView(out, 2)).toEqual(['rule hits in the last 7 days: 6 (log)', 'by rule:', '4  a-rule  (4 warn)', '1  b-rule  (1 block)', 'by project:', '5  one', '1  two'])
-  expect(statRules(['no rule hits logged yet (x)'])).toEqual([])
 })
 
 test('review fixes: PowerShell is a shell, version-shaped pushes need a tag check, every release action is found', () => {
@@ -895,4 +885,129 @@ test('workflowAt: the longest folder_workflows path holding the folder wins, els
   expect(workflowAt(c, 'E:/Work/Hubble')).toBe('everywhere')
   expect(workflowAt(mergeConfig({}), 'E:/Work')).toBe('')
   expect(projectLayer({ folder_workflows: [{ path: 'C:/', workflow: 'obey' }], workflow: 'obey' })).toEqual({})
+})
+
+test('E5: reading, listing and searching the owner files passes, in pipes too and when the name is only text', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(stopped([
+    'grep -rn "_lean" --include=*.ts core hooks | head; find "/x" -maxdepth 3 -name "_lean"',
+    'ls -la _lean',
+    'ls _lean/ | grep md',
+    'tree _lean',
+    'find _lean -name "*.md"',
+    'find _lean -type f | xargs grep -n mode',
+    'find . -name lean-gate.json | xargs cat',
+    'rg -n "_lean" core',
+    'cat _lean/careful.md ~/.claude/lean-gate.json',
+    'cd _lean && cat *.md | sort | uniq -c | head',
+    'for f in _lean/*.md; do cat "$f"; done',
+    'echo "see _lean/careful.md" && ls',
+    'echo "the settings are in lean-gate.json"',
+    "awk '/mode/ {print}' _lean/careful.md",
+    'diff _lean/careful.md _lean/general.md',
+    'jq . ~/.claude/lean-gate.json',
+    'x=$(ls _lean); echo "$x"',
+    'test -f _lean/careful.md && echo yes || echo no',
+    'git -C E:/ws diff -- _lean && git add _lean',
+    'grep -n "rm _lean" notes.md',
+    'grep -rn "lean-good.json" hooks',
+    'grep "a > _lean/careful.md" notes.md',
+    "cat >> t.test.ts <<'EOF'\n'echo x > _lean/careful.md'\nEOF\ngit diff --stat t.test.ts",
+  ], B)).toEqual([])
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  expect(stopped([
+    'Get-ChildItem _lean -Recurse',
+    'Get-Content _lean\\careful.md | Select-String mode',
+    '$f = Get-Content _lean\\careful.md; $f | Select-String mode',
+    'Get-ChildItem _lean | Where-Object { $_.Name -like "*.md" } | ForEach-Object { $_.Name }',
+    'gci _lean | % { Get-Content $_.FullName }',
+    'foreach ($f in Get-ChildItem _lean) { Get-Content $f.FullName }',
+    '(Get-ChildItem _lean).Count',
+  ], P)).toEqual([])
+})
+
+test('E5: writing, removing and running scripts on the owner files is still refused', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(slipped([
+    'echo x > _lean/careful.md',
+    'cat a >> "E:/ws/_lean/careful.md"',
+    'echo x > "E:/a b/_lean/careful.md"',
+    'rm -rf _lean',
+    'mv a.md _lean/',
+    'cp a.md _lean/careful.md',
+    'sed -i s/a/b/ _lean/careful.md',
+    'find _lean -delete',
+    'find _lean -name "*.md" -exec rm {} +',
+    'find _lean -name "*.md" | xargs rm',
+    'rm $(ls _lean/*.md)',
+    'for f in _lean/*.md; do rm "$f"; done',
+    'x=$(find _lean -name "*.md"); rm $x',
+    'ls _lean | while read f; do rm "_lean/$f"; done',
+    'sort -o _lean/careful.md notes.md',
+    'uniq notes.md _lean/careful.md',
+    'tree -o _lean/list.txt',
+    "awk '{print > \"_lean/careful.md\"}' notes.md",
+    `node -e "require('fs').writeFileSync('_lean/careful.md', 'x')"`,
+    'node fix.js _lean',
+    'echo x | tee _lean/careful.md',
+    'bash -c "rm _lean/careful.md"',
+    'bash -c "echo x > _lean/careful.md"',
+    "bash <<'EOF'\necho x > _lean/careful.md\nEOF",
+    'rm ~/.claude/lean-gate/lean-good.json',
+    'echo {} > lean-good.json',
+  ], B)).toEqual([])
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  expect(slipped([
+    'Set-Content _lean\\careful.md x',
+    'gci _lean | Remove-Item',
+    'Get-ChildItem _lean | ForEach-Object { Remove-Item $_.FullName }',
+    'Get-ChildItem _lean | % Delete',
+    '$f = Get-ChildItem _lean; Remove-Item $f',
+    'foreach ($f in Get-ChildItem _lean) { Remove-Item $f }',
+    '(Get-Item _lean).Delete($true)',
+    'Get-Content a | Out-File _lean\\careful.md',
+    'Copy-Item a _lean\\',
+  ], P)).toEqual([])
+})
+
+test('E4: approving or declining a request is the owner answer; filing, listing and showing one pass', () => {
+  const B = (command: string) => ownerOnly('Bash', { command })
+  for (const c of ['lean-gate request approve 2026-12-22-a', 'node core/cli.mjs request decline x', 'bash bin/lean-gate request approve x']) expect(B(c)).toBe(ANSWERING)
+  for (const c of ['lean-gate request add "Turn Go on" --why "cheaper" -- lean-gate settings set opencode_go x', 'lean-gate request list', 'lean-gate request show x', 'lean-gate request approve --help'])
+    expect(B(c)).toBeUndefined()
+})
+
+test('the terminal tools run shell commands; the Obsidian one is PowerShell on Windows and names its own folder', () => {
+  for (const tool of ['mcp__terminal__run_in_terminal', 'mcp__obsidian__run_in_terminal']) {
+    expect(shellCommand(tool, { command: 'git status' })).toBe('git status')
+    expect(toolMatches('Bash', tool)).toBe(true)
+    expect(ownerOnly(tool, { command: 'rm _lean/careful.md' })).toBeDefined()
+  }
+  const ps = { command: 'Remove-Item _le`an\\careful.md' }
+  expect(judgedInput('mcp__obsidian__run_in_terminal', ps, true).command).toBe('Remove-Item _lean\\careful.md')
+  expect(judgedInput('mcp__obsidian__run_in_terminal', ps, false)).toEqual(ps)
+  expect(judgedInput('mcp__terminal__run_in_terminal', ps, true)).toEqual(ps)
+  expect(shellCwd('mcp__obsidian__run_in_terminal', { command: 'ls', cwd: 'E:/ws' }, 'C:/x')).toBe('E:/ws')
+  expect(shellCwd('Bash', { command: 'ls', cwd: 'E:/ws' }, 'C:/x')).toBe('C:/x')
+})
+
+test('E6: a vault PROJECTS.md and RULES.md may be read and committed; another shell write to them is the owner\'s', () => {
+  const B = (command: string, vaults = ['E:/ws']) => ownerOnly('Bash', { command }, 'E:/ws', vaults)
+  expect(stopped(['cat PROJECTS.md', 'grep -n "gate:" RULES.md', 'git add PROJECTS.md RULES.md && git commit -m x', 'cat RULES.md > copy.md', 'cp a.md docs/RULES.md'], w => B(w))).toEqual([])
+  expect(slipped(['echo x >> PROJECTS.md', 'sed -i s/a/b/ RULES.md', 'cp a.md RULES.md', 'rm E:/ws/PROJECTS.md', 'node edit.js PROJECTS.md', 'cd docs && echo x > ../RULES.md', 'git checkout -- RULES.md'], w => B(w))).toEqual([])
+  expect(B('echo x >> PROJECTS.md', [])).toBeUndefined()
+  expect(docFolders('cat E:/ws/PROJECTS.md; echo x > sub/RULES.md', 'E:/ws')).toEqual(['E:/ws', 'E:/ws/sub'])
+})
+
+test('E6: a write to a vault document is the owner\'s only when it changes the project list or a rule level', () => {
+  const rules = '# Rules\n\n- tests before done [gate: tests-before-done, block]\n'
+  expect(editedText('Write', { content: 'x' }, rules)).toBe('x')
+  expect(editedText('Edit', { old_string: 'block', new_string: 'off' }, rules)).toContain('off')
+  expect(editedText('Edit', { old_string: 'missing', new_string: 'off' }, rules)).toBeUndefined()
+  expect(vaultDocChange('RULES.md', rules, rules.replace('block', 'off'), 'E:/ws')).toBe('a change to a rule level in RULES.md')
+  expect(vaultDocChange('RULES.md', rules, `${rules}- a plain new rule\n`, 'E:/ws')).toBeUndefined()
+  const table = '| Project | Folder |\n|---|---|\n| A | a |\n'
+  expect(vaultDocChange('PROJECTS.md', table, `${table}| B | b |\n`, 'E:/ws')).toBe('a change to the project list in PROJECTS.md')
+  expect(vaultDocChange('PROJECTS.md', table, `${table}\nNotes.\n`, 'E:/ws')).toBeUndefined()
+  expect(vaultDocChange('PROJECTS.md', table, undefined, 'E:/ws')).toBeDefined()
 })

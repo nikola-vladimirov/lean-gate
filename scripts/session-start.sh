@@ -37,7 +37,7 @@ wp_standards_age() {
   civil_days "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
   wp_age=$((CIVIL - was))
 }
-# D28: everything below goes through main, so its size is recorded for lean-gate tokens and the panel.
+# D28: everything below goes through main, so its size is recorded for lean-gate tokens.
 main() {
 cat <<'EOF'
 lean-gate (always on): read the index and state file first (in a tracker folder, run its start command instead); `lean-gate map` before big files; keep the state file current; reviews are a release gate (`lean-gate review-scope`); WordPress, WooCommerce, Bricks and block-editor code follows WORDPRESS.md.
@@ -82,7 +82,7 @@ inbox=$(bash "$root/bin/lean-gate" memory inbox --line 2>/dev/null)
 # Migration (D52): 2.x files and no 3.0 marker get one line; the report and the conversion wait for the owner.
 lg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate"
 if [ ! -f "$lg/migrated-3.0" ] && { [ -d "${LEAN_MEMORY:-$HOME/.claude/lean-gate/memory}" ] || [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; }; then
-  echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); the owner converts them with Migrate 2.x settings in the panel (Status tab) or lean-gate migrate --apply in a terminal."
+  echo "lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); the owner converts them with lean-gate migrate --apply in a terminal, or file it with lean-gate request add."
 fi
 # D13: a machine with no global file and no setup mark gets one line pointing at the first-run setup.
 if [ ! -f "$lg/setup-done" ] && [ ! -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/lean-gate.json" ]; then

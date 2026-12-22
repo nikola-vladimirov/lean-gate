@@ -35,7 +35,7 @@ Every call is prefixed with `LEAN_AS=<agent name>`. A worktree has its own copy 
 
 ## Routing
 
-The gate (the panel settings) outranks this table: use its model, effort and agent caps per section; the rows below are defaults where the gate sets nothing.
+The gate (its settings) outranks this table: use its model, effort and agent caps per section; the rows below are defaults where the gate sets nothing.
 
 | Work | Model | Effort | How |
 |---|---|---|---|

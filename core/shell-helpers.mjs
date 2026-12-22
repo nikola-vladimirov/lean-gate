@@ -2,14 +2,18 @@
 // data folder, the token estimate, find_files, the files Claude Code loads on its own, the bytes the session-start hook prints,
 // and safe file writes. No bash, awk, sort, wc or date is started. Paths come out with forward slashes, also on Windows, where
 // bash showed the Git Bash form (/c/Users/...). Later batches import from here.
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: file helpers for the paths their callers name; keys come from fixed lists and file contents */
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TextDecoder } from 'node:util'
 import * as S from './dist/shellbits.js'
+import * as V from './dist/vault.js'
+import { registry } from './dist/projectsmd.js'
+import { registryList } from './dist/project.js'
 
 export const { byteCompare, byteLength, cutBytes, asciiLower, gateNorm, eolOf, records, newlines } = S
 
@@ -198,12 +202,36 @@ export const lessonsFile = () => (process.env.LESSONS_FILE ? slash(process.env.L
 // Session drafts: the session_drafts_dir setting, or the data folder's sessions (where the session-end hook writes).
 export const sessionsDir = () => (process.env.CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR ? slash(process.env.CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR) : `${dataDir()}/sessions`)
 
-// The registered project folders (lean-projects.json), each through gateNorm, one entry per "path" the file holds.
-export function registeredProjects() {
-  const text = readText(`${claudeDir()}/lean-projects.json`)
-  if (text === undefined) return []
-  return text.split('\n').flatMap(line => [...line.matchAll(/"path"[ \t\r\f\v]*:[ \t\r\f\v]*"([^"]*)"/g)].map(found => gateNorm(found[1] ?? '')))
+// ---- The owner's vault and the project registry (5.0 E6, E7)
+
+// What marks a folder above: `_lean` must be a folder, `.git` may be a folder or a file (a worktree, a submodule).
+const marks = p => (p.endsWith('/.git') ? existsSync(p) : isDir(p))
+
+// The folder that holds the owner's `_lean/` for `dir` (the nearest one up, else the vault the global lean-gate.json names), or
+// undefined. D22: a `_lean/` inside a repo came with a clone and is skipped (V.ownerVault).
+export function findVault(dir) {
+  let pointer
+  try {
+    pointer = JSON.parse(readText(`${claudeDir()}/lean-gate.json`) ?? '{}')?.vault
+  } catch {
+    // a broken lean-gate.json names no vault
+  }
+  return V.vaultFor(V.ownerVault(slash(resolve(dir)), marks), pointer, marks)
 }
+
+// The registry: the rows of the vault's PROJECTS.md plus the lean-projects.json entries whose folder has no row. The one reader
+// of both for the commands. raw: lean-projects.json; own: its usable entries (as the gate reads them); text: PROJECTS.md.
+export function projectRegistry(dir = process.cwd()) {
+  const vault = findVault(dir)
+  const raw = readText(`${claudeDir()}/lean-projects.json`)
+  const own = (registryList(raw) ?? []).flatMap(o => (typeof o?.name === 'string' && typeof o.path === 'string' && o.name !== '' && o.path !== ''
+    ? [{ name: o.name, path: slash(o.path), aliases: Array.isArray(o.aliases) ? o.aliases.filter(a => typeof a === 'string') : [] }] : []))
+  const text = vault === undefined ? undefined : readText(`${vault}/PROJECTS.md`)
+  return { vault, raw, own, text, projects: vault === undefined ? own : registry(text, vault, own) }
+}
+
+// The registered project folders, each through gateNorm.
+export const registeredProjects = dir => projectRegistry(dir).projects.map(p => gateNorm(p.path))
 
 // ---- git and dates
 

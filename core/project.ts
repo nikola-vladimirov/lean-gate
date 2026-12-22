@@ -11,12 +11,14 @@ export const DEFAULT_MODE = 'Balanced'
 
 // files: texts by top-level name (composer.json, package.json, style.css, readme.txt, wp-config.php, AGENTS.md, .lean-project-setup
 // and the top-level *.php files); a missing file is left out. remote: the raw url findRemote gives. packs: the pack names that exist.
+// vault: the folder whose PROJECTS.md is the registry, when there is one (5.0 E6); registry is then its projects as JSON.
 export type Facts = {
   dir: string
   names: string[]
   files: Partial<Record<string, string>>
   remote?: string
   registry?: string
+  vault?: string
   global: Record<string, unknown>
   packs: string[]
 }
@@ -301,7 +303,7 @@ export function setupPlan(f: Facts, a: Answers, today: string): Plan {
   else {
     if (list.some(o => typeof obj(o).name === 'string' && String(obj(o).name).toLowerCase() === name.toLowerCase())) notes.push(`another folder is also named ${name}; pass --name to tell them apart`)
     registry = [...list, { name, path: d.dir, aliases: [] }]
-    changes.push(`register ${name} at ${d.dir} in lean-projects.json`)
+    changes.push(`register ${name} at ${d.dir} in ${f.vault === undefined ? 'lean-projects.json' : 'PROJECTS.md'}`)
   }
 
   let global: Record<string, unknown> | undefined
@@ -311,11 +313,11 @@ export function setupPlan(f: Facts, a: Answers, today: string): Plan {
     const where = byRemote ? (d.remote as string) : d.dir
     const rows = f.global.folder_modes
     const old = folderModes(rows).find(r => (byRemote ? r.remote !== undefined && normRemote(r.remote) === where : r.path !== undefined && key(r.path) === key(where)))
-    if (rows !== undefined && !Array.isArray(rows)) notes.push('folder_modes in lean-gate.json is not a list, so no mode row was added')
+    if (rows !== undefined && !Array.isArray(rows)) notes.push('folder_modes is not a list, so no mode row was added')
     else if (old !== undefined) notes.push(`folder_modes already maps ${where} to ${old.mode}; change it with lean-gate mode use ${mode} ${byRemote ? '--remote' : `--path ${where}`}`)
     else {
       global = { ...f.global, folder_modes: [...((rows as unknown[] | undefined) ?? []), byRemote ? { remote: where, mode } : { path: where, mode }] }
-      changes.push(`map ${where} to mode ${mode} in lean-gate.json (by ${byRemote ? 'git remote' : 'folder'})`)
+      changes.push(`map ${where} to mode ${mode} in the mode settings (by ${byRemote ? 'git remote' : 'folder'})`)
     }
   }
 
@@ -340,6 +342,7 @@ export function setupPlan(f: Facts, a: Answers, today: string): Plan {
 // ---- Text output for the CLI.
 
 const listed = (xs: string[]) => (xs.length > 0 ? xs.join(', ') : 'none')
+// eslint-disable-next-line security/detect-object-injection -- security-ok: k is one of the fixed evidence names
 const why = (d: Detection, k: string) => (d.evidence[k] ? ` (${d.evidence[k]})` : '')
 const registeredText = (d: Detection) => (d.registered !== undefined ? `yes, as ${d.registered.name} (${d.registered.path})`
   : d.inside !== undefined ? `no; inside ${d.inside.name} (${d.inside.path}): register this folder on its own with lean-gate project setup` : 'no')

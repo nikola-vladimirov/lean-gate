@@ -95,4 +95,4 @@ An update changes files in the plugin folder. Review `git diff`, run the tests (
 - **A new idea:** open a folder, press **Set up project**. Claude asks what it is for, scaffolds the layout, you register it, Claude runs the walk test.
 - **A project you have been working on for months:** press **Adopt this folder**. Read the migration map, approve what you want, and the rest stays as it is.
 - **A chat about another project:** ask "check the Nashenski checkout" from any folder. The panel offers Attach or Switch folder.
-- **Before a release of a WordPress plugin:** **Performance audit**, **Run PHPCS**, **Reviewed**, then tag and push. The `release-needs-review` rule refuses the tag until the review mark is set.
+- **Before a release of a WordPress plugin:** run `lean-gate audit perf` and `lean-gate phpcs`, go through the files `lean-gate review-scope` lists, update the changelog, then tag and push.

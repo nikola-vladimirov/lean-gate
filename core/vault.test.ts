@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentsType, inRepo, leanHome, leanSettings, LEAN_KEYS, outsideRepos, ownerVault, readFront, toLean, vaultCandidates, withLean, writeFront } from './vault'
+import { agentsType, inRepo, leanHome, leanSettings, outsideRepos, ownerVault, readFront, vaultCandidates, vaultFor, withLean, writeFront } from './vault'
 
 const GLOBAL = {
   mode: 'block',
@@ -20,16 +20,12 @@ const GLOBAL = {
   person: 'nick',
 }
 
-test('P1: the _lean files hold the settings keys and read back the same values; program keys stay global (D2)', () => {
-  const files = toLean(GLOBAL)
-  expect(Object.keys(files).sort()).toEqual(['careful.md', 'guardrails.md', 'who-does-what.md'])
-  expect(files['guardrails.md']).toContain('\nrules.tests-before-done: warn\n')
-  expect(files['who-does-what.md']).toContain('\nrouting.review: opus:high\n')
-  const lean = leanSettings(files)
-  const picked = Object.fromEntries(Object.entries(GLOBAL).filter(([k]) => LEAN_KEYS.includes(k)))
-  expect(lean).toEqual(picked)
-  for (const k of ['trackers', 'release_commands', 'person']) expect(k in lean).toBe(false)
-  expect(withLean(GLOBAL, lean)).toEqual(GLOBAL)
+test('5.0: the vault lean-gate.json names counts only when no _lean is above, holds _lean and is outside every repo', () => {
+  const there = new Set(['E:/vault/_lean', 'E:/repo/_lean', 'E:/repo/.git'])
+  const exists = (p: string) => there.has(p)
+  expect(vaultFor('E:/found', 'E:/vault', exists)).toBe('E:/found')
+  expect(vaultFor(undefined, 'E:\\vault\\', exists)).toBe('E:/vault')
+  for (const pointer of ['E:/none', 'E:/repo', 'vault', '', 42, undefined]) expect(vaultFor(undefined, pointer, exists)).toBeUndefined()
 })
 
 test('P1: a key _lean sets wins whole over lean-gate.json; a key it does not set falls back', () => {
@@ -94,7 +90,8 @@ test('4.0 D22 for _templates/: only the folders outside every repo can hold the 
 test('P1: where _lean lives, which file holds a key, and the type layer name', () => {
   expect(vaultCandidates('E:\\Claude Sessions\\proj\\')).toEqual(['E:/Claude Sessions/proj', 'E:/Claude Sessions', 'E:'])
   expect(leanHome('folder_modes')).toBe('careful.md')
-  expect(leanHome('trackers')).toBeUndefined()
+  expect(leanHome('trackers')).toBe('general.md')
+  expect(leanHome('release_commands')).toBeUndefined()
   expect(agentsType('---\ntype: wordpress-plugin\n---\n# x')).toBe('wordpress-plugin')
   expect(agentsType('---\ntype: ../x\n---\n')).toBeUndefined()
   expect(agentsType(undefined)).toBeUndefined()

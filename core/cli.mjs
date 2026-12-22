@@ -114,6 +114,11 @@ async function main() {
     await runMode(args.slice(1));
     return;
   }
+  if (args[0] === 'request') {
+    const { runRequest } = await import('./request-cli.mjs');
+    runRequest(args.slice(1));
+    return;
+  }
   if (args[0] === 'project') {
     const mod = await import('./project-cli.mjs')
     await mod.runProject(args.slice(1))

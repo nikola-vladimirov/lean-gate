@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: the memory notes of the owner's vault or Claude folder; names are checked before they make a path */
 import { Buffer } from 'node:buffer'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -8,7 +9,7 @@ import * as Mem from './dist/memory.js'
 import * as Mig from './dist/migrate.js'
 import { loadLayers } from './dist/rules.js'
 import { inRepo } from './dist/vault.js'
-import { createIfMissing, die, editFile, git, homeDir, printLines, sessionsDir } from './shell-helpers.mjs'
+import { createIfMissing, die, editFile, findVault, git, homeDir, printLines, sessionsDir } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -337,8 +338,9 @@ const isDir = file => {
   }
 }
 
-// D36: $LEAN_MEMORY, else the nearest _lean/notes above this folder (the vault), else ~/.claude/lean-gate/memory. D22: a _lean/ inside
-// a repo came with a clone and is skipped, so notes never land in a repo.
+// D36: $LEAN_MEMORY, else the nearest _lean/notes above this folder (the vault), else the notes of the vault lean-gate.json names
+// (a worktree or another folder outside it, 5.0), else ~/.claude/lean-gate/memory. D22: a _lean/ inside a repo came with a clone and
+// is skipped, so notes never land in a repo.
 function memoryRoot() {
   if (process.env.LEAN_MEMORY) return slash(process.env.LEAN_MEMORY)
   for (let dir = slash(process.cwd()); ; ) {
@@ -347,7 +349,8 @@ function memoryRoot() {
     if (parent === dir) break
     dir = parent
   }
-  return `${homeDir()}/.claude/lean-gate/memory`
+  const vault = findVault(process.cwd())
+  return vault !== undefined && isDir(`${vault}/_lean/notes`) ? `${vault}/_lean/notes` : `${homeDir()}/.claude/lean-gate/memory`
 }
 
 // A line at the end of a file: after a line end when the file has none (the bash append glued it on), made if the file is not there.

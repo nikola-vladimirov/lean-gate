@@ -132,7 +132,7 @@ export function setProblem(key: string, value: string, goOn: boolean): string | 
     case 'opencode_model':
       if (/^opencode\/[A-Za-z0-9_.-]{1,60}$/.test(value) && value.endsWith('-free')) return undefined
       if (value.startsWith('opencode-go/')) {
-        if (!goOn) return 'delegate set: OpenCode Go is off (turn it on in the panel, Workflow and limits)'
+        if (!goOn) return 'delegate set: OpenCode Go is off: the owner sets opencode_go in _lean/who-does-what.md, or file it with lean-gate request add'
         if (OPENCODE_MODEL.test(value)) return undefined
       }
       return 'delegate set: opencode_model must be an opencode/*-free model, or opencode-go/* while Go is on'

@@ -1,9 +1,11 @@
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: the owner's settings file and its backups; keys are checked names and roles */
+/* global structuredClone */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import * as M from './dist/modes.js'
 import { isLevel } from './dist/rules.js'
-import { globalWithLean, leanShadow } from './vault-cli.mjs'
+import { globalWithLean, writeSettings } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -17,6 +19,7 @@ const read = file => {
 }
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+// eslint-disable-next-line security/detect-unsafe-regex -- security-ok: bounded repeats, one optional group
 const ROUTE = /^[\w.-]{1,40}(:[\w-]{1,12})?$/
 const RULE_ID = /^[a-z][a-z0-9-]{1,40}$/
 
@@ -39,29 +42,39 @@ function readGlobal(file) {
   }
 }
 
-function writeGlobal(paths, json) {
+// The settings as lean-gate reads them here, which a change starts from.
+const current = paths => globalWithLean(readGlobal(paths.globalFile), process.cwd())
+
+// 5.0 E7: what `_lean/` holds is written into its md file, the rest into lean-gate.json (backed up first). before: current(paths);
+// after: its changed copy.
+function writeGlobal(paths, before, after) {
   const raw = read(paths.globalFile)
   const exists = fs.existsSync(paths.globalFile)
-  // 4.0 P1: a key `_lean/` holds is the owner's to edit there; writing it here would change nothing.
-  // shortcut: the vault is the one above the current folder, not above a --path folder elsewhere
-  const shadow = leanShadow(process.cwd(), readGlobal(paths.globalFile), json)
-  if (shadow !== undefined) {
-    console.error(shadow)
-    process.exitCode = 1
-    return false
-  }
+  let json = {}
   if (exists) {
-    let current
     try {
-      current = JSON.parse(raw)
+      json = JSON.parse(raw)
     } catch {
-      current = undefined
+      json = undefined
     }
-    if (!isObject(current)) {
+    if (!isObject(json)) {
       console.error('lean-gate.json is not a JSON object; fix it by hand first')
       process.exitCode = 1
       return false
     }
+  }
+  let done
+  try {
+    // shortcut: the vault is the one above the current folder, not above a --path folder elsewhere
+    done = writeSettings(process.cwd(), json, before, after)
+  } catch (error) {
+    console.error(`lean-gate mode: ${error.message}`)
+    process.exitCode = 1
+    return false
+  }
+  for (const file of done.files) console.log(`written in ${file}`)
+  if (JSON.stringify(done.json) === JSON.stringify(json)) return true
+  if (exists) {
     fs.mkdirSync(paths.backups, { recursive: true })
     // A second write in the same second gets a -n suffix, so the backup of the first state is never overwritten.
     const base = join(paths.backups, `lean-gate.json.${timestamp(new Date())}`)
@@ -71,7 +84,7 @@ function writeGlobal(paths, json) {
   }
   fs.mkdirSync(slash(path.dirname(paths.globalFile)), { recursive: true })
   const temporary = `${paths.globalFile}.lean-gate-tmp`
-  fs.writeFileSync(temporary, `${JSON.stringify(json, null, 2)}\n`, 'utf8')
+  fs.writeFileSync(temporary, `${JSON.stringify(done.json, null, 2)}\n`, 'utf8')
   fs.renameSync(temporary, paths.globalFile)
   return true
 }
@@ -170,7 +183,8 @@ function listModes(paths) {
 }
 
 async function useMode(paths, name, target) {
-  const settings = readGlobal(paths.globalFile)
+  const before = current(paths)
+  const settings = structuredClone(before)
   if (M.buildMode(name, settings.modes) === undefined) {
     console.error(`no mode named ${name} (lean-gate mode list)`)
     process.exitCode = 1
@@ -197,12 +211,13 @@ async function useMode(paths, name, target) {
     if (index === -1) rows.push(row)
     else rows[index] = row
   }
-  if (!writeGlobal(paths, settings)) return
+  if (!writeGlobal(paths, before, settings)) return
   console.log(`${targetName(target)} now uses mode ${name}`)
 }
 
 async function forgetMode(paths, target) {
-  const settings = readGlobal(paths.globalFile)
+  const before = current(paths)
+  const settings = structuredClone(before)
   if (target.kind === 'default') {
     if (!hasOwn(settings, 'default_mode')) {
       console.log('nothing to forget')
@@ -210,7 +225,7 @@ async function forgetMode(paths, target) {
     }
     const removed = settings.default_mode
     delete settings.default_mode
-    if (!writeGlobal(paths, settings)) return
+    if (!writeGlobal(paths, before, settings)) return
     console.log(`forgot default${typeof removed === 'string' ? ` (mode ${removed})` : ''}`)
     return
   }
@@ -229,7 +244,7 @@ async function forgetMode(paths, target) {
     return
   }
   settings.folder_modes = rows.filter(row => !rowMatches(row, target))
-  if (!writeGlobal(paths, settings)) return
+  if (!writeGlobal(paths, before, settings)) return
   for (const row of removed) {
     console.log(`forgot ${targetName(target)}${typeof row.mode === 'string' ? ` (mode ${row.mode})` : ''}`)
   }
@@ -301,19 +316,21 @@ function editMode(paths, name, pairs) {
     checked.push(result.setting)
   }
 
-  const settings = readGlobal(paths.globalFile)
+  const before = current(paths)
+  const settings = structuredClone(before)
   if (!isObject(settings.modes)) settings.modes = {}
   if (!isObject(settings.modes[name])) settings.modes[name] = {}
   const mode = settings.modes[name]
   for (const setting of checked) applySetting(mode, setting)
   const built = M.buildMode(name, settings.modes)
-  if (!writeGlobal(paths, settings)) return
+  if (!writeGlobal(paths, before, settings)) return
   console.log(`mode ${name} saved`)
   for (const problem of built?.problems ?? []) console.log(`problem: ${problem}`)
 }
 
 function resetMode(paths, name) {
-  const settings = readGlobal(paths.globalFile)
+  const before = current(paths)
+  const settings = structuredClone(before)
   const used = settings.default_mode === name || M.folderModes(settings.folder_modes).some(row => row.mode === name)
   if (!hasOwn(M.PRESETS, name) && used) {
     console.error(`${name} is still in use; mode use another first`)
@@ -321,7 +338,7 @@ function resetMode(paths, name) {
     return
   }
   if (isObject(settings.modes)) delete settings.modes[name]
-  if (!writeGlobal(paths, settings)) return
+  if (!writeGlobal(paths, before, settings)) return
   console.log(`mode ${name} reset`)
 }
 

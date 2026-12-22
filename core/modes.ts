@@ -1,7 +1,15 @@
 // Modes (D7, D11, D53, D65): named routing presets, every one editable, chosen per folder by git remote, then path, then a
 // default. Pure: no host calls, so the Claude Code adapter, the CLI and the delegation script share one answer.
+/* eslint-disable security/detect-object-injection -- security-ok: keys are the fixed role names, checked mode names (own keys only) and array indexes */
 
-import { isLevel, parents, type Level } from './rules.js'
+import type { Level } from './rules.js'
+
+// rules.ts's isLevel and parents, copied: leanfile.ts imports this file, so it must import nothing at run time.
+const isLevel = (v: unknown): v is Level => v === 'off' || v === 'warn' || v === 'block'
+const parents = (dir: string): string[] => {
+  const parts = dir.replace(/\\/g, '/').replace(/\/+$/, '').split('/')
+  return parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/') || '/')
+}
 
 // read = reading and writing text and images; complex = hard coding. The same keys as the gate's Model routing sections.
 export const ROLES = ['read', 'code', 'complex', 'review', 'plan'] as const
@@ -47,15 +55,17 @@ export const PRESETS: Record<string, Mode> = {
 }
 
 // A model name with an optional effort, the same shape the gate accepts: the value is printed into the session prompt.
-const ROUTE = /^[\w.-]{1,40}(:[\w-]{1,12})?$/
+// eslint-disable-next-line security/detect-unsafe-regex -- security-ok: bounded quantifiers only
+export const ROUTE = /^[\w.-]{1,40}(:[\w-]{1,12})?$/
 // The lead always names an effort: the gate compares it with an agent's model:effort (hooks/gate.ts reads it the same way).
 export const LEAD = /^[\w.-]{1,40}:[\w-]{1,12}$/
 export const MODE_NAME = /^[A-Za-z][\w-]{0,30}$/
 const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 
 // A preset overlaid with the owner's edits (`modes.<name>` in the global file), or an owner's own mode on the gate defaults.
-// Invalid values are dropped and named in `problems`; an outside route the scope does not allow falls back to the base.
-export function buildMode(name: string, userModes: unknown): { mode: Mode; problems: string[] } | undefined {
+// Invalid values are dropped and named in `problems` (and in `invalid`); an outside route the scope does not allow falls back to
+// the base, named in `problems` only.
+export function buildMode(name: string, userModes: unknown): { mode: Mode; problems: string[]; invalid: string[] } | undefined {
   if (!MODE_NAME.test(name)) return undefined
   const user = obj(userModes)
   const own = Object.prototype.hasOwnProperty.call(user, name) ? obj(user[name]) : undefined
@@ -89,7 +99,11 @@ export function buildMode(name: string, userModes: unknown): { mode: Mode; probl
     // One line each: hints go into the session prompt.
     if (typeof hints[r] === 'string') m.hints[r] = (hints[r] as string).replace(/[\r\n]+/g, ' ').slice(0, 200)
   }
-  for (const [k, v] of Object.entries(obj(u.rules))) if (isLevel(v)) m.rules[k] = v
+  for (const [k, v] of Object.entries(obj(u.rules))) {
+    if (isLevel(v)) m.rules[k] = v
+    else problems.push(`${name}: rules.${k} is off, warn or block`)
+  }
+  const invalid = [...problems]
   for (const r of ROLES) {
     if (m.routing[r] !== OUTSIDE) continue
     const kind = OUTSIDE_KIND[r]
@@ -98,7 +112,7 @@ export function buildMode(name: string, userModes: unknown): { mode: Mode; probl
     m.routing[r] = base !== undefined && base.routing[r] !== OUTSIDE ? base.routing[r] : BASE_ROUTING[r]
     problems.push(`${name}: ${r} ${why}, so it uses ${m.routing[r]}`)
   }
-  return { mode: m, problems }
+  return { mode: m, problems, invalid }
 }
 
 // Every mode name the owner can pick: the presets, then their own valid ones.

@@ -1,5 +1,5 @@
 // lean-gate settings (D51): the 4 tabs as a printout, a terminal menu, scriptable get and set, and a local web page. All of
-// them read and write the global file the panel uses, so they never disagree.
+// them read and write the global lean-gate.json, so they never disagree.
 /* eslint-disable security/detect-non-literal-fs-filename -- the only paths are the user's own CLAUDE_CONFIG_DIR files */
 /* eslint-disable security/detect-object-injection -- indexes are tab numbers or keys the field table has validated */
 import * as fs from 'node:fs'

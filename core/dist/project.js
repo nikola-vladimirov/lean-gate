@@ -244,7 +244,7 @@ export function setupPlan(f, a, today) {
         if (list.some(o => typeof obj(o).name === 'string' && String(obj(o).name).toLowerCase() === name.toLowerCase()))
             notes.push(`another folder is also named ${name}; pass --name to tell them apart`);
         registry = [...list, { name, path: d.dir, aliases: [] }];
-        changes.push(`register ${name} at ${d.dir} in lean-projects.json`);
+        changes.push(`register ${name} at ${d.dir} in ${f.vault === undefined ? 'lean-projects.json' : 'PROJECTS.md'}`);
     }
     let global;
     if (mode === d.mode)
@@ -255,12 +255,12 @@ export function setupPlan(f, a, today) {
         const rows = f.global.folder_modes;
         const old = folderModes(rows).find(r => (byRemote ? r.remote !== undefined && normRemote(r.remote) === where : r.path !== undefined && key(r.path) === key(where)));
         if (rows !== undefined && !Array.isArray(rows))
-            notes.push('folder_modes in lean-gate.json is not a list, so no mode row was added');
+            notes.push('folder_modes is not a list, so no mode row was added');
         else if (old !== undefined)
             notes.push(`folder_modes already maps ${where} to ${old.mode}; change it with lean-gate mode use ${mode} ${byRemote ? '--remote' : `--path ${where}`}`);
         else {
             global = { ...f.global, folder_modes: [...(rows ?? []), byRemote ? { remote: where, mode } : { path: where, mode }] };
-            changes.push(`map ${where} to mode ${mode} in lean-gate.json (by ${byRemote ? 'git remote' : 'folder'})`);
+            changes.push(`map ${where} to mode ${mode} in the mode settings (by ${byRemote ? 'git remote' : 'folder'})`);
         }
     }
     const merged = [...d.agentsPacks, ...packs.filter(p => !d.agentsPacks.includes(p))];
@@ -283,6 +283,7 @@ export function setupPlan(f, a, today) {
 }
 // ---- Text output for the CLI.
 const listed = (xs) => (xs.length > 0 ? xs.join(', ') : 'none');
+// eslint-disable-next-line security/detect-object-injection -- security-ok: k is one of the fixed evidence names
 const why = (d, k) => (d.evidence[k] ? ` (${d.evidence[k]})` : '');
 const registeredText = (d) => (d.registered !== undefined ? `yes, as ${d.registered.name} (${d.registered.path})`
     : d.inside !== undefined ? `no; inside ${d.inside.name} (${d.inside.path}): register this folder on its own with lean-gate project setup` : 'no');

@@ -28,7 +28,6 @@ test('enum keys take only their allowed values', () => {
   expect(value('mode', true)).toContain('expected text')
   expect(value('review_mode', 'two-outside')).toBe('two-outside')
   expect(value('review_mode', 'three')).toContain('expected one of')
-  expect(value('panel_start', 'closed')).toBe('closed')
   expect(value('scope', 'everywhere')).toBe('everywhere')
 })
 
@@ -136,8 +135,10 @@ test('view follows the tab model: Simple drops advanced items, rows show file, d
 })
 
 test('lookup gives the effective value and refuses unknown keys', () => {
-  expect(lookup({}, 'panel_start')).toMatchObject({ value: 'closed', source: 'default' })
-  expect(lookup({ panel_start: 'closed' }, 'panel_start')).toMatchObject({ value: 'closed', source: 'file' })
+  expect(lookup({}, 'scope')).toMatchObject({ value: 'projects', source: 'default' })
+  expect(lookup({ scope: 'everywhere' }, 'scope')).toMatchObject({ value: 'everywhere', source: 'file' })
+  // The retired panel keys are unknown now: a file that still has them is left as it is.
+  expect(lookup({ panel: true }, 'panel')).toBe(undefined)
   expect(lookup({ helpers: { ponytail: false } }, 'helpers.ponytail')).toMatchObject({ value: 'false', source: 'file' })
   expect(lookup({}, 'workflow')).toBe(undefined)
 })

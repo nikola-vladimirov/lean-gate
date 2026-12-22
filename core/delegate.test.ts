@@ -144,7 +144,7 @@ test('P8b5: delegate set takes only the keys it knows, with values it can check,
   expect(setProblem('prefer.read', 'a/1\ndelegate=on', false)).toContain('not a model id')
   expect(setProblem('opencode_cli', '/tmp/x', false)).toBe('delegate set: opencode_cli is global only (a repo file could name its own program): set "opencode_cli" in ~/.claude/lean-gate.json')
   expect(setProblem('opencode_auto', 'true', true)).toContain('is global only')
-  expect(setProblem('opencode_model', 'opencode-go/x', false)).toBe('delegate set: OpenCode Go is off (turn it on in the panel, Workflow and limits)')
+  expect(setProblem('opencode_model', 'opencode-go/x', false)).toBe('delegate set: OpenCode Go is off: the owner sets opencode_go in _lean/who-does-what.md, or file it with lean-gate request add')
   expect(setProblem('opencode_model', 'opencode-go/x', true)).toBeUndefined()
   expect(setProblem('opencode_model', 'opencode/big-free', false)).toBeUndefined()
   expect(setProblem('opencode_model', 'opencode/paid', true)).toBe('delegate set: opencode_model must be an opencode/*-free model, or opencode-go/* while Go is on')

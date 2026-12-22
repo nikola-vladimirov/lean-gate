@@ -515,7 +515,7 @@ async function run(args, io) {
       chain = ['opencode']
       models = [D.tierModel('free', cfg.get('opencode_model'), goModel())]
     } else {
-      if (goModel() === '') die('delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)')
+      if (goModel() === '') die('delegate run: OpenCode Go is off: use free, or file it with lean-gate request add (the owner sets opencode_go in _lean/who-does-what.md)')
       // Go has 5-hour, weekly and monthly limits: a failed Go run tries the free model before handing the work back.
       chain = ['opencode']
       models = [goModel(), D.tierModel('free', cfg.get('opencode_model'), goModel())]
@@ -601,7 +601,7 @@ function config(io) {
   const source = delegate !== '' ? `delegate=${delegate}` : runner !== '' ? `runner=${runner}` : 'no choice'
   io.out(`delegation: ${onOf(cfg) ? 'on' : 'off'} (from ${source})`)
   for (const kind of ['read', 'code', 'review']) if (cfg.get(`prefer.${kind}`) !== '') io.out(`prefer.${kind}: ${preferIds(cfg, kind, silentIo(io.cwd)).join(',')}`)
-  io.out(`OpenCode Go: ${goModel() || 'off'} (global; the panel's Workflow and limits switches it)`)
+  io.out(`OpenCode Go: ${goModel() || 'off'} (the owner's choice: opencode_go in _lean/who-does-what.md or lean-gate.json)`)
   return 0
 }
 

@@ -325,7 +325,7 @@ async function build(src, started) {
 
   // Migration (D52): 2.x files and no 3.0 marker get one line; the report and the conversion wait for the owner.
   if (!isFile(`${lg}/migrated-3.0`) && (isDir(process.env.LEAN_MEMORY || `${home}/.claude/lean-gate/memory`) || isFile(`${claude}/lean-gate.json`))) {
-    echo('lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); the owner converts them with Migrate 2.x settings in the panel (Status tab) or lean-gate migrate --apply in a terminal.')
+    echo('lean-gate 3.0: settings from 2.x are not migrated yet. Run lean-gate migrate for the report (it writes nothing); the owner converts them with lean-gate migrate --apply in a terminal, or file it with lean-gate request add.')
   }
   // D13: a machine with no global file and no setup mark gets one line pointing at the first-run setup.
   if (!isFile(`${lg}/setup-done`) && !isFile(`${claude}/lean-gate.json`)) {
@@ -393,7 +393,7 @@ async function main() {
     // the lines printed before the failure stand
   }
   // What the shell's out=$(main) did: the text without its last line breaks, then one line break, and nothing at all for no text.
-  // D28: its size is recorded for lean-gate tokens and the panel (the shell counted bytes too, in the C locale Git Bash runs in).
+  // D28: its size is recorded for lean-gate tokens (the shell counted bytes too, in the C locale Git Bash runs in).
   const text = out.replace(/\n+$/, '')
   try {
     mkdirSync(stateDir(), { recursive: true })

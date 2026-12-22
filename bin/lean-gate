@@ -43,6 +43,7 @@
 #   lean-gate standards status | update   4.0: when the WordPress standards were last updated; update writes the brief for an update (a job in the lean-gate repo, else printed) and changes no guide
 #   lean-gate template list | new <type> <folder> | upgrade [--path <dir>] [--apply|--undo]   4.0: project templates with versions; an upgrade is a dry run, --apply backs up first, --undo restores
 #   lean-gate status [--path <dir>]   4.0: the project card (also project status): files waiting on you, shared folders, skills; project check|questions|answer|links
+#   lean-gate request add "<title>" [--why <text>] [-- <lean-gate|git|gh> <args...>] | list [--all] [--json] | show <id>   5.0: what only the owner may decide; approve <id> --seen <hash> | decline <id> [--why <text>] are the owner's
 set -u
 # Command groups live in bin/lib; sourcing them defines their functions before the dispatch below runs.
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib"
@@ -218,6 +219,7 @@ case "$cmd" in
   job) cmd_job "$@" ;;
   scan) cmd_core scan "$@" ;;
   mode) cmd_core mode "$@" ;;
+  request) core_text request "$@" ;;
   tokens) cmd_tokens "$@" ;;
   start) cmd_start "$@" ;;
   release) cmd_release "$@" ;;

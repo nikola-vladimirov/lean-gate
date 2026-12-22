@@ -1,11 +1,17 @@
-// 4.0 P1: the `_lean/` folder on disk. Readers merge it over lean-gate.json (globalWithLean), writers refuse a key it holds
-// (leanShadow), and `lean-gate move-to-vault` copies the settings and standing rules in, keeping the originals, with --undo.
+// 4.0 P1, 5.0 F2 (E7): the `_lean/` folder on disk. Its settings are read over lean-gate.json (globalWithLean; a bad line keeps its
+// key's last good value), a write of one goes into its file (writeSettings), `lean-gate settings check` gets the bad lines here
+// (settingsCheck), and `lean-gate move-to-vault` copies the settings and standing rules in, keeping the originals, with --undo.
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: the paths are the owner's vault, settings and backups; keys come from fixed lists and the owner's own files */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { execFileSync } from 'node:child_process'
+import * as L from './dist/leanfile.js'
 import * as V from './dist/vault.js'
 import * as G from './dist/stages.js'
+import { claudeDir, createIfMissing, editFile, findVault, gateNorm, registeredProjects, replaceFile } from './shell-helpers.mjs'
+
+export { findVault }
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -35,28 +41,78 @@ const parseObject = text => {
 const pad = n => String(n).padStart(2, '0')
 const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
 
-// The folder that holds the owner's `_lean/` for `dir` (the nearest one up), or undefined. D22: a `_lean/` inside a repo came with a
-// clone and is skipped (V.ownerVault). `_lean` must be a folder; `.git` may be a folder or a file (a worktree, a submodule).
-export function findVault(dir) {
-  return V.ownerVault(slash(path.resolve(dir)), p => (p.endsWith('/.git') ? fs.existsSync(p) : isDir(p)))
-}
+// The `_lean/` settings files of a vault, by name.
+const leanFiles = vault => Object.fromEntries(Object.keys(V.LEAN_FILES).flatMap(name => {
+  const text = read(`${vault}/${V.LEAN_DIR}/${name}`)
+  return text === undefined ? [] : [[name, text]]
+}))
 
-// The settings `_lean/` holds for `dir`, and where it is.
+// The settings `_lean/` holds for `dir`, where it is, and its bad lines. A bad line keeps its key's last good value: those are kept
+// in lean-gate/lean-good.json, which the gate reads and writes too, and written only when they change.
 export function leanFor(dir) {
   const vault = findVault(dir)
-  if (vault === undefined) return { lean: {} }
-  const files = {}
-  for (const name of Object.keys(V.LEAN_FILES)) {
-    const text = read(`${vault}/${V.LEAN_DIR}/${name}`)
-    if (text !== undefined) files[name] = text
+  if (vault === undefined) return { lean: {}, problems: [] }
+  const file = `${claudeDir()}/lean-gate/lean-good.json`
+  const all = parseObject(read(file)) ?? {}
+  const key = Object.keys(all).find(k => gateNorm(k) === gateNorm(vault)) ?? vault
+  const before = isObject(all[key]) ? all[key] : {}
+  const { settings, good, problems } = L.readLean(leanFiles(vault), before)
+  if (JSON.stringify(good) !== JSON.stringify(before)) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      replaceFile(file, `${JSON.stringify({ ...all, [key]: good }, null, 2)}\n`)
+    } catch {
+      // a read-only home: the next read works it out again
+    }
   }
-  return { vault, lean: V.leanSettings(files) }
+  return { vault, lean: settings, problems: problems.map(p => ({ ...p, file: `${vault}/${V.LEAN_DIR}/${p.file}` })) }
 }
 
 // lean-gate.json as lean-gate reads it for `dir`: `_lean/` first, the file for the rest.
 export const globalWithLean = (global, dir) => V.withLean(global, leanFor(dir).lean)
 
-import { gateNorm, registeredProjects } from './shell-helpers.mjs'
+// `lean-gate settings check`: the bad lines of the `_lean/` files that count at `dir`, with the lines to print.
+export function settingsCheck(dir = process.cwd()) {
+  const { vault, problems } = leanFor(dir)
+  const lines = vault === undefined ? ['no _lean/ folder here: the settings are those of lean-gate.json']
+    : problems.length === 0 ? [`settings in ${vault}/${V.LEAN_DIR}/: no problems`]
+      : problems.map(p => `${p.file}:${p.line}: ${p.message}`)
+  return { vault, problems, lines }
+}
+
+const holds = (text, key) => text !== undefined && Object.keys(L.readFront(text).front).some(f => f === key || f.startsWith(`${key}.`))
+
+// 5.0 E7: a settings write from the command line. A key `_lean/` sets goes into its file through editFront, and so does one that
+// lean-gate.json does not set while the vault keeps settings in `_lean/`; the rest stays for lean-gate.json. json: lean-gate.json
+// as it is; before: the settings as lean-gate reads them here (globalWithLean); after: the same with the change. Gives the
+// lean-gate.json object to write and the `_lean/` files written. Throws, writing nothing, when one of them cannot be written.
+export function writeSettings(dir, json, before, after) {
+  const vault = findVault(dir)
+  const files = vault === undefined ? {} : leanFiles(vault)
+  const kept = Object.keys(files).length > 0
+  const next = { ...json }
+  const edits = new Map()
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const value = after[key]
+    if (JSON.stringify(before[key]) === JSON.stringify(value)) continue
+    const home = V.leanHome(key)
+    const held = home !== undefined && kept && (holds(files[home], key) || !Object.hasOwn(json, key))
+    if (held) edits.set(home, { ...edits.get(home), [key]: value })
+    else if (value !== undefined) next[key] = value
+    // What `_lean/` drops goes from lean-gate.json too, so it does not come back from there.
+    if (value === undefined || (held && L.DOTTED.has(key) && Object.keys(value).length === 0)) delete next[key]
+  }
+  // Every new text first: a file that cannot be written stops the whole write.
+  for (const [name, changes] of edits) L.editFront(files[name] ?? L.emptyLeanFile(name), changes)
+  const written = []
+  for (const [name, changes] of edits) {
+    const file = `${vault}/${V.LEAN_DIR}/${name}`
+    if (files[name] === undefined) createIfMissing(file, L.emptyLeanFile(name))
+    editFile(file, text => L.editFront(text, changes))
+    written.push(file)
+  }
+  return { json: next, files: written }
+}
 
 // 4.0 D50: the vault's shared data (_lean/shared/<name>/). A project may read only the folders its AGENTS.md lists under `shared:`;
 // without an AGENTS.md (or a link or a huge file at its name) nothing is listed. 4.0 review fix 6: a cloned repo carries its own
@@ -73,7 +129,7 @@ export function sharedFor(project) {
     // no AGENTS.md
   }
   const asked = G.sharedListed(text)
-  const registered = registeredProjects().includes(gateNorm(dir))
+  const registered = registeredProjects(dir).includes(gateNorm(dir))
   return { vault: findVault(project), listed: registered ? asked : [], asked, registered }
 }
 

@@ -1,8 +1,8 @@
-// lean-gate core: the 3.0 panel's tab model (D1, D2), as data. Every view (the Claude Code panel, `lean-gate settings` in a
-// terminal, the web page) shows these tabs and items; later build steps add items here, and step 11 draws them.
+// lean-gate core: the settings tab model (D1, D2), as data. Every view (`lean-gate settings` in a terminal and its web page)
+// shows these tabs and items.
 
 export type TabId = 'status' | 'work' | 'project' | 'rules'
-// `advanced`: shown only with the Advanced switch on. `was`: the 2.x panel section the item comes from ('' = new in 3.0).
+// `advanced`: shown only with the Advanced switch on. `was`: the 2.x section the item comes from ('' = new in 3.0).
 export type TabItem = { id: string; label: string; advanced: boolean; was: string }
 export type Tab = { id: TabId; title: string; items: TabItem[] }
 
@@ -13,7 +13,6 @@ export const TOP_ROW: TabItem[] = [
   { id: 'mode', label: 'Mode', advanced: false, was: 'The top row' },
   { id: 'context', label: 'Context meter', advanced: false, was: 'The top row' },
   { id: 'advanced', label: 'Advanced', advanced: false, was: '' },
-  { id: 'hide', label: 'Hide', advanced: false, was: 'The top row' },
 ]
 
 const item = (id: string, label: string, was: string, advanced = false): TabItem => ({ id, label, advanced, was })
@@ -25,7 +24,6 @@ export const TABS: Tab[] = [
     items: [
       item('state-age', 'State file age', 'Project'),
       item('tests', 'Tests', 'Review'),
-      item('review-due', 'Review due or reviewed', 'Review'),
       item('setup-needed', 'Setup needed', 'Project'),
       item('next-action', 'Next action', ''),
       item('migration', 'Migration to 3.0', ''),
@@ -58,7 +56,6 @@ export const TABS: Tab[] = [
       item('board', 'Board', 'Board'),
       item('tracker', 'Tracker', 'Tracker'),
       item('review-scope', 'Review scope', 'Review'),
-      item('walk-test', 'Walk test', 'Project', true),
       item('memory-import', 'Memory import', 'Project memory', true),
     ],
   },
@@ -70,8 +67,7 @@ export const TABS: Tab[] = [
       item('rule-layers', 'Rule layers and the AGENTS.md block', ''),
       item('stats', 'Rule stats', 'Rule stats (7 days)'),
       item('violations', 'Recent violations', 'Recent violations'),
-      item('rule-builder', 'Rule builder', 'Rule builder', true),
-      item('custom-rules', 'Custom rules', 'Rules', true),
+      item('custom-rules', 'Custom rules', 'Rule builder', true),
       item('packs', 'Packs', 'Packs', true),
       item('wordpress', 'WordPress checks', 'WordPress checks', true),
     ],
@@ -83,7 +79,7 @@ export function visibleItems(tab: TabId, advanced: boolean): TabItem[] {
   return (TABS.find(t => t.id === tab)?.items ?? []).filter(i => advanced || !i.advanced)
 }
 
-// Where a 2.x panel section went: the tab and item ids that now hold it.
+// Where a 2.x section went: the tab and item ids that now hold it.
 export function sectionHome(was: string): { tab: TabId; item: string }[] {
   return TABS.flatMap(t => t.items.filter(i => i.was === was).map(i => ({ tab: t.id, item: i.id })))
 }
