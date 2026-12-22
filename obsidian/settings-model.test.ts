@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { workStyle } from '../core/leanfile'
 import { RULES } from '../core/rules'
 import { GROUPS, HARD_STOPS, RULE_LINES, groupsOf } from './settings-rules'
-import { cellPath, choiceFor, claudeScan, editLeanText, editMode, editProject, familyLabel, modelChoices, planWrites, projectCells, readValues, retag, ruleState, siteHost, useMode } from './settings-model'
+import { cellPath, choiceFor, claudeScan, editLeanText, editMode, editProject, familyLabel, modelChoices, planWrites, projectCells, readValues, retag, ruleState, siteHost, unwritten, useMode } from './settings-model'
 
 const values = (json: Record<string, unknown>, files: Record<string, string | undefined> = {}) => readValues({ json, files, good: {} })
 const lean = (front: string) => `---\n${front}\n---\n`
@@ -104,6 +104,15 @@ const change = (files: Record<string, string | undefined>, changes: Record<strin
   for (const { file, changes: c } of planWrites(changes, values(json, files))) next[file] = editLeanText(file, next[file], c)
   return { files: next, read: values(json, next) }
 }
+
+test('5.0 Settings: a save is read back, so a value the file does not hold is named and never lost silently', () => {
+  const changes = { auto_memory: true, 'helpers.guard_hints': false }
+  const written = editLeanText('general.md', undefined, changes)
+  expect(unwritten('general.md', written, changes)).toBeUndefined()
+  expect(unwritten('general.md', written.replace('auto_memory: true', 'auto_memory: false'), changes)).toBe('auto_memory')
+  expect(unwritten('general.md', lean('auto_memory: true'), changes)).toBe('helpers.guard_hints')
+  expect(unwritten('general.md', undefined, changes)).toBe('auto_memory')
+})
 
 test('5.0 Settings: what each kind of control changes is in its file and reads back', () => {
   const cases: [string, Record<string, unknown>, string][] = [

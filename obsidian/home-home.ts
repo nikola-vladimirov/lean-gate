@@ -3,9 +3,9 @@
 import { Notice } from 'obsidian'
 import type { Limit } from './chat-types'
 import { asOf, until } from './chat-view-parts'
-import { LIST_REQUESTS, ago, approveArgs, commandLine, declineArgs, parseRequests, type RequestItem } from './home-model'
+import { ago, approveArgs, commandLine, declineArgs, type RequestItem } from './home-model'
 import type { HomeView, Part } from './home'
-import { actions, button, chip, commandError, item, link, list, muted, section } from './home-ui'
+import { actions, button, chip, item, link, list, muted, section } from './home-ui'
 import { jobRow } from './home-work'
 import type { Project } from '../core/projectsmd'
 import { shown } from './run'
@@ -35,12 +35,8 @@ async function requests(into: HTMLElement, view: HomeView): Promise<void> {
     muted(into, problem)
     return
   }
-  const result = await plugin.cli(LIST_REQUESTS, '')
-  const all = result.ok ? parseRequests(result.out) : undefined
-  if (all === undefined) {
-    commandError(into, 'The requests could not be read:', result, 'requests-error')
-    return
-  }
+  // From the files: the first thing on Home does not wait for a process to start.
+  const all = await plugin.requests()
   const projects = await projectsOf(plugin)
   const now = Date.now()
   const open = all.filter(r => r.status === 'waiting' || r.status === 'running')

@@ -46,10 +46,10 @@ export function run(launch: Launch, cwd: string, timeoutMs: number): Promise<Res
   })
 }
 
-// What a Result says, for a notice: the command's own words, or why it could not run.
-export function shown(r: Result): string {
+// What a Result says, for a notice (cut at max characters): the command's own words, or why it could not run.
+export function shown(r: Result, max = 1500): string {
   const text = [r.out, r.err].map(s => s.trim()).filter(s => s !== '').join('\n')
-  return clip(r.problem ?? (text === '' ? (r.ok ? 'Done.' : 'It stopped without saying why.') : text), 1500)
+  return clip(r.problem ?? (text === '' ? (r.ok ? 'Done.' : 'It stopped without saying why.') : text), max)
 }
 
 export function isFile(path: string): boolean {

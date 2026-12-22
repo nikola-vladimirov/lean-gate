@@ -334,9 +334,19 @@
   width: 22em;
 }
 
-/* A kind of work reads the same at every width: its name, then who does it on the line under. */
+/* The five kinds of work read the same at every width: the name, then on the line under who, how hard and how many, each at
+   one width for all five. */
 .lg-home .lg-role .setting-item-control {
   flex-basis: 100%;
+}
+
+/* In rem, so the list and the empty place of a helper outside Claude are as wide whatever their own text size. */
+.lg-home .lg-role .setting-item-control .lg-who {
+  width: 11.5rem;
+}
+
+.lg-home .lg-role .setting-item-control .lg-effort {
+  width: 8.5rem;
 }
 
 .lg-home .lg-rule .setting-item-name {
@@ -347,14 +357,18 @@
   overflow-wrap: anywhere;
 }
 
-/* A command moves to the next line whole, and wraps only when it is wider than the pane. */
-.lg-home code {
-  display: inline-block;
-  max-width: 100%;
+/* A command and its Copy button on one line, with room between; it wraps only when it is wider than the pane. */
+.lg-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 2px;
 }
 
-.lg-home code + button {
-  margin-left: 6px;
+.lg-command code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .lg-cap {
@@ -386,7 +400,8 @@
   margin-top: 0;
 }
 
-.lg-add .lg-error {
+.lg-add .lg-error,
+.lg-home .setting-item > .lg-failed {
   flex-basis: 100%;
 }
 

@@ -151,6 +151,15 @@ export function onPath(name: string, env: Env, platform: string, isFile: (path: 
   return undefined
 }
 
+// The Claude desktop app's own claude.exe: its folder changes with every update, so it is never run (the scan skips it too).
+export const desktopCopy = (file: string): boolean => /\/claude-code\//i.test(slash(file)) && /\/claude(-data)?\//i.test(slash(file))
+
+// The claude program when the settings name none: on the PATH, else where its installer puts it.
+export function claudeProgram(env: Env, platform: string, home: string, isFile: (path: string) => boolean): string {
+  const name = platform === 'win32' ? 'claude.exe' : 'claude'
+  return onPath(name, env, platform, p => isFile(p) && !desktopCopy(p)) ?? `${slash(home)}/.local/bin/${name}`
+}
+
 // ---- Plain words (docs/PLAN-4.0.md "Plain words")
 
 const CAREFUL = new Map([['Lean', 'Quick'], ['Balanced', 'Normal'], ['Quality', 'Careful'], ['Local', 'Private']])

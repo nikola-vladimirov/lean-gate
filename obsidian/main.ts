@@ -1,6 +1,8 @@
 // lean-gate's Obsidian plugin (4.0 P5): the vault as the control room. It never changes lean-gate's own settings files. Everything it
 // does goes through the lean-gate command (an argument list, never a shell string) and shows what the command printed; the
 // choices that are the owner's stay buttons the owner presses. Desktop only.
+import { createHash } from 'crypto'
+import { readFile } from 'fs/promises'
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian'
 import { homedir } from 'os'
 import { keysInEnv } from './agents'
@@ -9,6 +11,7 @@ import { createBrowserTools } from './browser'
 import type { Engine } from './chat-types'
 import { CHAT_VIEW, ChatView, SESSIONS_VIEW, SessionsRedirect } from './chat-view'
 import { HOME_VIEW, HomeView, registerOldViews, type HomeTab } from './home'
+import { requestItems, type RequestItem } from './home-model'
 import { askFix, askWhy } from './home-ui'
 import { Host, type HostBacking } from './host'
 import { readChat, type ChatData, type ChatSettings } from './host-parts'
@@ -51,7 +54,6 @@ import { isFile, probe, readHead, run, shown, type Result } from './run'
 import { SiteList, vaultSiteIo } from './sites'
 import { createTerminalTools } from './terminal'
 import { createToolServer } from './tools-server'
-import { parseRequest } from '../core/request'
 import { LEAN_DIR } from '../core/vault'
 
 const CLI_MS = 60_000
@@ -376,6 +378,21 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     else new Notice(`${path} is not in this vault.`)
   }
 
+  // The requests of this vault, read from their files: Home and the ribbon count need no lean-gate process for them.
+  async requests(): Promise<RequestItem[]> {
+    const adapter = this.adapter()
+    const dir = `${LEAN_DIR}/requests`
+    if (adapter === undefined || !(await adapter.exists(dir))) return []
+    const paths = (await adapter.list(dir)).files.filter(f => f.endsWith('.md'))
+    const files = await mapLimit(paths, 8, async path => {
+      // Node's read, as `lean-gate request approve` reads the file: both hash the same text.
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a request file of this vault, from Obsidian's own listing
+      const text = await readFile(adapter.getFullPath(path), 'utf8').catch(() => '')
+      return { name: path.slice(path.lastIndexOf('/') + 1), text, seen: createHash('sha256').update(text, 'utf8').digest('hex') }
+    })
+    return requestItems(files)
+  }
+
   // ---- What lean-gate says
 
   // The jobs of every project that has some, one command per project, four at a time.
@@ -569,12 +586,9 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   }
 
   private async count(): Promise<void> {
-    const adapter = this.app.vault.adapter
-    const dir = `${LEAN_DIR}/requests`
-    const files = (await adapter.exists(dir)) ? (await adapter.list(dir)).files.filter(f => f.endsWith('.md')) : []
-    const texts = await mapLimit(files, 8, f => adapter.read(f).catch(() => ''))
+    const open = (await this.requests()).filter(r => r.status === 'waiting').length
     const asking = this.chatPanes().flatMap(p => p.chats.list()).filter(c => c.state === 'needs-you').length
-    this.waiting = texts.filter(t => parseRequest(t)?.status === 'waiting').length + asking
+    this.waiting = open + asking
     this.ribbon?.querySelector('.lg-ribbon-badge')?.remove()
     if (this.waiting > 0) this.ribbon?.createSpan({ cls: 'lg-ribbon-badge', text: String(this.waiting) })
     this.ribbon?.setAttribute('aria-label', this.waiting > 0 ? `lean-gate: ${this.waiting} waiting on you` : 'lean-gate: what waits on you')

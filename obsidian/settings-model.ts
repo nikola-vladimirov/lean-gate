@@ -3,7 +3,7 @@
 // obsidian and no disk, so `claude plugin test .` runs it.
 /* eslint-disable security/detect-object-injection -- security-ok: keys are role names, settings keys this plugin writes, array indexes and names checked with hasOwn */
 import { isRunner, mergeConfig, type Config, type RoutingKey } from '../hooks/gate'
-import { editFront, emptyLeanFile, homeOf, readLean, type Problem } from '../core/leanfile'
+import { editFront, emptyLeanFile, homeOf, readLean, readLeanFile, type Problem } from '../core/leanfile'
 import { PRESETS, ROLES, modeLayer, normRemote, resolveMode, type Mode, type ModeChoice, type Scope } from '../core/modes'
 import { parseLayer, resolveLevels, ruleSections, RULES, type Level } from '../core/rules'
 import { CLAUDE_FAMILIES } from '../core/scan'
@@ -57,6 +57,18 @@ export function planWrites(changes: Obj, values: Values): { file: string; change
 }
 
 export const editLeanText = (file: string, text: string | undefined, changes: Obj): string => editFront(text ?? emptyLeanFile(file), changes)
+
+const entryOf = (values: Obj, key: string): unknown => {
+  const dot = key.indexOf('.')
+  return dot < 0 ? values[key] : obj(values[key.slice(0, dot)])[key.slice(dot + 1)]
+}
+
+// The first of the changes a file does not hold, both read the way the gate reads it: a save reads its file back with this.
+export function unwritten(file: string, text: string | undefined, changes: Obj): string | undefined {
+  const want = readLeanFile(file, editLeanText(file, undefined, changes)).values
+  const have = readLeanFile(file, text ?? '').values
+  return Object.keys(changes).find(key => JSON.stringify(entryOf(have, key)) !== JSON.stringify(entryOf(want, key)))
+}
 
 // ---- Rules
 

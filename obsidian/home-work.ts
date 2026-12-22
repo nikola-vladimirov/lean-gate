@@ -172,8 +172,9 @@ async function helpers(into: HTMLElement, view: HomeView): Promise<void> {
     const how = muted(li, `Sign in: ${sign.text} `)
     const command = sign.command
     if (command !== undefined) {
-      how.createEl('code', { text: command })
-      button(how, 'Copy', () => copy(command), { key: `copy:${h.name}`, about: command })
+      const line = how.createDiv({ cls: 'lg-command' })
+      line.createEl('code', { text: command })
+      button(line, 'Copy', () => copy(command), { key: `copy:${h.name}`, about: command })
     }
     if (sign.keyEnv !== undefined) muted(li, `${sign.keyEnv} is ${plugin.hasKey(sign.keyEnv) ? 'set' : 'not set (set it in Windows, then restart Obsidian)'}.`)
     return { h, status }

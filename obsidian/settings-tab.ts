@@ -38,7 +38,20 @@ async function mistakes(into: HTMLElement, view: HomeView): Promise<void> {
   }
 }
 
-// While there is no _lean folder with settings: what moving them there would do, and the owner's button to do it.
+// The two ways into the vault, as words: moving what this computer has set, or starting from nothing when nothing is set
+// (the dry run says which, core/migrate-vault.ts).
+const MOVE = {
+  intro: 'Moving them copies them into _lean/ and keeps the originals; it can be undone. This is what it would do:',
+  button: 'Move the settings into this vault',
+  ask: { title: 'Move the settings into this vault?', lines: ['Your lean-gate settings are copied into _lean/ in this vault; the originals are kept. lean-gate move-to-vault --undo puts it back.'], yes: 'Move them' },
+}
+const START = {
+  intro: 'Nothing is set on this computer yet. Starting here makes the settings files in _lean/; they set nothing until you change something, and it can be undone. This is what it would do:',
+  button: 'Start settings here',
+  ask: { title: 'Start settings in this vault?', lines: ['The settings files are made in _lean/ in this vault; they set nothing yet. lean-gate move-to-vault --undo takes them away again.'], yes: 'Start them' },
+}
+
+// While there is no _lean folder with settings: what the move there would do, and the owner's button to do it.
 async function setup(into: HTMLElement, view: HomeView): Promise<void> {
   const { plugin } = view
   const loaded = await load(plugin)
@@ -47,7 +60,7 @@ async function setup(into: HTMLElement, view: HomeView): Promise<void> {
     return
   }
   if (loaded.hasSettings) return
-  into.createEl('p', { text: 'This vault has no settings of its own yet (no _lean folder), so lean-gate reads ~/.claude/lean-gate.json and there is nothing to change here.' })
+  into.createEl('p', { text: 'This vault has no settings files in _lean/ yet, so there is nothing to change here.' })
   const problem = plugin.problem()
   if (problem !== undefined) {
     muted(into, problem)
@@ -56,20 +69,22 @@ async function setup(into: HTMLElement, view: HomeView): Promise<void> {
   const args = ['move-to-vault', '--path', plugin.abs('')]
   const dry = await plugin.cli(args, '', MOVE_MS)
   if (dry.ok && /^nothing to move/m.test(dry.out)) {
-    muted(into, 'There is nothing to move yet: no lean-gate setting is set on this computer.')
+    muted(into, shown(dry))
     return
   }
-  muted(into, 'Moving them copies them into _lean/ and keeps the originals; it can be undone. This is what it would do:')
-  into.createEl('pre', { cls: 'lg-code', text: shown(dry), attr: { tabindex: 0, 'data-key': 'move:dry', 'aria-label': 'What the move would do' } })
+  const way = dry.ok && dry.out.includes('starts settings in this vault') ? START : MOVE
+  muted(into, way.intro)
+  // All of it: what the button does must be readable before the press.
+  into.createEl('pre', { cls: 'lg-code', text: shown(dry, Infinity), attr: { tabindex: 0, 'data-key': 'move:dry', 'aria-label': 'What it would do' } })
   if (!dry.ok) return
   button(
     actions(into),
-    'Move the settings into this vault',
+    way.button,
     async () => {
-      const yes = await ask(view.app, { title: 'Move the settings into this vault?', lines: ['Your lean-gate settings are copied into _lean/ in this vault; the originals are kept. lean-gate move-to-vault --undo puts it back.'], yes: 'Move them' })
-      if (yes === undefined) return
+      if ((await ask(view.app, way.ask)) === undefined) return
       const done = await plugin.cli([...args, '--apply'], '', MOVE_MS)
-      new Notice(shown(done), 15000)
+      // How it ended: the last line on success (the plan above it is long), else what went wrong.
+      new Notice(done.ok ? done.out.trim().split('\n').at(-1) || 'Done.' : (done.problem ?? (done.err.trim() || shown(done))), 15000)
       view.redraw()
     },
     { key: 'move:apply', primary: true },

@@ -1,23 +1,25 @@
 import { expect, test } from 'claude-code/testing'
-import { LIST_REQUESTS, ago, approveArgs, commandLine, declineArgs, parseRequests } from './home-model'
+import { newRequest } from '../core/request'
+import { ago, approveArgs, commandLine, declineArgs, requestItems } from './home-model'
 
 const HASH = 'a'.repeat(64)
-const one = { id: '2026-12-22-160500-review-on-opus', status: 'waiting', title: 'Review', why: 'because', run: ['lean-gate', 'mode', 'edit'], from: 'E:/v', asked: '2026-12-22T16:05:00Z', seen: HASH }
+const ID = '2026-12-22-160500-review'
+const file = (id: string, asked: string, name = `${id}.md`) => ({ name, seen: HASH, text: newRequest({ id, title: 'Review', why: 'because', run: ['lean-gate', 'mode', 'edit'], from: 'E:/v', session: '', asked }) })
 
-test('5.0 Home: the request list is read, a bad id, status or hash is dropped, and junk is not a list', () => {
-  const out = JSON.stringify([one, { ...one, id: '--all' }, { ...one, status: 'done' }, { ...one, seen: 'x' }, 'junk'])
-  const got = parseRequests(out)
-  expect(got?.map(r => r.id)).toEqual([one.id])
-  expect(got?.[0]?.run).toEqual(['lean-gate', 'mode', 'edit'])
-  expect(parseRequests('{"id":1}')).toBe(undefined)
-  expect(parseRequests('no request yet')).toBe(undefined)
-  expect(LIST_REQUESTS).toEqual(['request', 'list', '--all', '--json'])
+test('5.0 Home: requests come from their files, newest first; a file that is no request or is not named for its id is left out', () => {
+  const later = '2026-12-22-170000-later'
+  const got = requestItems([file(ID, '2026-12-22T16:05:00Z'), file(later, '2026-12-22T17:00:00Z'), file('2026-12-22-180000-copy', '2026-12-22T18:00:00Z', 'copy.md'), { name: 'note.md', seen: HASH, text: 'a note' }])
+  expect(got.map(r => r.id)).toEqual([later, ID])
+  expect(got[1]?.status).toBe('waiting')
+  expect(got[1]?.why).toBe('because')
+  expect(got[1]?.run).toEqual(['lean-gate', 'mode', 'edit'])
+  expect(got[1]?.seen).toBe(HASH)
 })
 
 test('5.0 Home: approving sends the hash of the text shown; declining sends a reason on one line, or none', () => {
-  expect(approveArgs({ id: one.id, seen: HASH })).toEqual(['request', 'approve', one.id, '--seen', HASH])
-  expect(declineArgs(one.id, '')).toEqual(['request', 'decline', one.id])
-  expect(declineArgs(one.id, 'not\nnow')).toEqual(['request', 'decline', one.id, '--why', 'not now'])
+  expect(approveArgs({ id: ID, seen: HASH })).toEqual(['request', 'approve', ID, '--seen', HASH])
+  expect(declineArgs(ID, '')).toEqual(['request', 'decline', ID])
+  expect(declineArgs(ID, 'not\nnow')).toEqual(['request', 'decline', ID, '--why', 'not now'])
 })
 
 test('5.0 Home: the command is shown with what would need quotes in them, and ages in words', () => {

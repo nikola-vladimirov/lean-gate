@@ -11,7 +11,7 @@ import { findRemote } from '../core/modes'
 import { parseProjects, type Project } from '../core/projectsmd'
 import { LEAN_DIR, inRepo } from '../core/vault'
 import type LeanGatePlugin from './main'
-import { claudeScan, editLeanText, norm, planWrites, readValues, samePath, type ClaudeScan, type Values } from './settings-model'
+import { claudeScan, editLeanText, norm, planWrites, readValues, samePath, unwritten, type ClaudeScan, type Values } from './settings-model'
 
 export const claudeDir = (): string => norm(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
 
@@ -129,7 +129,13 @@ export function save(plugin: LeanGatePlugin, change: Record<string, unknown> | (
       const no = refusal(file, c, values)
       if (no !== undefined) throw new Error(no)
     }
-    for (const { file, changes: c } of writes) await writeText(plugin.app, `${LEAN_DIR}/${file}`, text => editLeanText(file, text, c))
+    for (const { file, changes: c } of writes) {
+      const path = `${LEAN_DIR}/${file}`
+      await writeText(plugin.app, path, text => editLeanText(file, text, c))
+      // Read back: a write that did not land is said, never silent.
+      const lost = unwritten(file, await readText(plugin.app, path), c)
+      if (lost !== undefined) throw new Error(`${lost} was not saved to ${file}. Try again.`)
+    }
   })
   queue = run.catch(() => undefined)
   return run

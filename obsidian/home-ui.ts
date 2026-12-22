@@ -83,11 +83,10 @@ export function wire(el: Field, spec: FieldSpec): void {
   el.dataset.key = spec.key
   el.value = spec.value
   el.setAttribute('aria-label', spec.label)
-  let error: HTMLElement | undefined
   const commit = async (): Promise<void> => {
     if (swapping || el.dataset.dirty === undefined || !el.isConnected) return
     delete el.dataset.dirty
-    error?.remove()
+    failed(el, '')
     if (el.value === spec.value) return
     let problem: string | undefined | void
     try {
@@ -97,8 +96,7 @@ export function wire(el: Field, spec: FieldSpec): void {
     }
     if (typeof problem === 'string' && problem !== '') {
       el.dataset.dirty = '1'
-      error = createDiv({ cls: 'lg-error', text: problem, attr: { role: 'alert' } })
-      el.after(error)
+      failed(el, problem)
     }
   }
   el.addEventListener('input', () => {
@@ -139,16 +137,42 @@ export function select(parent: HTMLElement, spec: { key: string; value: string; 
   el.value = spec.value
   el.addEventListener('change', () => {
     void (async () => {
+      failed(el, '')
       try {
         await spec.change(el.value)
       } catch (error) {
-        // Not taken: the list shows what still holds.
+        // Not taken: the list shows what still holds, and the row says why.
         el.value = spec.value
+        failed(el, plain(error))
         new Notice(plain(error))
       }
     })()
   })
   return el
+}
+
+// ---- A change that was not taken
+
+// Said in the row of its control until that control is changed again or the tab is left; a redraw keeps the line.
+const failures = new Map<string, string>()
+export const forgetFailures = (): void => failures.clear()
+
+function mark(control: HTMLElement): void {
+  const row = control.closest('.setting-item') ?? control.parentElement
+  if (row === null) return
+  row.querySelector(':scope > .lg-failed')?.remove()
+  const said = Array.from(row.querySelectorAll<HTMLElement>('[data-key]'), el => failures.get(el.dataset.key ?? '')).filter(m => m !== undefined)
+  if (said.length > 0) row.createDiv({ cls: 'lg-error lg-failed', text: said.join(' '), attr: { role: 'alert' } })
+}
+
+// Says why in the control's row; '' takes it back.
+export function failed(control: HTMLElement, message: string): void {
+  const key = control.dataset.key ?? ''
+  if (message === '') failures.delete(key)
+  else failures.set(key, message)
+  // A redraw may have replaced the control while its change ran: the one on screen says it.
+  const now = control.isConnected ? control : byKey(control.ownerDocument.body).get(key)
+  if (now !== undefined) mark(now)
 }
 
 // ---- Collapsible sections
@@ -195,6 +219,7 @@ export function swap(target: HTMLElement, fresh: HTMLElement): void {
     el.value = value
     el.dataset.dirty = '1'
   }
+  for (const [key, el] of next) if (failures.has(key)) mark(el)
   const back = focused?.dataset.key === undefined ? undefined : next.get(focused.dataset.key)
   if (back === undefined) return
   back.focus({ preventScroll: true })

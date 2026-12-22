@@ -7,7 +7,9 @@ import {
   LIST_HEALTH,
   carefulWord,
   checkWord,
+  claudeProgram,
   describeHelper,
+  desktopCopy,
   filterMatchers,
   findBash,
   fixPlan,
@@ -133,6 +135,16 @@ test('P5: onPath finds a program the way the system does, adding .exe and the li
   expect(onPath('claude', { PATH: '/usr/bin:/home/me/bin' }, 'linux', isFile)).toBe('/home/me/bin/claude')
   expect(onPath('codex', { PATH: '/usr/bin:/home/me/bin' }, 'linux', isFile)).toBeUndefined()
   expect(onPath('claude', {}, 'linux', isFile)).toBeUndefined()
+})
+
+test('5.0 E16: the claude program is never the desktop app\'s copy, whose folder changes with every update', () => {
+  const app = 'C:/Users/me/AppData/Roaming/Claude/claude-code/2.1.347'
+  const files = [`${app}/claude.exe`, 'C:/tools/claude.exe']
+  const isFile = (p: string): boolean => files.includes(p)
+  expect(claudeProgram({ PATH: `${app.replaceAll('/', '\\')};C:\\tools` }, 'win32', 'C:\\Users\\me', isFile)).toBe('C:/tools/claude.exe')
+  expect(claudeProgram({ PATH: app }, 'win32', 'C:\\Users\\me', isFile)).toBe('C:/Users/me/.local/bin/claude.exe')
+  expect(desktopCopy('C:\\Users\\me\\AppData\\Local\\Claude-Data\\claude_x\\claude-code\\2.1\\claude.exe')).toBe(true)
+  expect(desktopCopy('C:/Users/me/.local/bin/claude.exe')).toBe(false)
 })
 
 test('P5: plain words: how careful, the state of a job and the kind of work; an unknown word keeps its own text', () => {

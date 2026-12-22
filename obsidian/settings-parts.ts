@@ -1,7 +1,7 @@
 // What the parts of the Settings tab share: the settings when they can be changed, and one row per setting.
 /* eslint-disable security/detect-object-injection -- security-ok: keys are role, rule, level and settings names from fixed lists, or array indexes */
 import { Notice, Setting } from 'obsidian'
-import { actions, button, errorLine, muted, plain } from './home-ui'
+import { actions, button, errorLine, failed, muted, plain } from './home-ui'
 import type { Values } from './settings-model'
 import type { HomeView, Part } from './home'
 import { load, type Loaded } from './settings-io'
@@ -23,10 +23,12 @@ export function toggle(parent: HTMLElement, o: { key: string; value: boolean; la
   box.checked = o.value
   box.addEventListener('change', () => {
     box.disabled = true
+    failed(box, '')
     void o
       .change(box.checked)
       .catch(error => {
         box.checked = !box.checked
+        failed(box, plain(error))
         new Notice(plain(error))
       })
       .finally(() => {

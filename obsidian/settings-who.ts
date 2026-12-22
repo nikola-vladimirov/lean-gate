@@ -28,12 +28,16 @@ function route(parent: HTMLElement, o: { key: string; role: RoutingKey; value: s
     label: `${o.label}: who`,
     choices: modelChoices(o.role, model, o.scan.models.map(m => m.word)).map(m => ({ value: m, label: WHO[m] ?? familyLabel(m, o.scan) })),
     change: m => o.change(joinRoute(m, effort)),
-  })
-  if (isRunner(model)) return
+  }).addClass('lg-who')
+  // A helper outside Claude has no effort to pick; its place stays, so the five rows line up.
+  if (isRunner(model)) {
+    parent.createSpan({ cls: 'lg-effort' })
+    return
+  }
   const efforts: Choice[] = EFFORTS.map(e => ({ value: e, label: `${capital(e)} effort` }))
   if (effort === '') efforts.unshift({ value: '', label: 'Usual effort' })
   else if (!efforts.some(e => e.value === effort)) efforts.push({ value: effort, label: effort })
-  select(parent, { key: `${o.key}:effort`, value: effort, label: `${o.label}: how hard`, choices: efforts, change: e => o.change(joinRoute(model, e)) })
+  select(parent, { key: `${o.key}:effort`, value: effort, label: `${o.label}: how hard`, choices: efforts, change: e => o.change(joinRoute(model, e)) }).addClass('lg-effort')
 }
 
 // The five kinds of work, each with its helper and the most agents of it (empty for 0, which is no limit).

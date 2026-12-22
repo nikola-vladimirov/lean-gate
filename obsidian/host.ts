@@ -14,7 +14,7 @@ import { CHAT_VIEW, ChatView, type HeldChats, type PaneHost } from './chat-view'
 import { safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
 import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX_ASKED, MAX_OWN, MAX_SIDE_CHATS, mergeImported, noted, noteSent, noteUnsent, poolName, QUESTION_CHARS, sideRequest, withConfig, withinFolder, type ChatData, type ChatSettings } from './host-parts'
-import { inFolder, onPath, oneLine } from './lean'
+import { claudeProgram, inFolder, oneLine } from './lean'
 import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
@@ -42,11 +42,8 @@ function isDir(path: string): boolean {
   }
 }
 
-// Where the native claude.exe is, when the settings do not say: on the PATH, else where its installer puts it.
-export const defaultClaudeExe = (): string => {
-  const name = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  return normalize(onPath(name, process.env, process.platform, isFile) ?? join(homedir(), '.local', 'bin', name))
-}
+// Where the native claude.exe is, when the settings do not say (never the desktop app's copy).
+export const defaultClaudeExe = (): string => normalize(claudeProgram(process.env, process.platform, homedir(), isFile))
 
 // The work's answer, or the fallback when it fails or takes longer than `ms`.
 const within = <T>(ms: number, work: Promise<T>, fallback: T): Promise<T> =>

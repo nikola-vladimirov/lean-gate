@@ -9,7 +9,7 @@ import { HEALTH_PARTS } from './home-health'
 import { PROJECT_PARTS } from './home-projects'
 import { WORK_PARTS } from './home-work'
 import { SETTINGS_PARTS } from './settings-tab'
-import { plain, swap } from './home-ui'
+import { forgetFailures, plain, swap } from './home-ui'
 
 export const HOME_VIEW = 'lean-gate-home'
 export const TAB_IDS = ['home', 'projects', 'work', 'settings', 'health'] as const
@@ -156,6 +156,7 @@ export class HomeView extends ItemView {
 
   private layOut(): void {
     this.drawn = this.tab
+    forgetFailures()
     this.ticks.clear()
     this.bodies.clear()
     this.panel.empty()

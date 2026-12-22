@@ -1,60 +1,27 @@
-// What the Home tab works out: the request list the command prints, the command line a request would run and ages. Pure: no
-// obsidian and no node, so `claude plugin test .` runs it.
+// What the Home tab works out: the requests from their files, the command line a request would run and ages. Pure: no obsidian
+// and no node, so `claude plugin test .` runs it.
 import { clip, oneLine } from './lean'
+import { parseRequest, type Request } from '../core/request'
 
-export type RequestStatus = 'waiting' | 'running' | 'approved' | 'declined' | 'failed'
-const STATUSES: readonly string[] = ['waiting', 'running', 'approved', 'declined', 'failed']
-
-export interface RequestItem {
-  id: string
-  status: RequestStatus
-  title: string
-  why: string
-  run: string[] // empty: approving only says yes
-  from: string
-  asked: string
-  answered: string
-  exit: number | undefined
-  answer: string
-  seen: string // the hash of the file's text as listed: approving names it, so a changed request is refused
-}
+// `seen` is the hash of the file's text as it was read: approving names it, so a changed request is refused.
+export type RequestItem = Request & { seen: string }
 
 // Both reach a command line: an id never starts with a dash, and the hash is 64 hex characters.
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,120}$/
 const HASH = /^[0-9a-f]{64}$/
 const MAX_REQUESTS = 200
-const str = (v: unknown, max: number): string => (typeof v === 'string' ? clip(v, max) : '')
 
-// The JSON of `lean-gate request list --json`; undefined when the text is not that list. An entry that does not fit is left out.
-export function parseRequests(text: string): RequestItem[] | undefined {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  if (!Array.isArray(raw)) return undefined
-  const out: RequestItem[] = []
-  for (const e of raw.slice(0, MAX_REQUESTS)) {
-    if (typeof e !== 'object' || e === null) continue
-    const r = e as Record<string, unknown>
-    const { id, status, seen, run, exit } = r
-    if (typeof id !== 'string' || !ID.test(id) || typeof status !== 'string' || !STATUSES.includes(status) || typeof seen !== 'string' || !HASH.test(seen)) continue
-    out.push({
-      id,
-      status: status as RequestStatus,
-      title: str(r.title, 300) || id,
-      why: str(r.why, 4000),
-      run: Array.isArray(run) ? run.filter((a): a is string => typeof a === 'string').slice(0, 40) : [],
-      from: str(r.from, 500),
-      asked: str(r.asked, 40),
-      answered: str(r.answered, 40),
-      exit: typeof exit === 'number' ? exit : undefined,
-      answer: str(r.answer, 6000),
-      seen,
+// The requests of a vault from their files, as `lean-gate request list --all` reads them: Home shows them without starting a
+// process. A file that is no request, or is not named for its id, is left out. Newest first.
+export function requestItems(files: readonly { name: string; text: string; seen: string }[]): RequestItem[] {
+  return files
+    .flatMap(({ name, text, seen }) => {
+      const r = parseRequest(text)
+      if (r === undefined || name !== `${r.id}.md`) return []
+      return [{ ...r, title: clip(r.title, 300) || r.id, why: clip(r.why, 4000), from: clip(r.from, 500), answer: clip(r.answer, 6000), seen }]
     })
-  }
-  return out
+    .sort((a, b) => b.asked.localeCompare(a.asked) || b.id.localeCompare(a.id))
+    .slice(0, MAX_REQUESTS)
 }
 
 // What a run list reads like in a terminal. Only for the screen: the command itself is run as a list, never as a line.
@@ -82,5 +49,3 @@ export function declineArgs(id: string, why: string): string[] {
   const words = oneLine(why)
   return ['request', 'decline', id, ...(words === '' ? [] : ['--why', words])]
 }
-
-export const LIST_REQUESTS = ['request', 'list', '--all', '--json']
