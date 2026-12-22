@@ -1,3 +1,4 @@
+/* global process, console, Buffer, setTimeout, clearTimeout, fetch, WebSocket */
 // Drives a real Obsidian of its own for tests: its own data folder, its own small vault, its own debugging port, so the owner's
 // Obsidian and vault are never touched. Kept from 5.0 card F0.
 //   node probe/obs.mjs start <name> <port>        new scratch vault (kept when it exists), starts Obsidian, turns community plugins on
