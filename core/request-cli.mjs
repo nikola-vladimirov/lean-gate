@@ -267,10 +267,13 @@ function decline(args) {
   locked(file, () => {
     const r = Q.parseRequest(read(file) ?? '')
     if (r === undefined) refuse('this file is not a request lean-gate can read')
-    if (r.status !== 'waiting') refuse(`this request is ${r.status} already`)
-    answer(file, { status: 'declined', answered: nowStamp(), answer: words })
+    // The run was cut off (the computer went down, say): past its time limit nothing will ever answer it, so this ends it.
+    const cut = r.status === 'running' && Date.now() - fs.statSync(file).mtimeMs > RUN_MS + 60_000
+    if (r.status === 'running' && !cut) refuse('this request is running: wait for its answer')
+    if (r.status !== 'waiting' && !cut) refuse(`this request is ${r.status} already`)
+    answer(file, cut ? { status: 'failed', answered: nowStamp(), answer: `${words}\nThe command was cut off: check what it did.`.trim() } : { status: 'declined', answered: nowStamp(), answer: words })
+    console.log(cut ? `ended: ${id} (its command was cut off: check what it did)` : `declined: ${id}`)
   })
-  console.log(`declined: ${id}`)
 }
 
 export function runRequest(args) {

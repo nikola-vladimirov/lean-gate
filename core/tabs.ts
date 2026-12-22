@@ -7,7 +7,6 @@ export type TabItem = { id: string; label: string; advanced: boolean; was: strin
 export type Tab = { id: TabId; title: string; items: TabItem[] }
 
 export const DEFAULT_TAB: TabId = 'status'
-export const DEFAULT_ADVANCED = false
 // The top row shows on every tab.
 export const TOP_ROW: TabItem[] = [
   { id: 'mode', label: 'Mode', advanced: false, was: 'The top row' },

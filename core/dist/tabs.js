@@ -1,7 +1,6 @@
 // lean-gate core: the settings tab model (D1, D2), as data. Every view (`lean-gate settings` in a terminal and its web page)
 // shows these tabs and items.
 export const DEFAULT_TAB = 'status';
-export const DEFAULT_ADVANCED = false;
 // The top row shows on every tab.
 export const TOP_ROW = [
     { id: 'mode', label: 'Mode', advanced: false, was: 'The top row' },

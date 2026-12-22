@@ -77,6 +77,12 @@ selftest_files_requests() {
   [ "$(status_of "$id")" = declined ] && grep -qx 'not yet' "$v/_lean/requests/$id.md" && answer_of "$id" | grep -q 'said no' \
     || { echo "FAIL a declined request: $(status_of "$id")"; fail=1; }
   req approve "$id" --seen "$(seen "$id")" > /dev/null && { echo "FAIL a declined request ran"; fail=1; }
+  # a run that was cut off stays running: declining it ends it, once its time limit is over
+  id=$(ask "Read the log" -- git log)
+  sed -i.bak 's/^status: waiting/status: running/' "$v/_lean/requests/$id.md"
+  req decline "$id" > /dev/null && { echo "FAIL a request that may still run was ended"; fail=1; }
+  touch -t 202001010000 "$v/_lean/requests/$id.md"
+  req decline "$id" > /dev/null; [ "$(status_of "$id")" = failed ] && answer_of "$id" | grep -q 'cut off' || { echo "FAIL a request whose run was cut off: $(status_of "$id")"; fail=1; }
   ask "Remove a folder" -- rm -rf x > /dev/null && { echo "FAIL a request for another program was filed"; fail=1; }
   req show ../x > /dev/null && { echo "FAIL request show took a path for an id"; fail=1; }
 }

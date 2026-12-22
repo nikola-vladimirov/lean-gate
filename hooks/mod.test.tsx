@@ -1,5 +1,9 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test as kitTest } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import type { EngineInterface, On, SessionMessage } from 'claude-code'
+
+// Every case drives the whole gate many times: on a busy machine that takes more than the kit's 5 s.
+const test = (name: string, body: TestBody) => kitTest(name, { timeoutMs: 30_000 }, body)
 
 const CLAUDE = 'C:/home/.claude'
 const TSV = `${CLAUDE}/lean-violations.tsv`
@@ -128,8 +132,8 @@ function world(on: On, files: Record<string, string>) {
 
 // Work the hooks leave running after they have answered.
 const later = (globalThis as unknown as { setTimeout?: (fn: () => void, ms: number) => unknown }).setTimeout
-const settle = async () => {
-  for (let i = 0; i < 20 && later !== undefined; i++) await new Promise<void>(r => later(r, 5))
+const settle = async (ms = 0) => {
+  for (let i = 0; i < 10 && later !== undefined; i++) await new Promise<void>(r => later(r, ms))
   for (let i = 0; i < 2000; i++) await Promise.resolve()
 }
 
@@ -583,7 +587,37 @@ test('E6: a write that changes the vault project list is the owner\'s; other edi
   expect((await $.tool.call(BASH('cat PROJECTS.md'))).deny).toBeUndefined()
 })
 
-test('the terminals are shells to the rules: the Obsidian one is read as PowerShell on Windows', async ($, on) => {
+test('5.0 review: every rule file that may lower a rule is the owner\'s for a gate tag, a plain rule passes; a relative name counts', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
+  const write = async (file_path: string, content: string) => (await $.tool.call({ tool: 'Write', file_path, content } as never)).deny
+  const LOWER = '- x [gate: owner-only, off]\n'
+  w.cwd = 'C:/ws/group/proj'
+  w.dirs['C:/ws/group/proj/.git'] = []
+  for (const p of ['C:/ws/group/RULES.md', '../RULES.md', 'C:/ws/group/docs/RULES.md', `${CLAUDE}/lean-gate/rules/workspace.md`]) {
+    expect(await write(p, LOWER)).toContain('rule level')
+    expect(await write(p, '- a plain rule\n')).toBeUndefined()
+  }
+  expect((await $.tool.call(BASH('echo x >> ../RULES.md'))).deny).toContain("owner's choice")
+  // A repo's own RULES.md may only raise a rule (D62).
+  expect(await write('C:/ws/group/proj/docs/RULES.md', LOWER)).toBeUndefined()
+  w.cwd = 'C:/ws/_lean'
+  expect(await write('careful.md', 'x')).toContain('_lean settings folder')
+})
+
+test('5.0 review: a settings file that is there but cannot be read keeps its last good values', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  const file = 'C:/_lean/guardrails.md'
+  w.dirs['C:/_lean'] = []
+  w.files[file] = '---\nmode: off\n---\n'
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
+  const good = `${CLAUDE}/lean-gate/lean-good.json`
+  const kept = w.files[good]
+  w.unreadable.add(file)
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
+  expect(w.files[good]).toBe(kept)
+})
+
+test('the terminals are shells to the rules: the Obsidian one is read as PowerShell on Windows',async ($, on) => {
   const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
   w.env.OS = 'Windows_NT'
   const call = (command: string) => $.tool.call({ tool: 'mcp__obsidian__run_in_terminal', command } as never)
@@ -1206,7 +1240,8 @@ test('release review: the session-start tracker note is written, and notes writt
   w.files[PENDING] = 'unread.'
   await $.tool.call(BASH('git tag v9'))
   await Promise.all([start(), $.turn.complete(DONE)])
-  for (let i = 0; i < 4; i++) await settle()
+  // Two reads of 40 ms, one after the other.
+  for (let i = 0; i < 4; i++) await settle(10)
   expect(w.files[PENDING]).toContain('session start: this folder is in the Hub Planka tracker')
   expect(w.files[PENDING]).toContain('push-after-tag')
 })

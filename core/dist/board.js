@@ -3,7 +3,6 @@
 // Line: `- YYYY-MM-DD HH:MM | <who> | <verb> | <card> | <text>`. Verbs: add, move, note, run (a delegated run), verdict.
 import { joinPath } from './modes.js';
 import { parents } from './rules.js';
-export const VERBS = ['add', 'move', 'note', 'run', 'verdict'];
 export const VERDICTS = ['accepted', 'fixed', 'redone'];
 export const isVerdict = (v) => typeof v === 'string' && VERDICTS.includes(v);
 // A fixed or redone verdict says why in at least this many characters (D25); the why becomes a lesson.

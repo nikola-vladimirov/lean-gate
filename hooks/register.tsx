@@ -68,6 +68,7 @@ import {
   parseStrict,
   releaseAction,
   readsPrivateInstructions,
+  resolveDir,
 } from './gate'
 import type { Config, Release, RoutingKey } from './gate'
 import { layerPhrases, LEVEL_WORD, loadLayers, resolveLevels } from '../core/rules'
@@ -75,7 +76,7 @@ import type { Layer } from '../core/rules'
 import { ponytailLevel, ponytailPlugin, ponytailState } from '../core/settings'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
-import { LEAN_DIR, ownerVault, vaultCandidates, vaultFor, withLean } from '../core/vault'
+import { inRepo, LEAN_DIR, ownerVault, vaultCandidates, vaultFor, withLean } from '../core/vault'
 import { LEAN_FILES, readLean } from '../core/leanfile'
 import { registry } from '../core/projectsmd'
 import { findBoard, parseBoard, splitOpenRuns, STALE_RUN_HOURS } from '../core/board'
@@ -217,7 +218,9 @@ const vaultOf = async ($: EngineInterface) => vaultAt($, norm(await $.session.cw
 // The `_lean/` settings. A bad line keeps its key's last good value (E7), kept in lean-gate/lean-good.json and written only when
 // it changes.
 async function leanValues($: EngineInterface, claude: string, vault: string): Promise<Record<string, unknown>> {
-  const files = Object.fromEntries(await Promise.all(Object.keys(LEAN_FILES).map(async n => [n, await readText($, `${vault}/${LEAN_DIR}/${n}`)] as const)))
+  // A file that is there but cannot be read counts as a broken one (a frontmatter with no end), so its last good values stay.
+  const text = (r: Read) => (r.kind === 'ok' ? r.text : r.kind === 'error' ? '---' : undefined)
+  const files = Object.fromEntries(await Promise.all(Object.keys(LEAN_FILES).map(async n => [n, text(await readFile($, `${vault}/${LEAN_DIR}/${n}`))] as const)))
   const file = `${claude}/lean-gate/lean-good.json`
   const kept = await readFile($, file)
   const all = kept.kind === 'ok' ? parseStrict(kept.text) : {}
@@ -370,13 +373,21 @@ const judged = async ($: EngineInterface, tool: string, e: ToolCallInput) => jud
 async function ownerChange($: EngineInterface, tool: string, input: Record<string, unknown>, cwd: string): Promise<string | undefined> {
   const userHome = (await home($)) ?? ''
   const cmd = shellCommand(tool, input)
+  const claude = `${await claudeDir($)}/`.toLowerCase()
+  // Where a rule file may lower a rule: the vault, a group folder (outside any repo) and the global rule files.
+  const mayLower = async (dir: string) => `${dir}/`.toLowerCase().startsWith(claude) || !inRepo(dir, await vaultMarks($, dir))
   const vaults: string[] = []
-  if (cmd !== undefined) for (const d of docFolders(cmd, cwd, userHome)) if ((await vaultAt($, d)) === d) vaults.push(d)
-  const change = ownerOnly(tool, input, cwd, vaults, userHome)
+  const groups: string[] = []
+  if (cmd !== undefined)
+    for (const d of docFolders(cmd, cwd, userHome)) {
+      if ((await vaultAt($, d)) === d) vaults.push(d)
+      if (await mayLower(d)) groups.push(d)
+    }
+  const change = ownerOnly(tool, input, cwd, vaults, userHome, groups)
   if (change !== undefined || !['Write', 'Edit', 'MultiEdit'].includes(tool)) return change
-  const path = norm(String(input.file_path ?? ''))
+  const path = resolveDir(cwd, String(input.file_path ?? ''), userHome)
   const d = vaultDoc(path)
-  if (d === undefined || (await vaultAt($, d.dir)) !== d.dir) return undefined
+  if (d === undefined || !(d.doc === 'RULES.md' ? await mayLower(d.dir) : (await vaultAt($, d.dir)) === d.dir)) return undefined
   const r = await readFile($, path)
   // A document that cannot be read is judged as changed: the gate cannot tell what the write does.
   if (r.kind === 'error') return `a change to ${d.doc}`

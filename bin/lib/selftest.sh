@@ -6,11 +6,53 @@ selftest_js() {
   node --input-type=module -e "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); $code" "$mod" "$@"
 }
 
+# The parts, by lane: the lanes run side by side and the parts of one lane one after another. A part named x is selftest_x
+# <its own temporary folder> <this tool's path>; it prints a FAIL line per failed check and returns 1. Put a new part in the shortest lane.
+SELFTEST_LANES=(
+  "basics"
+  "jobs review_fix_sandbox review_fix_release_audit"
+  "session_start p8b5 standards health"
+  "p8b5mrt files p8b4 p6 moved_keys ponytail_grill claude_models review_fixes review_fix_templates shipped_levels"
+)
+
+# lean-gate selftest: every part; lean-gate selftest <part>: that one.
 cmd_selftest() {
-  local tmp f fail=0
+  local out lane p pids='' fail=0
+  if [ $# -gt 0 ]; then
+    case " ${SELFTEST_LANES[*]} " in *" $1 "*) ;; *) die "selftest: no part named $1; the parts are: ${SELFTEST_LANES[*]}" ;; esac
+    selftest_part "$1" || { echo "selftest $1: FAILED"; return 1; }
+    echo "selftest $1: ok"; return 0
+  fi
+  out=$(mktemp -d) || die "selftest: no temp dir"
+  # Expanded now: $out is local and gone when the EXIT trap runs.
+  trap "rm -rf '$out'" EXIT
+  for lane in "${SELFTEST_LANES[@]}"; do
+    # A part counts as passed only by its own mark, so one that dies half way is a failure.
+    (for p in $lane; do selftest_part "$p" > "$out/$p.log" 2>&1 && : > "$out/$p.ok"; done) < /dev/null &
+    pids="$pids $!"
+  done
+  trap "kill $pids 2>/dev/null; exit 130" INT TERM
+  wait
+  trap - INT TERM
+  for p in ${SELFTEST_LANES[*]}; do
+    cat "$out/$p.log" 2>/dev/null
+    [ -e "$out/$p.ok" ] || { echo "FAIL the part $p (run it alone: lean-gate selftest $p)"; fail=1; }
+  done
+  [ $fail = 0 ] && echo "selftest ok" || { echo "selftest FAILED"; return 1; }
+}
+
+selftest_part() (
+  if [ "$1" = files ]; then cmd_selftest_files; exit; fi
   tmp=$(mktemp -d) || die "selftest: no temp dir"
-  # Expanded now: $tmp is local and gone when a die mid-test reaches the EXIT trap
   trap "rm -rf '$tmp'" EXIT
+  unset LEAN_BOARD LEAN_MEMORY LESSONS_FILE
+  [ "$1" = basics ] || unset CLAUDE_CONFIG_DIR CLAUDE_PLUGIN_DATA
+  "selftest_$1" "$tmp" "$(cd "$(dirname "$0")" && pwd)/lean-gate"
+)
+
+# The commands every session uses: contents tables, maps, the board, memory, lessons, sessions, session start, ignore, packs.
+selftest_basics() {
+  local tmp="$1" self="$2" f fail=0
   f="$tmp/doc.md"
   { echo "# T"; echo "intro"; i=0; while [ $i -lt 90 ]; do echo x; i=$((i + 1)); done
     printf '%s\n' '## A' a '### A1' a1 '```' '## not a heading' '```' '## B' b; } > "$f"
@@ -329,6 +371,13 @@ cmd_selftest() {
   printf '%s' "$out" | grep -q 'additionalContext":"lean-gate, last turn: state-file-fresh: \\"x\\""' || { echo "FAIL pending note was: $out"; fail=1; }
   [ -e "$pn/lean-gate/pending/s1.txt" ] && { echo "FAIL pending note was not removed"; fail=1; }
   [ -z "$(echo '{"session_id":"s1"}' | CLAUDE_CONFIG_DIR="$pn" node "$(dirname "$0")/../scripts/pending-note.mjs")" ] || { echo "FAIL pending note repeated"; fail=1; }
+  return $fail
+}
+
+# Delegated runs, jobs, the hooks around them, cost, gain, phpcs, stats and the manual's coverage.
+selftest_jobs() {
+  local tmp="$1" self="$2" fail=0 ssd="$1/ssd"
+  mkdir -p "$ssd/cfg"; export LEAN_BOARD="$tmp/b/BOARD.md"
   # 4.0 P8 batch 5: delegation and jobs run in Node (core/delegate-cli.mjs, core/jobs-cli.mjs). The checks below are the ones the shell had; where one
   # called a shell function, the name now calls the same function of the Node module, from the folder and with the environment the check sets.
   dgm="$(dirname "$self")/../core/delegate-cli.mjs"
@@ -673,12 +722,11 @@ cmd_selftest() {
   out=$(LEAN_VIOLATIONS="$tmp/v.tsv" cmd_stats 7)
   echo "$out" | grep -q "last 7 days: 3 " && echo "$out" | grep -q '^ *2  lean-gate-first  (1 block, 1 warn)$' && echo "$out" | grep -q '^ *2  p1$' && ! echo "$out" | grep -q 'old-rule\|p3' || { echo "FAIL stats counts"; fail=1; }
   doc_coverage || fail=1
-  selftest_p8b4 "$tmp" "$self" || fail=1
-  selftest_p8b5 "$tmp" "$self" || fail=1
-  selftest_p8b5mrt "$tmp" "$self" || fail=1
-  selftest_review_fix_release_audit "$tmp" "$self" || fail=1
-  selftest_review_fix_sandbox "$tmp" "$self" || fail=1
+  return $fail
+}
 
+selftest_health() {
+  local tmp="$1" self="$2" fail=0
   # health (4.0 P7): a small fake Claude home with the issues of 2026-12-16. The listing finds each one and writes nothing; each Fix
   # leaves a backup and says what it did; an archive is zipped, counted against the originals and only then removed (a zip with a
   # file missing removes nothing); memory folders, the owner's files and sign-in files stay; a Fix that would write an owner-only
@@ -783,18 +831,7 @@ EOF
   out=$(cd "$tmp" && CLAUDE_CONFIG_DIR="$tmp/cfg" LEAN_CLAUDE=/bin/true cmd_start --with agents --with wp --with search --dry-run 2>&1)
   echo "$out" | grep -q 'Write\\,Grep\\,Glob\\,Agent $' && ! echo "$out" | grep -q -- '--disable-slash-commands' || { echo "FAIL start --with: $out"; fail=1; }
 
-  selftest_standards "$tmp" "$self" || fail=1
-  selftest_session_start "$tmp" "$self" || fail=1
-  selftest_p6 "$tmp" "$self" || fail=1
-  selftest_review_fixes "$tmp" "$self" || fail=1
-  selftest_review_fix_templates "$tmp" "$self" || fail=1
-  selftest_shipped_levels "$self" || fail=1
-  selftest_moved_keys "$tmp" "$self" || fail=1
-  selftest_ponytail_grill "$tmp" "$self" || fail=1
-  selftest_claude_models "$tmp" "$self" || fail=1
-
-  rm -rf "$tmp"
-  [ $fail = 0 ] && echo "selftest ok" || { echo "selftest FAILED"; return 1; }
+  return $fail
 }
 
 # 4.0 P7 (3.1 D14 to D16): the WordPress standards: the Health finding, the session-start nudge, status, and the update brief. The record
@@ -2079,7 +2116,7 @@ selftest_review_fix_templates() {
 # 5.0 E2: no rule file or pack that ships blocks outside the ten hard stops.
 selftest_shipped_levels() {
   local root out
-  root="$(cd "$(dirname "$1")/.." && pwd)"
+  root="$(cd "$(dirname "$2")/.." && pwd)"
   out=$(selftest_js "$root/core/dist/rules.js" '
     const fs = await import("node:fs")
     const ten = new Set(Object.entries(m.DEFAULT_LEVELS).filter(([, level]) => level === "block").map(([id]) => id))

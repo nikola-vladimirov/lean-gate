@@ -49,6 +49,8 @@ test('a command is lean-gate, git or gh, short, plain and with no secret; the wo
     [['gh', 'secret', 'set', 'X', '--body', TOKEN], 'secret'],
   ]
   for (const [run, word] of refused) expect(runProblem(run)).toContain(word)
+  // Invisible or blank-looking: soft hyphen, Arabic letter mark, word joiner to U+2065, fillers, braille blank, a tag letter.
+  for (const c of [0xad, 0x61c, 0x2060, 0x2062, 0x2065, 0x115f, 0x1160, 0x2800, 0x3164, 0xffa0, 0xe0041]) expect(runProblem(['git', `a${String.fromCodePoint(c)}b`])).toContain('invisible')
   expect(textProblem('Fine', 'one\r\ntwo')).toBeUndefined()
   expect(textProblem('  ', '')).toContain('title')
   expect(textProblem('a'.repeat(201), '')).toContain('200')

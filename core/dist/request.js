@@ -8,9 +8,10 @@ export const PROGRAMS = ['lean-gate', 'git', 'gh'];
 export const ANSWER_CHARS = 4000;
 // eslint-disable-next-line no-control-regex -- control characters are what this refuses
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
-// In a command also newlines, tabs and the invisible and direction-changing characters: the owner must see what runs.
+// In a command also newlines, tabs and the invisible, blank-looking and direction-changing characters (the set of `hidden` in
+// obsidian/tools-server.ts): the owner must see what runs.
 // eslint-disable-next-line no-control-regex -- control characters are what this refuses
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u;
 export const slug = (title) => title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-/, '').slice(0, 40).replace(/-$/, '') || 'request';
 // The time in the id is UTC, as `asked` is.
 export const requestId = (title, now) => {

@@ -44,8 +44,10 @@ const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())
 
 // The `_lean/` settings files of a vault, by name.
 const leanFiles = vault => Object.fromEntries(Object.keys(V.LEAN_FILES).flatMap(name => {
-  const text = read(`${vault}/${V.LEAN_DIR}/${name}`)
-  return text === undefined ? [] : [[name, text]]
+  const file = `${vault}/${V.LEAN_DIR}/${name}`
+  const text = read(file)
+  // One that is there but cannot be read counts as broken (a frontmatter with no end), so its last good values stay.
+  return text !== undefined ? [[name, text]] : fs.existsSync(file) ? [[name, '---']] : []
 }))
 
 // The last good values of every vault; {} when there is no file, undefined when it is there but cannot be read or is not a JSON
@@ -161,16 +163,6 @@ export function sharedReal(vault, listed, file) {
   if (inside.startsWith('..') || path.isAbsolute(inside)) return { problem: 'its real place is outside _lean/shared/' }
   const rel = `${V.LEAN_DIR}/shared/${inside}`
   return G.sharedAllowed(rel, listed) ? { rel } : { problem: 'its real place is a shared folder this project does not list' }
-}
-
-// Why a write of lean-gate.json would not take effect for `dir`: the keys it changes that `_lean/` sets, or undefined.
-export function leanShadow(dir, before, after) {
-  const { vault, lean } = leanFor(dir)
-  if (vault === undefined) return undefined
-  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
-    .filter(k => k in lean && JSON.stringify((before ?? {})[k]) !== JSON.stringify((after ?? {})[k]))
-  if (keys.length === 0) return undefined
-  return keys.map(k => `${k} lives in ${vault}/${V.LEAN_DIR}/${V.leanHome(k)} now: the owner edits it there (lean-gate.json is not changed)`).join('\n')
 }
 
 // ---- lean-gate move-to-vault
