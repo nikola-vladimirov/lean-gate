@@ -11,6 +11,8 @@ import { LEAN_DIR } from './vault.js';
 export const HARD_STOPS = Object.entries(DEFAULT_LEVELS).filter(([, level]) => level === 'block').map(([id]) => id);
 // Settings of the retired view in the Claude app: nothing reads them.
 const DROPPED_KEYS = ['panel', 'panel_start'];
+// The files a vault with no settings file gets from the move (browser.md is made when a site is first allowed).
+const STARTERS = ['careful.md', 'who-does-what.md', 'guardrails.md', 'general.md'];
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const parseObject = (text) => {
     try {
@@ -122,7 +124,7 @@ function moveSettings(json, lean, say) {
         if (!(key in kept))
             continue;
         delete kept[key];
-        say(`"${key}" is dropped from lean-gate.json: nothing reads it any more`);
+        say('old window settings are dropped from lean-gate.json: nothing reads them any more');
     }
     for (const [name, file] of Object.entries(LEAN_FILES)) {
         // What the md set before this move: its maps win whole, the old helpers.ponytail included.
@@ -249,6 +251,11 @@ function moveRules(s, say) {
         rules = underType(rules ?? '', type, lines, eol);
     if (addCommon.length > 0)
         rules = atEnd(rules ?? '', ['## Moved from lean-gate', '', ...addCommon], eol);
+    // A link to the old rules folder (a vault shortcut, say) shows nothing once its rule files are gone. Own packs are rule files.
+    const left = s.rulesLeft;
+    if (Object.keys(s.globalRules).length > 0 && !left.some(f => /\.md$/i.test(f))) {
+        say(`${s.claudeDir}/lean-gate/rules holds no rule file after the move: a link to that folder will point to ${left.length === 0 ? 'an empty folder' : `a folder without rules (${left.length} other files stay)`}`);
+    }
     return { rules, moved: files.map(f => ({ path: f.path, before: f.text })) };
 }
 // ---- Projects
@@ -311,11 +318,20 @@ export function planVault(s) {
     write(`${s.vault}/PROJECTS.md`, s.projects, projects);
     for (const [rel, text] of Object.entries(s.notes))
         writes.push({ path: `${s.vault}/${LEAN_DIR}/notes/${rel}`, after: text, from: `${s.memoryDir}/${rel}` });
+    // A vault with no settings file gets the starter files, which set nothing: without _lean/ the moved PROJECTS.md and RULES.md
+    // would not be read, and Settings could not write.
+    if (Object.keys(s.lean).length === 0) {
+        if (writes.length === 0 && moved.length === 0 && s.projectsJson === undefined)
+            say('starts settings in this vault: nothing needs moving, so _lean/ gets four settings files that set nothing yet');
+        for (const name of STARTERS)
+            if (settings.lean[name] === undefined)
+                writes.push({ path: `${s.vault}/${LEAN_DIR}/${name}`, after: emptyLeanFile(name) });
+    }
     // The vault is named only when it will hold _lean/, else the pointer would not count.
     const lean = s.leanThere || writes.some(c => c.path.startsWith(`${s.vault}/${LEAN_DIR}/`));
     if (lean && settings.json.vault !== s.vault) {
         settings.json.vault = s.vault;
-        say('lean-gate.json names this vault, so folders outside it (worktrees, say) find its settings, requests and notes');
+        say(`lean-gate.json names this vault${typeof json.vault === 'string' ? ` instead of ${json.vault}` : ''}, so folders outside it (worktrees, say) find its settings, requests and notes`);
     }
     if (JSON.stringify(settings.json) !== JSON.stringify(json))
         writes.push({ path: `${s.claudeDir}/lean-gate.json`, ...(s.json === undefined ? {} : { before: s.json }), after: `${JSON.stringify(settings.json, null, 2)}\n` });
@@ -354,6 +370,13 @@ function diff(before, after) {
     return out;
 }
 const shown = (line) => (secretKind(line) === undefined ? line : `${line.slice(0, 1)} (a line that looks like it holds a secret is not shown)`);
+// What a change takes out, to show: lean-gate.json without the old window settings, which the words name in one line.
+function shownBefore(c) {
+    const was = c.path.endsWith('/lean-gate.json') && c.before !== undefined ? parseObject(c.before) : undefined;
+    if (was === undefined || !DROPPED_KEYS.some(k => k in was))
+        return c.before ?? '';
+    return JSON.stringify(Object.fromEntries(Object.entries(was).filter(([k]) => !DROPPED_KEYS.includes(k))), null, 2);
+}
 // Every file the plan writes or moves, and every line it takes out or puts in, then the changes in plain words.
 export function planLines(plan) {
     const out = [];
@@ -363,7 +386,7 @@ export function planLines(plan) {
         else if (c.from !== undefined)
             out.push(`${c.path}: a copy of ${c.from}`);
         else
-            out.push(`${c.path}: ${c.before === undefined ? 'a new file' : 'changed'}`, ...diff(c.before ?? '', c.after).map(l => `  ${shown(l)}`));
+            out.push(`${c.path}: ${c.before === undefined ? 'a new file' : 'changed'}`, ...diff(shownBefore(c), c.after).map(l => `  ${shown(l)}`));
     }
     if (plan.words.length > 0)
         out.push('', 'what changes, in plain words:', ...plan.words.map(w => `  ${shown(w)}`));
@@ -382,10 +405,13 @@ export function readSources(io, vault, claudeDir, memoryDir = `${claudeDir}/lean
         const text = io.read(path);
         return text === undefined ? {} : { [key]: text };
     };
+    const rulesDir = `${claudeDir}/lean-gate/rules`;
+    const globalRules = markdown(rulesDir);
     return {
         vault,
         claudeDir,
         memoryDir,
+        rulesLeft: io.files(rulesDir).filter(n => !(n in globalRules)),
         ...some('json', `${claudeDir}/lean-gate.json`),
         ...some('projectsJson', `${claudeDir}/lean-projects.json`),
         leanThere: io.isDir(lean),
@@ -394,7 +420,7 @@ export function readSources(io, vault, claudeDir, memoryDir = `${claudeDir}/lean
             return text === undefined ? [] : [[n, text]];
         })),
         leanRules: markdown(`${lean}/rules`),
-        globalRules: markdown(`${claudeDir}/lean-gate/rules`),
+        globalRules,
         ...some('rules', `${vault}/RULES.md`),
         ...some('projects', `${vault}/PROJECTS.md`),
         // Only the notes _lean/notes lacks: a note changed there is never replaced by the older one.

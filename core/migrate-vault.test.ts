@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { applyVault, HARD_STOPS, planLines, planVault, readSources, undoVault, type Io } from './migrate-vault'
-import { workStyle } from './leanfile'
+import { readLean, workStyle } from './leanfile'
 import { parseProjects } from './projectsmd'
 import { leanSettings, LEAN_DIR, withLean } from './vault'
 
@@ -97,7 +97,8 @@ test('the plan says every change; the move keeps what the settings, rules and re
     'rule max-agents in RULES.md: Stop me becomes Remind me',
     `rule phpcs-before-done from ${CLAUDE}/lean-gate/rules/workspace.md: Stop me becomes Remind me`,
     'the rule release-needs-review is gone',
-    '"panel" is dropped from lean-gate.json',
+    'old window settings are dropped from lean-gate.json',
+    `${CLAUDE}/lean-gate/rules holds no rule file after the move: a link to that folder will point to an empty folder`,
     'mode: _lean/guardrails.md already sets it',
     'E:/wt/gone is registered but the folder is gone',
     'tf (E:/ws/tf) is no longer registered: its row in PROJECTS.md says retired',
@@ -110,6 +111,7 @@ test('the plan says every change; the move keeps what the settings, rules and re
     'registered projects: 5 now, 4 after the move',
   ]) expect(said).toContain(line)
   expect(said).not.toContain('notes/q/notes.md')
+  expect(said).not.toContain('panel')
   applyVault(d.io, VAULT, BACKUP, p.changes)
 
   // The settings in force are the old ones, but for the levels named and the keys that are gone.
@@ -175,7 +177,10 @@ test('undo gives every file back byte for byte, also after a move that stopped h
 
 test('a registry that the table already holds adds no row and no column; a broken file stops the plan', () => {
   const d = disk({ [`${CLAUDE}/lean-projects.json`]: '[{"name":"a","path":"E:/ws/a"}]\n', [`${VAULT}/PROJECTS.md`]: '| Project | Folder |\n|---|---|\n| a | `a/` |\n' }, FOLDERS)
-  expect(plan(d).changes.map(c => c.path)).toEqual([`${CLAUDE}/lean-projects.json`])
+  // The starter files make the vault, so the registry in PROJECTS.md is read after lean-projects.json is gone.
+  const starters = ['careful.md', 'who-does-what.md', 'guardrails.md', 'general.md'].map(n => `${VAULT}/${LEAN_DIR}/${n}`)
+  expect(plan(d).changes.map(c => c.path)).toEqual([...starters, `${CLAUDE}/lean-gate.json`, `${CLAUDE}/lean-projects.json`])
+  expect(planLines(plan(d)).join('\n')).not.toContain('starts settings in this vault')
   const broken = disk({ [`${CLAUDE}/lean-gate.json`]: '{', [`${CLAUDE}/lean-projects.json`]: '[]' })
   expect(plan(broken).error).toContain('lean-gate.json is not a JSON object')
   expect(plan(disk({ [`${CLAUDE}/lean-projects.json`]: '{}' })).error).toContain('lean-projects.json is not a JSON list')
@@ -203,4 +208,26 @@ test('an old helpers.ponytail becomes ponytail.level, and the settings in force 
   expect(c.said).toContain('the old key helpers.ponytail is dropped')
   const e = run('{"helpers":{"ponytail":false},"ponytail":{"level":"lite"}}\n')
   expect(e.now.ponytail).toEqual({ level: 'lite' })
+})
+
+test('with no settings and nothing to move, the move starts the vault: four files that set nothing, and undo takes them back', () => {
+  const d = disk({}, [VAULT])
+  const p = plan(d)
+  expect(planLines(p).join('\n')).toContain('starts settings in this vault')
+  applyVault(d.io, VAULT, BACKUP, p.changes)
+  expect(['careful.md', 'who-does-what.md', 'guardrails.md', 'general.md'].every(n => d.files.has(`${VAULT}/${LEAN_DIR}/${n}`))).toBe(true)
+  expect(readLean(lean(d), {})).toEqual({ settings: {}, problems: [], good: {} })
+  expect(settings(d)).toEqual({ vault: VAULT })
+  expect(plan(d).changes).toEqual([])
+  undoVault(d.io, BACKUP)
+  expect([...d.files.keys()].filter(path => !path.startsWith(`${CLAUDE}/lean-gate/backups/`))).toEqual([])
+  // Another vault named before is said in the words.
+  const other = disk({ [`${CLAUDE}/lean-gate.json`]: '{"vault":"D:/notes"}\n' }, [VAULT])
+  expect(planLines(plan(other)).join('\n')).toContain('lean-gate.json names this vault instead of D:/notes')
+})
+
+test('the words say when a link to the old rules folder will show no rules, and nothing when packs stay', () => {
+  const said = (extra: Record<string, string>) => planLines(plan(disk({ [`${CLAUDE}/lean-gate/rules/a.md`]: '- One\n', ...extra }, [VAULT]))).join('\n')
+  expect(said({ [`${CLAUDE}/lean-gate/rules/a.md.bak`]: 'x' })).toContain('will point to a folder without rules (1 other files stay)')
+  expect(said({ [`${CLAUDE}/lean-gate/rules/packs/mine.md`]: '- Two\n' })).not.toContain('a link to that folder')
 })

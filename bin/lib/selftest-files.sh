@@ -31,6 +31,7 @@ selftest_files_made() {
   selftest_files_settings "$t"
   selftest_files_levels "$t"
   selftest_files_projects "$t"
+  selftest_files_start "$t"
   selftest_files_move "$t"
   [ "$fail" != 0 ] || echo "selftest files: passed"
   return "$fail"
@@ -158,6 +159,28 @@ selftest_files_projects() {
     || { echo "FAIL a retired folder was not taken up again in its row: $(cat "$v/PROJECTS.md")"; fail=1; }
 }
 
+# A computer with no lean-gate settings: the move starts the vault, so Settings has its files.
+selftest_files_start() {
+  local v="$1/fv" h="$1/fhome" c out f
+  selftest_files_home "$h"
+  c=$CLAUDE_CONFIG_DIR
+  mkdir -p "$v/.obsidian"
+  out=$(cmd_core move-to-vault --path "$v" 2>&1) || { echo "FAIL the dry run of a start: $out"; fail=1; }
+  echo "$out" | grep -q 'starts settings in this vault' && [ ! -e "$v/_lean" ] && [ ! -e "$c/lean-gate.json" ] \
+    || { echo "FAIL the dry run of a start: $out"; fail=1; }
+  out=$(cmd_core move-to-vault --path "$v" --apply 2>&1) || { echo "FAIL the start: $out"; fail=1; }
+  for f in careful who-does-what guardrails general; do
+    [ -f "$v/_lean/$f.md" ] || { echo "FAIL the start did not write _lean/$f.md"; fail=1; }
+  done
+  grep -q '"vault": ".*/fv"' "$c/lean-gate.json" || { echo "FAIL the start did not name the vault"; fail=1; }
+  out=$(cd "$v" && cmd_core settings check 2>&1)
+  echo "$out" | grep -q 'no problems' || { echo "FAIL settings check after a start: $out"; fail=1; }
+  out=$(cmd_core move-to-vault --path "$v" --apply 2>&1)
+  echo "$out" | grep -q 'nothing to move' || { echo "FAIL a second start wrote again: $out"; fail=1; }
+  out=$(cmd_core move-to-vault --path "$v" --undo 2>&1) || { echo "FAIL undo of a start: $out"; fail=1; }
+  [ ! -e "$v/_lean" ] && [ ! -e "$c/lean-gate.json" ] || { echo "FAIL undo of a start left files behind"; fail=1; }
+}
+
 # The move: a project whose main name changes, a WordPress plugin with its own rules, memory notes, apply, a second apply, undo
 # and a move that stops half way.
 selftest_files_move() {
@@ -189,6 +212,8 @@ selftest_files_move() {
   diff -r "$v" "$1/mv-before" > /dev/null && same_home "$1/mhome-before" || { echo "FAIL the dry run wrote"; fail=1; }
   echo "$out" | grep -q 'plugin) is registered from now on, because PROJECTS.md lists it' \
     && echo "$out" | grep -q 'rule phpcs-before-done in RULES.md: Stop me becomes Remind me' || { echo "FAIL the dry run does not name its changes: $out"; fail=1; }
+  echo "$out" | grep -q 'old window settings are dropped' && echo "$out" | grep -q 'a link to that folder will point to an empty folder' \
+    && ! echo "$out" | grep -q 'panel' || { echo "FAIL the dry run's words for the old settings or the emptied folder: $out"; fail=1; }
 
   out=$(cmd_core move-to-vault --path "$v" --apply 2>&1) || { echo "FAIL the move: $out"; fail=1; }
   [ ! -e "$c/lean-projects.json" ] && [ ! -e "$c/lean-gate/rules/workspace.md" ] && grep -q '"vault"' "$c/lean-gate.json" \
