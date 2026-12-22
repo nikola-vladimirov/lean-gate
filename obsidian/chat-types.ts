@@ -114,6 +114,7 @@ export interface ChatHost {
   openChat(o: OpenOptions): Promise<void>
   noteOpen(): string | undefined   // path of the open note in the vault, relative to the vault
   setChatReady(ready: boolean): void   // the pane: true while a chat is open and waiting for the owner (the note timer may speak), else false
+  workStyle(): WorkStyle   // the owner's ponytail and grill settings, read fresh
   conversations(): Conversations | undefined   // undefined until the chat pane has been opened once
   toolsFor(key: string, cwd: string): Promise<McpServerSpec | undefined>   // the `obsidian` tools for one conversation
   releaseTools(key: string): void
@@ -121,6 +122,9 @@ export interface ChatHost {
   preferredConfig(agentId: string): Record<string, string>   // category (or option id) -> value id remembered for this agent
   rememberConfig(agentId: string, key: string, value: string): void   // key = category when present, else option id
 }
+
+// The owner's settings for how agents work (general.md): ponytail.level, grill.when and grill.docs.
+export interface WorkStyle { ponytail: 'off' | 'lite' | 'full' | 'ultra'; grill: { when: 'off' | 'asked' | 'fuzzy' | 'plans'; docs: boolean } }
 
 // ---- 5.0: many chats in one pane. One Conversation is one chat with its own element; the pane shows one at a time, the others go on.
 
