@@ -96,6 +96,7 @@ test('5.0 Settings: the state and plan links of PROJECTS.md, and sites as the li
   expect(siteHost('localhost:8080')).toBe('localhost:8080')
   expect(siteHost('not a host')).toBe(undefined)
   expect(siteHost('com')).toBe(undefined)
+  expect(siteHost('пример.бг')).toBe('xn--e1afmkfd.xn--90ae')
 })
 
 // What Settings does on a change, on file texts held in memory: plan the writes, edit each text, read them all again.

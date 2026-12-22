@@ -360,5 +360,5 @@ export function siteHost(text: string): string | undefined {
   const host = u.hostname
   if (host === 'localhost' || host === '127.0.0.1') return u.port === '' ? host : `${host}:${u.port}`
   // eslint-disable-next-line security/detect-unsafe-regex -- security-ok: labels hold no dot, so each split is the only one
-  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) ? host : undefined
+  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(host) ? host : undefined
 }

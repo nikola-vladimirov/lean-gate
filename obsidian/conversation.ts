@@ -342,13 +342,13 @@ export class Conversation implements ConversationApi {
     this.input.focus()
   }
 
-  // A yes or no card from the plugin (a new site, a side session). False when the owner says no or the chat ends.
-  confirm(o: ConfirmSpec): Promise<boolean> {
-    if (this.closed) return Promise.resolve(false)
+  // A yes or no card from the plugin (a new site, a side session). Undefined when it closes without an answer (Stop, the chat ends).
+  confirm(o: ConfirmSpec): Promise<boolean | undefined> {
+    if (this.closed) return Promise.resolve(undefined)
     const id = `confirm-${++this.seq}`
     return new Promise(resolve => {
       let answered = false
-      const answer = (yes: boolean): void => {
+      const answer = (yes: boolean | undefined): void => {
         if (answered) return
         answered = true
         this.waiting.delete(id)
@@ -356,7 +356,7 @@ export class Conversation implements ConversationApi {
         resolve(yes)
       }
       const card = confirmCard(this.turnBox(), o, answer)
-      this.wait(id, card, () => answer(false))
+      this.wait(id, card, () => answer(undefined))
     })
   }
 
@@ -961,8 +961,13 @@ export class Conversation implements ConversationApi {
   // A start that was under way and failed (a switch to another agent or pool) stops the message: it never falls back on the chat that
   // was there, which runs on the agent or pool the owner just left. The typed text stays in the box and the reason on the status line.
   private async ensure(): Promise<Chat | undefined> {
-    const waiting = this.starting
-    if (!(await this.starts) && waiting) return undefined
+    while (this.starting && !this.closed) {
+      // A newer start can take the place of the one waited for: then the newer one counts.
+      const start = this.starts
+      if (!(await start) && start === this.starts) return undefined
+    }
+    // A chat closed meanwhile starts nothing: nobody would see what it does, or stop it.
+    if (this.closed) return undefined
     if (this.chat === undefined) await this.begin(this.again?.o ?? {}, this.again?.keep ?? true)
     return this.chat
   }
@@ -1523,6 +1528,7 @@ export class Conversation implements ConversationApi {
       if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
       if (this.lean.waits(m.text)) await this.knowCommands()
+      if (this.closed) return false
       const part = this.lean.compose(m.text, this.commands, this.agentId === 'claude-code', this.host.workStyle())
       if ('say' in part) {
         // Only for the chat: a level picked by a command is done, so the box is cleared; a refused grill stays in it.

@@ -498,7 +498,9 @@
   user-select: text;
 }
 
+/* Spaces and line breaks as they are: the card shows exactly what runs. */
 .lgc-card-line {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

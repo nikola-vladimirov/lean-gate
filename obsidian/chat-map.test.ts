@@ -698,6 +698,9 @@ test('S1: a permission request becomes a question with the options the agent gav
   // A command the title does not show in full is given with what it says about itself; a call with only input shows the input.
   const long = `echo ${'a'.repeat(400)}`
   expect(askOf({ toolCall: { toolCallId: 't2', title: long, kind: 'execute', rawInput: { command: long }, content: [{ type: 'content', content: { type: 'text', text: 'Say it' } }] } }).detail).toBe(`${long}\n\nSay it`)
+  // however long it is: its end is never left out
+  const script = `cat > a.txt <<X\n${'b'.repeat(9000)}\nX\nrm -r c`
+  expect(askOf({ toolCall: { title: 'Write a.txt', kind: 'execute', rawInput: { command: script } } }).detail).toBe(script)
   expect(askOf({ toolCall: { title: 'obsidian - open', rawInput: { url: 'https://example.test/' } } }).detail).toBe('{\n  "url": "https://example.test/"\n}')
 })
 
@@ -990,6 +993,9 @@ test('S1: an agent may not write in a .obsidian folder or under a folder it is b
   expect(writeBlocked('E:/Vault/.obsidian./plugins/x/data.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/.obsidian . /a', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/.config../a', [vaultConfig], true)).toBe(true)
+  // and the folder's own data stream, which also makes a folder that is not there yet
+  expect(writeBlocked('E:/Vault/.obsidian::$INDEX_ALLOCATION/a.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/_lean:$I30:$INDEX_ALLOCATION/browser.md', ['E:/Vault/_lean'], true)).toBe(true)
   expect(writeBlocked('E:/Vault/OBSIDI~1/a.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/obsidi~12/a.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/notes/a~b.md', [], true)).toBe(false)

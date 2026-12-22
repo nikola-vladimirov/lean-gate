@@ -53,7 +53,7 @@ async function tool(spec: McpServerSpec, name: string, args: object, signal?: Ab
   return { text: result.content.map(c => c.text ?? `[${c.type}]`).join('\n'), isError: result.isError === true, type: r.type }
 }
 
-function setup(answer: (spec: ConfirmSpec) => boolean | Promise<boolean> = () => false) {
+function setup(answer: (spec: ConfirmSpec) => boolean | undefined | Promise<boolean> = () => false) {
   const dir = mkdtempSync(join(tmpdir(), 'lean-gate-tools-'))
   const chat = join(dir, 'chat')
   const vault = join(dir, 'vault')
@@ -171,6 +171,16 @@ test('server: a new site asks once, a yes is saved, a no is kept, and a page tha
   await s.server.stop()
 })
 
+test('server: a card that closed without an answer (Stop) is no "no": the next call asks again', async () => {
+  const answers = [undefined, true]
+  const s = setup(() => answers.shift())
+  const spec = await s.register('a')
+  assert.match((await tool(spec, 'browser_open', { url: 'https://a.example/' })).text, /did not allow a\.example/)
+  assert.equal((await tool(spec, 'browser_open', { url: 'https://a.example/' })).isError, false)
+  assert.equal(s.asked.length, 2)
+  await s.server.stop()
+})
+
 test('server: a command runs only after the owner agreed to it, each time, exactly as shown', async () => {
   let say = false
   const s = setup(() => say)
@@ -183,6 +193,7 @@ test('server: a command runs only after the owner agreed to it, each time, exact
   assert.equal((await tool(spec, 'run_in_terminal', { command: 'echo one' })).isError, false)
   assert.deepEqual(s.runs, ['echo one', 'echo one'])
   assert.equal(s.asked.length, 3)
+  assert.match((await tool(spec, 'run_in_terminal', { command: 'echo a\u3164b' })).text, /invisible/)
   // hidden characters and a folder outside the chat's folder and the vault are refused before anything is asked
   assert.match((await tool(spec, 'run_in_terminal', { command: 'echo a\u202eb' })).text, /invisible/)
   assert.match((await tool(spec, 'run_in_terminal', { command: 'echo x', cwd: s.dir })).text, /inside/)
@@ -210,6 +221,25 @@ test('server: a call the client gave up on runs nothing; a long wait is answered
   const answer = await slow
   assert.ok(answer.type.startsWith('text/event-stream'))
   assert.match(answer.text, /Started run run-1/)
+  await s.server.stop()
+})
+
+test('server: a switch that fails leaves the running session its tools and its tab; each session loses only its own token', async () => {
+  const s = setup()
+  const running = await s.register('a')
+  const ping = async (spec: McpServerSpec): Promise<number> => (await send(spec.url, rpc('ping'), spec.headers)).status
+  const failed = await s.register('a')
+  assert.deepEqual([await ping(running), await ping(failed)], [200, 200])
+  s.server.release('a', failed)
+  assert.deepEqual([await ping(running), await ping(failed)], [200, 401])
+  const next = await s.register('a')
+  s.server.release('a', running)
+  assert.deepEqual([await ping(running), await ping(next)], [401, 200])
+  assert.ok(!s.calls.includes('forget a'))
+  const other = await s.register('b')
+  await s.register('a')
+  s.server.release('a')
+  assert.deepEqual([await ping(next), await ping(other)], [401, 200])
   await s.server.stop()
 })
 

@@ -336,7 +336,7 @@ export class Host implements PaneHost {
     const env = envFor(process.env, agent, o.pool, key, this.exe(), process.platform, this.s.chatAgents)
     const vault = this.b.vaultPath()
     const mcp = o.key === undefined ? undefined : await this.toolsFor(o.key, o.cwd)
-    const raw = await this.b.chatEngine.start({
+    const starting = this.b.chatEngine.start({
       agent,
       pool: o.pool,
       env,
@@ -346,6 +346,17 @@ export class Host implements PaneHost {
       // the owner's settings, job requests and allowed sites (browser.md); the vault's PROJECTS.md and RULES.md stay writable.
       noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir), join(vault, this.b.app.vault.configDir, 'plugins', 'lean-gate'), join(vault, '_lean')],
       ...(mcp === undefined ? {} : { mcp: [mcp] }),
+    })
+    // The tools go with the program that was given them: a switch that fails leaves the chat that goes on with its own.
+    const toolsGone = (): void => {
+      if (o.key !== undefined && mcp !== undefined) this.tools?.release(o.key, mcp)
+    }
+    const raw = await starting.catch((error: unknown) => {
+      toolsGone()
+      throw error
+    })
+    raw.on(e => {
+      if (e.kind === 'exit') toolsGone()
     })
     // Every turn of an API chat passes the cap, whoever sends it: the pane, the note timer or a fallback.
     const capped = o.pool === 'api' ? gated(raw, () => this.mustAllowApi(agent.id)) : raw
@@ -428,9 +439,9 @@ export class Host implements PaneHost {
     this.tools?.release(key)
   }
 
-  // A yes or no card in the chat `key` (the tool server asks about a new site). No open chat: no.
-  async confirmIn(key: string, spec: ConfirmSpec): Promise<boolean> {
-    return (await this.conversationsOf(key)?.get(key)?.confirm(spec)) ?? false
+  // A yes or no card in the chat `key` (the tool server asks about a new site). No open chat, or no answer: undefined.
+  async confirmIn(key: string, spec: ConfirmSpec): Promise<boolean | undefined> {
+    return await this.conversationsOf(key)?.get(key)?.confirm(spec)
   }
 
   // ---- Side sessions: chats a chat starts, behind the one on screen

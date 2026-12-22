@@ -2,6 +2,7 @@
 // does goes through the lean-gate command (an argument list, never a shell string) and shows what the command printed; the
 // choices that are the owner's stay buttons the owner presses. Desktop only.
 import { createHash } from 'crypto'
+import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian'
 import { homedir } from 'os'
@@ -54,7 +55,7 @@ import { isFile, probe, readHead, run, shown, type Result } from './run'
 import { SiteList, vaultSiteIo } from './sites'
 import { createTerminalTools } from './terminal'
 import { createToolServer } from './tools-server'
-import { LEAN_DIR } from '../core/vault'
+import { LEAN_DIR, inRepo } from '../core/vault'
 
 const CLI_MS = 60_000
 // A job can take a while: the helper has its own limits, and this is only the last stop. A Fix that zips a big folder is the same.
@@ -171,7 +172,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     this.chatHost.useTools(
       createToolServer({
         app: this.app,
-        sites: new SiteList(vaultSiteIo(this.app)),
+        sites: new SiteList(vaultSiteIo(this.app, () => this.inRepo())),
         browser: createBrowserTools(this.app),
         terminal,
         sessions: this.chatHost.sideSessions,
@@ -297,6 +298,12 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     return this.adapter()?.getBasePath()
   }
 
+  // Whether the vault lies inside a git repository: lean-gate does not read its _lean/ then, so nothing here may act on it either.
+  private inRepo(): boolean {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: looks for a .git above the vault
+    return inRepo(slash(this.vaultPath() ?? ''), p => existsSync(p))
+  }
+
   // A folder of the vault as a full path ('' is the vault itself).
   abs(project: string): string {
     const base = this.adapter()?.getBasePath() ?? ''
@@ -382,7 +389,8 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   async requests(): Promise<RequestItem[]> {
     const adapter = this.adapter()
     const dir = `${LEAN_DIR}/requests`
-    if (adapter === undefined || !(await adapter.exists(dir))) return []
+    // `lean-gate request approve` finds no requests in a vault inside a git repository.
+    if (adapter === undefined || this.inRepo() || !(await adapter.exists(dir))) return []
     const paths = (await adapter.list(dir)).files.filter(f => f.endsWith('.md'))
     const files = await mapLimit(paths, 8, async path => {
       // Node's read, as `lean-gate request approve` reads the file: both hash the same text.

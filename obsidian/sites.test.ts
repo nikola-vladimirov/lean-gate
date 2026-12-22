@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SiteList, covers, entryFor, siteOf, type Site } from './sites'
+import { SiteList, covers, entryFor, siteOf, vaultSiteIo, type Site } from './sites'
 
 const at = (address: string): Site => {
   const site = siteOf(address)
@@ -67,4 +67,15 @@ test('sites: a file with a mistake is not overwritten, and a name it cannot hold
   const one = memory()
   await expect(one.list.allow('http://intranet/')).rejects.toThrow('cannot be saved')
   expect(one.text()).toBeUndefined()
+})
+
+test('sites: the list of a vault inside a git repository does not count, and nothing is written there', async () => {
+  const wrote: string[] = []
+  const adapter = { exists: async () => true, read: async () => '---\nsites: ["example.com"]\n---\n', write: async (path: string) => void wrote.push(path) }
+  const app = { vault: { adapter } } as unknown as Parameters<typeof vaultSiteIo>[0]
+  expect(await new SiteList(vaultSiteIo(app, () => false)).allowed('https://example.com/')).toBe(true)
+  const cloned = new SiteList(vaultSiteIo(app, () => true))
+  expect(await cloned.allowed('https://example.com/')).toBe(false)
+  await expect(cloned.allow('https://example.com/')).rejects.toThrow('git repository')
+  expect(wrote).toEqual([])
 })

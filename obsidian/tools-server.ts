@@ -17,7 +17,7 @@ export interface ToolDeps {
   browser: BrowserTools
   terminal: TerminalTools
   sessions: SideSessions
-  confirm(key: string, spec: ConfirmSpec): Promise<boolean>
+  confirm(key: string, spec: ConfirmSpec): Promise<boolean | undefined>   // undefined: the card closed without an answer
   notify?(text: string): void   // said once when the server cannot start (main.ts passes a Notice)
 }
 
@@ -40,7 +40,7 @@ interface Caller {
   hash: Buffer
   refused: Set<string>                     // sites the owner said no to in this chat
   granted: Set<string>                     // sites said yes to that could not be written to browser.md
-  asking: Map<string, Promise<boolean>>    // one card per site, however many calls wait on it
+  asking: Map<string, Promise<boolean | undefined>>   // one card per site, however many calls wait on it
   pending: Set<() => void>                 // ends the calls still open when the chat goes
 }
 
@@ -53,9 +53,9 @@ interface Tool {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-// Control, zero-width and text-direction characters: they could make a command look different on the card from what runs.
-// eslint-disable-next-line no-control-regex -- the control characters are what is looked for
-export const hidden = (s: string): boolean => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(s)
+// Control, zero-width, blank-looking and text-direction characters: they could make a command look different on the card from what runs.
+// eslint-disable-next-line no-control-regex, security/detect-unsafe-regex -- the control characters are what is looked for; one set of characters, nothing repeated
+export const hidden = (s: string): boolean => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u.test(s)
 
 // The arguments against the tool's own schema: no unknown ones, the right types, within their sizes.
 export function checkArgs(schema: Schema, given: unknown): Args {
@@ -150,7 +150,8 @@ function toolsOf(deps: ToolDeps, alive: (c: Caller) => boolean): Tool[] {
     const yes = await ask
     if (!alive(c)) throw new Error('This chat has ended.')
     if (!yes) {
-      c.refused.add(name)
+      // Only an answer is kept: after Stop closed the card, the next call asks again.
+      if (yes === false) c.refused.add(name)
       throw new Error(`The owner did not allow ${name}.`)
     }
     await deps.sites.allow(url).catch(error => {
@@ -349,10 +350,11 @@ function send(res: ServerResponse, status: number, body?: object, headers: Recor
 }
 
 export function createToolServer(deps: ToolDeps): ToolServer {
-  const callers = new Map<string, Caller>()
+  // One for each running session. A chat has two while it switches: the old session keeps its tools until its program has ended.
+  const callers = new Set<Caller>()
   let listening: Promise<{ server: Server; port: number }> | undefined
   let warned = false
-  const tools = toolsOf(deps, c => callers.get(c.key) === c)
+  const tools = toolsOf(deps, c => callers.has(c))
   const listed = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
 
   function callerOf(header: string | undefined): Caller | undefined {
@@ -361,7 +363,7 @@ export function createToolServer(deps: ToolDeps): ToolServer {
     if (token === undefined) return undefined
     const hash = createHash('sha256').update(token).digest()
     let found: Caller | undefined
-    for (const c of callers.values()) if (timingSafeEqual(c.hash, hash)) found = c
+    for (const c of callers) if (timingSafeEqual(c.hash, hash)) found = c
     return found
   }
 
@@ -481,28 +483,24 @@ export function createToolServer(deps: ToolDeps): ToolServer {
     })
   }
 
-  // The chat's token stops working at once, and the calls still open are answered.
-  function drop(key: string): void {
-    const c = callers.get(key)
-    if (c === undefined) return
-    callers.delete(key)
+  // The token stops working at once, and the calls still open are answered.
+  function drop(c: Caller): void {
+    callers.delete(c)
     for (const end of [...c.pending]) end()
   }
 
   return {
     async register(key, cwd): Promise<McpServerSpec | undefined> {
-      // A chat that registers again (a new session in it) keeps its tab; only the old token goes.
-      drop(key)
       const token = randomBytes(32).toString('base64url')
       const c: Caller = { key, cwd, hash: createHash('sha256').update(token).digest(), refused: new Set(), granted: new Set(), asking: new Map(), pending: new Set() }
-      callers.set(key, c)
+      callers.add(c)
       try {
         listening ??= listen()
         const { port } = await listening
         return { name: 'obsidian', url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${token}` } }
       } catch (error) {
         listening = undefined
-        callers.delete(key)
+        callers.delete(c)
         if (!warned) {
           warned = true
           const why = `The chat's Obsidian tools are off: ${error instanceof Error ? error.message : 'the server could not start'}.`
@@ -512,16 +510,18 @@ export function createToolServer(deps: ToolDeps): ToolServer {
         return undefined
       }
     },
-    release(key) {
-      drop(key)
-      deps.browser.forget(key)
+    // With spec only that session's token goes: the chat goes on, with its tab.
+    release(key, spec) {
+      const one = spec === undefined ? undefined : callerOf(spec.headers.Authorization)
+      for (const c of [...callers]) if (spec === undefined ? c.key === key : c === one) drop(c)
+      if (spec === undefined) deps.browser.forget(key)
       if (callers.size === 0) void close()
     },
     // The plugin goes: background runs go with it (a tab's run stays with its tab).
     async stop() {
-      for (const key of [...callers.keys()]) {
-        drop(key)
-        deps.browser.forget(key)
+      for (const c of [...callers]) {
+        drop(c)
+        deps.browser.forget(c.key)
       }
       deps.terminal.stopBackground()
       await close()

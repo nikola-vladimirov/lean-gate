@@ -76,13 +76,15 @@ export class SiteList {
   }
 }
 
-// The file in this Obsidian vault.
-export function vaultSiteIo(app: App): SiteIo {
+// The file in this Obsidian vault. inRepo: the vault is inside a git repository, so its _lean/ came with a clone and does not count: every
+// site is asked about, and a yes holds for the chat only.
+export function vaultSiteIo(app: App, inRepo: () => boolean): SiteIo {
   const path = `${DIR}/${FILE}`
   const { adapter } = app.vault
   return {
-    read: async () => ((await adapter.exists(path)) ? adapter.read(path) : undefined),
+    read: async () => (!inRepo() && (await adapter.exists(path)) ? adapter.read(path) : undefined),
     write: async text => {
+      if (inRepo()) throw new Error('This vault is inside a git repository.')
       if (!(await adapter.exists(DIR))) await adapter.mkdir(DIR)
       await adapter.write(path, text)
     },

@@ -155,7 +155,7 @@ export interface ConversationApi {
   startWith(o: OpenOptions): Promise<void>              // o.prompt is sent as the first message
   send(text: string): Promise<void>
   askAbout(path: string, selection?: string): Promise<void>
-  confirm(o: ConfirmSpec): Promise<boolean>             // a card in the conversation; false when it is closed or the chat ends
+  confirm(o: ConfirmSpec): Promise<boolean | undefined> // a card in the conversation; undefined when it closes without an answer
   lastAnswer(): string                                  // the agent's last whole message, '' when there is none
   warm(): void                                          // starts the engine early, only when nothing would be asked; the pane calls it when really shown
   show(focus?: boolean): void                           // the pane shows it: scroll to the end, focus the composer unless focus is false
@@ -176,7 +176,7 @@ export interface Conversations {
 // What the `obsidian` tool server (tools-server.ts) offers to one chat.
 export interface ToolServer {
   register(key: string, cwd: string): Promise<McpServerSpec | undefined>   // starts the server on first use; undefined when it cannot (said once in a notice)
-  release(key: string): void                                             // its token stops working at once
+  release(key: string, spec?: McpServerSpec): void                       // its tokens stop working at once; with spec only that one
   stop(): Promise<void>
 }
 export interface SideSessions {

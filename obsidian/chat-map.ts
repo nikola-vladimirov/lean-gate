@@ -584,7 +584,8 @@ export function limitsOf(payload: unknown, now: number): Limits {
 function askDetail(call: Rec, title: string, said: string | undefined, hasChanges: boolean): string | undefined {
   const input = rec(call.rawInput)
   const command = str(input.command)
-  if (command !== undefined && command !== title) return clip(said === undefined ? command : `${command}\n\n${said}`, MAX_DETAIL)
+  // Never cut: the owner says yes to all of it.
+  if (command !== undefined && command !== title) return said === undefined ? command : `${command}\n\n${said}`
   if (said !== undefined || command !== undefined || hasChanges || Object.keys(input).length === 0) return said
   return clip(JSON.stringify(input, null, 2), MAX_DETAIL)
 }
@@ -794,11 +795,12 @@ const shortOf = (part: string, head: string): boolean => {
   return stem.startsWith(head) && stem.length - head.length <= 4
 }
 
-// A path as Windows reads it, part by part: without case, and without the dots and spaces it drops from the end of a name.
+// A path as Windows reads it, part by part: without case, without the dots and spaces it drops from the end of a name, and without the
+// stream after a colon (_lean::$INDEX_ALLOCATION is the folder _lean).
 const folded = (p: string): string[] =>
   slash(p)
     .split('/')
-    .map(part => part.replace(/[. ]+$/, '').toLowerCase())
+    .map(part => part.replace(/:.*$/s, '').replace(/[. ]+$/, '').toLowerCase())
     .filter(part => part !== '')
 
 // A write the agent asks for that must be refused although it is under the chat's folder: anything in a `.obsidian` folder, or under one
