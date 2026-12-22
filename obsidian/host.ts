@@ -697,12 +697,30 @@ export class Host implements PaneHost {
 
   addPane(pane: ChatView): void {
     this.panes.push(pane)
+    pane.report()
   }
 
   removePane(pane: ChatView): void {
     const at = this.panes.indexOf(pane)
     if (at >= 0) this.panes.splice(at, 1)
-    if (this.panes.length === 0) this.timer.setReady(false)
+    const next = this.newestPane()
+    if (next === undefined) this.timer.setReady(false)
+    else next.report()
+  }
+
+  newestPane(): ChatView | undefined {
+    return this.panes.at(-1)
+  }
+
+  async showOpen(sessionId: string): Promise<boolean> {
+    for (const pane of this.panes) {
+      const open = pane.chats.list().find(i => i.sessionId === sessionId)
+      if (open === undefined) continue
+      await this.b.app.workspace.revealLeaf(pane.leaf)
+      pane.chats.show(open.key)
+      return true
+    }
+    return false
   }
 
   // The chats of the newest pane, undefined until a chat pane is open.

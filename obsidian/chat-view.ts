@@ -5,7 +5,7 @@ import { ChatList } from './chat-list'
 import type { ChatHost, ChatInfo, ConversationApi, Conversations, OpenOptions } from './chat-types'
 import { plain } from './chat-view-parts'
 import { Conversation } from './conversation'
-import { chatTitle, needsOwner, type ListEntry } from './sessions'
+import { chatTitle, needsOwner, shortTitle, type ListEntry } from './sessions'
 
 export const CHAT_VIEW = 'lean-gate-chat'
 export const SESSIONS_VIEW = 'lean-gate-sessions' // the old Sessions pane: a saved layout or a link to it opens the list
@@ -25,6 +25,8 @@ export interface PaneHost extends ChatHost {
   savedTitle(sessionId: string): string | undefined
   filled(o: OpenOptions): OpenOptions // the chat agent and pool a chat opens with when none is named
   showList(): Promise<void>
+  newestPane(): ChatView | undefined // the pane whose chat the note timer speaks to
+  showOpen(sessionId: string): Promise<boolean> // goes to the pane that has this session open, if one does
 }
 
 interface Item {
@@ -246,8 +248,9 @@ export class ChatView extends ItemView {
     this.register(this.chats.onChange(() => this.drawBar()))
     // The first chat is drawn at once; its engine starts when the pane is really shown.
     this.chats.show(this.chats.add({}).conv.key, false)
-    this.watcher = new ResizeObserver(() => this.lookedAt())
-    this.watcher.observe(root)
+    this.watch()
+    this.register(root.onWindowMigrated(() => this.watch()))
+    this.registerEvent(this.app.workspace.on('layout-change', () => this.keepClear()))
     this.host.addPane(this)
     this.release()
   }
@@ -272,16 +275,13 @@ export class ChatView extends ItemView {
 
   // ---- What the plugin calls
 
-  // A chat open already is shown; else the untouched chat on screen is used, or a new one is made. A failure is told in the chat.
+  // A session open already is shown; else the untouched chat on screen is used, or a new one is made. A failure is told in the chat.
   async openChat(o: OpenOptions): Promise<void> {
     await this.ready
     window.clearTimeout(this.warmTimer)
     this.closeList()
-    const running = o.resume === undefined ? undefined : this.chats.list().find(i => i.sessionId === o.resume)
-    if (running !== undefined) {
-      this.chats.show(running.key)
-      return
-    }
+    // One session never runs twice: it may be open here or in another pane.
+    if (o.resume !== undefined && (await this.host.showOpen(o.resume))) return
     const item = this.chats.currentItem()
     // A new chat without a folder of its own works where the chat on screen works.
     const cwd = o.cwd ?? (o.resume === undefined ? item?.conv.info().cwd || undefined : undefined)
@@ -320,6 +320,13 @@ export class ChatView extends ItemView {
 
   shownKey(): string | undefined {
     return this.chats.currentItem()?.conv.key
+  }
+
+  // Says whether the note timer may speak. Only the newest pane says it, as the note goes to its chat.
+  report(): void {
+    if (this.host.newestPane() !== this) return
+    const info = this.chats.currentItem()?.conv.info()
+    this.host.setChatReady(info?.sessionId !== undefined && (info.state === 'idle' || info.state === 'new'))
   }
 
   // ---- The bar and the list
@@ -366,12 +373,35 @@ export class ChatView extends ItemView {
   private drawBar(): void {
     const info = this.chats.currentItem()?.conv.info()
     const title = info === undefined ? '' : chatTitle(info.sessionId === undefined ? undefined : this.host.savedTitle(info.sessionId), info.title)
-    this.chatName.setText(title)
+    this.chatName.setText(shortTitle(title))
     this.chatName.setAttribute('title', title)
     const waiting = needsOwner(this.chats.list())
     this.badge.setText(waiting === 0 ? '' : String(waiting))
     this.listButton.setAttribute('aria-label', waiting === 0 ? 'Chats' : `Chats, ${waiting} waiting for you`)
-    this.host.setChatReady(info?.sessionId !== undefined && (info.state === 'idle' || info.state === 'new'))
+    this.report()
+  }
+
+  // ---- The window the pane is in
+
+  // The pane's size and the status bar's, followed by the observer of the pane's own window: a popped-out pane must not wait on the main one.
+  private watch(): void {
+    this.watcher?.disconnect()
+    this.watcher = new (this.contentEl.win as typeof window).ResizeObserver(() => {
+      this.keepClear()
+      this.lookedAt()
+    })
+    this.watcher.observe(this.contentEl)
+    const bar = this.contentEl.doc.querySelector('.status-bar')
+    if (bar !== null) this.watcher.observe(bar)
+  }
+
+  // Obsidian's status bar floats over what is under it, so the pane ends above it wherever it is: a sidebar, the main area, or a window
+  // that has none.
+  private keepClear(): void {
+    const pane = this.contentEl.getBoundingClientRect()
+    const bar = this.contentEl.doc.querySelector('.status-bar')?.getBoundingClientRect()
+    const under = bar !== undefined && bar.height > 0 && bar.left < pane.right && bar.right > pane.left && bar.top < pane.bottom
+    this.contentEl.style.paddingBottom = under ? `${pane.bottom - bar.top}px` : ''
   }
 
   // The pane is really shown when it has a size: hidden behind another tab or in a folded sidebar it has none.

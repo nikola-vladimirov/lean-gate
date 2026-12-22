@@ -16,8 +16,10 @@
   border-bottom: 1px solid var(--background-modifier-border);
 }
 
+/* The margin keeps the count, which sticks out of the button, off the title. */
 .lg-chat-bar .lg-list-toggle {
   position: relative;
+  margin-right: 4px;
 }
 
 /* How many chats wait for the owner; the button's label says it in words. */

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { chatGroups, folderName, mergeSessions, needsOwner, parseAppRecord, relativeTime, sessionTitle } from './sessions'
+import { chatGroups, folderName, mergeSessions, needsOwner, parseAppRecord, relativeTime, sessionTitle, shortTitle } from './sessions'
 import type { AppRecord, OwnSession } from './sessions'
 import type { ChatInfo, SessionRow } from './chat-types'
 
@@ -83,6 +83,14 @@ const row = (id: string, cwd: string, lastActivity: number, more: Partial<Sessio
 const chat = (key: string, cwd: string, lastActivity: number, more: Partial<ChatInfo> = {}): ChatInfo => ({ key, title: `chat ${key}`, agentId: 'claude-code', pool: 'account', cwd, state: 'idle', lastActivity, ...more })
 const names = new Map([['claude-code', 'Claude Code']])
 const shape = (groups: ReturnType<typeof chatGroups>) => groups.map(g => [g.cwd, g.entries.map(e => `${e.key ?? e.id}:${e.title}${e.sides.length > 0 ? `[${e.sides.map(s => s.key).join(',')}]` : ''}`)])
+
+test('a title is shown without the time and date it starts with, and only then', () => {
+  expect(shortTitle('09:05 18-12-2026 one two')).toBe('one two')
+  expect(shortTitle('2026-12-18 09:05 one two')).toBe('one two')
+  expect(shortTitle('09:05 18-12-2026')).toBe('09:05 18-12-2026')
+  expect(shortTitle('09:05 18-12-2026 ')).toBe('09:05 18-12-2026 ')
+  expect(shortTitle('Call at 09:05 18-12-2026 sharp')).toBe('Call at 09:05 18-12-2026 sharp')
+})
 
 test('the chat list: open chats and saved sessions as one list, side sessions under their chat, newest project first', () => {
   const rows = [row('s1', 'E:/a', 50, { title: 'saved title', own: true }), row('s2', 'E:/b', 900), row('s3', 'E:/a', 20, { archived: true })]

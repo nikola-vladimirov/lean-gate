@@ -6,7 +6,7 @@ import { Menu, Modal, setIcon, type App } from 'obsidian'
 import type { ChatHost, Conversations, Limit, Limits, SessionRow } from './chat-types'
 import { asOf, plain, until } from './chat-view-parts'
 import { money } from './ledger'
-import { chatGroups, folderName, relativeTime, type ListEntry } from './sessions'
+import { chatGroups, folderName, relativeTime, shortTitle, type ListEntry } from './sessions'
 
 export interface ListActions {
   pick(entry: ListEntry): void
@@ -115,9 +115,10 @@ export class ChatList {
     this.el.toggleClass('is-open', open)
     if (!open) return
     const doc = this.el.ownerDocument
+    // instanceOf, not instanceof: the elements of a popped-out pane belong to that window.
     const outside = (e: PointerEvent): void => {
-      const t = e.target
-      if (t instanceof Node && !this.el.contains(t) && !(t instanceof Element && t.closest(KEEP) !== null)) this.on.close()
+      const t = e.target as Node | null
+      if (t !== null && !this.el.contains(t) && !(t.instanceOf(Element) && t.closest(KEEP) !== null)) this.on.close()
     }
     doc.addEventListener('pointerdown', outside, true)
     const timer = window.setInterval(() => this.tick(), TICK_MS)
@@ -168,7 +169,7 @@ export class ChatList {
 
   private draw(): void {
     const focused = this.el.ownerDocument.activeElement
-    const held = focused instanceof HTMLElement && this.body.contains(focused) ? { chat: focused.dataset.chat, menu: focused.dataset.menu } : undefined
+    const held = focused !== null && focused.instanceOf(HTMLElement) && this.body.contains(focused) ? { chat: focused.dataset.chat, menu: focused.dataset.menu } : undefined
     const names = new Map(this.host.agents().map(a => [a.id, a.name]))
     const groups = chatGroups(this.rows, this.chats()?.list() ?? [], { query: this.query, archived: this.archived, names })
     this.body.empty()
@@ -190,7 +191,7 @@ export class ChatList {
     const line = li.createDiv({ cls: 'lg-row-line' })
     const main = line.createEl('button', { cls: 'lg-row-main', attr: { 'data-chat': e.id } })
     if (e.key !== undefined && e.key === this.on.current?.()) main.setAttribute('aria-current', 'true')
-    main.createSpan({ cls: 'lg-row-title', text: e.title })
+    main.createSpan({ cls: 'lg-row-title', text: shortTitle(e.title), attr: { title: e.title } })
     const meta = main.createSpan({ cls: 'lg-row-meta' })
     const mark = markOf(e)
     if (mark !== undefined) meta.createSpan({ cls: `lg-mark is-${mark.kind}`, text: mark.text })

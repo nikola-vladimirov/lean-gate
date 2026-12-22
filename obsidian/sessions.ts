@@ -106,6 +106,9 @@ export interface ListGroup {
 // A saved title (the one given or renamed) is better than the conversation's own, which does not hear of a rename.
 export const chatTitle = (saved: string | undefined, own: string): string => saved || own || 'New chat'
 
+// A title starts with when the chat began. The title bar and the list show the words first; the list says the age anyway.
+export const shortTitle = (title: string): string => title.replace(/^(\d\d:\d\d \d\d-\d\d-\d{4}|\d{4}-\d\d-\d\d \d\d:\d\d) +(?=\S)/, '')
+
 export const needsOwner = (open: readonly ChatInfo[]): number => open.filter(i => i.state === 'needs-you').length
 
 const latest = (e: ListEntry): number => e.sides.reduce((at, s) => Math.max(at, latest(s)), e.lastActivity)
