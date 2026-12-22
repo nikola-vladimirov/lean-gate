@@ -6,7 +6,7 @@
 // Not a *.test.ts on purpose.
 /* eslint-disable security/detect-non-literal-fs-filename -- the tests write and read only inside the scratch folder they make */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -16,6 +16,7 @@ import { PRESETS, envFor } from './agents'
 import { readAppRecords } from './app-records'
 import { createEngine } from './chat'
 import { MODEL_OPTION } from './chat-map'
+import { goneModel } from './chat-view-parts'
 import type { Chat, ChatAgent, ChatEvent, ConfigOption } from './chat-types'
 import { onPath } from './lean'
 import { isFile } from './run'
@@ -50,8 +51,9 @@ async function waitFor(what: string, ok: () => boolean, ms: number): Promise<voi
 
 // ---- A small agent of our own: initialize, session/new with two modes, and a prompt that answers in two pieces. Its first argument picks
 // how it offers settings: 'config' (select options, and a boolean one that is to be left out) or 'models' (the older models field), or
-// 'cards': it asks questions and permissions, sends a task list and an edit, and takes HTTP tool servers. What it is asked to change (and,
-// for 'cards', what it was started with and answered) it writes to calls.log in its folder.
+// 'cards': it asks questions and permissions, sends a task list and an edit, and takes HTTP tool servers; 'version': like 'config', and at
+// each prompt it forwards Claude Code's start messages as the adapter does. What it is asked to change (and, for 'cards' and 'version',
+// what it was started with and answered) it writes to calls.log in its folder.
 
 const FAKE_AGENT = `
 import { appendFileSync } from 'node:fs'
@@ -78,7 +80,8 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, ...(variant === 'cards' ? { mcpCapabilities: { http: true } } : {}) }, authMethods: [] } })
   else if (msg.method === 'session/new') {
     const modes = { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] }
-    send({ id: msg.id, result: { sessionId: 'fake-1', modes, ...(variant === 'config' ? { configOptions: options() } : {}), ...(variant === 'models' ? { models } : {}) } })
+    if (variant === 'version') calls(msg.method, msg.params)
+    send({ id: msg.id, result: { sessionId: 'fake-1', modes, ...(variant === 'config' || variant === 'version' ? { configOptions: options() } : {}), ...(variant === 'models' ? { models } : {}) } })
   } else if (msg.method === 'session/set_config_option') {
     calls(msg.method, msg.params)
     if (msg.params.value === 'locked') return send({ id: msg.id, error: { code: -32602, message: 'Invalid params', data: { details: 'Invalid value for config option ' + msg.params.configId + ': locked' } } })
@@ -92,6 +95,11 @@ createInterface({ input: process.stdin }).on('line', line => {
   } else if (msg.method === 'session/prompt') {
     const text = (msg.params.prompt.find(b => b.type === 'text') || {}).text || ''
     if (text === 'fail') return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (variant === 'version') {
+      const raw = message => send({ method: '_claude/sdkMessage', params: { sessionId: 'fake-1', message } })
+      raw({ type: 'system', subtype: 'status', claude_code_version: '9.9.9' })
+      raw({ type: 'system', subtype: 'init', claude_code_version: '2.1.354' })
+    }
     if (text === 'push') {
       // the agent changes a setting on its own and says so
       effort = 'low'
@@ -133,6 +141,20 @@ createInterface({ input: process.stdin }).on('line', line => {
         request('p', 'session/request_permission', permission('fake-1'), answered('permission'))
         request('k', 'session/request_permission', permission('kid-1'), answered('kid'))
         return setTimeout(() => end('end_turn'), 100)
+      }
+      if (text === 'kid') {
+        // a subagent asks for an answer and a permission of its own while the chat's own session asks too; each answer is written
+        // under the name of the request that got it
+        update({ sessionUpdate: 'subagent_update', sessionId: 'kid-1', title: 'Clean the build', state: { state: 'running' } })
+        send({ method: 'session/update', params: { sessionId: 'kid-1', update: { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'rm -r build', kind: 'execute', status: 'pending' } } })
+        let open = 3
+        const done = who => r => {
+          answered(who)(r)
+          if (--open === 0) end('end_turn')
+        }
+        request('kq', 'elicitation/create', { ...form, sessionId: 'kid-1', message: 'Which size?' }, done('kid question'))
+        request('kp', 'session/request_permission', { ...permission('kid-1'), toolCall: { toolCallId: 't2' } }, done('kid permission'))
+        return request('p', 'session/request_permission', permission('fake-1'), done('permission'))
       }
       if (text === 'wait') {
         let open = 2
@@ -254,6 +276,35 @@ test('an agent\'s write is refused in a .obsidian folder however it is named, an
   }
 })
 
+test('an agent\'s write is refused in a _lean folder named in noWrite, however it is spelled, and through a link into it', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir)
+    mkdirSync(join(dir, '_lean'))
+    writeFileSync(join(dir, '_lean', 'kept.md'), 'keep')
+    symlinkSync(join(dir, '_lean'), join(dir, 'ln'), 'junction')
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir, noWrite: [join(dir, '_lean')] })
+    const seen = listen(chat)
+    const answer = async (path: string): Promise<string> => {
+      const from = seen.length
+      await chat.send(`write ${path}`)
+      return said(seen.slice(from))
+    }
+    assert.equal(await answer(join(dir, 'fine.txt')), 'ok')
+    const bad = [['_lean', 'kept.md'], ['_lean', 'new.md'], ['ln', 'kept.md'], ['ln', 'deep', 'new.md'], ['_LEAN', 'new.md'], ['_lean.', 'new.md']]
+    for (const parts of bad) assert.match(await answer(join(dir, ...parts)), /^refused: .*lean-gate's settings folder/, parts.join('/'))
+    assert.equal(readFileSync(join(dir, '_lean', 'kept.md'), 'utf8'), 'keep')
+    assert.deepEqual(readdirSync(join(dir, '_lean')), ['kept.md'])
+    // and no folder of another spelling was made beside it
+    assert.deepEqual(readdirSync(dir).filter(n => /^_lean/i.test(n)), ['_lean'])
+    chat.close()
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
 test('start says in words when the folder is not there or the program cannot be found', async () => {
   const dir = scratch()
   const engine = createEngine()
@@ -320,6 +371,27 @@ test('5.0: a question, a permission with its diff and the task list reach the ch
   }
 })
 
+test('5.0: the Claude Code behind a chat is told once, from the start message the adapter forwards; a model picked before that is gone is named', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir, 'version')
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+    const seen = listen(chat)
+    await chat.send('hi')
+    await chat.send('again')
+    const made = asked(dir).find(c => c.m === 'session/new')?.p as { _meta: { claudeCode: { emitRawSDKMessages: unknown } } }
+    assert.deepEqual(made._meta.claudeCode.emitRawSDKMessages, [{ type: 'system', subtype: 'init' }])
+    assert.deepEqual(seen.filter(e => e.kind === 'agent-version'), [{ kind: 'agent-version', claudeCode: '2.1.354' }])
+    const options = configs(seen)[0] ?? []
+    assert.equal(goneModel(options, { model: 'gone' }), 'gone')
+    assert.equal(goneModel(options, { model: 'big' }), undefined)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
 test('5.0: what is left open when the turn ends is cancelled; a subagent\'s own request stays', async () => {
   const dir = scratch()
   const engine = createEngine()
@@ -333,6 +405,33 @@ test('5.0: what is left open when the turn ends is cancelled; a subagent\'s own 
     chat.answer(kid ?? '', 'no')
     await waitFor('the subagent\'s answer', () => answers(dir).has('kid'), 10_000)
     assert.deepEqual(answers(dir).get('kid'), { outcome: { outcome: 'selected', optionId: 'no' } })
+    chat.close()
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('5.0: a subagent\'s question and permission show as cards, and each answer goes back to the request that asked', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const { chat, seen } = await startCards(engine, dir)
+    chat.on(e => {
+      if (e.kind === 'question') chat.answerQuestion(e.id, { q: 'Red' })
+      // the subagent's command is refused, the chat's own edit allowed
+      if (e.kind === 'ask') chat.answer(e.id, e.toolKind === 'execute' ? 'no' : 'yes')
+    })
+    await chat.send('kid')
+    assert.ok(seen.some(e => e.kind === 'child' && e.id === 'kid-1'))
+    // the subagent's permission is titled after the call its own session announced
+    const cards = seen.flatMap(e => (e.kind === 'ask' ? [e.title] : e.kind === 'question' ? [e.message] : []))
+    assert.deepEqual(cards, ['Which size?', 'rm -r build', 'Edit a.txt'])
+    assert.deepEqual(Object.fromEntries(answers(dir)), {
+      'kid question': { action: 'accept', content: { q: 'Red' } },
+      'kid permission': { outcome: { outcome: 'selected', optionId: 'no' } },
+      permission: { outcome: { outcome: 'selected', optionId: 'yes' } },
+    })
     chat.close()
   } finally {
     engine.stopAll()

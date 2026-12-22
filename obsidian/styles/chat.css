@@ -39,6 +39,17 @@
   overflow-wrap: anywhere;
 }
 
+/* Beside Send while messages are paid with the API key: words first, the border only draws the eye. */
+.lgc-chat-paid {
+  align-self: center;
+  padding: 0 6px;
+  border: 1px solid var(--color-orange);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+
 /* The settings under the composer: the agent, model, effort and mode as chips in one row, each a small menu. The usual words fit
    300 px; a long one (a mode such as bypassPermissions) takes a second row rather than cutting the others short. */
 .lgc-chat-chips {
@@ -139,9 +150,11 @@
   border-radius: var(--radius-m);
 }
 
-.lgc-chat-others {
+.lgc-chat-others,
+.lgc-chat-lean {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 8px;
 }
 

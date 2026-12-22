@@ -30,6 +30,7 @@ import {
   capsOf,
   changeOf,
   changed,
+  claudeCodeOf,
   contentOf,
   errorText,
   insideRoot,
@@ -71,9 +72,15 @@ const CLOSE_GRACE_MS = 1500
 // sessions of their own, and `elicitation.form` what turns on its question cards (AskUserQuestion). No terminal: an agent that wants one
 // is refused. No `plan`: the whole task list comes as one `plan` update.
 const CLIENT: ClientCapabilities = { fs: { readTextFile: true, writeTextFile: true }, subagents: {}, elicitation: { form: {} } }
-// Claude Code's task tools are off in the adapter's sessions unless these are set (probe/ask.mjs), so no task list would come. An agent
+// Claude Code's task tools are off in the adapter's sessions unless these are set (probe/ask.mjs), so no task list would come. Of the
+// raw SDK messages only the one that opens a session is asked for: it names Claude Code's version, the one thing taken from it. An agent
 // that does not know this `_meta` ignores it.
-const SESSION_META = { claudeCode: { options: { env: { CLAUDE_CODE_ENABLE_TASKS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } } } }
+const SESSION_META = {
+  claudeCode: {
+    options: { env: { CLAUDE_CODE_ENABLE_TASKS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } },
+    emitRawSDKMessages: [{ type: 'system', subtype: 'init' }],
+  },
+}
 const NO_CAPS: Caps = { images: false, load: false, list: false, subagents: false, quota: false }
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
 
@@ -193,11 +200,18 @@ async function readInside(root: string, p: ReadTextFileRequest): Promise<string>
 async function writeInside(root: string, p: WriteTextFileRequest, noWrite: readonly string[]): Promise<void> {
   if (p.content.length > MAX_FILE) throw new RequestError(-32602, 'The file is too large to write from here (over 5 MB).')
   const { here: file, real } = await inside(root, p.path)
-  // Obsidian's own settings and every plugin's code live there: a write could change this plugin's commands or plant code. Both the
-  // path as written and the real one are checked (a link in the chat's folder can lead there), against the barred folders as written
-  // and as they really are.
-  const barred = [...noWrite, ...(await Promise.all(noWrite.map(d => realpath(d).catch(() => d))))]
-  if (writeBlocked(file, barred, WIN) || writeBlocked(real, barred, WIN)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in Obsidian's settings folder, which this chat may not change.`)
+  // Obsidian's own settings and every plugin's code live there, and lean-gate's settings in _lean: a write could change this plugin's
+  // commands, plant code or move the owner's limits. Both the path as written and the real one are checked (a link in the chat's
+  // folder can lead there), against the barred folders as written and as they really are.
+  const hit = async (dirs: readonly string[]): Promise<boolean> => {
+    const barred = [...dirs, ...(await Promise.all(dirs.map(d => realpath(d).catch(() => d))))]
+    return writeBlocked(file, barred, WIN) || writeBlocked(real, barred, WIN)
+  }
+  const ours = (d: string): boolean => /[\\/]_lean$/i.test(d)
+  const obsidians = await hit(noWrite.filter(d => !ours(d)))
+  if (obsidians || (await hit(noWrite.filter(ours)))) {
+    throw new RequestError(-32602, `${p.path.slice(0, 120)} is in ${obsidians ? "Obsidian's" : "lean-gate's"} settings folder, which this chat may not change.`)
+  }
   await mkdir(dirname(file), { recursive: true })
   // shortcut: written in place, so a failed write can leave a partial file (the agent's own tools do the same); write to a temp file and rename if that ever matters.
   await writeFile(file, p.content, 'utf8')
@@ -228,6 +242,7 @@ class AcpChat implements Chat {
   private readonly asks = new Map<string, { ids: ReadonlySet<string>; child: boolean; resolve: (r: RequestPermissionResponse) => void }>()
   private readonly questions = new Map<string, { asked: Asked; child: boolean; resolve: (r: CreateElicitationResponse) => void }>()
   private askSeq = 0
+  private claudeCode = '' // Claude Code's version, once the agent said it
   private mcp: ReturnType<typeof mcpOf> = []
 
   private constructor(o: StartOptions, live: Set<AcpChat>) {
@@ -307,6 +322,13 @@ class AcpChat implements Chat {
     return client({ name: 'lean-gate' })
       .onNotification(methods.client.session.update, ctx => this.onUpdate(ctx.params))
       .onNotification(methods.client.quota.statusUpdate, ctx => this.emit({ kind: 'limits', limits: limitsOf(ctx.params, Date.now()) }))
+      .onNotification('_claude/sdkMessage', (params: unknown) => params, ctx => {
+        // Claude Code says it again at every turn; only a new version is passed on.
+        const claudeCode = claudeCodeOf(ctx.params)
+        if (claudeCode === undefined || claudeCode === this.claudeCode) return
+        this.claudeCode = claudeCode
+        this.emit({ kind: 'agent-version', claudeCode })
+      })
       .onRequest(methods.client.session.requestPermission, ctx => this.ask(ctx.params, ctx.signal))
       .onRequest(methods.client.elicitation.create, ctx => this.question(ctx.params, ctx.signal))
       .onRequest(methods.client.fs.readTextFile, async ctx => ({ content: await readInside(this.o.cwd, ctx.params) }))

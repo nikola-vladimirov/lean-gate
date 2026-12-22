@@ -1,6 +1,6 @@
 // What the chat pane works out without Obsidian: sizes, words, the cost line, the cache rule, and agent Markdown as a tree of words.
 // Pure, so the tests run it; chat-view.ts draws with it.
-import type { Attachment, ChatEvent, Limit, Limits, Pool } from './chat-types'
+import type { Attachment, ChatEvent, ConfigOption, Limit, Limits, Pool, WorkStyle } from './chat-types'
 import { clip } from './lean'
 import { money } from './ledger'
 
@@ -438,4 +438,94 @@ export function parseInline(s: string, depth = 0): Inline[] {
   }
   flush()
   return out
+}
+
+// ---- lean-gate's own commands (E15): ponytail and grill, for every chat agent. Their texts are lean-gate's skills, bundled.
+
+export type Level = WorkStyle['ponytail']
+export const LEVELS: readonly Level[] = ['off', 'lite', 'full', 'ultra']
+export const isLevel = (s: string): s is Level => (LEVELS as readonly string[]).includes(s)
+export type SkillName = 'ponytail' | 'ponytail-review' | 'ponytail-audit' | 'grill'
+
+export interface Skill { name: string; description: string; hint: string; body: string }
+
+// A skill file: its frontmatter (name, the first sentence of description, argument-hint) and the text after it.
+export function skillOf(file: string): Skill {
+  const text = file.replace(/\r\n/g, '\n')
+  const end = text.startsWith('---\n') ? text.indexOf('\n---', 3) : -1
+  const head = end < 0 ? [] : text.slice(4, end).split('\n')
+  const field = (key: string): string => {
+    const line = head.find(l => l.startsWith(`${key}:`))
+    return line === undefined ? '' : line.slice(key.length + 1).trim().replace(/^"(.*)"$/, '$1')
+  }
+  const description = field('description')
+  const stop = description.search(/[.!?](\s|$)/)
+  return {
+    name: field('name'),
+    description: stop < 0 ? description : description.slice(0, stop + 1),
+    hint: field('argument-hint'),
+    body: (end < 0 ? text : text.slice(text.indexOf('\n', end + 1) + 1)).trim(),
+  }
+}
+
+// The text for an agent that may lack lean-gate's commands and, without question cards, the question tool: said in plain words.
+export function plainWords(body: string, cards: boolean): string {
+  const said = body.replace(/`lean-gate ([a-z-]+)[^`]*`/g, "lean-gate's $1 command")
+  return cards ? said : said.replace(/ \([^()]*AskUserQuestion[^()]*\)/g, '').replace(/`?AskUserQuestion`?/g, 'your question tool')
+}
+
+// The agent's own command for one of ours: lean-gate's (Claude with the plugin), one of that very name, or the ponytail plugin's.
+export const agentsOwn = (commands: readonly { name: string }[], name: string): string | undefined =>
+  [`lean-gate:${name}`, name, `ponytail:${name}`].find(w => commands.some(c => c.name === w))
+
+// The command that sets the ponytail level: the separate plugin's while it is on (its hook is the one listening then, lean-gate's stays
+// quiet, and it knows only its own names), else lean-gate's, else one of that very name.
+export const levelCommand = (commands: readonly { name: string }[]): string | undefined =>
+  ['ponytail:ponytail', 'lean-gate:ponytail', 'ponytail'].find(w => commands.some(c => c.name === w))
+
+// Whether the agent puts the ponytail level in place by itself as it starts (lean-gate's hook, or the separate plugin's).
+export const ownsPonytail = (commands: readonly { name: string }[]): boolean => commands.some(c => c.name === 'lean-gate:ponytail' || c.name === 'ponytail:ponytail')
+
+// A message that is one of our commands: which one, and what follows it.
+export function typedCommand(text: string): { name: SkillName; args: string } | undefined {
+  const said = text.trim()
+  const m = /^\/(ponytail-review|ponytail-audit|ponytail|grill)(?=\s|$)/.exec(said)
+  return m === null ? undefined : { name: m[1] as SkillName, args: said.slice(m[0].length).trim() }
+}
+
+// What goes with a message to an agent without a ponytail of its own, so it works at this chat's level: the skill's text once a
+// session (it says what every level means), then one line at each change. heard: the level the agent has ('off' in a new session).
+export function levelWords(level: Level, heard: Level, hasText: boolean, skill: Skill, cards: boolean): { words: string; line: string } | undefined {
+  if (level === heard) return undefined
+  if (level === 'off') return { words: 'Stop ponytail now: answer in your usual way.', line: 'ponytail off, sent with this message' }
+  const words = hasText ? `The ponytail level is now ${level}.` : `${plainWords(skill.body, cards)}\n\nThe level for this chat: ${level}.`
+  return { words, line: `ponytail ${level}, sent with this message` }
+}
+
+// One of our commands as a request and the skill's text, for an agent without that command.
+export function commandWords(name: Exclude<SkillName, 'ponytail'>, args: string, skill: Skill, cards: boolean, keepInChat = false): { message: string; words: string; line: string } {
+  const message = {
+    grill: args === '' ? 'Grill me. If you do not know about what yet, ask me that first.' : `Grill me on this: ${args}`,
+    'ponytail-review': args === '' ? 'Review the current change.' : `Review this: ${args}`,
+    'ponytail-audit': args === '' ? 'Audit this repository.' : `Audit this folder: ${args}`,
+  }[name]
+  const words = `${plainWords(skill.body, cards)}${keepInChat ? '\n\nThe setting grill.docs is off: keep the answers in this chat and sum them up at the end.' : ''}`
+  return { message, words, line: `${name}, sent with this message` }
+}
+
+// The message as the agent gets it: the owner's words first (they name the session), then what lean-gate adds, marked as such.
+export const WORDS_MARK = '\n\n---\n\nFrom lean-gate, for this chat:\n\n'
+export const withWords = (message: string, words: readonly string[]): string => [message, ...words].join(WORDS_MARK)
+
+// The model the owner picked before, when this agent's list no longer has it (a newer agent offers other names).
+export function goneModel(options: readonly ConfigOption[], wanted: Record<string, string>): string | undefined {
+  const model = options.find(o => (o.category ?? o.id) === 'model')
+  const pick = wanted.model
+  return model === undefined || pick === undefined || model.values.some(v => v.id === pick) ? undefined : pick
+}
+
+// A replayed message without what lean-gate added to it when it was sent.
+export function ownWords(text: string): { own: string; added: boolean } {
+  const at = text.indexOf(WORDS_MARK)
+  return at < 0 ? { own: text, added: false } : { own: text.slice(0, at), added: true }
 }

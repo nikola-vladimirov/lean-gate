@@ -589,6 +589,14 @@ function askDetail(call: Rec, title: string, said: string | undefined, hasChange
   return clip(JSON.stringify(input, null, 2), MAX_DETAIL)
 }
 
+// Claude Code's version, from the start-of-session message the adapter forwards when asked (`_claude/sdkMessage`): the only part taken.
+export function claudeCodeOf(params: unknown): string | undefined {
+  const message = rec(rec(params).message)
+  if (message.type !== 'system' || message.subtype !== 'init') return undefined
+  const version = str(message.claude_code_version)
+  return version !== undefined && /^[0-9][0-9A-Za-z.+-]{0,39}$/.test(version) ? version : undefined
+}
+
 // A permission request as a question: its title, the options the agent gave (kept as they came) and what is asked, from the request and
 // from what the call said before (an agent announces a call before it asks about it).
 export function askOf(params: unknown, s?: MapState): { title: string; options: Option[]; detail?: string; toolKind?: string; changes?: FileChange[] } {
@@ -597,7 +605,8 @@ export function askOf(params: unknown, s?: MapState): { title: string; options: 
   for (const item of list(p.options).slice(0, MAX_OPTIONS)) {
     const o = rec(item)
     const id = str(o.optionId)
-    if (id !== undefined && id !== '') options.push({ id, name: clip(plain(str(o.name) ?? id), 120), kind: str(o.kind) ?? 'allow_once' })
+    // An "always allow" choice names what it allows from now on, so it is kept long (the buttons wrap).
+    if (id !== undefined && id !== '') options.push({ id, name: clip(plain(str(o.name) ?? id), 400), kind: str(o.kind) ?? 'allow_once' })
   }
   const call = rec(p.toolCall)
   const known = s?.tools.get(str(call.toolCallId) ?? '')

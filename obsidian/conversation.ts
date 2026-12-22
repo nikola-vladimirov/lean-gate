@@ -6,10 +6,15 @@
 import { FileSystemAdapter, MarkdownView, TFile, setIcon, type App } from 'obsidian'
 import { normalize as nativePath } from 'path'
 
+import grillSkill from '../skills/grill/SKILL.md'
+import auditSkill from '../skills/ponytail-audit/SKILL.md'
+import reviewSkill from '../skills/ponytail-review/SKILL.md'
+import ponytailSkill from '../skills/ponytail/SKILL.md'
+
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
-import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
-import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn, WorkStyle } from './chat-types'
+import { LEVELS, agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, levelCommand, levelWords, limitLine, limitWarning, mayChange, num, ownWords, ownsPonytail, parseMd, plain, safeUrl, sentEntry, skillOf, statusOf, stopWords, typedCommand, until, withWords, type Inline, type Level, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
@@ -37,6 +42,15 @@ interface Msg {
 interface Send {
   composer: boolean
   echo: boolean
+}
+// A message with what lean-gate adds to it (E15): the text that goes as the message, the skills' words after it, the lines that say so,
+// and what holds once it has reached the agent. command: the text is a command of the agent, so nothing may go in front of it.
+interface Part {
+  text: string
+  words: string[]
+  lines: string[]
+  command: boolean
+  done(): void
 }
 // A piece of text being drawn: agent text as Markdown, everything else as plain text. upTo: how much of the Markdown is drawn for good
 // (finishedUpTo); tail: the nodes of the rest, drawn again at each paint.
@@ -76,6 +90,9 @@ const MAX_DETAIL = 4_000
 const PAINT_MS = 120
 const TICK_MS = 30_000
 const APPLY_MS = 5_000 // the longest a first message waits for the settings chosen before to be put in place
+const COMMANDS_MS = 1_500 // the longest a first message waits to learn whether the agent has lean-gate's commands
+// lean-gate's skills, bundled as text: the commands every chat offers (E15).
+const SKILLS: Record<SkillName, Skill> = { ponytail: skillOf(ponytailSkill), 'ponytail-review': skillOf(reviewSkill), 'ponytail-audit': skillOf(auditSkill), grill: skillOf(grillSkill) }
 const BUSY_WORDS = 'Wait for the answer, or press Stop.'
 const STARTING_WORDS = 'The chat is starting, one moment.'
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
@@ -158,6 +175,7 @@ export class Conversation implements ConversationApi {
   // How many turns have begun (busy true from the engine), so deliver can tell whether its prompt was taken.
   private begun = 0
   private starting = false
+  private startingPool: Pool | undefined // the pool of the start under way
   private resuming = false // the start under way reopens a saved session
   // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
   // waits for it.
@@ -184,6 +202,16 @@ export class Conversation implements ConversationApi {
   private pending: (NonNullable<Msg['cache']> & { agent: string }) | undefined
   private lastId = ''
   private commands: Cmd[] = []
+  private commandsKnown = false
+  private commandsCame: Promise<void> = Promise.resolve()
+  private gotCommands: () => void = () => undefined
+  // lean-gate's own (E15): the ponytail level of this chat, the one the session has heard (undefined: a new session, not decided yet),
+  // whether it has had the skill's text, and the owner's settings as read when the chat started.
+  private level: Level
+  private heard: Level | undefined
+  private hasText = false
+  private style: WorkStyle
+  private claudeCode = '' // Claude Code's version, once the agent says it (E16)
   private mode = ''
   private modes: string[] = []
   // The settings the agent offers for this session (model, effort, speed, ...), as it last said them; applying: what the owner chose
@@ -231,17 +259,20 @@ export class Conversation implements ConversationApi {
   private cmdEl: HTMLElement = createDiv()
   private input: HTMLTextAreaElement = createEl('textarea')
   private sendBtn: HTMLButtonElement = createEl('button')
+  private paidEl: HTMLElement = createSpan() // 'API, paid', beside Send
+  private leanSel: HTMLSelectElement = createEl('select')
+  private grillBtn: HTMLButtonElement = createEl('button')
   private turnEl: HTMLElement | undefined
   private costRow: HTMLElement | undefined
   private stick = true
-  private pinning = false
+  private pinning: Window | undefined // the window whose next frame scrolls the list
   private readonly entries = new Map<string, Entry>()
   private readonly tools = new Map<string, ToolRow>()
   private readonly cards = new Map<string, AgentCard>()
 
   // Opening a changed file from a diff or a permission card.
   private readonly opener: Opener = {
-    label: path => (this.vaultFile(path) === undefined ? 'Show in folder' : 'Open file'),
+    label: path => (this.vaultPath(path) === undefined ? 'Show in folder' : 'Open file'),
     open: path => this.run(() => this.openFile(path)),
   }
 
@@ -250,6 +281,8 @@ export class Conversation implements ConversationApi {
     this.host = host
     this.key = key
     this.el = parent.createDiv({ cls: 'lgc-chat' })
+    this.style = host.workStyle()
+    this.level = this.style.ponytail
     this.build()
     const agents = this.enabled()
     const first = agents.find(a => a.id === host.defaultAgentId()) ?? agents[0]
@@ -430,7 +463,7 @@ export class Conversation implements ConversationApi {
   // A card is in view when the owner follows the conversation: shown from its top (the list stops at its end by itself), so the first
   // question of a tall one is not scrolled past.
   private reveal(el: HTMLElement): void {
-    window.requestAnimationFrame(() => {
+    this.el.win.requestAnimationFrame(() => {
       if (!this.stick) return
       this.list.scrollTop += el.getBoundingClientRect().top - this.list.getBoundingClientRect().top
       this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48
@@ -474,6 +507,14 @@ export class Conversation implements ConversationApi {
     const panel = box.createDiv({ cls: 'lgc-chat-panel lgc-chat-off', attr: { role: 'group', 'aria-label': 'More chat settings' } })
     this.poolEl = panel.createDiv({ cls: 'lgc-chat-pools', attr: { role: 'group', 'aria-label': 'Paid from' } })
     this.moreEl = panel.createDiv({ cls: 'lgc-chat-others' })
+    // lean-gate's own two: the ponytail level of this chat, and grilling.
+    const lean = panel.createDiv({ cls: 'lgc-chat-lean' })
+    const level = lean.createEl('label', { cls: 'lgc-chat-cfg' })
+    level.createSpan({ cls: 'lgc-chat-cfg-name', text: 'Ponytail' })
+    this.leanSel = level.createEl('select', { cls: 'dropdown' })
+    for (const l of LEVELS) this.leanSel.createEl('option', { text: l, value: l })
+    this.leanSel.addEventListener('change', () => this.pickLevel(this.leanSel.value))
+    this.grillBtn = this.btn(lean, 'Grill me', () => this.grill())
     this.infoEl = panel.createDiv({ cls: 'lean-gate-muted lgc-chat-info' })
     this.costHead = panel.createDiv({ cls: 'lean-gate-muted' })
     this.limitsEl = box.createDiv({ cls: 'lgc-limits-wrap lgc-chat-off' })
@@ -543,11 +584,19 @@ export class Conversation implements ConversationApi {
       b.addEventListener('click', () => this.run(() => this.pick(p)))
     }
     this.drawConfig(lock)
+    this.leanSel.value = this.level
+    this.grillBtn.toggleClass('lgc-chat-off', this.style.grill.when === 'off')
     this.infoEl.empty()
     const model = this.modelName()
     this.infoEl.createDiv({ text: `Next turn: ${this.pool === 'api' ? 'API (from credits)' : 'Account (on plan)'}${model === '' ? '' : `, model ${model}`}` })
     if (this.cwd !== '') this.infoEl.createDiv({ text: `Folder: ${folderName(this.cwd)}`, attr: { title: this.cwd } })
     if (pools.includes('api') && !api.ok) this.infoEl.createDiv({ text: `API is off: ${api.why ?? 'not allowed right now'}` })
+    // Paid use is said beside Send whenever the next message may go out with the API key: this chat's, the one being started, or the
+    // retry of a start that failed.
+    const paid = [this.pool, this.startingPool, this.again?.o.pool].includes('api')
+    this.paidEl.toggleClass('lgc-chat-off', !paid)
+    if (paid) this.sendBtn.setAttribute('aria-label', 'Send, API, paid')
+    else this.sendBtn.removeAttribute('aria-label')
   }
 
   // Stop takes Send's place while a turn runs; the focus never stays on a button that goes.
@@ -619,6 +668,8 @@ export class Conversation implements ConversationApi {
       for (const v of o.values) {
         sel.createEl('option', { text: clip(oneLine(v.name), 60), value: v.id, ...(v.description === undefined ? {} : { title: clip(oneLine(v.description), 200) }) })
       }
+      // The list of models is the running agent's own; its version is the foot of it.
+      if (this.claudeCode !== '' && prefKey(o) === 'model') sel.createEl('option', { text: `From Claude Code ${this.claudeCode}`, value: '', attr: { disabled: true } })
       sel.value = o.current
       sel.disabled = lock
       sel.addEventListener('change', () => this.run(() => this.setConfig(o, sel.value)))
@@ -658,7 +709,7 @@ export class Conversation implements ConversationApi {
     for (;;) {
       if (this.chat !== chat || this.busy) return
       const next = nextPreferred(this.orderedConfig(), done, wanted)
-      if (next === undefined) return
+      if (next === undefined) break
       try {
         await chat.setConfig(next.id, next.value)
         this.syncSettings()
@@ -666,6 +717,116 @@ export class Conversation implements ConversationApi {
         // The agent would not take it: the session goes on with its own value.
       }
     }
+    // The agent's list can lose the model picked before (a newer one, say): the session keeps the agent's own, and says so.
+    const gone = goneModel(this.config, wanted)
+    if (gone !== undefined) this.note(`The model you picked before (${clip(oneLine(gone), 60)}) is not offered any more: this chat uses ${this.modelName()}.`)
+  }
+
+  // ---- lean-gate's own: ponytail and grill (E15)
+
+  // Waits a moment, once a session, for the agent's command list: whether it has lean-gate's commands decides what goes with a message.
+  private async knowCommands(): Promise<void> {
+    if (this.commandsKnown) return
+    await Promise.race([this.commandsCame, new Promise<void>(done => window.setTimeout(done, COMMANDS_MS))])
+    this.commandsKnown = true
+  }
+
+  // The level the session has: a new one with a ponytail of its own starts at the owner's level by itself.
+  private heardLevel(): Level {
+    return this.heard ?? (ownsPonytail(this.commands) ? this.style.ponytail : 'off')
+  }
+
+  // A level picked for this chat goes with the next message, and the session hears it once (lean()).
+  private pickLevel(value: string): void {
+    if (!isLevel(value)) return
+    this.level = value
+    this.say(value === this.heardLevel() ? '' : `ponytail ${value}: it goes with your next message.`)
+  }
+
+  // The Grill entry: /grill with what is typed as its topic.
+  private async grill(): Promise<void> {
+    const topic = this.input.value.trim().replace(/^\/grill\b\s*/, '')
+    const text = topic === '' ? '/grill' : `/grill ${topic}`
+    await this.deliver({ text, shown: text, images: this.images.slice() }, { composer: true, echo: true })
+  }
+
+  // What lean-gate adds to a message: its commands and the level of this chat. An agent that has a command of that name (Claude with
+  // lean-gate) gets that one; any other gets the skill's text after the message. Undefined: the message was only for the chat.
+  private async lean(text: string, chat: Chat): Promise<Part | undefined> {
+    const typed = typedCommand(text)
+    const part: Part = { text, words: [], lines: [], command: false, done: () => undefined }
+    if (typed !== undefined || (this.heard === undefined && (this.level !== 'off' || this.style.ponytail !== 'off'))) await this.knowCommands()
+    if (this.chat !== chat) return part
+    const cards = this.agentId === 'claude-code'
+    if (/^(stop ponytail|normal mode)[.!]?$/i.test(text.trim())) {
+      const lines = this.heardLevel() === 'off' ? [] : ['ponytail off for this chat']
+      this.level = 'off'
+      return { ...part, lines, done: () => (this.heard = 'off') }
+    }
+    if (typed?.name === 'ponytail') return this.ponytailTyped(part, typed.args, cards)
+    if (typed !== undefined) return this.skillTyped(part, typed.name, typed.args, cards)
+    // Another command of the agent goes as it is: what is added would become its arguments. The level waits for a plain message.
+    return text.startsWith('/') ? part : this.withLevel(part, levelCommand(this.commands), cards)
+  }
+
+  // `/ponytail [level] [message]`. With the agent's own command it goes as typed; else a level alone stays here and goes with the next
+  // message. A bare one turns it on again when it is off.
+  private ponytailTyped(part: Part, args: string, cards: boolean): Part | undefined {
+    const [, first = '', rest = ''] = /^(\S*)\s*([\s\S]*)$/.exec(args) ?? []
+    const picked = isLevel(first) ? first : undefined
+    const level = picked ?? (this.level !== 'off' ? this.level : this.style.ponytail !== 'off' ? this.style.ponytail : 'full')
+    const own = levelCommand(this.commands)
+    if (own !== undefined) {
+      const done = (): void => {
+        this.level = level
+        this.heard = level
+      }
+      return { ...part, text: `/${own}${args === '' ? '' : ` ${args}`}`, command: true, lines: own === 'ponytail' ? [] : [`sent as /${own}`], done }
+    }
+    this.level = level
+    const message = picked === undefined ? args : rest
+    if (message !== '') return this.withLevel({ ...part, text: message }, undefined, cards)
+    this.say(level === this.heardLevel() ? `ponytail ${level} in this chat.` : `ponytail ${level}: it goes with your next message.`)
+    this.syncSettings()
+    return undefined
+  }
+
+  // `/grill` and the reviews: the agent's own command when it has one, else a request with the skill's text.
+  private skillTyped(part: Part, name: Exclude<SkillName, 'ponytail'>, args: string, cards: boolean): Part | undefined {
+    const own = agentsOwn(this.commands, name)
+    if (own !== undefined) return { ...part, text: `/${own}${args === '' ? '' : ` ${args}`}`, command: true, lines: own === name ? [] : [`sent as /${own}`] }
+    const { grill } = this.host.workStyle()
+    if (name === 'grill' && grill.when === 'off') {
+      this.say('Grilling is off (grill.when). Turn it on in the lean-gate settings, under How Claude works.')
+      return undefined
+    }
+    const c = commandWords(name, args, SKILLS[name], cards, name === 'grill' && !grill.docs)
+    return this.withLevel({ ...part, text: c.message, words: [c.words], lines: [c.line] }, levelCommand(this.commands), cards)
+  }
+
+  // The chat's level goes with this message unless the session has it: through the agent's own command where the message can be its
+  // argument, else as words after the message.
+  private withLevel(part: Part, own: string | undefined, cards: boolean): Part {
+    const level = this.level
+    const heard = this.heardLevel()
+    const done = (): void => {
+      this.heard = level
+      part.done()
+    }
+    if (level === heard) return { ...part, done }
+    // An agent with a ponytail of its own takes a change only through its command (its hook records it, and it has the rules already),
+    // so beside another skill's text the change waits for a message that can be the command's argument.
+    if (own !== undefined) {
+      if (part.words.length > 0) return part
+      return { ...part, text: `/${own} ${level} ${part.text}`, command: true, lines: [...part.lines, `ponytail ${level}, sent with this message`], done }
+    }
+    const words = levelWords(level, heard, this.hasText, SKILLS.ponytail, cards)
+    if (words === undefined) return { ...part, done }
+    const sent = (): void => {
+      this.hasText ||= level !== 'off'
+      done()
+    }
+    return { ...part, words: [words.words, ...part.words], lines: [words.line, ...part.lines], done: sent }
   }
 
   // Limits come from the host (the last ones it kept, then each fresh report) and from this chat's own events. A report with no bar in
@@ -754,6 +915,7 @@ export class Conversation implements ConversationApi {
     const pool = this.poolFor(agent, keep ? (o.pool ?? this.pool) : o.pool)
     const gen = ++this.gen
     this.starting = true
+    this.startingPool = pool
     this.resuming = o.resume !== undefined
     this.drawBusy()
     try {
@@ -775,6 +937,7 @@ export class Conversation implements ConversationApi {
     } finally {
       if (gen === this.gen) {
         this.starting = false
+        this.startingPool = undefined
         this.drawBusy()
       }
     }
@@ -797,6 +960,8 @@ export class Conversation implements ConversationApi {
 
   private install(chat: Chat, agent: ChatAgent, pool: Pool, cwd: string, keep: boolean, resumed: boolean): void {
     const had = this.turns.length > 0
+    // The same session reopened (the other pool pays): the chat's level and what it has heard stay.
+    const same = resumed && chat.sessionId === this.sessionId
     this.off?.()
     this.chat?.close()
     this.closeCards('Closed: a new session started.')
@@ -816,6 +981,17 @@ export class Conversation implements ConversationApi {
     this.modes = []
     this.config = []
     this.commands = []
+    this.commandsKnown = false
+    this.commandsCame = new Promise(resolve => (this.gotCommands = resolve))
+    this.claudeCode = ''
+    if (!same) {
+      this.style = this.host.workStyle()
+      // A new chat starts at the owner's level. A session picked from the list has had its level already; a new one is told with its
+      // first message, unless it sets one itself.
+      if (!keep) this.level = this.style.ponytail
+      this.heard = resumed ? this.level : undefined
+      this.hasText = false
+    }
     this.lastId = ''
     this.tasks.set([])
     for (const en of this.entries.values()) window.clearTimeout(en.timer)
@@ -952,7 +1128,12 @@ export class Conversation implements ConversationApi {
         break
       case 'commands':
         this.commands = e.commands
+        this.gotCommands()
         this.suggest()
+        break
+      case 'agent-version':
+        this.claudeCode = e.claudeCode
+        this.syncSettings()
         break
       case 'mode':
         this.mode = e.mode
@@ -1068,9 +1249,12 @@ export class Conversation implements ConversationApi {
       this.turns.push({ role: 'user', text: '' })
     }
     en.raw += e.text
-    en.el.setText(en.raw)
+    // lean-gate's own text, sent with this message, is one line here too and stays out of the summary of the conversation.
+    const { own, added } = ownWords(en.raw)
+    en.el.setText(own)
+    if (added) en.el.createDiv({ cls: 'lean-gate-muted lgc-chat-added', text: "lean-gate's text went with this message" })
     const last = this.turns.at(-1)
-    if (last !== undefined) last.text += e.text
+    if (last !== undefined) last.text = own
     this.lastId = ''
     this.pin()
   }
@@ -1286,19 +1470,24 @@ export class Conversation implements ConversationApi {
 
   // ---- Opening a changed file
 
-  private vaultFile(path: string): TFile | undefined {
+  // The path inside the vault of a file Obsidian can open, also before it is written (a card can come before its file). Obsidian
+  // does not list files in hidden folders, so those are shown in the system's file manager instead.
+  private vaultPath(path: string): string | undefined {
     const adapter = this.app.vault.adapter
     if (!(adapter instanceof FileSystemAdapter)) return undefined
     const base = normalize(adapter.getBasePath())
     const inside = insideRoot(base, path, process.platform === 'win32')
     if (inside === undefined) return undefined
-    const file = this.app.vault.getAbstractFileByPath(inside.slice(base.length + 1))
-    return file instanceof TFile && SHOWN.has(file.extension.toLowerCase()) ? file : undefined
+    const local = inside.slice(base.length + 1)
+    const ext = /\.([^./]+)$/.exec(local)?.[1]?.toLowerCase() ?? ''
+    return local.split('/').some(part => part.startsWith('.')) || !SHOWN.has(ext) ? undefined : local
   }
 
   private async openFile(path: string): Promise<void> {
-    const file = this.vaultFile(path)
-    if (file !== undefined) {
+    const local = this.vaultPath(path)
+    if (local !== undefined) {
+      const file = this.app.vault.getAbstractFileByPath(local)
+      if (!(file instanceof TFile)) throw new Error(`${local.slice(0, 200)} is not in the vault: not written yet, or moved or deleted.`)
       await this.app.workspace.getLeaf('tab').openFile(file)
       return
     }
@@ -1441,8 +1630,18 @@ export class Conversation implements ConversationApi {
       const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }
       if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
+      const part = await this.lean(m.text, chat)
+      if (part === undefined) {
+        // Only for the chat: a level picked by a command is done, so the box is cleared; a refused grill stays in it.
+        if (o.composer && typedCommand(m.text)?.name === 'ponytail') {
+          this.input.value = ''
+          this.suggest()
+        }
+        return false
+      }
       held = this.handoff
-      const prompt = held === undefined ? m.text : `${held}\n\n${m.text}`
+      // A command of the agent must lead: the summary of the conversation so far goes after it.
+      const prompt = withWords(held === undefined ? part.text : part.command ? `${part.text}\n\n${held}` : `${held}\n\n${part.text}`, part.words)
       this.handoff = undefined
       this.last = m
       this.answer = ''
@@ -1457,7 +1656,8 @@ export class Conversation implements ConversationApi {
         this.drawThumbs()
         this.suggest()
       }
-      if (o.echo) this.userBubble(m)
+      if (o.echo) this.userBubble(m, part.lines)
+      else for (const line of part.lines) this.note(line)
       this.save(chat, m)
       if (m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
       this.say('')
@@ -1466,6 +1666,8 @@ export class Conversation implements ConversationApi {
       const begun = this.begun
       const sending = chat.send(prompt, m.images.length > 0 ? m.images : undefined)
       handed = this.begun > begun
+      if (handed) part.done()
+      this.syncSettings()
       await sending
     } catch (error) {
       // The message did not go: what was typed comes back, and so does the hand-off summary.
@@ -1497,9 +1699,11 @@ export class Conversation implements ConversationApi {
     this.report()
   }
 
-  private userBubble(m: Msg): void {
+  // added: the lines that say what lean-gate sent with the message.
+  private userBubble(m: Msg, added: readonly string[] = []): void {
     const bubble = this.newTurn().createDiv({ cls: 'lgc-chat-user' })
     bubble.createDiv({ text: m.shown })
+    for (const line of added) bubble.createDiv({ cls: 'lean-gate-muted lgc-chat-added', text: line })
     if (m.note !== undefined) bubble.createDiv({ cls: 'lean-gate-muted', text: `About note: ${m.note}` })
     if (m.images.length > 0) {
       const row = bubble.createDiv({ cls: 'lgc-chat-thumbs' })
@@ -1642,6 +1846,7 @@ export class Conversation implements ConversationApi {
     const actions = box.createDiv({ cls: 'lean-gate-actions lgc-chat-send' })
     this.sendBtn = this.btn(actions, 'Send', () => this.submit(), 'mod-cta')
     this.stopBtn = this.btn(actions, 'Stop', () => this.stop())
+    this.paidEl = actions.createSpan({ cls: 'lgc-chat-paid lgc-chat-off', text: 'API, paid', attr: { title: 'Messages from here are paid with the API key.' } })
     this.btn(actions, 'Ask about this note', () => this.askNote())
     this.workEl = actions.createSpan({ cls: 'lean-gate-muted' })
     this.buildSettings(box)
@@ -1654,7 +1859,8 @@ export class Conversation implements ConversationApi {
       return
     }
     const first = this.cmdEl.firstElementChild
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && first instanceof HTMLElement) {
+    // instanceOf, not instanceof: the elements of a popped-out pane belong to that window.
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && first?.instanceOf(HTMLElement) === true) {
       e.preventDefault()
       first.focus()
     }
@@ -1669,7 +1875,7 @@ export class Conversation implements ConversationApi {
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const next = e.key === 'ArrowDown' ? now?.nextElementSibling : now?.previousElementSibling
-      if (next instanceof HTMLElement) next.focus()
+      if (next?.instanceOf(HTMLElement) === true) next.focus()
       else if (e.key === 'ArrowUp') this.input.focus()
     }
   }
@@ -1680,8 +1886,12 @@ export class Conversation implements ConversationApi {
     const typing = /^\/(\S*)$/.exec(this.input.value)
     if (typing === null) return
     const word = (typing[1] ?? '').toLowerCase()
-    // The agent's command names have no slash: it is added here.
-    for (const c of this.commands.filter(x => x.name.toLowerCase().startsWith(word)).slice(0, 8)) {
+    // lean-gate's own commands first, then the agent's; one the agent has under the very same name is the agent's.
+    const ours = (Object.keys(SKILLS) as SkillName[])
+      .filter(n => (n !== 'grill' || this.style.grill.when !== 'off') && !this.commands.some(c => c.name === n))
+      .map(n => ({ name: n, description: SKILLS[n].description, hint: SKILLS[n].hint }))
+    // Command names have no slash: it is added here.
+    for (const c of [...ours, ...this.commands].filter(x => x.name.toLowerCase().startsWith(word)).slice(0, 8)) {
       const b = this.cmdEl.createEl('button', { cls: 'lgc-chat-cmd' })
       b.createSpan({ cls: 'lgc-chat-cmd-name', text: `/${c.name}` })
       b.createSpan({ cls: 'lean-gate-muted', text: [c.hint, c.description].filter(Boolean).join(' ') })
@@ -1738,7 +1948,8 @@ export class Conversation implements ConversationApi {
       root.addClass('is-drop')
     })
     root.addEventListener('dragleave', e => {
-      if (!(e.relatedTarget instanceof Node) || !root.contains(e.relatedTarget)) root.removeClass('is-drop')
+      const to = e.relatedTarget as Node | null // an element, or null when the drag leaves the window
+      if (to?.instanceOf(Node) !== true || !root.contains(to)) root.removeClass('is-drop')
     })
     root.addEventListener('drop', e => {
       root.removeClass('is-drop')
@@ -1809,10 +2020,13 @@ export class Conversation implements ConversationApi {
   // Follows the newest text, unless the owner has scrolled up to read.
   private pin(force = false): void {
     if (force) this.stick = true
-    if (this.pinning) return
-    this.pinning = true
-    window.requestAnimationFrame(() => {
-      this.pinning = false
+    // Frames of the window the pane is in: a popped-out pane renders while the main window may not. A frame asked of a window that
+    // then closed never comes, so a move to another window asks again.
+    const win = this.el.win
+    if (this.pinning === win) return
+    this.pinning = win
+    win.requestAnimationFrame(() => {
+      this.pinning = undefined
       if (this.stick) this.list.scrollTop = this.list.scrollHeight
     })
   }

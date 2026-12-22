@@ -66,8 +66,8 @@ export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into
   const close = closing(el, actions)
   const button = (label: string, kind: string, optionId: string | undefined): void => {
     const b = actions.createEl('button', { text: label })
-    if (kind.startsWith('reject')) b.addClass('mod-warning')
-    else if (kind === 'allow_once') b.addClass('mod-cta')
+    // Only "yes, this once" is the main button: a refusal and an "always" stay plain.
+    if (kind === 'allow_once') b.addClass('mod-cta')
     b.addEventListener('click', () => {
       close(optionId === undefined ? 'Denied.' : `You chose: ${label}`)
       choose(optionId)

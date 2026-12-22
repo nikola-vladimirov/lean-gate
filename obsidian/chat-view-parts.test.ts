@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, goneModel, levelCommand, levelWords, ownWords, ownsPonytail, plainWords, skillOf, typedCommand, withWords, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -262,4 +262,84 @@ test('pane: small helpers', () => {
   expect(given('')).toBeUndefined()
   expect(given('E:/p')).toBe('E:/p')
   expect(dataUrl({ mediaType: 'image/png', base64: 'AAAA' })).toBe('data:image/png;base64,AAAA')
+})
+
+const SKILL = '---\nname: grill\ndescription: "Questions about a plan. Use when it is fuzzy."\nargument-hint: "[topic]"\n---\n\n# Grill\nAsk with cards (`AskUserQuestion` in Claude Code, four a call). Then `lean-gate frontier <plan>` prints the round.\n'
+
+test('ponytail and grill: a skill file is its name, the first sentence, the hint and the text after the frontmatter', () => {
+  const s = skillOf(SKILL.replace(/\n/g, '\r\n'))
+  expect({ name: s.name, description: s.description, hint: s.hint }).toEqual({ name: 'grill', description: 'Questions about a plan.', hint: '[topic]' })
+  expect(s.body.startsWith('# Grill')).toBe(true)
+  expect(s.body.includes('---')).toBe(false)
+  // a file without frontmatter is all text
+  expect(skillOf('Just words.\n')).toEqual({ name: '', description: '', hint: '', body: 'Just words.' })
+})
+
+test('ponytail and grill: what an agent without the tool or the command reads is in plain words', () => {
+  const s = skillOf(SKILL)
+  expect(plainWords(s.body, true)).toBe("# Grill\nAsk with cards (`AskUserQuestion` in Claude Code, four a call). Then lean-gate's frontier command prints the round.")
+  expect(plainWords(s.body, false)).toBe("# Grill\nAsk with cards. Then lean-gate's frontier command prints the round.")
+  expect(plainWords('Use AskUserQuestion.', false)).toBe('Use your question tool.')
+})
+
+test('ponytail and grill: the agent\'s own command is used where it has one, lean-gate\'s first', () => {
+  const list = (names: string[]) => names.map(name => ({ name }))
+  expect(agentsOwn(list(['ponytail:ponytail', 'lean-gate:ponytail']), 'ponytail')).toBe('lean-gate:ponytail')
+  expect(agentsOwn(list(['ponytail:ponytail']), 'ponytail')).toBe('ponytail:ponytail')
+  expect(agentsOwn(list(['ponytail-review']), 'ponytail-review')).toBe('ponytail-review')
+  expect(agentsOwn(list(['compact']), 'grill')).toBeUndefined()
+  expect(ownsPonytail(list(['lean-gate:ponytail']))).toBe(true)
+  expect(ownsPonytail(list(['ponytail:ponytail']))).toBe(true)
+  // the level goes to the separate plugin while it is on, since lean-gate's hook is quiet then
+  expect(levelCommand(list(['lean-gate:ponytail', 'ponytail:ponytail']))).toBe('ponytail:ponytail')
+  expect(levelCommand(list(['lean-gate:ponytail']))).toBe('lean-gate:ponytail')
+  expect(levelCommand(list(['compact']))).toBeUndefined()
+  // a command of the same short name does not say the agent puts the level in place by itself
+  expect(ownsPonytail(list(['ponytail']))).toBe(false)
+})
+
+test('ponytail and grill: only the whole command word counts as one of ours', () => {
+  expect(typedCommand('/ponytail lite')).toEqual({ name: 'ponytail', args: 'lite' })
+  expect(typedCommand('  /ponytail-review the diff\nof today  ')).toEqual({ name: 'ponytail-review', args: 'the diff\nof today' })
+  expect(typedCommand('/grill')).toEqual({ name: 'grill', args: '' })
+  expect(typedCommand('/ponytail-audit')).toEqual({ name: 'ponytail-audit', args: '' })
+  expect(typedCommand('/ponytails lite')).toBeUndefined()
+  expect(typedCommand('/grill-me')).toBeUndefined()
+  expect(typedCommand('run /grill')).toBeUndefined()
+  expect(typedCommand('/lean-gate:grill')).toBeUndefined()
+})
+
+test('ponytail and grill: the level text goes once a session, then each change and off are one line', () => {
+  const s = skillOf('---\nname: ponytail\n---\nThe rules (AskUserQuestion).')
+  const first = levelWords('full', 'off', false, s, false)
+  expect(first).toEqual({ words: 'The rules.\n\nThe level for this chat: full.', line: 'ponytail full, sent with this message' })
+  expect(levelWords('full', 'full', true, s, false)).toBeUndefined()
+  expect(levelWords('lite', 'full', true, s, false)).toEqual({ words: 'The ponytail level is now lite.', line: 'ponytail lite, sent with this message' })
+  expect(levelWords('off', 'full', true, s, false)).toEqual({ words: 'Stop ponytail now: answer in your usual way.', line: 'ponytail off, sent with this message' })
+  expect(levelWords('full', 'off', true, s, false)?.words).toBe('The ponytail level is now full.')
+  expect(levelWords('off', 'off', false, s, false)).toBeUndefined()
+})
+
+test('ponytail and grill: a command for an agent without it is a request and the skill\'s text, after the owner\'s words', () => {
+  const s = skillOf(SKILL)
+  const g = commandWords('grill', 'the plan', s, true, true)
+  expect(g.message).toBe('Grill me on this: the plan')
+  expect(g.line).toBe('grill, sent with this message')
+  expect(g.words.endsWith('The setting grill.docs is off: keep the answers in this chat and sum them up at the end.')).toBe(true)
+  expect(commandWords('grill', '', s, true).words.includes('grill.docs')).toBe(false)
+  expect(commandWords('ponytail-review', '', s, true).message).toBe('Review the current change.')
+  expect(commandWords('ponytail-audit', 'src', s, true).message).toBe('Audit this folder: src')
+  expect(withWords('hello', [])).toBe('hello')
+  expect(withWords('hello', ['A', 'B'])).toBe('hello\n\n---\n\nFrom lean-gate, for this chat:\n\nA\n\n---\n\nFrom lean-gate, for this chat:\n\nB')
+  // a replayed message is shown as the owner wrote it
+  expect(ownWords(withWords('hello\n\n---\n\nmine', ['A', 'B']))).toEqual({ own: 'hello\n\n---\n\nmine', added: true })
+  expect(ownWords('hello')).toEqual({ own: 'hello', added: false })
+})
+
+test('models: a pick remembered from before that the agent no longer offers is named, one it offers is not', () => {
+  const model = (ids: string[], category?: string) => ({ id: 'model', name: 'Model', value: ids[0] ?? '', values: ids.map(id => ({ id, name: id })), ...(category === undefined ? {} : { category }) })
+  expect(goneModel([model(['a', 'b'], 'model')], { model: 'old' })).toBe('old')
+  expect(goneModel([model(['a', 'b'])], { model: 'b' })).toBeUndefined()
+  expect(goneModel([model(['a'])], {})).toBeUndefined()
+  expect(goneModel([], { model: 'a' })).toBeUndefined()
 })

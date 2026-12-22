@@ -6,6 +6,7 @@ import {
   capsOf,
   changeOf,
   changed,
+  claudeCodeOf,
   configOf,
   contentOf,
   errorText,
@@ -1012,4 +1013,16 @@ test('S1: elsewhere a program is started by its name or full path, still without
   expect(await launchFor(' /usr/bin/agent ', [], host)).toEqual({ file: '/usr/bin/agent', args: [] })
   expect(problemText(await launchFor('./agent', [], host)).includes('relative path')).toBe(true)
   expect(problemText(await launchFor('a"b', [], host)).includes('no usable command')).toBe(true)
+})
+
+test('agent version: taken from the start-of-session message only, and only when it looks like one', () => {
+  const init = (v: unknown, subtype = 'init', type = 'system'): unknown => ({ sessionId: 's', message: { type, subtype, claude_code_version: v, cwd: 'x' } })
+  expect(claudeCodeOf(init('2.1.301'))).toBe('2.1.301')
+  expect(claudeCodeOf(init('2.2.0-beta.1'))).toBe('2.2.0-beta.1')
+  expect(claudeCodeOf(init('2.1.301', 'status'))).toBeUndefined()
+  expect(claudeCodeOf(init('2.1.301', 'init', 'assistant'))).toBeUndefined()
+  expect(claudeCodeOf(init('<img src=x>'))).toBeUndefined()
+  expect(claudeCodeOf(init(2))).toBeUndefined()
+  expect(claudeCodeOf(init(''))).toBeUndefined()
+  expect(claudeCodeOf(undefined)).toBeUndefined()
 })
