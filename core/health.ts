@@ -76,7 +76,7 @@ export function olderVersion(have: string, want: string): boolean {
 // ---- Who owns what
 
 // Mirrors the gate's owner-only list (hooks/gate.ts OWNER_FILES and the _lean folder): a name alone decides, wherever the file is.
-const OWNER_NAMES = ['lean-projects.json', 'lean-gate.json', 'machine.json', 'setup-done', 'migrated-3.0']
+const OWNER_NAMES = ['lean-projects.json', 'lean-gate.json', 'lean-good.json', 'machine.json', 'setup-done', 'migrated-3.0']
 export function isOwnerFile(p: string): boolean {
   const parts = norm(p).split('/')
   const name = (parts[parts.length - 1] ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
@@ -140,7 +140,7 @@ export function staleCopy(name: string, claudeBase: string): boolean {
 // ---- Settings
 
 export const OWN_PLUGIN = 'lean-gate@lean-gate'
-// Plugins lean-gate carries its own copy of (vendor/ponytail, vendor/wp-audit): on twice when both are enabled.
+// Plugins lean-gate has its own of (ponytail, written here; vendor/wp-audit, a copy): on twice when both are enabled.
 export const STANDALONE: Record<string, string> = {
   'ponytail@ponytail': 'ponytail',
   'wp-woo-performance-audit@wp-woo-performance-audit': 'the performance audit',

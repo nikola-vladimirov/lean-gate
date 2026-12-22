@@ -453,15 +453,15 @@ test('config: a project file may only raise rules (D62), never the mode, and bad
   expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toContain('Haiku')
 
   w.files = { [CONFIG]: '{ nope', 'C:/proj/.lean-gate.json': '[]' }
-  expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
-  expect(lines(w.files)[0]).toContain('\tagent-needs-model-effort\twarn\t')
+  expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
+  expect(lines(w.files)[0]).toContain('\tagent-needs-model-effort\tblock\t')
 })
 
 test('config: the old lean-project files are never read', async ($, on) => {
   const w = world(on, { [`${CLAUDE}/lean-project.json`]: JSON.stringify({ mode: 'off' }), 'C:/proj/.lean-project.json': '{"mode":"off"}' })
-  // Defaults apply (the master level only warns): the call passes and is logged; the old files' off would log nothing.
-  expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
-  expect(lines(w.files).some(l => l.includes('\tagent-needs-model-effort\twarn\t'))).toBe(true)
+  // Defaults apply: the hard stop refuses a call with no model and effort, so the old files' off was not read.
+  expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
+  expect(lines(w.files).some(l => l.includes('\tagent-needs-model-effort\tblock\t'))).toBe(true)
 })
 
 test('a hook that throws still lets the call through', async ($, on) => {
@@ -484,6 +484,33 @@ test('4.0 P1: the gate reads _lean/ in a parent folder before lean-gate.json, ke
   expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
   w.files['C:/_lean/guardrails.md'] = '---\nrules.lean-gate-first: off\n---\n'
   expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
+})
+
+test('E7: a lean-good.json that is not JSON is left as it is, not written over', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  w.dirs['C:/_lean'] = []
+  w.files['C:/_lean/guardrails.md'] = '---\nmode: warn\n---\n'
+  const good = `${CLAUDE}/lean-gate/lean-good.json`
+  w.files[good] = '{ half written'
+  await $.tool.call({ ...AGENT } as never)
+  expect(w.files[good]).toBe('{ half written')
+})
+
+test('E2: the owner\'s level in guardrails.md wins over a pack, both ways', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  const dash = `a ${String.fromCodePoint(0x2014)} b`
+  const write = async () => (await $.tool.call({ tool: 'Write', file_path: `${w.cwd}/notes.md`, content: dash })).deny
+  const pack = `${CLAUDE}/lean-gate/rules/packs/text.md`
+  w.dirs['C:/_lean'] = []
+  // The owner's own copy of the text pack stops; off in guardrails.md wins.
+  w.files[pack] = '- no dashes [gate: no-em-dashes, block]'
+  w.files['C:/_lean/guardrails.md'] = '---\nrules.no-em-dashes: off\nrules.lean-gate-first: off\n---\n'
+  expect(await write()).toBeUndefined()
+  // The pack only reminds; Stop me in guardrails.md wins. Another folder, so the rule layers are read again.
+  w.cwd = 'C:/proj2'
+  w.files[pack] = '- no dashes [gate: no-em-dashes, warn]'
+  w.files['C:/_lean/guardrails.md'] = '---\nrules.no-em-dashes: block\nrules.lean-gate-first: off\n---\n'
+  expect(await write()).toContain('em dash')
 })
 
 test('4.0 D22: a _lean/ inside a repo came with a clone and is never read; a vault above the repo still is', async ($, on) => {
@@ -590,7 +617,7 @@ test('no-em-dashes: file text and commit messages are refused, other commands an
 test('lean-gate-first, ponytail-active and wp-skills-for-wp-code judge code edits by session facts', async ($, on) => {
   const w = world(on, blockOnly('lean-gate-first', { rules: { 'lean-gate-first': 'block', 'ponytail-active': 'block', 'wp-skills-for-wp-code': 'block' } }))
   const PHP = { tool: 'Edit', file_path: 'C:/proj/a.php', old_string: 'a', new_string: 'b' } as const
-  w.files[`${CLAUDE}/.ponytail-active`] = 'full'
+  w.files[`${CLAUDE}/lean-gate/ponytail/sess-1`] = 'full\n'
   setUp(w)
   // Not a project folder (a scratch chat): not judged. A project marker makes it one.
   expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
@@ -603,6 +630,22 @@ test('lean-gate-first, ponytail-active and wp-skills-for-wp-code judge code edit
   registerProj(w)
   expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
 
+  // 5.0 E15: no level written for the session means lean-gate's ponytail never reached it; a level picked there counts, off too.
+  const STATE = `${CLAUDE}/lean-gate/ponytail/sess-1`
+  delete w.files[STATE]
+  expect((await $.tool.call({ ...PHP })).deny).toContain('ponytail')
+  w.files[STATE] = 'pick:off\n'
+  expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
+  delete w.files[STATE]
+  // ponytail.level off, or a project that turns it off: quiet.
+  w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), ponytail: { level: 'off' } })
+  expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
+  w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), ponytail: undefined })
+  w.files['C:/proj/.lean-gate.json'] = '{"ponytail": false}'
+  expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
+  delete w.files['C:/proj/.lean-gate.json']
+  // While the separate plugin is on, its flag counts.
+  w.files[`${CLAUDE}/settings.json`] = '{"enabledPlugins":{"ponytail@ponytail":true}}'
   w.files[`${CLAUDE}/.ponytail-active`] = 'off'
   expect((await $.tool.call({ ...PHP })).deny).toContain('ponytail')
   w.files[`${CLAUDE}/.ponytail-active`] = 'full'
@@ -619,7 +662,7 @@ test('lean-gate-first and wp-skills: a skill loaded before a module reload still
   w.dirs['C:/proj'] = ['.git']
   setUp(w)
   registerProj(w)
-  w.files[`${CLAUDE}/.ponytail-active`] = 'full'
+  w.files[`${CLAUDE}/lean-gate/ponytail/sess-1`] = 'full\n'
   const PHP = { tool: 'Edit', file_path: 'C:/proj/a.php', old_string: 'a', new_string: "add_action( 'init', 'x' );" } as const
   const skill = (name: string): SessionMessage => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: name, tool: 'Skill', input: { skill: name } }] })
   // The transcript has other calls but no skill load: still refused.

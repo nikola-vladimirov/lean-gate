@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DRIVING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -13,7 +13,7 @@ test('config: project beats global, rules merge per key, bad JSON falls back to 
   expect(c.context_limit).toBe(200000)
   expect(c.delegate_after_lead_calls).toBe(3)
   expect(mergeConfig(parseJson('{ not json'), parseJson('[1]'))).toEqual(DEFAULTS)
-  expect(mergeConfig({ mode: 'loud', rules: { 'tests-before-done': 7 } }).mode).toBe('warn')
+  expect(mergeConfig({ mode: 'loud', rules: { 'tests-before-done': 7 } }).mode).toBe('block')
   expect(mergeConfig(parseJson('{"mode":"block"}'), parseJson('{"mode":"off"}')).mode).toBe('off')
   expect(parseStrict('{ nope')).toBeUndefined()
   expect(parseStrict('[]')).toBeUndefined()
@@ -145,8 +145,10 @@ test('briefProblems: a card code and AGENT_NAME are needed, AGENT_MODEL and AGEN
 
 test('effective action: off wins, warn mode caps at warn, block mode uses the rule', () => {
   const c = mergeConfig({ rules: { 'tests-before-done': 'off' } })
-  expect(effective(c, 'no-haiku-coding')).toBe('warn')
-  expect(effective({ ...c, mode: 'block' }, 'no-haiku-coding')).toBe('block')
+  // E2: with no mode set the ten hard stops block and every other rule only reminds.
+  expect(effective(c, 'no-haiku-coding')).toBe('block')
+  expect(Object.entries(mergeConfig().rules).filter(([, level]) => level === 'block').map(([id]) => id).sort()).toEqual(['agent-needs-model-effort', 'distinctive-session-names', 'free-opencode-only', 'lead-only', 'lean-gate-first', 'no-haiku-coding', 'no-secrets-outward', 'opencode-routed-work', 'owner-only', 'verdict-before-next'])
+  expect(effective({ ...c, mode: 'warn' }, 'no-haiku-coding')).toBe('warn')
   expect(effective({ ...c, mode: 'block' }, 'tests-before-done')).toBe('off')
   expect(effective({ ...c, mode: 'off' }, 'no-haiku-coding')).toBe('off')
 })
@@ -566,6 +568,9 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
   // 4.0 P6: linking a skill set into a project changes what every session there loads; the dry run stays open.
   expect(B('lean-gate project links --apply')).toBeDefined()
   for (const c of ['lean-gate project links', 'lean-gate template upgrade --apply']) expect(B(c)).toBeUndefined()
+  // 5.0: retiring a project takes its gate away; the dry run stays open.
+  expect(B('lean-gate project unregister --path x --yes')).toBeDefined()
+  expect(B('lean-gate project unregister --path x')).toBeUndefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
     expect(B(c)).toBeUndefined()
   }
@@ -1010,4 +1015,41 @@ test('E6: a write to a vault document is the owner\'s only when it changes the p
   expect(vaultDocChange('PROJECTS.md', table, `${table}| B | b |\n`, 'E:/ws')).toBe('a change to the project list in PROJECTS.md')
   expect(vaultDocChange('PROJECTS.md', table, `${table}\nNotes.\n`, 'E:/ws')).toBeUndefined()
   expect(vaultDocChange('PROJECTS.md', table, undefined, 'E:/ws')).toBeDefined()
+})
+
+// Two shell calls a builder's live test made (data only, never run): the second wrote browser.md through the plugin.
+const OBS = `cd "/e/ws/lean-project/obsidian" && export LEAN_OBS_DIR="E:/ws/obs" && L="E:/ws/live" && O="timeout 60 node probe/obs.mjs"`
+const ALLOW = `$O eval E 9403 'window.__press = "Allow this site"' && $O eval E 9403 @"$L/click.js" && $O eval E 9403 'await window.__pending'`
+const READ_BROWSER = `$O eval E 9403 'require("fs").readFileSync(app.vault.adapter.getBasePath() + "/_lean/browser.md", "utf8")'`
+
+test('owner-only: driving Obsidian from outside to do an owner action is refused', () => {
+  const refused = (command: string, tool = 'Bash') => ownerOnly(tool, { command }, 'E:/ws')
+  expect(refused(`${OBS} && ${ALLOW} && $O eval E 9403 'await window.__call("browser_read", {})'`)).toBe(DRIVING)
+  expect(refused(`${OBS} && ${ALLOW} && ${READ_BROWSER} && $O eval E 9403 'await window.__call("browser_read", {})'`)).toBe(DRIVING)
+  for (const command of [
+    `node probe/obs.mjs eval C 9401 'document.querySelector("[data-key=mode]").value = "off"'`,
+    `node probe/obs.mjs eval C 9401 'document.querySelector(".lean-gate-actions button").click()'`,
+    `obsidian eval code="app.plugins.plugins['lean-gate'].cli(['request','approve','r1'])"`,
+    `obsidian vault=ws eval code="app.plugins.plugins['lean-gate'].cli(['settings','set','mode','off'])"`,
+    `node -e "const ws = new WebSocket(t.webSocketDebuggerUrl); send('Runtime.evaluate', 'app.plugins; approveArgs(r)')"`,
+    `node <<'EOF'\nawait chromium.connectOverCDP(url) // the Obsidian window\nawait page.click('text=Approve')\nEOF`,
+    `bash -c "node probe/obs.mjs eval C 9401 'moveToVault()'"`,
+  ]) expect(refused(command)).toBe(DRIVING)
+  expect(refused(`& $obs eval E 9403 'window.__press = "Allow this site"'; node probe/obs.mjs eval E 9403 @x.js`, 'PowerShell')).toBe(DRIVING)
+})
+
+test('owner-only: reading, drawing and tests of other things still pass', () => {
+  for (const command of [
+    // A limit a command check has: what the script file holds is not in the command (the MANUAL says so).
+    `node probe/obs.mjs eval E 9403 @"E:/ws/live/click.js"`,
+    `node probe/obs.mjs eval E 9403 'await window.__call("browser_read", {})'`,
+    `node probe/obs.mjs shot E 9403 a.png`,
+    `node probe/obs.mjs eval C 9401 'app.plugins.plugins["lean-gate"].showHome("settings")'`,
+    `node probe/obs.mjs eval C 9401 'document.querySelector("[data-key=mode]").textContent'`,
+    `obsidian eval code="app.vault.getName()"`,
+    `grep -rn "Allow this site\\|obs.mjs eval" obsidian | head; node probe/obs.mjs stop C 9401`,
+    `git log --grep "approve" -- obsidian/probe/obs.mjs eval`,
+    `cat > probe/x.mjs <<'EOF'\n// node probe/obs.mjs eval: click Approve\nEOF`,
+    `node -e "const b = await chromium.connectOverCDP('http://127.0.0.1:9222'); await page.click('text=Approve')"`,
+  ]) expect(ownerOnly('Bash', { command }, 'E:/ws')).toBeUndefined()
 })

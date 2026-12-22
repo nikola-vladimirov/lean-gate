@@ -387,6 +387,7 @@ function ownerVerb(a: string[]): string | undefined {
   const yes = a.includes('--yes')
   if (s0 === 'request' && (s1 === 'approve' || s1 === 'decline')) return ANSWERING
   if (s0 === 'project' && s1 === 'setup' && yes) return 'registering a folder'
+  if (s0 === 'project' && s1 === 'unregister' && yes) return 'unregistering a folder'
   if (s0 === 'setup' && yes) return 'the machine setup'
   if (s0 === 'mode' && ['use', 'forget', 'edit', 'reset'].includes(s1)) return 'changing a mode or its folders'
   if (s0 === 'scan' && (['approve', 'revoke', 'demote'].includes(s1) || (s1 === 'tools' && s2 === 'confirm'))) return s1 === 'tools' ? 'confirming tools' : 'approving models'
@@ -591,6 +592,34 @@ export const docFolders = (command: string, cwd: string, home = ''): string[] =>
   ...new Set(walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...redirects(s.seg).flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]).map(d => d.dir)),
 ]
 
+// Driving Obsidian from outside, to answer or change something there in the owner's place, is the owner's too. A command check
+// sees only the command: what a script file does, a click by coordinates and a write the plugin itself makes after such a click
+// are not seen, so this stops the direct ways only (docs/MANUAL.md).
+export const DRIVING = 'driving Obsidian to answer or change something there'
+const OBSIDIAN_CLI = /\bobsidian(\.exe|\.com)?["']?(\s+[\w:.-]+=\S*)*\s+(eval|command|dev:cdp)\b/i
+const DEBUG_PORT = /Runtime\.(evaluate|callFunctionOn)|Input\.dispatch\w*Event|webSocketDebuggerUrl|connectOverCDP|\/json\/(list|version)\b|devtools\/(page|browser)\//i
+const drivesObsidian = (text: string) =>
+  (/\bobs\.mjs\b/i.test(text) && /\beval\b/.test(text)) || OBSIDIAN_CLI.test(text) || (DEBUG_PORT.test(text) && /obsidian|app\.plugins|lgc-|lean-gate/i.test(text))
+// The owner's actions by name (approve, decline, allow a site, move to vault, a CLI change), or a change made to a control.
+const OWNERS_ACTION = /\bapprove(?!d)|\bdecline(?!d)|\bdeclined:|\ballow(?!ed)|move-?to-?vault|move:apply|saveSettings|\.cli\s*\([^)]*['"](set|use|edit|reset|forget|revoke|demote|confirm|--apply|--undo|--yes)['"]/i
+const CONTROL = /lean-gate-actions|lgc-card|mod-cta|data-key|\.lg-(?!tab)[\w-]+/
+const CHANGES = /\.click\s*\(|dispatchEvent|\.checked\s*=(?!=)|\.value\s*=(?!=)/
+// Programs that can reach the window; a command without one drives nothing, whatever it names (writing a script file, say).
+const DRIVERS = /^(node|bun|deno|python3?|py|curl|wscat|websocat|powershell|pwsh|obs|obsidian.*)$|^\$/
+const LOOKS = new Set(['grep', 'rg', 'findstr', 'select-string', 'sls', 'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'find', 'tree', 'get-content', 'gc', 'get-childitem', 'gci', 'sed', 'wc', 'diff'])
+function drivesForTheOwner(command: string): boolean {
+  const segs = allSegments(command).map(seg => {
+    const t = assignedCommand(exe(seg))
+    return { seg, n: progName(t[0]?.v ?? ''), a: t.slice(1) }
+  })
+  if (!segs.some(s => DRIVERS.test(s.n))) return false
+  // A heredoc's body is not a segment, so then the command is judged as typed; else searches and reads, which only name things, are left out.
+  const text = /<<(?!<)/.test(command)
+    ? command
+    : segs.filter(s => !((LOOKS.has(s.n) && onlyReads(s.n, s.a)) || (s.n === 'git' && gitReads(s.a)))).map(s => s.seg.map(x => x.v).join(' ')).join('\n')
+  return drivesObsidian(text) && (OWNERS_ACTION.test(text) || (CONTROL.test(text) && CHANGES.test(text)))
+}
+
 // cwd: the folder the session runs in. A relative name points from it, and from the folders a cd in the command then sets, so a write
 // that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. vaults: folders whose PROJECTS.md and RULES.md are the
 // owner's. shortcut: only the cd's of this command and the folder the engine reports are followed; upgrade if the engine ever lags
@@ -602,6 +631,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
   }
   const cmd = shellCommand(tool, input)
   if (cmd === undefined) return undefined
+  if (drivesForTheOwner(cmd)) return DRIVING
   const owned = vaults.map(v => norm(v).replace(/\/+$/, '').toLowerCase())
   const vaultOwned = (d: { dir: string; doc: string } | undefined) => d !== undefined && owned.includes(d.dir.toLowerCase())
   for (const { dir, seg } of walk(cmd, cwd, home)) {

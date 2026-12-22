@@ -112,7 +112,7 @@ test('P7: memory folders, the owner files, sign-in files and names a list file c
 })
 
 test('P7: the owner-only list is the gate\'s: by name anywhere, and anything under _lean', () => {
-  for (const p of ['C:/h/.claude/lean-gate.json', 'lean-projects.json', 'a/machine.json', 'x/setup-done', 'migrated-3.0', 'E:/ws/_lean/health.md', 'a\\_LEAN\\b', 'lean-gate.json.', 'lean-gate.json::$DATA']) expect(isOwnerFile(p)).toBe(true)
+  for (const p of ['C:/h/.claude/lean-gate.json', 'lean-projects.json', 'a/lean-good.json', 'a/machine.json', 'x/setup-done', 'migrated-3.0', 'E:/ws/_lean/health.md', 'a\\_LEAN\\b', 'lean-gate.json.', 'lean-gate.json::$DATA']) expect(isOwnerFile(p)).toBe(true)
   for (const p of ['C:/h/.claude/settings.json', 'lean-gate.json.bak-2026', 'x/lean-lean/a.md', 'machine.json.txt']) expect(isOwnerFile(p)).toBe(false)
 })
 

@@ -11,7 +11,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname } from 'node:path'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { gateOn, gateVal } from './gate-on.mjs'
+import { gateOn, ownerSettings, ownerVal } from './gate-on.mjs'
 
 const DAY = 24 * 3600 * 1000
 // The rule STALE_DAYS of core/standards.ts: a nudge is for more than this many days.
@@ -263,13 +263,53 @@ const ROUTING_CARD = `lean-gate routing card (counts as the skill loaded; read S
 - The gate and the user's own rules outrank the guides. Never delete (archive). Confirm anything outward-facing.
 `
 
+// E15: when to grill (grill.when) and where the answers go (grill.docs), one line for the session.
+const GRILL = {
+  off: 'never; do not start one',
+  asked: 'only when the person asks (/lean-gate:grill)',
+  fuzzy: 'grill a loose request before building it (/lean-gate:grill)',
+  plans: 'grill before every plan (/lean-gate:grill)',
+}
+export const grillLine = ({ when, docs }) =>
+  `lean-gate grilling (grill.when ${when}): ${GRILL[when]}.${when === 'off' ? '' : docs ? ' Settled answers go into the plan and the glossary.' : ' Keep the answers in the chat.'}`
+
 // The text so far, as the shell's main printed it: a line at a time, and what a command printed as it printed it.
 let out = ''
 const echo = line => {
   out += `${line}\n`
 }
 
-async function build(src, started) {
+// 5.0 (E4, E7), which the shell hook had no part in: the mistakes in the vault's settings files, said at a start, and the answers
+// to requests filed from this folder that their session has not taken (it may have ended). Those stay for it, and are marked told.
+async function fromVault(claude, session, fresh) {
+  const { leanFor } = await import(core('vault-cli.mjs'))
+  const { vault, problems } = leanFor(process.cwd())
+  if (vault === undefined) return
+  if (fresh) {
+    for (const p of problems.slice(0, 3)) echo(`lean-gate: a mistake in the settings, so the last good value counts: ${p.file}:${p.line}: ${p.message}`)
+    if (problems.length > 3) echo('lean-gate: there are more settings mistakes: lean-gate settings check lists them all.')
+  }
+  const dir = `${claude}/lean-gate/pending`
+  if (!isDir(dir)) return
+  const { parseRequest, isRequestId } = await import(core('dist/request.js'))
+  const { gateNorm } = await import(core('shell-helpers.mjs'))
+  for (const name of readdirSync(dir).sort()) {
+    const m = /^([A-Za-z0-9-]+)\.request-([a-z0-9-]+)\.txt$/.exec(name)
+    const file = `${dir}/${name}`
+    if (m === null || m[1] === session || !isRequestId(m[2]) || isFile(`${file}.told`) || Date.now() - (stat(file)?.mtimeMs ?? 0) > 7 * DAY) continue
+    try {
+      const r = parseRequest(readFileSync(`${vault}/_lean/requests/${m[2]}.md`, 'utf8'))
+      if (r === undefined || gateNorm(r.from) !== gateNorm(process.cwd())) continue
+      // eslint-disable-next-line no-control-regex -- the control bytes are what this removes
+      echo(readFileSync(file).subarray(0, 2000).toString('utf8').replace(/[\x00-\x1f]/g, ''))
+      writeFileSync(`${file}.told`, '')
+    } catch {
+      // the request or its answer cannot be read: left for another start
+    }
+  }
+}
+
+async function build(src, started, session) {
   const root = process.env.CLAUDE_PLUGIN_ROOT || slash(pluginDir)
   const home = process.env.HOME || homedir()
   const claude = process.env.CLAUDE_CONFIG_DIR || `${home}/.claude`
@@ -278,6 +318,12 @@ async function build(src, started) {
   const fresh = src !== 'resume' && src !== 'compact'
 
   echo('lean-gate (always on): read the index and state file first (in a tracker folder, run its start command instead); `lean-gate map` before big files; keep the state file current; reviews are a release gate (`lean-gate review-scope`); WordPress, WooCommerce, Bricks and block-editor code follows WORDPRESS.md.')
+  try {
+    const { workStyle } = await import(core('dist/leanfile.js'))
+    echo(grillLine(workStyle(ownerSettings(claude)).grill))
+  } catch {
+    // the settings cannot be read: the grill skill says when
+  }
 
   const php = phpFiles()
   if (php.some(name => fileHas(name, 'Plugin Name:')) || fileHas('style.css', 'Theme Name:') || isFile('wp-config.php') || isFile('wp-config-sample.php') || fileHas('composer.json', 'wordpress') || fileHas('composer.json', 'woocommerce')) {
@@ -331,6 +377,11 @@ async function build(src, started) {
   if (!isFile(`${lg}/setup-done`) && !isFile(`${claude}/lean-gate.json`)) {
     echo('lean-gate: first run on this machine. lean-gate setup shows the setup (how careful, the task tracker, the tools on this machine); --yes does it.')
   }
+  try {
+    await fromVault(claude, session, fresh)
+  } catch {
+    // no vault, or it cannot be read: nothing to tell
+  }
   // D9: the settings repo, when set up, fast-forwards at startup (never past the budget; prints only on a change or failure).
   if (fresh && isDir(`${lg}/settings-repo/.git`)) out += cli(['sync', 'pull', '--quiet'], started)
   // Toolchains (D12): tools the owner confirmed after a machine scan join the PATH of this session's shell.
@@ -363,7 +414,7 @@ async function build(src, started) {
 
   // The lean-gate skill itself in project folders (inProject in hooks/register.tsx), so no session edits code before it; the gate's
   // lean-gate-first rule counts the marker line as a load. A project: one of these files here, scope set to everywhere, or a registered folder.
-  let project = ['AGENTS.md', 'CLAUDE.md', '.git', 'README.md', 'package.json', 'composer.json'].some(name => stat(name) !== undefined) || gateVal(`${claude}/lean-gate.json`, 'scope') === '"everywhere"'
+  let project = ['AGENTS.md', 'CLAUDE.md', '.git', 'README.md', 'package.json', 'composer.json'].some(name => stat(name) !== undefined) || ownerVal('scope', undefined, `${claude}/lean-gate.json`) === 'everywhere'
   if (!project) {
     try {
       const { gateNorm, registeredProjects } = await import(core('shell-helpers.mjs'))
@@ -385,10 +436,12 @@ async function main() {
   if (!gateOn('startup_notes')) return false
   const started = Date.now()
   // startup, resume, clear or compact; a resumed transcript already holds the skill text. The last "source" of the first line, as the shell read it.
-  const src = /^[^\n]*"source"[ \t\r\v\f]*:[ \t\r\v\f]*"([a-z]*)"/.exec(await firstLine(STDIN_WAIT))?.[1] ?? ''
+  const first = await firstLine(STDIN_WAIT)
+  const src = /^[^\n]*"source"[ \t\r\v\f]*:[ \t\r\v\f]*"([a-z]*)"/.exec(first)?.[1] ?? ''
+  const session = /"session_id"\s*:\s*"([A-Za-z0-9-]*)"/.exec(first)?.[1] ?? ''
   tidy(stateDir(), process.env.CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR || `${stateDir()}/sessions`)
   try {
-    await build(src, started)
+    await build(src, started, session)
   } catch {
     // the lines printed before the failure stand
   }

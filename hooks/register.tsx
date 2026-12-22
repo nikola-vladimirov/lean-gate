@@ -65,12 +65,14 @@ import {
   isRunner,
   runnerSections,
   parseJson,
+  parseStrict,
   releaseAction,
   readsPrivateInstructions,
 } from './gate'
 import type { Config, Release, RoutingKey } from './gate'
-import { isLevel, layerPhrases, LEVEL_WORD, loadLayers, maxLevel, resolveLevels } from '../core/rules'
+import { layerPhrases, LEVEL_WORD, loadLayers, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
+import { ponytailLevel, ponytailPlugin, ponytailState } from '../core/settings'
 import { findRemote, modeLayer, modeText, resolveMode, OUTSIDE, OUTSIDE_KIND } from '../core/modes'
 import type { ModeChoice } from '../core/modes'
 import { LEAN_DIR, ownerVault, vaultCandidates, vaultFor, withLean } from '../core/vault'
@@ -217,10 +219,12 @@ const vaultOf = async ($: EngineInterface) => vaultAt($, norm(await $.session.cw
 async function leanValues($: EngineInterface, claude: string, vault: string): Promise<Record<string, unknown>> {
   const files = Object.fromEntries(await Promise.all(Object.keys(LEAN_FILES).map(async n => [n, await readText($, `${vault}/${LEAN_DIR}/${n}`)] as const)))
   const file = `${claude}/lean-gate/lean-good.json`
-  const all = parseJson((await readText($, file)) ?? '')
-  const before = asObj(all[vault])
+  const kept = await readFile($, file)
+  const all = kept.kind === 'ok' ? parseStrict(kept.text) : {}
+  const before = asObj(all?.[vault])
   const { settings, good } = readLean(files, before)
-  if (JSON.stringify(good) !== JSON.stringify(before)) await $.fs.write(file, `${JSON.stringify({ ...all, [vault]: good }, null, 2)}\n`).catch(() => undefined)
+  // Not over a file that could not be read or parsed: that would drop the values it keeps for every vault.
+  if (kept.kind !== 'error' && all !== undefined && JSON.stringify(good) !== JSON.stringify(before)) await $.fs.write(file, `${JSON.stringify({ ...all, [vault]: good }, null, 2)}\n`).catch(() => undefined)
   return settings
 }
 
@@ -235,6 +239,18 @@ const layers = async ($: EngineInterface) => {
     global: vault === undefined ? global : withLean(global, await leanValues($, claude, vault)),
     project: parseJson(await text(`${norm(await $.session.cwd())}/.lean-gate.json`)),
   }
+}
+
+// 5.0 E15: code is about to be edited without ponytail although the owner's level is not off. scripts/ponytail.mjs writes the
+// session's level at its start, so no state file means its rules never reached this session; while the separate plugin is
+// on, that plugin's own flag says it.
+async function ponytailMissing($: EngineInterface): Promise<boolean> {
+  const claude = await claudeDir($)
+  const { global, project } = await layers($)
+  if (ponytailLevel(global, project) === 'off') return false
+  if (ponytailPlugin(await readText($, `${claude}/settings.json`))) return ((await readText($, `${claude}/.ponytail-active`))?.trim() ?? 'off') === 'off'
+  const session = String(await $.session.id()).replace(/[^A-Za-z0-9-]/g, '')
+  return ponytailState(await readText($, `${claude}/lean-gate/ponytail/${session}`)) === undefined
 }
 
 // The rule files (hard, global, group folders, packs, AGENTS.md; core/rules.ts) for this folder, kept 30 s so a burst of tool
@@ -295,15 +311,8 @@ async function loadConfig($: EngineInterface): Promise<Config> {
   for (const k of Object.keys(c.agent_caps) as (keyof typeof c.agent_caps)[]) c.agent_caps[k] = tight(g.agent_caps[k], c.agent_caps[k])
   c.delegate_after_lead_calls = Math.min(g.delegate_after_lead_calls, c.delegate_after_lead_calls)
   c.rules = tightenOnly(g.rules, c.rules).levels
-  const r = resolveLevels(c.rules, await ruleLayers($).catch(() => []), id => id in c.rules)
-  // D62: the owner's own levels (`_lean/`, the global file) rank above packs, so the owner can lower what a pack raised; a
-  // project's raise and a hard floor still hold.
-  const raised = asObj(projectLayer(project).rules)
-  for (const [k, v] of Object.entries(asObj(global.rules))) {
-    if (!(k in r.levels) || !isLevel(v)) continue
-    r.levels[k] = maxLevel(maxLevel(v, isLevel(raised[k]) ? raised[k] : 'off'), r.hardFloor[k] ?? 'off')
-  }
-  c.rules = r.levels
+  // The owner's own levels (`_lean/`, the global file) win over every layer, packs included; a project's raise still holds.
+  c.rules = resolveLevels(c.rules, await ruleLayers($).catch(() => []), id => id in c.rules, asObj(global.rules), asObj(projectLayer(project).rules)).levels
   return c
 }
 
@@ -661,7 +670,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
 
   if (isLead && (tool === 'Edit' || tool === 'Write')) {
     const path = norm(String(rec.file_path ?? ''))
-    if (CODE_EDITED.test(path) && effective(cfg, 'ponytail-active') !== 'off' && ((await readText($, `${await claudeDir($)}/.ponytail-active`))?.trim() ?? 'off') === 'off') {
+    if (CODE_EDITED.test(path) && effective(cfg, 'ponytail-active') !== 'off' && (await ponytailMissing($))) {
       const deny = await trip($, mem, cfg, 'ponytail-active', `ponytail is off: ${base(path)}`, STOPS['ponytail-active']())
       if (deny !== undefined) return deny
     }

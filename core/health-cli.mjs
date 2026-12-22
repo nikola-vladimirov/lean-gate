@@ -591,7 +591,7 @@ function fixDuplicateTools(env) {
   for (const k of keys) json.enabledPlugins[k] = false
   if (read(file) !== text) throw new Refusal(`${file} changed while it was being read; run the Fix again`)
   writeAtomic(file, `${JSON.stringify(json, null, 2)}\n`)
-  console.log(`Switched off ${keys.join(', ')} in ${file} (lean-gate carries its own copy). It takes effect in the next session.`)
+  console.log(`Switched off ${keys.join(', ')} in ${file} (lean-gate has its own). It takes effect in the next session.`)
   console.log(`  backup: ${backup}`)
   console.log(`  to undo: copy ${backup} over ${file}`)
 }

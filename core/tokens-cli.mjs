@@ -223,14 +223,15 @@ export async function runTokens(args) {
   }
 }
 
-// What the ponytail hook prints at session start, in characters: the vendored hook runs through scripts/run-vendor.mjs in a scratch
-// home, so the measurement never touches the real ponytail flag or settings.
+// What the ponytail hook prints at session start, in characters: it runs in a scratch home, so the measurement never touches a
+// real session's level or the person's settings.
 function ponytailChars() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-gate-ponytail-'))
   try {
-    const run = spawnSync(process.execPath, [`${pluginRoot}/scripts/run-vendor.mjs`, 'ponytail', 'ponytail/hooks/ponytail-activate.js'], {
-      env: { ...process.env, HOME: scratch, USERPROFILE: scratch, CLAUDE_CONFIG_DIR: scratch, CLAUDE_PLUGIN_ROOT: pluginRoot },
-      stdio: ['ignore', 'pipe', 'ignore'],
+    const run = spawnSync(process.execPath, [`${pluginRoot}/scripts/ponytail.mjs`, 'start'], {
+      env: { ...process.env, HOME: scratch, USERPROFILE: scratch, CLAUDE_CONFIG_DIR: scratch },
+      input: '{"session_id":"lean-gate-tokens"}',
+      stdio: ['pipe', 'pipe', 'ignore'],
       shell: false,
       windowsHide: true,
       timeout: 20000,

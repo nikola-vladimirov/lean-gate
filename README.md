@@ -40,7 +40,7 @@ Contents table below: open only the section you need.
 
 - **New projects** start with a short index, a plan whose phases are gates with acceptance checks, and a 20-line state file. Any fresh session can pick the project up for about 1 to 2k tokens.
 - **Decision frontier.** `lean-gate frontier` lists the open decisions whose prerequisites are settled, so each grilling round asks exactly those, and shows what waits on them (`needs D<n>` in a decision).
-- **Grilling for loose ideas.** A loosely described project is interviewed in rounds: every question that can be asked now, numbered, each with a recommended answer that "yes" accepts. Facts are looked up by a cheap subagent instead of asked; questions only a prototype can answer become prototype tasks. It ends when every decision is settled and you confirm.
+- **Grilling for loose ideas.** A loosely described project is interviewed in rounds: every question that can be asked now, numbered, each with a recommended answer that "yes" accepts. Facts are looked up by a cheap subagent instead of asked; questions only a prototype can answer become prototype tasks. It ends when every decision is settled and you confirm. `grill.when` in `_lean/general.md` says when it starts on its own, and `ponytail.level` how short the code is built.
 - **Grilling with docs for fuzzy changes** in an existing project: the same interview, checked against the code. Vague or clashing words are challenged, settled terms go into a glossary the moment they settle, and every decision lands in the plan, with the reasons for the hard-to-reverse ones.
 - **Projects already under way** get a plan reconstructed from their code, git tags and docs: released versions become finished phases, current work becomes the open ones, and only real gaps are asked about. Existing file names and doc locations stay, and nothing lands in a folder that ships.
 
@@ -191,7 +191,7 @@ Board environment variables: `LEAN_BOARD` is the board file (default: `docs/BOAR
 
 ## Minimal install (low context)
 
-The skill and the `lean-gate` command work without any hooks. The hooks are the entries in `hooks/hooks.json` (SessionStart, PostToolUse, UserPromptSubmit, SessionEnd). Without them you lose the standing rules at session start, the newest-draft line, the em-dash and guard hints, the context nudge and the session-end draft. Use `lean-gate tokens` to see what the session start costs against its 1500-token budget. To run without hooks, keep a local copy of the plugin and empty the `hooks` object there.
+The skill and the `lean-gate` command work without any hooks. The hooks are the entries in `hooks/hooks.json` (SessionStart, SubagentStart, PostToolUse, UserPromptSubmit, SessionEnd). Without them you lose the standing rules at session start, ponytail, the newest-draft line, the em-dash and guard hints, the context nudge and the session-end draft. Use `lean-gate tokens` to see what the session start costs against its 1500-token budget. To run without hooks, keep a local copy of the plugin and empty the `hooks` object there.
 
 ## Settings
 
@@ -228,7 +228,7 @@ Lessons go to the plugin's data folder (`~/.claude/plugins/data/lean-gate-*/LESS
 
 ## Credits
 
-Grilling is adapted from Matt Pocock's [grilling, grill-with-docs and domain-modeling skills](https://github.com/mattpocock/skills) (MIT; notice in `LICENSE`).
+Grilling and ponytail are lean-gate's own texts and code; the ideas come from Matt Pocock's [grilling, grill-with-docs and domain-modeling skills](https://github.com/mattpocock/skills) and Dietrich Gebert's [ponytail](https://github.com/DietrichGebert/ponytail) (both MIT; notices in `LICENSE`).
 
 ## License
 

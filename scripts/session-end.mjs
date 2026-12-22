@@ -7,7 +7,7 @@ import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gateOn, gateVal, hook, readInput, sessionOf, str } from './gate-on.mjs'
+import { gateOn, hook, leanSettings, ownerVal, readInput, sessionOf, str } from './gate-on.mjs'
 import { userMessages } from './transcript.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -53,5 +53,5 @@ hook(() => {
   // D26: decision and state notes go to the project's plan and state files, drafts the state file already covers are archived.
   // Quiet and fail-open: the next session reads the result in those files.
   const config = `${process.env.CLAUDE_CONFIG_DIR || `${process.env.HOME || homedir()}/.claude`}/lean-gate.json`
-  if (gateVal(config, 'mode') !== '"off"') cli(['memory-cmd', 'merge', '--apply', '--quiet'], cwd, 5000, 'ignore')
+  if (ownerVal('mode', leanSettings(cwd), config) !== 'off') cli(['memory-cmd', 'merge', '--apply', '--quiet'], cwd, 5000, 'ignore')
 })
