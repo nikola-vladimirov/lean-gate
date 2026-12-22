@@ -259,13 +259,17 @@ test('terminal: without the Terminal plugin a run stays in the background, is re
   const tools = createTerminalTools(app)
   const win = process.platform === 'win32'
   process.env.ANTHROPIC_API_KEY = 'marker-not-a-key' // security-ok: a made-up marker, to see that it does not reach the shell
-  const first = await tools.run('a', { cwd: process.cwd(), title: 'exit', command: win ? 'Write-Output "key=[$env:ANTHROPIC_API_KEY]"; cmd /c exit 3' : 'echo "key=[$ANTHROPIC_API_KEY]"; exit 3' })
+  const noisy = 'Write-Output "key=[$env:ANTHROPIC_API_KEY]"; Write-Warning careful; Write-Error boom; Write-Output \'a "b" c\\\'; cmd /c exit 3'
+  const first = await tools.run('a', { cwd: process.cwd(), title: 'exit', command: win ? noisy : 'echo "key=[$ANTHROPIC_API_KEY]"; exit 3' })
   assert.equal(first.where, 'background')
   const read = async (id: string) => (await tools.read('a', id, 50)) ?? assert.fail('no run')
   await until(async () => (await read(first.id)).info.state !== 'running')
   const done = await read(first.id)
   assert.deepEqual({ state: done.info.state, exit: done.info.exit }, { state: 'done', exit: 3 })
   assert.match(done.text, /key=\[\]/)
+  // warnings and errors arrive as text, not as PowerShell's XML, and quotes and a last backslash arrive whole
+  if (win) for (const part of [/WARNING: careful/, /WriteErrorException/,/a "b" c\\/]) assert.match(done.text, part)
+  assert.doesNotMatch(done.text, /CLIXML|<Objs/)
   assert.equal(await tools.read('b', first.id, 10), undefined)
   assert.deepEqual(tools.list('b'), [])
   const long = await tools.run('a', {

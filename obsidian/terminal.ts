@@ -44,8 +44,10 @@ export function shellLaunch(platform: string, command: string, o: { ticket?: str
       '',
       '$ok = $?; if (-not $ok) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }',
     ].join('\n')
-    // Encoded, so no quoting rule on the way can change the command.
-    return { executable: 'powershell.exe', args: ['-NoLogo', '-NoProfile', ...(o.interactive ? [] : ['-NonInteractive']), '-OutputFormat', 'Text', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] }
+    // A tab gets the script encoded, so no quoting rule on the way can change it. Without a console PowerShell writes an
+    // encoded script's warnings and errors as XML, so a background run gets it as text: one argument, quoted by node.
+    const body = o.interactive ? ['-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] : ['-Command', script]
+    return { executable: 'powershell.exe', args: ['-NoLogo', '-NoProfile', ...(o.interactive ? [] : ['-NonInteractive']), '-OutputFormat', 'Text', ...body] }
   }
   const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
   const script = [

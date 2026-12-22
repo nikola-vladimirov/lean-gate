@@ -120,8 +120,23 @@ function clickOnPage(o: { ref: number; x: number; y: number; host: string }): { 
   return {}
 }
 
+// Enter as the page hears it. A real key reaches the web viewer only while the Obsidian window has the keyboard, so the
+// page gets the same events, and where Enter would send a form, the form is sent the way the browser sends it. Runs in the page.
+// shortcut: these events are not "trusted", so a page that answers only a real key press ignores them; use real input then.
+export function pressEnter(field: Element, view: Window & typeof globalThis): void {
+  const init = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true }
+  const press = (type: string): boolean => field.dispatchEvent(new view.KeyboardEvent(type, init))
+  const form = field.localName === 'input' ? (field as HTMLInputElement).form : null
+  if (press('keydown') && press('keypress') && form !== null) {
+    const button = Array.from(form.elements).find(e => (e as HTMLButtonElement).type === 'submit') as HTMLButtonElement | undefined
+    if (button === undefined) form.requestSubmit()
+    else button.click()
+  }
+  press('keyup')
+}
+
 // Looks at the field the keys would really go to and writes into it in one go, so nothing can move the focus in between.
-function typeInto(refusal: (f: Field) => string | undefined, o: { text: string; ref: number; host: string }): { problem?: string } {
+function typeInto(refusal: (f: Field) => string | undefined, enter: typeof pressEnter, o: { text: string; ref: number; host: string; submit: boolean }): { problem?: string } {
   const no = (problem: string): { problem: string } => ({ problem })
   if (location.host !== o.host) return no('The page moved to another site. Nothing was typed.')
   if (o.ref > 0) {
@@ -164,6 +179,7 @@ function typeInto(refusal: (f: Field) => string | undefined, o: { text: string; 
   }
   if (o.text === '') doc.execCommand('delete')
   else if (!doc.execCommand('insertText', false, o.text)) return no('The page did not take the text.')
+  if (o.submit) enter(f, view)
   return {}
 }
 
@@ -176,7 +192,6 @@ interface Webview extends HTMLElement {
   loadURL(url: string): Promise<void>
   getWebContentsId(): number
   capturePage(): Promise<Picture>
-  sendInputEvent(event: Record<string, unknown>): unknown
 }
 interface Picture {
   isEmpty(): boolean
@@ -357,14 +372,10 @@ export function createBrowserTools(app: App): BrowserTools {
 
     async type(key, input, host) {
       const view = await page(open(key))
-      const args = JSON.stringify({ text: input.text, ref: input.ref ?? 0, host })
-      const out = await look<{ problem?: string }>(view, `(${typeInto.toString()})(${fieldRefusal.toString()}, ${args})`)
+      const args = JSON.stringify({ text: input.text, ref: input.ref ?? 0, host, submit: input.submit === true })
+      const out = await look<{ problem?: string }>(view, `(${typeInto.toString()})(${fieldRefusal.toString()}, ${pressEnter.toString()}, ${args})`)
       if (out.problem !== undefined) throw new Error(out.problem)
-      if (input.submit === true) {
-        // A real Enter goes to the field that has the page's focus, without taking the owner's keyboard.
-        for (const type of ['keyDown', 'char', 'keyUp']) void view.sendInputEvent({ type, keyCode: type === 'char' ? '\r' : 'Return' })
-        await settle(view)
-      }
+      if (input.submit === true) await settle(view)
     },
 
     forget(key) {
