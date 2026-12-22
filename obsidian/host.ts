@@ -9,7 +9,7 @@ import { isAbsolute, join, normalize, resolve } from 'path'
 import { envFor, importAgentClient } from './agents'
 import { cacheKey, getAnswer, putAnswer } from './answer-cache'
 import { readAppRecords } from './app-records'
-import type { Chat, ChatAgent, ChatEvent, ChatInfo, ConfirmSpec, ConversationApi, Conversations, Engine, Limits, McpServerSpec, OpenOptions, Pool, SessionRow, SideSessions, ToolServer, Turn } from './chat-types'
+import type { Chat, ChatAgent, ChatEvent, ChatInfo, ConfirmSpec, ConversationApi, Conversations, Engine, Limits, McpServerSpec, OpenOptions, Pool, SessionRow, SideSessions, ToolServer, Turn, WorkStyle } from './chat-types'
 import { CHAT_VIEW, ChatView, type HeldChats, type PaneHost } from './chat-view'
 import { safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
@@ -19,6 +19,7 @@ import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as le
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
 import { mergeSessions, type AppRecord } from './sessions'
+import { workStyleNow } from './settings-io'
 
 const HANDOFF_CHARS = 6000
 const TITLE_CHARS = 200
@@ -529,6 +530,11 @@ export class Host implements PaneHost {
   }
 
   // ---- The answer cache: a note of this vault only, keyed by its saved time when the question was asked, so an edit makes it a miss
+
+  // The owner's ponytail and grill settings, read fresh as a chat starts.
+  workStyle(): WorkStyle {
+    return workStyleNow(this.b.vaultPath())
+  }
 
   noteMtime(notePath: string): number | undefined {
     const file = this.b.app.vault.getAbstractFileByPath(notePath)

@@ -1,4 +1,4 @@
-// The few things the panes do with the machine: run the lean-gate command, ask a server on this PC, read the start of a file, look
+// The few things the pane does with the machine: run the lean-gate command, ask a server on this PC, read the start of a file, look
 // for a file. No obsidian import, so the tests run them for real. The command is always a program and an argument list, never a
 // shell string.
 import { execFile } from 'child_process'

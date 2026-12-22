@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { checkLine, noBom, parseBoardExport, parseContract, parseHealth, parseJobList, parseProjectStatus, parseRunnerList, parseScanStatus } from './parse'
+import { checkLine, noBom, parseBoardExport, parseContract, parseHealth, parseJobList, parseRunnerList, parseScanStatus } from './parse'
 
 test('P5: job list lines become rows; the empty message, junk and a name that is not a job folder are skipped', () => {
   const text = [
@@ -99,14 +99,6 @@ test('P5: before any scan there are no tools and no models, and a message from t
   expect(parseScanStatus('no scan yet: run lean-gate scan\n')).toEqual({ scanned: false, models: [], tools: [] })
   expect(parseScanStatus('')).toEqual({ scanned: false, models: [], tools: [] })
   expect(parseScanStatus('models: 0 usable\n')).toEqual({ scanned: true, models: [], tools: [] })
-})
-
-test('P5: project status gives whether lean-gate knows the folder and how careful it is', () => {
-  expect(parseProjectStatus('folder: C:/vault/shop\nregistered: no\nmode: Lean (the default mode)\npacks: none\nmarker: none')).toEqual({ registered: false, mode: 'Lean', modeWhy: 'the default mode' })
-  expect(parseProjectStatus('folder: C:/vault/shop\nregistered: yes, as shop (C:/vault/shop)\nmode: Mine (folder)\n')).toEqual({ registered: true, mode: 'Mine', modeWhy: 'folder' })
-  expect(parseProjectStatus('registered: no; inside vault (C:/vault): register this folder on its own with lean-gate project setup\nmode: Quality')).toEqual({ registered: false, inside: 'vault', mode: 'Quality' })
-  expect(parseProjectStatus('registered: no\nmode: none (nothing maps this folder, and there is no default mode)')).toEqual({ registered: false })
-  expect(parseProjectStatus('lean-gate project: C:/x is not a folder')).toEqual({ registered: false })
 })
 
 const BOARD = [

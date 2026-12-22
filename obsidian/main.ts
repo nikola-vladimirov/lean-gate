@@ -1,24 +1,24 @@
 // lean-gate's Obsidian plugin (4.0 P5): the vault as the control room. It never changes lean-gate's own settings files. Everything it
 // does goes through the lean-gate command (an argument list, never a shell string) and shows what the command printed; the
 // choices that are the owner's stay buttons the owner presses. Desktop only.
-import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, TFolder, type App, type WorkspaceLeaf } from 'obsidian'
+import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian'
 import { homedir } from 'os'
 import { keysInEnv } from './agents'
 import { APP_RECORDS_DEFAULT } from './app-records'
-import { createEngine } from './chat'
-import type { ChatAgent, Engine } from './chat-types'
-import { CHAT_VIEW, ChatView } from './chat-view'
-import { Host, ask, defaultClaudeExe, type HostBacking } from './host'
-import { capOf, configOf, configWords, readChat, withCap, withoutConfig, type ChatData, type ChatSettings } from './host-parts'
+import { createBrowserTools } from './browser'
+import type { Engine } from './chat-types'
+import { CHAT_VIEW, ChatView, SESSIONS_VIEW, SessionsRedirect } from './chat-view'
+import { HOME_VIEW, HomeView, registerOldViews, type HomeTab } from './home'
+import { askFix, askWhy } from './home-ui'
+import { Host, type HostBacking } from './host'
+import { readChat, type ChatData, type ChatSettings } from './host-parts'
 import {
   DEFAULT_SETTINGS,
   LIST_HEALTH,
   LIST_HELPERS,
   LIST_JOBS,
   LIST_MODELS,
-  LIST_PROJECTS,
   LIST_RUNS,
-  byLower,
   clip,
   filterMatchers,
   fixShown,
@@ -33,6 +33,7 @@ import {
   onPath,
   oneLine,
   placeholderTitle,
+  plural,
   probeFor,
   readSettings,
   resolveWhere,
@@ -44,12 +45,14 @@ import {
   type Settings,
   type VaultIndex,
   type Verdict,
-  vaultProjects,
 } from './lean'
 import { parseBoardExport, parseHealth, parseJobList, parseRunnerList, parseScanStatus, type Helper, type HealthFinding, type HealthReport, type JobRow, type RunRow, type Tool } from './parse'
 import { isFile, probe, readHead, run, shown, type Result } from './run'
-import { SESSIONS_VIEW, SessionsView } from './sessions-view'
-import { PANES, askFix, askWhy, NOW } from './views'
+import { SiteList, vaultSiteIo } from './sites'
+import { createTerminalTools } from './terminal'
+import { createToolServer } from './tools-server'
+import { parseRequest } from '../core/request'
+import { LEAN_DIR } from '../core/vault'
 
 const CLI_MS = 60_000
 // A job can take a while: the helper has its own limits, and this is only the last stop. A Fix that zips a big folder is the same.
@@ -72,24 +75,36 @@ export interface Placeholder {
   path: string
   title: string
 }
-// The last Fix pressed in the Health pane: which finding, how it ended and what it printed.
+// The last Fix pressed on the Health tab: which finding, how it ended and what it printed.
 export interface FixResult {
   title: string
   shown: FixShown
   text: string
 }
 
+// The chat engine, with the protocol library it brings, is loaded at its first use, not with the plugin.
+function lazyEngine(): Engine {
+  let engine: Engine | undefined
+  let loading: Promise<Engine> | undefined
+  const get = (): Promise<Engine> => (loading ??= import('./chat').then(m => (engine = m.createEngine())))
+  return {
+    start: async options => (await get()).start(options),
+    list: async (agent, env, cwd) => (await get()).list(agent, env, cwd),
+    stopAll: () => engine?.stopAll(),
+  }
+}
+
 export default class LeanGatePlugin extends Plugin implements HostBacking {
   options: Settings = { ...DEFAULT_SETTINGS }
-  // The helper picked in the Inspector for the next run; empty is the usual order.
+  // The helper picked on the Work tab for the next run; empty is the usual order.
   model = ''
-  // The answer of the last Fix, kept here so the Health pane draws it again after it reads the list anew. The pane's Dismiss clears it.
+  // The answer of the last Fix, kept here so the Health tab draws it again after it reads the list anew. Dismiss clears it.
   fixed: FixResult | undefined
   // The chat: its settings and its saved data share data.json with the two paths above. The host reads them from here at every use, and
   // onload replaces them with what was saved; they are declared before the host that is built from them.
   chatSettings: ChatSettings = readChat(undefined, APP_RECORDS_DEFAULT).settings
   chatData: ChatData = readChat(undefined, APP_RECORDS_DEFAULT).data
-  chatEngine: Engine = createEngine()
+  chatEngine: Engine = lazyEngine()
   readonly chatHost: Host = new Host(this)
   private busy = new Set<string>()
   private listeners = new Set<() => void>()
@@ -98,6 +113,12 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   private writes: Promise<void> = Promise.resolve()
   // The note the chat's wait was last told about, so a click on a pane that is not a note does not restart it.
   private seen: string | undefined
+  // What waits on the owner: unanswered requests and chats that ask. Shown on the ribbon icon and on the Home tab.
+  waiting = 0
+  private ribbon: HTMLElement | undefined
+  private counting: number | undefined
+  private followed = new WeakSet<object>()
+  private chatPaneCount = 0
 
   override async onload(): Promise<void> {
     const saved: unknown = await this.loadData()
@@ -106,12 +127,22 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     const chat = readChat(saved, APP_RECORDS_DEFAULT)
     this.chatSettings = chat.settings
     this.chatData = chat.data
-    for (const pane of PANES) {
-      this.registerView(pane.type, leaf => pane.make(leaf, this))
-      this.addCommand({ id: `open-${pane.id}`, name: `Open ${pane.name}`, callback: () => void this.reveal(pane.type) })
+    this.registerView(HOME_VIEW, leaf => new HomeView(leaf, this))
+    registerOldViews(this)
+    const open = (id: string, name: string, tab: HomeTab, scroll = ''): void => {
+      this.addCommand({ id, name, callback: () => this.tell(this.showHome(tab, scroll)) })
     }
+    open('open-now', 'Open Home', 'home')
+    open('open-projects', 'Open Projects', 'projects')
+    open('open-running', 'Open Work', 'work')
+    open('open-inspector', 'Show the open job', 'work', 'open-job')
+    open('open-providers', 'Show helpers', 'work', 'helpers')
+    open('open-settings', 'Open Settings', 'settings')
+    open('open-health', 'Open Health', 'health')
     this.addCommand({ id: 'run-this-job', name: 'Run this job', callback: () => void this.runOpenJob() })
-    this.addRibbonIcon('inbox', 'lean-gate: what waits on you', () => void this.reveal(NOW))
+    this.ribbon = this.addRibbonIcon('inbox', 'lean-gate: what waits on you', () => this.tell(this.showHome('home')))
+    this.ribbon.addClass('lg-ribbon')
+    this.followWaiting()
     this.addSettingTab(new LeanGateSettings(this.app, this))
     try {
       this.startChat()
@@ -125,10 +156,31 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   private startChat(): void {
     const { workspace } = this.app
     this.chatHost.setNoteDelay(this.chatSettings.noteDelaySec)
+    // The tools a chat gets inside Obsidian (web viewer, terminal, side sessions). The server listens only once a chat asks for it.
+    const terminal = createTerminalTools(this.app)
+    this.addCommand({
+      id: 'stop-background-runs',
+      name: "Stop the chat's background runs",
+      callback: () => {
+        const stopped = terminal.stopBackground()
+        new Notice(stopped === 0 ? 'No background run is going.' : `Stopped ${plural(stopped, 'background run')}.`)
+      },
+    })
+    this.chatHost.useTools(
+      createToolServer({
+        app: this.app,
+        sites: new SiteList(vaultSiteIo(this.app)),
+        browser: createBrowserTools(this.app),
+        terminal,
+        sessions: this.chatHost.sideSessions,
+        confirm: (key, spec) => this.chatHost.confirmIn(key, spec),
+        notify: text => void new Notice(text),
+      }),
+    )
     this.registerView(CHAT_VIEW, leaf => new ChatView(leaf, this.chatHost))
-    this.registerView(SESSIONS_VIEW, leaf => new SessionsView(leaf, this.chatHost))
+    this.registerView(SESSIONS_VIEW, leaf => new SessionsRedirect(leaf, this.chatHost))
     this.addCommand({ id: 'new-chat', name: 'New chat', callback: () => this.tell(this.chatHost.openChat({})) })
-    this.addCommand({ id: 'open-sessions', name: 'Open sessions', callback: () => void this.reveal(SESSIONS_VIEW) })
+    this.addCommand({ id: 'open-sessions', name: 'Show chats', callback: () => this.tell(this.chatHost.showList()) })
     this.addCommand({
       id: 'ask-about-note',
       name: 'Ask about this note',
@@ -225,6 +277,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 
   override onunload(): void {
     window.clearTimeout(this.later)
+    window.clearTimeout(this.counting)
     this.chatHost.dispose()
     this.chatEngine.stopAll()
     void this.flush()
@@ -280,17 +333,6 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 
   async index(): Promise<VaultIndex> {
     return indexVault(this.app.vault.getMarkdownFiles().map(f => f.path), filterMatchers(await this.excludedFiles()))
-  }
-
-  // The Projects pane's folders: every registered project inside the vault (`lean-gate project list`) and every folder with an
-  // AGENTS.md. An older lean-gate without that command gives the AGENTS.md folders only.
-  async projects(): Promise<string[]> {
-    const matchers = filterMatchers(await this.excludedFiles())
-    const { projects } = indexVault(this.app.vault.getMarkdownFiles().map(f => f.path), matchers)
-    const r = await this.cli(LIST_PROJECTS, '')
-    const folders = this.app.vault.getAllLoadedFiles().flatMap(f => (f instanceof TFolder ? [f.path] : []))
-    const listed = r.ok ? vaultProjects(r.out, this.abs(''), folders) : undefined
-    return listed === undefined ? projects : byLower(new Set([...projects, ...listed.filter(p => !isExcluded(`${p}/`, matchers))]))
   }
 
   // The notes whose first line says the owner still has to fill them in (D45). Only the first bytes of each note are read: 64 to
@@ -399,8 +441,8 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     return this.busy.has(key)
   }
 
-  // One job is judged or run at a time: a second press while the first is working does nothing.
-  private async working(key: string, label: string, work: () => Promise<void>): Promise<void> {
+  // One piece of work per key at a time: a second press while the first is working does nothing.
+  async once(key: string, label: string, work: () => Promise<void>): Promise<void> {
     if (this.busy.has(key)) {
       new Notice(`${label} is already being worked on.`)
       return
@@ -424,14 +466,14 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
       if (asked === undefined) return
       why = asked
     }
-    await this.working(`judge:${inFolder(project, name)}`, name, async () => {
+    await this.once(`judge:${inFolder(project, name)}`, name, async () => {
       const r = await this.cli(verdictArgs(name, word, why), project)
       new Notice(shown(r), 8000)
     })
   }
 
   async runJob(project: string, name: string): Promise<void> {
-    await this.working(`run:${inFolder(project, name)}`, name, async () => {
+    await this.once(`run:${inFolder(project, name)}`, name, async () => {
       const args = runArgs(name, this.model)
       new Notice(`Running ${name} with ${this.model === '' ? 'the usual order of helpers' : this.model}. This can take a few minutes.`)
       const r = await this.cli(args, project, RUN_MS)
@@ -439,16 +481,16 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     })
   }
 
-  // The Fix button of the Health pane. A window says what the Fix will do and that a backup is made first; on yes `health fix <id>` runs
-  // once and its answer is kept for the pane. An exit 3 means the Fix is the owner's (or needs a choice): lean-gate printed the
-  // command, the pane shows it to copy, and nothing here runs it or tries again.
+  // The Fix button of the Health tab. A window says what the Fix will do and that a backup is made first; on yes `health fix <id>` runs
+  // once and its answer is kept for the tab. An exit 3 means the Fix is the owner's (or needs a choice): lean-gate printed the
+  // command, the tab shows it to copy, and nothing here runs it or tries again.
   async fixFinding(finding: HealthFinding): Promise<void> {
     if (this.isBusy(FIX_KEY)) {
       new Notice('A Fix is already being worked on.')
       return
     }
     if (!(await askFix(this.app, finding))) return
-    await this.working(FIX_KEY, 'A Fix', async () => {
+    await this.once(FIX_KEY, 'A Fix', async () => {
       this.fixed = undefined
       const r = await this.cli(healthFixArgs(finding.id), '', RUN_MS)
       this.fixed = { title: finding.title, shown: fixShown(r), text: shown(r) }
@@ -466,7 +508,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     await this.runJob(job.project, job.name)
   }
 
-  // ---- The panes
+  // ---- The panes and what waits
 
   async reveal(type: string): Promise<WorkspaceLeaf> {
     const { workspace } = this.app
@@ -474,6 +516,73 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     if (leaf.view.getViewType() !== type) await leaf.setViewState({ type, active: true })
     await workspace.revealLeaf(leaf)
     return leaf
+  }
+
+  // The lean-gate pane, shown on a tab; `scroll` names the part to bring up.
+  async showHome(tab: HomeTab, scroll = ''): Promise<void> {
+    const leaf = await this.reveal(HOME_VIEW)
+    await leaf.loadIfDeferred?.()
+    if (!(leaf.view instanceof HomeView)) return
+    if (scroll !== '') leaf.view.state.scroll = scroll
+    leaf.view.show(tab)
+  }
+
+  // Counts again a moment after a request file or the chats change. The files are followed once the vault has loaded.
+  private followWaiting(): void {
+    const { vault, workspace } = this.app
+    const dir = `${LEAN_DIR}/requests`
+    const touched = (file: TAbstractFile, old = ''): void => {
+      if (file.path.startsWith(dir) || old.startsWith(dir)) this.countSoon()
+    }
+    workspace.onLayoutReady(() => {
+      this.registerEvent(vault.on('create', f => touched(f)))
+      this.registerEvent(vault.on('modify', f => touched(f)))
+      this.registerEvent(vault.on('delete', f => touched(f)))
+      this.registerEvent(vault.on('rename', (f, old) => touched(f, old)))
+      this.registerEvent(workspace.on('layout-change', () => this.followChats()))
+      this.registerEvent(workspace.on('active-leaf-change', () => this.followChats()))
+      this.followChats()
+      this.countSoon()
+    })
+  }
+
+  // Every chat pane that is built (two panes, popout windows). One Obsidian has not loaded yet has no chats.
+  chatPanes(): ChatView[] {
+    return this.app.workspace.getLeavesOfType(CHAT_VIEW).flatMap(leaf => (leaf.view instanceof ChatView ? [leaf.view] : []))
+  }
+
+  // Follows the chats of each pane, and counts again when a pane comes or goes.
+  private followChats(): void {
+    const panes = this.chatPanes()
+    const fresh = panes.filter(p => !this.followed.has(p.chats))
+    for (const { chats } of fresh) {
+      this.followed.add(chats)
+      this.register(chats.onChange(() => this.countSoon()))
+    }
+    if (fresh.length > 0 || panes.length !== this.chatPaneCount) this.countSoon()
+    this.chatPaneCount = panes.length
+  }
+
+  private countSoon(): void {
+    window.clearTimeout(this.counting)
+    this.counting = window.setTimeout(() => void this.count(), 300)
+  }
+
+  private async count(): Promise<void> {
+    const adapter = this.app.vault.adapter
+    const dir = `${LEAN_DIR}/requests`
+    const files = (await adapter.exists(dir)) ? (await adapter.list(dir)).files.filter(f => f.endsWith('.md')) : []
+    const texts = await mapLimit(files, 8, f => adapter.read(f).catch(() => ''))
+    const asking = this.chatPanes().flatMap(p => p.chats.list()).filter(c => c.state === 'needs-you').length
+    this.waiting = texts.filter(t => parseRequest(t)?.status === 'waiting').length + asking
+    this.ribbon?.querySelector('.lg-ribbon-badge')?.remove()
+    if (this.waiting > 0) this.ribbon?.createSpan({ cls: 'lg-ribbon-badge', text: String(this.waiting) })
+    this.ribbon?.setAttribute('aria-label', this.waiting > 0 ? `lean-gate: ${this.waiting} waiting on you` : 'lean-gate: what waits on you')
+    for (const leaf of this.app.workspace.getLeavesOfType(HOME_VIEW)) {
+      if (!(leaf.view instanceof HomeView)) continue
+      leaf.view.marks()
+      leaf.view.chatsChanged()
+    }
   }
 
   // Every open pane draws again when something changed.
@@ -488,9 +597,6 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 }
 
 class LeanGateSettings extends PluginSettingTab {
-  // What the last import said. Kept here because pressing the button draws the page again.
-  private imported = ''
-
   constructor(app: App, private readonly plugin: LeanGatePlugin) {
     super(app, plugin)
   }
@@ -516,7 +622,7 @@ class LeanGateSettings extends PluginSettingTab {
           await this.plugin.saveSettings()
         }),
       )
-    const answer = containerEl.createDiv({ cls: 'lean-gate-note', attr: { role: 'status', 'aria-live': 'polite' } })
+    const answer = containerEl.createDiv({ cls: 'lg-muted', attr: { role: 'status', 'aria-live': 'polite' } })
     new Setting(containerEl)
       .setName('Check')
       .setDesc('Asks lean-gate which helpers it knows. Nothing is changed.')
@@ -531,185 +637,19 @@ class LeanGateSettings extends PluginSettingTab {
           answer.setText(helpers.length > 0 ? `lean-gate answered: it knows ${helpers.length} helpers.` : shown(result))
         }),
       )
-    containerEl.createEl('p', { cls: 'lean-gate-muted', text: 'lean-gate keeps no key and no password in the vault. Where a helper needs one, the Providers pane names the environment variable or the sign-in command.' })
-    this.chatSection()
-  }
-
-  // The chat's settings. A change is kept at once in memory (the host reads it from there) and written to data.json a moment later.
-  private chatSection(): void {
-    const { containerEl } = this
-    const { chatSettings: s, chatHost: host } = this.plugin
-    const save = (): void => this.plugin.persist()
-
-    new Setting(containerEl).setName('Chat').setHeading()
-    containerEl.createEl('p', { cls: 'lean-gate-muted', text: "A chat agent is a program that runs on this computer when a chat starts. API keys are kept in Obsidian's secret storage, never in the vault." })
-    new Setting(containerEl).setName('Chat agent to start with').addDropdown(drop => {
-      for (const a of host.agents()) drop.addOption(a.id, a.name)
-      drop.setValue(host.defaultAgentId()).onChange(value => {
-        s.defaultAgent = value
-        save()
-      })
-    })
+    containerEl.createEl('p', { cls: 'lg-muted', text: 'lean-gate keeps no key and no password in the vault. Where a helper needs one, the Work tab names the environment variable or the sign-in command.' })
     new Setting(containerEl)
-      .setName('Pay with')
-      .setDesc("Account is the chat agent's own sign-in. API key is the key set below, paid per use.")
-      .addDropdown(drop =>
-        drop.addOption('account', 'Account').addOption('api', 'API key').setValue(s.defaultPool).onChange(value => {
-          s.defaultPool = value === 'api' ? 'api' : 'account'
-          save()
-        }),
-      )
-    new Setting(containerEl)
-      .setName('Send the open note after (seconds)')
-      .setDesc('When a note has stayed open this long and the chat is waiting, its path is sent to the chat. 0 means never.')
-      .addText(text => {
-        text.inputEl.type = 'number'
-        text.inputEl.min = '0'
-        text.setValue(String(s.noteDelaySec)).onChange(value => {
-          const seconds = Number(value)
-          if (value.trim() === '' || !Number.isFinite(seconds) || seconds < 0) return
-          s.noteDelaySec = Math.min(3600, seconds)
-          host.setNoteDelay(s.noteDelaySec)
-          save()
-        })
-      })
-    new Setting(containerEl)
-      .setName('Claude app sessions folder')
-      .setDesc('Read only. Where the Claude desktop app keeps its session records, so those sessions are in the list too. Empty leaves them out.')
-      .addText(text =>
-        text.setPlaceholder(APP_RECORDS_DEFAULT).setValue(s.appRecordsDir).onChange(value => {
-          s.appRecordsDir = value.trim()
-          save()
-        }),
-      )
-    new Setting(containerEl)
-      .setName('Path to claude.exe')
-      .setDesc('The native claude.exe the Claude Code chat runs. Empty looks for it on the PATH, then in .local/bin.')
-      .addText(text =>
-        text.setPlaceholder(defaultClaudeExe()).setValue(s.claudeExe).onChange(value => {
-          s.claudeExe = value.trim()
-          save()
-        }),
-      )
-
-    new Setting(containerEl).setName('Chat agents').setHeading()
-    new Setting(containerEl)
-      .setName('Import from Agent Client')
-      .setDesc("Copies the command, arguments and on/off switch of each agent from the Agent Client plugin's settings in this vault. Its keys and environment are not copied.")
-      .addButton(button =>
-        button.setButtonText('Import').onClick(async () => {
-          this.imported = await host.importFromAgentClient()
-          new Notice(this.imported)
-          this.display()
-        }),
-      )
-    containerEl.createDiv({ cls: 'lean-gate-note', text: this.imported, attr: { role: 'status', 'aria-live': 'polite' } })
-    for (const agent of s.chatAgents) this.agentRows(agent)
-  }
-
-  // One chat agent: its switch, and, while it is on, its command, arguments, pools, daily API limit and API key.
-  private agentRows(a: ChatAgent): void {
-    const { containerEl } = this
-    const { chatSettings: s, chatHost: host } = this.plugin
-    const save = (): void => this.plugin.persist()
-
-    new Setting(containerEl)
-      .setName(a.name)
-      .setDesc(a.enabled ? `Runs ${[a.command, ...a.args].join(' ')}` : 'Switched off.')
-      .addToggle(toggle =>
-        toggle.setValue(a.enabled).onChange(on => {
-          a.enabled = on
-          save()
-          this.display()
-        }),
-      )
-    if (!a.enabled) return
-    new Setting(containerEl).setName(`${a.name}: command`).addText(text =>
-      text.setValue(a.command).onChange(value => {
-        a.command = value.trim()
-        save()
-      }),
-    )
-    // shortcut: the arguments are split at spaces, so one that holds a space cannot be written here; edit data.json for that.
-    new Setting(containerEl)
-      .setName(`${a.name}: arguments`)
-      .setDesc('Separated by spaces.')
-      .addText(text =>
-        text.setValue(a.args.join(' ')).onChange(value => {
-          a.args = value.split(/\s+/).filter(x => x !== '')
-          save()
-        }),
-      )
-    // The model, the effort and the speed are picked in the chat header; the pick is kept for this agent, and a new chat starts with it.
-    const kept = configOf(s.chatConfig, a.id)
-    const none = Object.keys(kept).length === 0
-    new Setting(containerEl)
-      .setName(`${a.name}: remembered model and settings`)
-      .setDesc(none ? 'Nothing yet. Pick a model in the chat header, and the next new chat starts with it.' : `New chats start with: ${configWords(kept)}. A session you resume keeps its own.`)
+      .setName('Everything else')
+      .setDesc('Guardrails, who does what, How careful, the chat and its agents are in the lean-gate pane.')
       .addButton(button =>
         button
-          .setButtonText('Forget')
-          .setDisabled(none)
-          .onClick(() => {
-            s.chatConfig = withoutConfig(s.chatConfig, a.id)
-            save()
-            this.display()
+          .setButtonText('Open lean-gate settings')
+          .setCta()
+          .onClick(async () => {
+            // Obsidian has no documented way to close its settings window.
+            ;(this.app as unknown as { setting?: { close(): void } }).setting?.close()
+            await this.plugin.showHome('settings')
           }),
       )
-    // An agent without a key variable has no API pool to offer.
-    if (a.keyVars.length === 0) return
-    new Setting(containerEl)
-      .setName(`${a.name}: pays with`)
-      .setDesc(`The API key is given to the agent as ${a.keyVars[0] ?? 'its key variable'}, and only on the API key pool.`)
-      .addDropdown(drop =>
-        drop
-          .addOption('account', 'Account only')
-          .addOption('api', 'API key only')
-          .addOption('both', 'Account and API key')
-          .setValue(a.pools.length > 1 ? 'both' : a.pools[0] ?? 'account')
-          .onChange(value => {
-            a.pools = value === 'both' ? ['account', 'api'] : value === 'api' ? ['api'] : ['account']
-            save()
-            this.display()
-          }),
-      )
-    if (!a.pools.includes('api')) return
-    new Setting(containerEl)
-      .setName(`${a.name}: daily API limit (USD)`)
-      .setDesc('Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. Empty means no limit.')
-      .addText(text => {
-        text.inputEl.type = 'number'
-        text.inputEl.min = '0'
-        const cap = capOf(s.capUsd, a.id)
-        text.setPlaceholder('No limit').setValue(cap === undefined ? '' : String(cap)).onChange(value => {
-          const usd = Number(value)
-          s.capUsd = withCap(s.capUsd, a.id, value.trim() !== '' && Number.isFinite(usd) && usd > 0 ? usd : 0)
-          save()
-        })
-      })
-    const store = host.hasSecretStore()
-    // Only whether there is a key is shown, never the key.
-    const state = (): string => (!store ? 'This version of Obsidian has no secret storage (it needs 1.11.4 or later), so a key cannot be set.' : host.hasKey(a.id) ? 'key set' : 'no key')
-    const key = new Setting(containerEl).setName(`${a.name}: API key`).setDesc(state())
-    key.addButton(button =>
-      button
-        .setButtonText('Set API key')
-        .setDisabled(!store)
-        .onClick(async () => {
-          const value = await ask(this.app, {
-            title: `API key for ${a.name}`,
-            lines: ["The key is kept in Obsidian's secret storage, not in the vault, and is shown nowhere. Save the field empty to remove the key."],
-            input: { label: 'API key', value: '', secret: true },
-            yes: 'Save',
-          })
-          if (value === undefined) return
-          try {
-            host.setKey(a.id, value)
-            key.setDesc(state())
-          } catch (error) {
-            new Notice(error instanceof Error ? error.message : 'The key could not be saved.')
-          }
-        }),
-    )
   }
 }

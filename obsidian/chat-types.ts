@@ -1,3 +1,6 @@
+// The owner's ponytail and grill settings with the defaults filled in; core holds the one definition.
+import type { WorkStyle } from '../core/leanfile'
+
 export type Pool = 'account' | 'api'
 
 export interface ChatAgent {
@@ -41,6 +44,7 @@ export type ChatEvent =
   | { kind: 'mode'; mode: string; modes: string[] }
   | { kind: 'limits'; limits: Limits }
   | { kind: 'config'; options: ConfigOption[] }   // the full current list of settings, sent at the start and on every change
+  | { kind: 'agent-version'; claudeCode: string }   // the Claude Code behind this chat, once its first turn has told it
   | { kind: 'cost'; turnUsd?: number; sessionUsd?: number; tokens?: Tokens }
   | { kind: 'busy'; busy: boolean }             // a prompt turn began (true) or ended (false), whoever sent it
   | { kind: 'done'; stop: string }
@@ -123,8 +127,7 @@ export interface ChatHost {
   rememberConfig(agentId: string, key: string, value: string): void   // key = category when present, else option id
 }
 
-// The owner's settings for how agents work (general.md): ponytail.level, grill.when and grill.docs.
-export interface WorkStyle { ponytail: 'off' | 'lite' | 'full' | 'ultra'; grill: { when: 'off' | 'asked' | 'fuzzy' | 'plans'; docs: boolean } }
+export type { WorkStyle }
 
 // ---- 5.0: many chats in one pane. One Conversation is one chat with its own element; the pane shows one at a time, the others go on.
 

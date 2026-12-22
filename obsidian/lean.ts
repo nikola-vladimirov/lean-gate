@@ -1,4 +1,4 @@
-// What the lean-gate panes know without Obsidian or the disk: names that go on a command line, how the command is started, plain
+// What the lean-gate pane knows without Obsidian or the disk: names that go on a command line, how the command is started, plain
 // words, and which notes to look at. No obsidian and no node imports, so `claude plugin test .` runs it.
 import { noBom, type Helper, type HealthFix } from './parse'
 
@@ -44,13 +44,12 @@ export function verdictProblem(word: string, why: string): string | undefined {
   return undefined
 }
 
-// The arguments of the lean-gate command for each thing the panes ask. A bad name throws a sentence for the owner.
+// The arguments of the lean-gate command for each thing the pane asks. A bad name throws a sentence for the owner.
 export const LIST_JOBS = ['job', 'list']
 export const LIST_HELPERS = ['runner', 'list']
 export const LIST_MODELS = ['scan', 'status']
 export const LIST_RUNS = ['board', 'export']
 export const LIST_HEALTH = ['health', '--json']
-export const LIST_PROJECTS = ['project', 'list']
 
 export function verdictArgs(job: string, word: string, why = ''): string[] {
   need(JOB_NAME.test(job), `${oneLine(job, 40)} is not a job folder name.`)
@@ -64,11 +63,6 @@ export function runArgs(job: string, model = ''): string[] {
   need(JOB_NAME.test(job), `${oneLine(job, 40)} is not a job folder name.`)
   need(model === '' || isModelId(model), `${oneLine(model, 40)} is not a helper id (tool/model).`)
   return ['job', 'run', job, ...(model === '' ? [] : [model])]
-}
-
-export function projectStatusArgs(dir: string): string[] {
-  need(/^(?:[A-Za-z]:[\\/]|\/)/.test(dir), `${oneLine(dir, 60)} is not a full folder path.`)
-  return ['project', 'status', '--path', dir]
 }
 
 export function healthFixArgs(id: string): string[] {
@@ -251,7 +245,7 @@ export function probeFor(h: Helper): Probe {
   return { url: h.kind === 'http' ? `${h.url.replace(/\/+$/, '')}/models` : h.url }
 }
 
-// ---- Health: what the window says before a Fix, and what the pane says after it
+// ---- Health: what the window says before a Fix, and what the Health tab says after it
 
 // What the window before a Fix says it will do. Only a Fix of kind run changes files, and it makes a backup first; the owner's Fix
 // and the one that needs a choice are never run by Health, only shown, so they change nothing.
@@ -374,30 +368,6 @@ export function indexVault(paths: readonly string[], matchers: readonly Matcher[
 // By lower-case text, not by locale: the same order on every machine.
 export const byLower = (s: Iterable<string>): string[] => [...s].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))
 
-// What `lean-gate project list` printed, as folders of the vault: each registered path under base (the vault's full path) that is
-// one of the vault's folders, spelled as the vault spells it. The vault itself and paths outside it are left out. undefined when the
-// output is not the JSON list (a lean-gate older than the command), so the caller falls back to the AGENTS.md scan.
-export function vaultProjects(out: string, base: string, folders: readonly string[]): string[] | undefined {
-  let raw: unknown
-  try {
-    raw = JSON.parse(out)
-  } catch {
-    return undefined
-  }
-  if (!Array.isArray(raw)) return undefined
-  const norm = (p: string): string => slash(p).toLowerCase().replace(/\/+$/, '')
-  const root = `${norm(base)}/`
-  const known = new Map(folders.map(f => [norm(f), f]))
-  const found = new Set<string>()
-  for (const e of raw.slice(0, 2000)) {
-    const path: unknown = typeof e === 'object' && e !== null ? (e as { path?: unknown }).path : undefined
-    if (typeof path !== 'string' || !norm(path).startsWith(root)) continue
-    const folder = known.get(norm(path).slice(root.length))
-    if (folder !== undefined && folder !== '') found.add(folder)
-  }
-  return byLower(found)
-}
-
 // D45: a note whose first line is this is a placeholder the owner still has to fill. head is the start of the file. The same rule as
 // core/placeholders.ts (a BOM, spaces and the case of the mark are ignored); lean.test.ts checks the two agree.
 export const PLACEHOLDER = '<!-- needs-input -->'
@@ -406,7 +376,7 @@ export function isPlaceholder(head: string): boolean {
   return first.trim().toLowerCase() === PLACEHOLDER
 }
 
-// What the Now pane calls a placeholder: the first heading after the mark, else the file name without .md (as core/placeholders.ts).
+// What the Home tab calls a placeholder: the first heading after the mark, else the file name without .md (as core/placeholders.ts).
 export function placeholderTitle(path: string, head: string): string {
   for (const line of noBom(head).split(/\r?\n/).slice(1)) {
     const title = /^#\s/.test(line) ? line.slice(1).trim() : ''

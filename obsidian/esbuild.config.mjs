@@ -19,7 +19,6 @@ const styles = () => {
 // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the build's own output folder
 mkdirSync(out, { recursive: true })
 styles()
-// eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the build's own output folder
 if (out !== '.') copyFileSync('manifest.json', `${out}/manifest.json`)
 
 const context = await esbuild.context({
@@ -28,6 +27,8 @@ const context = await esbuild.context({
   external: ['obsidian', 'electron', '@codemirror/*', '@lezer/*', ...builtinModules],
   format: 'cjs',
   target: 'es2020',
+  // A note imported from skills/ is its text, so the chat sends the same words the plugin's skills hold.
+  loader: { '.md': 'text' },
   logLevel: 'info',
   sourcemap: production ? false : 'inline',
   treeShaking: true,

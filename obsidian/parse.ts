@@ -1,4 +1,4 @@
-// Reading what the lean-gate command prints, and the one note the Inspector shows. Pure: text in, rows out. A line that does not
+// Reading what the lean-gate command prints, and the one note the Work tab shows. Pure: text in, rows out. A line that does not
 // fit is skipped, never guessed at, and every list is capped, since the text comes from files in the vault.
 
 const MAX_ROWS = 500
@@ -116,33 +116,6 @@ export function parseScanStatus(text: string): { scanned: boolean; models: Model
   return { scanned, models: [...models.values()], tools }
 }
 
-// ---- lean-gate project status --path <folder>: `registered: ...` and `mode: <Name> (<why>)`
-
-export interface ProjectStatus {
-  registered: boolean
-  inside?: string
-  mode?: string
-  modeWhy?: string
-}
-
-export function parseProjectStatus(text: string): ProjectStatus {
-  const out: ProjectStatus = { registered: false }
-  for (const line of lines(text)) {
-    if (line.startsWith('registered: ')) {
-      out.registered = line.startsWith('registered: yes')
-      const inside = /; inside (\S+)/.exec(line)?.[1]
-      if (inside !== undefined) out.inside = inside
-    } else if (line.startsWith('mode: ')) {
-      const rest = line.slice('mode: '.length)
-      const name = rest.split(' ')[0] ?? ''
-      if (name !== '' && name !== 'none') out.mode = name
-      const why = /\((.*)\)/.exec(rest)?.[1]
-      if (out.mode !== undefined && why !== undefined) out.modeWhy = clip(why, 120)
-    }
-  }
-  return out
-}
-
 // ---- lean-gate board export: `- **D41** <title>: <status> (<who>)[: <why>]`, then `  - <who>: run: ...` and `  - <who>: verdict: ...`
 
 export interface RunRow {
@@ -194,7 +167,7 @@ export function parseBoardExport(text: string, limit = 20): RunRow[] {
   return cards.filter(c => c.model !== '').reverse().slice(0, limit)
 }
 
-// ---- A job's CONTEXT.md and check.md, for the Inspector only. lean-gate itself checks them strictly when a job runs.
+// ---- A job's CONTEXT.md and check.md, for the Work tab only. lean-gate itself checks them strictly when a job runs.
 
 export interface ContractView {
   status: string
