@@ -1,0 +1,203 @@
+/* lean-gate panes. Colours and sizes come from Obsidian's own variables, so light and dark themes both work. */
+
+.lean-gate-pane {
+  padding: 8px 12px 16px;
+}
+
+.lean-gate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.lean-gate-head h4,
+.lean-gate-pane h5,
+.lean-gate-pane h6 {
+  margin: 0;
+}
+
+.lean-gate-pane h5 {
+  margin-top: 16px;
+  margin-bottom: 4px;
+}
+
+.lean-gate-pane h6 {
+  margin-top: 12px;
+  color: var(--text-muted);
+}
+
+/* The line for messages: it is read out when it changes, and an error is red and also says so in words. */
+.lean-gate-note {
+  min-height: 1.4em;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-note.is-error {
+  color: var(--text-error);
+}
+
+.lean-gate-muted {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.lean-gate-row {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-weight: var(--font-semibold);
+}
+
+.lean-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* A name that opens a note: a button that reads as a link, with the focus ring kept. */
+.lean-gate-link {
+  background: none;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  height: auto;
+  color: var(--link-color);
+  font-weight: var(--font-semibold);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-link:hover {
+  color: var(--link-color-hover);
+  text-decoration: underline;
+}
+
+.lean-gate-link:focus-visible,
+.lean-gate-pane button:focus-visible,
+.lean-gate-pane select:focus-visible,
+.lean-gate-command:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.lean-gate-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 4px 0;
+}
+
+.lean-gate-facts dt {
+  color: var(--text-muted);
+}
+
+.lean-gate-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-why {
+  width: 100%;
+  margin: 4px 0;
+}
+
+/* The answer of a Health Fix: what the command printed, and the command to copy when the Fix is the owner's. */
+.lean-gate-result {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.lean-gate-output,
+.lean-gate-command {
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  background: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lean-gate-command {
+  resize: vertical;
+}
+
+/* The 5-hour and 7-day limit bars. The sessions pane draws the same markup, so these rules serve both panes. */
+.lgc-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.lgc-limit {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.lgc-limit-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-limit-pct,
+.lgc-limit-reset {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-limit-bar {
+  height: 6px;
+  margin: 2px 0;
+  border-radius: 3px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+
+.lgc-limit-fill {
+  height: 100%;
+  background: var(--interactive-accent);
+}
+
+.lgc-limit-fill.is-warn {
+  background: var(--text-warning);
+}
+
+.lgc-limit-fill.is-full {
+  background: var(--text-error);
+}
+
+/* When the bars were read, once that is over ten minutes ago. Empty (and then not there) while they are fresh. */
+.lgc-limits-asof:empty {
+  display: none;
+}

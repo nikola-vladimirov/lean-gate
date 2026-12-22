@@ -150,7 +150,8 @@ export interface ConversationApi {
   askAbout(path: string, selection?: string): Promise<void>
   confirm(o: ConfirmSpec): Promise<boolean>             // a card in the conversation; false when it is closed or the chat ends
   lastAnswer(): string                                  // the agent's last whole message, '' when there is none
-  show(): void                                          // the pane shows it (true size is known): scroll, focus the composer
+  warm(): void                                          // starts the engine early, only when nothing would be asked; the pane calls it when really shown
+  show(focus?: boolean): void                           // the pane shows it: scroll to the end, focus the composer unless focus is false
   hide(): void
   dispose(): void                                       // ends the chat
 }
