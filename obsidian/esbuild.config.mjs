@@ -14,7 +14,8 @@ const context = await esbuild.context({
   logLevel: 'info',
   sourcemap: production ? false : 'inline',
   treeShaking: true,
-  outfile: 'main.js',
+  // LEAN_OUT: another folder to build into, so several people can build from one checkout.
+  outfile: `${process.env.LEAN_OUT ?? '.'}/main.js`,
   banner: { js: '/* Built from main.ts by esbuild: run npm run build in obsidian/. Do not edit by hand. */' },
 })
 

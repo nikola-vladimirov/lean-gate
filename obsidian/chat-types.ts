@@ -20,12 +20,23 @@ export interface ConfigValue { id: string; name: string; description?: string }
 // A setting of the session that the agent lets the owner choose (model, effort, speed, mode, ...): current is the id of one of values.
 export interface ConfigOption { id: string; name: string; category?: string; current: string; values: ConfigValue[] }
 
+// One file an agent changed or asks to change: before is undefined for a new file. path is absolute.
+export interface FileChange { path: string; before?: string; after: string }
+export interface PlanEntry { text: string; status: 'pending' | 'in_progress' | 'completed' }
+// One question of a card. type choice: one of options; choices: any of options; other: a free text answer is allowed as well.
+export interface QuestionField { key: string; title: string; description?: string; type: 'choice' | 'choices' | 'text' | 'yesno'; options: { value: string; label: string; description?: string }[]; required: boolean; other: boolean }
+export type Answers = Record<string, string | string[] | boolean>
+export interface McpServerSpec { name: string; url: string; headers: Record<string, string> }
+
 export type ChatEvent =
   | { kind: 'started'; sessionId: string; agent: string; pool: Pool; caps: Caps }
   | { kind: 'text'; id: string; child?: string; role: 'agent' | 'user' | 'thought'; text: string }
-  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string; toolKind?: string }   // toolKind: ACP's read, edit, execute, ...
+  | { kind: 'tool'; id: string; child?: string; title: string; status: string; detail?: string; toolKind?: string; changes?: FileChange[] }   // changes: the files this call edits, for the diff view; toolKind: ACP's read, edit, execute, ...
   | { kind: 'child'; id: string; parentTool?: string; name: string; state: string }
-  | { kind: 'ask'; id: string; title: string; options: Option[] }
+  | { kind: 'ask'; id: string; title: string; options: Option[]; detail?: string; toolKind?: string; changes?: FileChange[] }
+  | { kind: 'question'; id: string; message: string; fields: QuestionField[] }   // a question card; answered with answerQuestion
+  | { kind: 'question-closed'; id: string }      // the agent took the question back, or the turn ended
+  | { kind: 'plan'; entries: PlanEntry[] }       // the whole task list, every time it changes
   | { kind: 'commands'; commands: Command[] }
   | { kind: 'mode'; mode: string; modes: string[] }
   | { kind: 'limits'; limits: Limits }
@@ -44,6 +55,7 @@ export interface Chat {
   readonly caps: Caps
   send(text: string, images?: Attachment[]): Promise<void>
   answer(askId: string, optionId: string | undefined): void   // undefined = cancelled
+  answerQuestion(id: string, answers: Answers | undefined): void   // undefined = the owner closed the card
   setMode(mode: string): Promise<void>
   setConfig(optionId: string, value: string): Promise<void>   // between turns only: a turn running rejects; an unknown option or value rejects
   refreshQuota(): Promise<void>   // asks the agent for its limits now: they come as a 'limits' event. Never rejects; an agent with no limits does nothing
@@ -59,6 +71,7 @@ export interface StartOptions {
   cwd: string
   resume?: string
   noWrite?: string[]            // folders the agent's file writes may never touch, even under cwd (the vault's config folder)
+  mcp?: McpServerSpec[]         // extra tool servers for this chat only (the `obsidian` one)
 }
 
 export interface SessionRow {
@@ -79,7 +92,7 @@ export interface Turn { role: 'user' | 'agent'; text: string }
 export interface ChatHost {
   agents(): ChatAgent[]
   defaultAgentId(): string
-  start(o: { agentId: string; pool: Pool; cwd: string; resume?: string }): Promise<Chat>   // checks the cap, builds env, asks once per session before an API chat; the host records the chat's cost itself
+  start(o: { agentId: string; pool: Pool; cwd: string; resume?: string; key?: string }): Promise<Chat>   // checks the cap, builds env, asks once per session before an API chat; the host records the chat's cost itself
   apiAllowed(agentId: string): { ok: boolean; why?: string }
   todayUsd(agentId: string, pool: Pool): number
   sessionUsd(sessionId: string): number
@@ -98,10 +111,69 @@ export interface ChatHost {
   sessions(): Promise<SessionRow[]>
   renameSession(id: string, title: string): void
   archiveSession(id: string): void
-  openChat(o: { agentId?: string; pool?: Pool; cwd?: string; resume?: string }): Promise<void>
+  openChat(o: OpenOptions): Promise<void>
   noteOpen(): string | undefined   // path of the open note in the vault, relative to the vault
   setChatReady(ready: boolean): void   // the pane: true while a chat is open and waiting for the owner (the note timer may speak), else false
+  conversations(): Conversations | undefined   // undefined until the chat pane has been opened once
+  toolsFor(key: string, cwd: string): Promise<McpServerSpec | undefined>   // the `obsidian` tools for one conversation
+  releaseTools(key: string): void
   noteAsked(path: string): void   // the pane: the owner asked about this note, so the timer does not send its path as well
   preferredConfig(agentId: string): Record<string, string>   // category (or option id) -> value id remembered for this agent
   rememberConfig(agentId: string, key: string, value: string): void   // key = category when present, else option id
+}
+
+// ---- 5.0: many chats in one pane. One Conversation is one chat with its own element; the pane shows one at a time, the others go on.
+
+export type ChatState = 'new' | 'idle' | 'working' | 'needs-you' | 'ended'
+export interface ChatInfo {
+  key: string                   // this plugin's own id of the open conversation, stable until it is disposed
+  sessionId?: string            // the agent's id, once the chat has started
+  title: string
+  agentId: string
+  pool: Pool
+  cwd: string
+  state: ChatState              // needs-you: an allow, question or confirm card is open
+  lastActivity: number          // ms
+  parent?: string               // key of the conversation that started this one (a side session)
+}
+export interface OpenOptions { agentId?: string; pool?: Pool; cwd?: string; resume?: string; title?: string; prompt?: string; parent?: string }
+export interface ConfirmSpec { title: string; lines: string[]; yes: string; no?: string }
+
+// conversation.ts: class Conversation implements this; constructor(app: App, host: ChatHost, parent: HTMLElement, key: string).
+export interface ConversationApi {
+  readonly key: string
+  readonly el: HTMLElement
+  info(): ChatInfo
+  onInfo(listener: (i: ChatInfo) => void): () => void   // state, title or session changed
+  startWith(o: OpenOptions): Promise<void>              // o.prompt is sent as the first message
+  send(text: string): Promise<void>
+  askAbout(path: string, selection?: string): Promise<void>
+  confirm(o: ConfirmSpec): Promise<boolean>             // a card in the conversation; false when it is closed or the chat ends
+  lastAnswer(): string                                  // the agent's last whole message, '' when there is none
+  show(): void                                          // the pane shows it (true size is known): scroll, focus the composer
+  hide(): void
+  dispose(): void                                       // ends the chat
+}
+
+// The open conversations, kept by the pane (chat-view.ts) and offered through ChatHost.conversations().
+export interface Conversations {
+  list(): ChatInfo[]
+  get(key: string): ConversationApi | undefined
+  open(o: OpenOptions, show: boolean): Promise<ConversationApi>   // show false: starts behind the one on screen
+  show(key: string): void
+  closeChat(key: string): void
+  onChange(listener: () => void): () => void
+}
+
+// What the `obsidian` tool server (tools-server.ts) offers to one chat.
+export interface ToolServer {
+  register(key: string, cwd: string): Promise<McpServerSpec | undefined>   // starts the server on first use; undefined when it cannot (said once in a notice)
+  release(key: string): void                                             // its token stops working at once
+  stop(): Promise<void>
+}
+export interface SideSessions {
+  propose(from: string, o: { title: string; prompt: string; cwd?: string }): Promise<{ accepted: boolean; key?: string }>   // a card in the chat `from`
+  start(from: string, o: { title: string; prompt: string; cwd?: string }): Promise<{ key: string }>
+  list(from: string): ChatInfo[]                                          // `from` and the sessions it started
+  read(from: string, key: string): { info: ChatInfo; lastAnswer: string } | undefined
 }
