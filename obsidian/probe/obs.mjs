@@ -72,6 +72,8 @@ if (cmd === 'start') {
   await sleep(1500)
   await ready()
   await evaluate(`localStorage.setItem("enable-plugin-" + app.appId, "true"); app.plugins.setEnable(true)`)
+  // Off the visible screen, so nobody takes a test window for their own Obsidian. Screenshots over the port still work.
+  await evaluate(`(() => { const w = window.electronWindow; w.unmaximize(); w.setPosition(-4000, 0); w.setSkipTaskbar(true) })()`)
   console.log(`vault ${vault}`)
 } else if (cmd === 'install') {
   const to = join(conf, 'plugins', id)
