@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import * as Q from './dist/request.js'
 import * as V from './dist/vault.js'
 import { secretKind } from './dist/rules.js'
-import { findVault } from './vault-cli.mjs'
+import { findVault, obsidianAbove } from './vault-cli.mjs'
 import { claudeDir, editFile, findBash, pluginRoot, slash } from './shell-helpers.mjs'
 
 // The plugin waits half an hour for an approval; the command gets a little less, so its answer is still written.
@@ -54,11 +54,7 @@ const nowStamp = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 
 // The vault of `dir`: its _lean/ (or the vault lean-gate.json names); for a new request else the nearest Obsidian vault
 // outside every repo.
-function vaultOf(dir, create) {
-  const found = findVault(dir)
-  if (found !== undefined || !create) return found
-  return V.outsideRepos(slash(path.resolve(dir)), fs.existsSync).find(c => isDir(`${c}/.obsidian`))
-}
+const vaultOf = (dir, create) => findVault(dir) ?? (create ? obsidianAbove(dir) : undefined)
 
 // The request of an id, from the vault of this folder.
 function requestFile(id) {

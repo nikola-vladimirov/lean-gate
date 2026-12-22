@@ -1,38 +1,15 @@
 // 4.0 P1 (D1, D3), 5.0 (E7): the `_lean/` folder, where the owner's one may be, and its settings by key. Pure: vault-cli.mjs and
 // the readers do the file work. The file format and its schema are in leanfile.ts.
 // Keys that name programs or switch on unattended runs (release_commands, opencode_*) stay global only (D2).
-import { DOTTED, homeOf, LEAN_FILES, readFront, readLeanFile, writeFront } from './leanfile.js';
+import { homeOf, LEAN_FILES, readFront, readLeanFile, writeFront } from './leanfile.js';
 export { LEAN_FILES, readFront, writeFront };
 export const LEAN_DIR = '_lean';
-export const LEAN_KEYS = Object.values(LEAN_FILES).flatMap(f => f.keys);
 export const leanHome = homeOf;
-const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
-// ---- Settings in and out of `_lean/`.
+// ---- Settings of `_lean/`.
 // Every setting the `_lean/` files hold that passes its check, by top-level key. files: text by file name; missing ones left out.
 export const leanSettings = (files) => Object.assign({}, ...Object.entries(files).map(([name, text]) => (text === undefined ? {} : readLeanFile(name, text).values)));
 // The global settings as lean-gate reads them: a key `_lean/` sets wins whole, the rest comes from lean-gate.json.
 export const withLean = (global, lean) => ({ ...global, ...lean });
-// The `_lean/` files for a lean-gate.json object: only the keys it sets, each file with a plain-words body.
-export function toLean(global) {
-    const out = {};
-    for (const [name, f] of Object.entries(LEAN_FILES)) {
-        const front = [];
-        for (const [k, v] of Object.entries(global)) {
-            if (!f.keys.includes(k))
-                continue;
-            if (DOTTED.has(k) && isObj(v))
-                for (const [sub, x] of Object.entries(v))
-                    front.push([`${k}.${sub}`, x]);
-            else
-                front.push([k, v]);
-        }
-        if (front.length === 0)
-            continue;
-        // eslint-disable-next-line security/detect-object-injection -- security-ok: name is a LEAN_FILES key
-        out[name] = `${writeFront(Object.fromEntries(front))}\n# ${f.title}\n\n${f.about}\n\nlean-gate reads these values before ~/.claude/lean-gate.json. Only the owner edits this file (agents are stopped); Obsidian's Properties view edits the values above.\n`;
-    }
-    return out;
-}
 // The folders that may hold the workspace's `_lean/`, nearest first: the folder itself, then each parent.
 export function vaultCandidates(dir) {
     const parts = dir.replace(/\\/g, '/').replace(/\/+$/, '').split('/');

@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { applyVault, HARD_STOPS, planLines, planVault, readSources, undoVault, type Io } from './migrate-vault'
+import { workStyle } from './leanfile'
 import { parseProjects } from './projectsmd'
 import { leanSettings, LEAN_DIR, withLean } from './vault'
 
@@ -101,6 +102,7 @@ test('the plan says every change; the move keeps what the settings, rules and re
     'E:/wt/gone is registered but the folder is gone',
     'tf (E:/ws/tf) is no longer registered: its row in PROJECTS.md says retired',
     'stays in lean-gate.json: release_commands',
+    'agent_caps is empty in lean-gate.json, which means not set',
     `${CLAUDE}/lean-gate/rules/workspace.md: moved into the backup`,
     `${CLAUDE}/lean-projects.json: moved into the backup`,
     `${VAULT}/${LEAN_DIR}/notes/p/notes.md: a copy of ${CLAUDE}/lean-gate/memory/p/notes.md`,
@@ -177,4 +179,28 @@ test('a registry that the table already holds adds no row and no column; a broke
   const broken = disk({ [`${CLAUDE}/lean-gate.json`]: '{', [`${CLAUDE}/lean-projects.json`]: '[]' })
   expect(plan(broken).error).toContain('lean-gate.json is not a JSON object')
   expect(plan(disk({ [`${CLAUDE}/lean-projects.json`]: '{}' })).error).toContain('lean-projects.json is not a JSON list')
+})
+
+test('an old helpers.ponytail becomes ponytail.level, and the settings in force mean the same', () => {
+  const run = (json: string, general?: string) => {
+    const d = disk({ [`${CLAUDE}/lean-gate.json`]: json, ...(general === undefined ? {} : { [`${VAULT}/${LEAN_DIR}/general.md`]: general }) })
+    const was = workStyle(settings(d))
+    const p = plan(d)
+    applyVault(d.io, VAULT, BACKUP, p.changes)
+    expect(workStyle(settings(d))).toEqual(was)
+    expect(plan(d).changes).toEqual([])
+    return { general: d.files.get(`${VAULT}/${LEAN_DIR}/general.md`) ?? '', now: settings(d), said: p.words.join('\n') }
+  }
+  const a = run('{"helpers":{"ponytail":false,"context_nudge":false}}\n')
+  expect([a.now.helpers, a.now.ponytail]).toEqual([{ context_nudge: false }, { level: 'off' }])
+  expect(a.said).toContain('helpers.ponytail: false becomes ponytail.level: off')
+  // The map in general.md won whole before, so what lean-gate.json had beside it was not in force and is not moved in.
+  const b = run('{"helpers":{"startup_notes":false}}\n', '---\nhelpers.ponytail: false\n---\nMy words.\n')
+  expect([b.now.helpers, b.now.ponytail]).toEqual([undefined, { level: 'off' }])
+  expect(b.general).toBe('---\nponytail.level: off\n---\nMy words.\n')
+  const c = run('{"helpers":{"ponytail":true}}\n')
+  expect([c.now.helpers, c.now.ponytail]).toEqual([undefined, undefined])
+  expect(c.said).toContain('the old key helpers.ponytail is dropped')
+  const e = run('{"helpers":{"ponytail":false},"ponytail":{"level":"lite"}}\n')
+  expect(e.now.ponytail).toEqual({ level: 'lite' })
 })

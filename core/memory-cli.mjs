@@ -289,7 +289,7 @@ async function layerList(dir, claudeDir) {
       }
     },
   }
-  const { layers: found } = await loadLayers(io, { project: dir, claudeDir, pluginRoot: pluginRoot() })
+  const { layers: found } = await loadLayers(io, { project: dir, claudeDir, pluginRoot: pluginRoot(), vault: findVault(dir) })
   return Mem.memoryLayers(found)
 }
 

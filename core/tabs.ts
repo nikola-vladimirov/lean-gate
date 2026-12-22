@@ -43,6 +43,7 @@ export const TABS: Tab[] = [
       item('context-limit', 'Context limit', 'Workflow and limits', true),
       item('helpers', 'Built-in helpers', 'Built-in helpers', true),
       item('ponytail', 'Ponytail', 'Ponytail', true),
+      item('grill', 'Grilling', '', true),
       item('settings', 'Settings (save target, reset, export and import, settings repo)', 'Settings', true),
     ],
   },

@@ -74,7 +74,8 @@ const effective = file => globalWithLean(readGlobal(file), process.cwd())
 // Validate, apply and write one key. No change means no write.
 function change(paths, key, raw) {
   const json = readGlobal(paths.globalFile)
-  const checked = S.validate(key, raw, json)
+  // Checked against what is in effect (`_lean/` first): the owner's modes and rules may be there.
+  const checked = S.validate(key, raw, effective(paths.globalFile))
   if (!checked.ok) return checked
   const next = S.apply(json, key, checked.value)
   if (JSON.stringify(next) === JSON.stringify(json)) return { ok: true, value: checked.value, changed: false, json }
@@ -176,7 +177,7 @@ export async function runMenu(paths, io, start, advanced) {
     if (typed === undefined) return
     if (typed.trim() === '') continue
     const value = typed.trim() === '-' && row.kind === 'text' ? '' : typed.trim()
-    const checked = S.validate(row.key, value, readGlobal(paths.globalFile))
+    const checked = S.validate(row.key, value, effective(paths.globalFile))
     if (!checked.ok) {
       out(`not saved: ${checked.error}`)
       continue

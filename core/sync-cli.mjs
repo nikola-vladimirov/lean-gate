@@ -6,6 +6,7 @@ import * as os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import * as S from './dist/sync.js'
 import { secretKind } from './dist/rules.js'
+import { globalWithLean, leanFor } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -154,17 +155,24 @@ function commitClone(paths, message) {
   return gitIn(paths, [...identity(paths), 'commit', '--quiet', '-m', message])
 }
 
-// Merges the clone's synced keys into the global file and copies its rule files in; backups first, nothing deleted.
+// The settings in effect here (`_lean/` first, then lean-gate.json): what the owner has, wherever it is kept (5.0 E7).
+const effective = settings => globalWithLean(settings, process.cwd())
+
+// Merges the clone's synced keys into the global file and copies its rule files in; backups first, nothing deleted. What the
+// vault holds is not written: a key `_lean/` sets counts there, and rule files moved into its RULES.md do not come back.
 function applyClone(paths) {
   const cloneText = read(join(paths.clone, 'settings.json'))
   const remote = cloneText === undefined ? undefined : S.parseSettings(cloneText)
   if (cloneText !== undefined && remote === undefined) return { error: 'settings.json in the clone is not a JSON object' }
+  const { vault, lean } = leanFor(process.cwd())
   const stamp = timestamp(new Date())
   let keys = 0
+  let held = []
   if (remote !== undefined) {
     const global = loadGlobal(paths.globalFile)
     if (global.bad) return { error: 'lean-gate.json is not a JSON object; fix it by hand first' }
-    const { merged, changed } = S.mergeSynced(global.settings, remote)
+    held = S.diffKeys(lean, remote).filter(k => k in lean && k in remote)
+    const { merged, changed } = S.mergeSynced(global.settings, Object.fromEntries(Object.entries(remote).filter(([k]) => !(k in lean))))
     if (changed.length > 0) {
       if (global.exists) {
         fs.mkdirSync(paths.backups, { recursive: true })
@@ -176,7 +184,8 @@ function applyClone(paths) {
   }
   const local = readRules(paths.rules)
   const cloneRules = readRules(join(paths.clone, 'rules'))
-  const { write } = S.fileChanges(local, cloneRules)
+  const moved = Object.keys(local).length === 0 && vault !== undefined && fs.existsSync(`${vault}/RULES.md`)
+  const { write } = moved ? { write: [] } : S.fileChanges(local, cloneRules)
   for (const rel of write) {
     const target = join(paths.rules, rel)
     if (Object.prototype.hasOwnProperty.call(local, rel)) {
@@ -186,10 +195,14 @@ function applyClone(paths) {
     }
     writeAtomic(target, cloneRules[rel])
   }
-  return { keys, files: write.length }
+  const notes = [
+    ...(held.length > 0 ? [`sync: set in _lean/ here, so the repo's values are not applied: ${held.join(', ')}`] : []),
+    ...(moved && Object.keys(cloneRules).length > 0 ? [`sync: the rules are in ${vault}/RULES.md here, so the repo's rule files are not applied`] : []),
+  ]
+  return { keys, files: write.length, notes }
 }
 
-const summary = result => `sync: pulled, ${result.keys} key(s) and ${result.files} rule file(s) changed`
+const summary = result => [`sync: pulled, ${result.keys} key(s) and ${result.files} rule file(s) changed`, ...result.notes].join('\n')
 
 function init(paths, url) {
   if (fs.existsSync(paths.clone)) return fail(`sync: already set up (${paths.clone}); remove that folder to start over`)
@@ -207,7 +220,7 @@ function init(paths, url) {
   if (!fs.existsSync(join(paths.clone, 'settings.json'))) {
     const global = loadGlobal(paths.globalFile)
     if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
-    const text = S.settingsText(S.pickSynced(global.settings))
+    const text = S.settingsText(S.pickSynced(effective(global.settings)))
     const files = readRules(paths.rules)
     // A secret committed now would stay in history and leave with a later push, even after it is removed.
     const leak = secretIn(text, files)
@@ -245,7 +258,7 @@ function pull(paths, quiet) {
       console.log(`sync: ${result.error}`)
       return
     }
-    if (result.keys + result.files > 0) {
+    if (result.keys + result.files + result.notes.length > 0) {
       console.log(summary(result))
       return
     }
@@ -257,7 +270,7 @@ function push(paths, yes) {
   if (!isClone(paths)) return fail('sync: not set up; run lean-gate sync init <url>')
   const global = loadGlobal(paths.globalFile)
   if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
-  const text = S.settingsText(S.pickSynced(global.settings))
+  const text = S.settingsText(S.pickSynced(effective(global.settings)))
   const files = readRules(paths.rules)
 
   const leak = secretIn(text, files)
@@ -324,7 +337,7 @@ function status(paths, fetch) {
   if (global.bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
   const cloneText = read(join(paths.clone, 'settings.json'))
   const remote = cloneText === undefined ? {} : S.parseSettings(cloneText) ?? {}
-  const keys = S.diffKeys(S.pickSynced(global.settings), remote)
+  const keys = S.diffKeys(S.pickSynced(effective(global.settings)), remote)
   console.log(keys.length === 0 ? 'keys: in sync' : `keys differing: ${keys.join(', ')}`)
   const changes = S.fileChanges(readRules(join(paths.clone, 'rules')), readRules(paths.rules))
   const files = [...changes.write.map(rel => `rules/${rel}`), ...changes.remove.map(rel => `rules/${rel} (clone only)`)]

@@ -1,10 +1,12 @@
 // lean-gate 3.0 migration (D52, D54, D56): the dry-run report, --apply (backup, then convert) and --undo. The plan itself is
 // pure (core/migrate.ts); this file only reads, backs up and writes.
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: the paths are the owner's own settings, memory and project files; keys come from this command's options and those files */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { execFileSync } from 'node:child_process'
 import * as M from './dist/migrate.js'
+import { projectRegistry } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -89,15 +91,6 @@ function findClaudeMd(workspace) {
   return undefined
 }
 
-function readRegistry(file) {
-  try {
-    const value = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return Array.isArray(value) ? value : []
-  } catch {
-    return []
-  }
-}
-
 function matchingFiles(folder, test) {
   const scan = (dir, prefix) => {
     let entries
@@ -130,11 +123,8 @@ function gatherMemory(memoryRoot, registry) {
     if (notes === undefined) continue
     const links = [...new Set((read(join(memoryRoot, folder, 'links')) ?? '')
       .split('\n').map(line => line.trim()).filter(Boolean))]
-    const found = registry.find(entry => {
-      if (!entry || typeof entry.path !== 'string') return false
-      const base = path.basename(slash(entry.path).replace(/\/+$/, ''))
-      return (typeof entry.name === 'string' && key(entry.name) === folder) || key(base) === folder
-    })
+    // A registry entry by its name, its folder or an old name of it (5.0: the rows of PROJECTS.md keep those as aliases).
+    const found = registry.find(entry => [entry.name, path.basename(entry.path), ...entry.aliases].some(n => key(n) === folder))
     let projectPath
     if (found) {
       const candidate = slash(found.path).replace(/\/+$/, '')
@@ -333,7 +323,7 @@ export async function runMigrate(args) {
     layerPath,
     importPath,
     layerExists: fs.existsSync(layerPath),
-    memory: gatherMemory(memoryRoot, readRegistry(paths.registry)),
+    memory: gatherMemory(memoryRoot, projectRegistry(options.workspace).projects),
     memoryRoot,
   })
 

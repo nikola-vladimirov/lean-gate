@@ -7,7 +7,8 @@ import * as Walk from './dist/relwalk.js'
 import { parseLayer } from './dist/rules.js'
 import { findProgram } from './delegate-cli.mjs'
 import { findExecutable, searchPath } from './phpcs-cli.mjs'
-import { appendLines, byteCompare, dataDir, die, findBash, git, pluginRoot } from './shell-helpers.mjs'
+import { appendLines, byteCompare, dataDir, die, findBash, git, pluginRoot, projectRegistry } from './shell-helpers.mjs'
+import { globalWithLean } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -89,7 +90,9 @@ function releaseContext(rootOption) {
   const custom = commands !== null && typeof commands === 'object' && !Array.isArray(commands)
     ? Object.keys(commands)
     : []
-  const reviewMode = Rel.isReviewMode(global.review_mode) ? global.review_mode : 'main+second'
+  // release_commands stays in lean-gate.json; review_mode is read `_lean/` first.
+  const { review_mode: mode } = globalWithLean(global, root)
+  const reviewMode = Rel.isReviewMode(mode) ? mode : 'main+second'
   const agents = read(join(root, 'AGENTS.md')) ?? ''
   return { root, claudeDir, custom, reviewMode, agents }
 }
@@ -202,27 +205,17 @@ function releaseRequires(context, targetName) {
     console.log('requires: none')
     return
   }
-  let registry = []
-  try {
-    const parsed = JSON.parse(read(join(context.claudeDir, 'lean-projects.json')) ?? '[]')
-    if (Array.isArray(parsed)) registry = parsed
-  } catch {
-    registry = []
-  }
+  const registry = projectRegistry(context.root).projects
   let bad = false
   for (const requirement of target.requires) {
     const wanted = requirement.project.toLowerCase()
-    const entry = registry.find(item => {
-      if (item === null || typeof item !== 'object') return false
-      const aliases = Array.isArray(item.aliases) ? item.aliases : []
-      return [item.name, ...aliases].some(name => typeof name === 'string' && name.toLowerCase() === wanted)
-    })
+    const entry = registry.find(item => [item.name, ...item.aliases].some(name => name.toLowerCase() === wanted))
     if (entry === undefined) {
-      console.log(`unknown ${requirement.project}: not in ~/.claude/lean-projects.json`)
+      console.log(`unknown ${requirement.project}: not a registered project (PROJECTS.md or ~/.claude/lean-projects.json)`)
       bad = true
       continue
     }
-    const folder = slash(typeof entry.path === 'string' ? entry.path : '')
+    const folder = slash(entry.path)
     let have = versionsIn(folder)[0]?.version
     if (have === undefined) {
       try {

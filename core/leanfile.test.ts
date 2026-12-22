@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { editFront, emptyLeanFile, homeOf, LEAN_FILES, readLean, readLeanFile } from './leanfile'
+import { editFront, emptyLeanFile, homeOf, LEAN_FILES, readLean, readLeanFile, workStyle } from './leanfile'
 
 // A file as the owner and Obsidian leave it: a BOM, CRLF, comments, blank lines, a quoted key, body lines that look like settings.
 const GUARD = '\uFEFF---\r\n# my rules\r\nmode: warn   # the whole gate\r\n\r\n"rules.tests-before-done": block\r\nrules.no-haiku-coding: off\r\nreminders.state-file-fresh: once\r\nscope: projects\r\nquiet: false\r\n---\r\n# Guardrails\r\n\r\nmode: this line is body text\r\n'
@@ -51,7 +51,7 @@ const ALL: Record<string, Record<string, unknown>> = {
   },
   'who-does-what.md': { routing: { read: 'outside', code: 'free', review: 'go', complex: 'sonnet:max', plan: 'fable' }, agent_caps: { 'sonnet:high': 0, read: 2 }, max_agents: 0, delegate_after_lead_calls: 8, opencode_go: 'opencode-go/glm-5.3' },
   'guardrails.md': { mode: 'block', rules: { 'tests-before-done': 'warn', 'no-haiku-coding': 'off' }, reminders: { 'state-file-fresh': 'every' }, custom_rules: [{ id: 'no-ftp', tool: 'Bash', match: 'ftp://', message: 'no ftp: use sftp', level: 'block' }], scope: 'everywhere', quiet: true },
-  'general.md': { helpers: { ponytail: false }, auto_memory: true, auto_lessons: false, context_limit: 500000, phpcs_standard: 'WordPress-Extra', state_file: 'docs/HANDOFF.md', demo_pattern: '(^|/)demo/', review_mode: 'main', workflow: 'true', folder_workflows: [{ path: 'E:/w', workflow: '- one: two' }], person: '123', trackers: [{ name: 'Planka', paths: ['E:/work'], branch: '^{person}/' }] },
+  'general.md': { helpers: { ponytail: false }, ponytail: { level: 'lite' }, grill: { when: 'plans', docs: false }, auto_memory: true, auto_lessons: false, context_limit: 500000, phpcs_standard: 'WordPress-Extra', state_file: 'docs/HANDOFF.md', demo_pattern: '(^|/)demo/', review_mode: 'main', workflow: 'true', folder_workflows: [{ path: 'E:/w', workflow: '- one: two' }], person: '123', trackers: [{ name: 'Planka', paths: ['E:/work'], branch: '^{person}/' }] },
   'browser.md': { sites: ['example.com', '127.0.0.1:3000', 'münchen.de'] },
 }
 
@@ -140,4 +140,21 @@ test('readLean: a broken line keeps the last good value and names the line; a re
     expect(() => editFront(lost, { mode: 'warn' })).toThrow('nothing is written')
   }
   expect(readLean({}, good).settings).toEqual({})
+})
+
+test('ponytail and grill are checked, and workStyle fills the defaults', () => {
+  expect(readLeanFile('general.md', '---\nponytail.level: off\ngrill.when: plans\ngrill.docs: false\n---\n')).toEqual({ values: { ponytail: { level: 'off' }, grill: { when: 'plans', docs: false } }, problems: [] })
+  expect(readLeanFile('general.md', '---\nponytail.level: max\nponytail.size: full\ngrill.when: always\ngrill.docs: maybe\n---\n').problems.map(p => p.message)).toEqual([
+    'ponytail.level takes off, lite, full or ultra',
+    'ponytail.size takes only level after the dot',
+    'grill.when takes off, asked, fuzzy or plans',
+    'grill.docs takes true or false',
+  ])
+  expect(homeOf('ponytail.level')).toBe('general.md')
+  expect(homeOf('grill.docs')).toBe('general.md')
+  expect(editFront(emptyLeanFile('general.md'), { grill: { when: 'asked', docs: true } })).toContain('grill.when: asked\ngrill.docs: true\n')
+  expect(workStyle({})).toEqual({ ponytail: 'full', grill: { when: 'fuzzy', docs: true } })
+  expect(workStyle({ ponytail: { level: 'ultra' }, grill: { when: 'off', docs: false } })).toEqual({ ponytail: 'ultra', grill: { when: 'off', docs: false } })
+  expect(workStyle({ helpers: { ponytail: false } }).ponytail).toBe('off')
+  expect(workStyle({ helpers: { ponytail: false }, ponytail: { level: 'lite' } }).ponytail).toBe('lite')
 })

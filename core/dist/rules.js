@@ -189,11 +189,13 @@ export function ruleSections(text) {
 // Hard rules may come from the plugin, the owner's layers and packs (packs ship with the plugin or sit in ~/.claude, never in a
 // repo). A repo's `[hard]` counts as a plain raise, so a cloned repo cannot pin a rule the owner could not lower.
 const trustedHard = (k) => k !== 'repo';
-// One order for every source, highest first: hard rules, global, group folders, packs, repo additions, mode levels (D62).
-// `base` is the mode levels (the settings files). Packs and the repo may only raise; group folders (outer to inner,
-// so the more specific one wins, D17) and then the global layer may also lower; a hard rule is a floor nothing lowers.
-// `layers` come in any order; gate ids that `known` rejects are listed, never applied.
-export function resolveLevels(base, layers, known) {
+// One order for every source, highest first: hard rules, the owner's own levels, global, group folders, packs, repo additions,
+// mode levels (D62). `base` is the mode levels (the settings files). Packs and the repo may only raise; group folders (outer to
+// inner, so the more specific one wins, D17) and then the global layer may also lower; `own` (the owner's levels in `_lean/` and
+// lean-gate.json) wins over every layer, so Stop me or off there counts whatever a pack says, and only what the project's
+// .lean-gate.json raised (`raised`) still holds; a hard rule is a floor nothing lowers. `layers` come in any order; gate ids
+// that `known` rejects are listed, never applied.
+export function resolveLevels(base, layers, known, own = {}, raised = {}) {
     const levels = { ...base };
     const hardFloor = {};
     const ignored = [];
@@ -222,6 +224,9 @@ export function resolveLevels(base, layers, known) {
     apply(['pack'], false);
     apply(['group'], true);
     apply(['global'], true);
+    for (const [g, v] of Object.entries(own))
+        if (g in levels && isLevel(v))
+            levels[g] = maxLevel(v, isLevel(raised[g]) ? raised[g] : 'off');
     for (const [g, floor] of Object.entries(hardFloor)) {
         if (rank(levels[g]) < rank(floor)) {
             for (const l of layers)

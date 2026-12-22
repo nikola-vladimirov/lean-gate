@@ -32,9 +32,9 @@ export const LEAN_FILES: Record<string, { keys: string[]; title: string; about: 
     about: 'Every rule and its level: off, warn (Remind me) or block (Stop me). mode is the level for the whole gate.',
   },
   'general.md': {
-    keys: ['helpers', 'auto_memory', 'auto_lessons', 'context_limit', 'phpcs_standard', 'state_file', 'demo_pattern', 'review_mode', 'workflow', 'folder_workflows', 'person', 'trackers'],
+    keys: ['helpers', 'ponytail', 'grill', 'auto_memory', 'auto_lessons', 'context_limit', 'phpcs_standard', 'state_file', 'demo_pattern', 'review_mode', 'workflow', 'folder_workflows', 'person', 'trackers'],
     title: 'General',
-    about: 'Everything else lean-gate reads: its helpers, memory, the context limit, the workflow text and your trackers.',
+    about: 'Everything else lean-gate reads: its helpers, how short it builds (ponytail), when it grills, memory, the context limit, the workflow text and your trackers.',
   },
   'browser.md': {
     keys: ['sites'],
@@ -44,7 +44,10 @@ export const LEAN_FILES: Record<string, { keys: string[]; title: string; about: 
 }
 
 // The maps written as one dotted line per entry (`rules.tests-before-done: warn`), so Obsidian's Properties view edits them.
-export const DOTTED: ReadonlySet<string> = new Set(['rules', 'reminders', 'routing', 'agent_caps', 'helpers'])
+export const DOTTED: ReadonlySet<string> = new Set(['rules', 'reminders', 'routing', 'agent_caps', 'helpers', 'ponytail', 'grill'])
+// 5.0 E15: the levels of ponytail and the times of grilling, in the order Settings shows them.
+export const PONYTAIL_LEVELS = ['off', 'lite', 'full', 'ultra'] as const
+export const GRILL_WHEN = ['off', 'asked', 'fuzzy', 'plans'] as const
 // Keys that name programs or switch on unattended runs: they stay in ~/.claude/lean-gate.json only.
 export const GLOBAL_ONLY: readonly string[] = ['release_commands', 'opencode_cli', 'opencode_auto', 'opencode_unconfined']
 
@@ -353,7 +356,7 @@ export const editFront = (text: string, changes: Record<string, unknown>): strin
 // ---- The schema: what each key takes. A check returns '' for a good value, else what the key takes or what is wrong.
 
 const LEVELS = ['off', 'warn', 'block']
-// hooks/gate.ts HELPERS.
+// hooks/gate.ts HELPERS. ponytail stays here as the old key that ponytail.level replaced (workStyle reads it).
 const HELPERS = ['startup_notes', 'context_nudge', 'guard_hints', 'session_drafts', 'ponytail']
 const OBSIDIAN_KEYS = new Set(['tags', 'tag', 'aliases', 'alias', 'cssclasses', 'cssclass', 'publish', 'permalink'])
 
@@ -410,6 +413,8 @@ const ENTRIES: Record<string, (name: string, v: unknown) => string> = {
   routing: (role, v) => ((ROLES as readonly string[]).includes(role) ? shaped(ROUTE, 'a model:effort, outside, free or go')(v) : `one of ${ROLES.join(', ')} after the dot`),
   agent_caps: (name, v) => (ROUTE.test(name) ? whole(0, 100)(v) : 'a role or a model:effort after the dot'),
   helpers: (name, v) => (HELPERS.includes(name) ? flag(v) : `one of ${HELPERS.join(', ')} after the dot`),
+  ponytail: (name, v) => (name === 'level' ? word(PONYTAIL_LEVELS)(v) : 'only level after the dot'),
+  grill: (name, v) => (name === 'when' ? word(GRILL_WHEN)(v) : name === 'docs' ? flag(v) : 'when or docs after the dot'),
 }
 
 const text = (v: unknown): boolean => typeof v === 'string' && v.trim() !== ''
@@ -589,4 +594,19 @@ export function readLean(files: Record<string, string | undefined>, good: Record
     }
   }
   return { settings: Object.fromEntries(settings), problems, good: Object.fromEntries(kept) }
+}
+
+export type WorkStyle = { ponytail: (typeof PONYTAIL_LEVELS)[number]; grill: { when: (typeof GRILL_WHEN)[number]; docs: boolean } }
+// 5.0 E15: the level a session or chat starts with and the grill setting, from the merged settings (lean-gate.json with _lean/ over
+// it), defaults filled in. An old helpers.ponytail: false reads as off while ponytail.level is not set.
+export function workStyle(settings: Record<string, unknown>): WorkStyle {
+  const map = (key: string): Record<string, unknown> => {
+    const v = settings[key]
+    return isObj(v) ? v : {}
+  }
+  const grill = map('grill')
+  return {
+    ponytail: PONYTAIL_LEVELS.find(l => l === map('ponytail').level) ?? (map('helpers').ponytail === false ? 'off' : 'full'),
+    grill: { when: GRILL_WHEN.find(w => w === grill.when) ?? 'fuzzy', docs: grill.docs !== false },
+  }
 }

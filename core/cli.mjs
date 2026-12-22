@@ -198,7 +198,8 @@ async function main() {
   const { globalWithLean, findVault } = await import('./vault-cli.mjs');
   const globalConfig = globalWithLean(asObject(read(join(claudeDir, 'lean-gate.json'))), project);
   const projectConfig = asObject(read(join(project, '.lean-gate.json')));
-  const mode = R.isLevel(globalConfig.mode) ? globalConfig.mode : 'warn';
+  // 5.0: the master level is block unless the owner sets it; only the hard stops and rules set to Stop me block.
+  const mode = R.isLevel(globalConfig.mode) ? globalConfig.mode : 'block';
   const tightened = R.tightenOnly(
     { ...R.DEFAULT_LEVELS, ...validRules(globalConfig.rules) },
     validRules(projectConfig.rules),
@@ -208,7 +209,8 @@ async function main() {
     rule !== null && typeof rule === 'object' && !Array.isArray(rule) && rule.id === id
   );
   const { layers, missingPacks } = await R.loadLayers(io, { project, claudeDir, pluginRoot, vault: findVault(project) });
-  const resolved = R.resolveLevels(tightened.levels, layers, known);
+  // The owner's own levels win over packs and RULES.md, as in the gate; what the project's file raised still holds.
+  const resolved = R.resolveLevels(tightened.levels, layers, known, validRules(globalConfig.rules), validRules(projectConfig.rules));
   const agentsPath = join(project, 'AGENTS.md');
 
   const usage = () => {

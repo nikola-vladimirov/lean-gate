@@ -1,12 +1,13 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { fileURLToPath, URL } from 'node:url';
 import * as S from './dist/scan.js';
 import * as R from './dist/runners.js';
 import * as G from './dist/stages.js';
-import { sharedFor, sharedReal } from './vault-cli.mjs';
+import { globalWithLean, sharedFor, sharedReal } from './vault-cli.mjs';
 
 const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const isWindows = process.platform === 'win32';
@@ -78,19 +79,21 @@ function dirNames(folder) {
   }
 }
 
+// A program and its arguments as the spawn calls take them; a .cmd or .bat goes through cmd.exe, a script through node.
+function launch(command, args) {
+  if (/\.[cm]?js$/i.test(command)) return { file: process.execPath, argv: [command, ...args], verbatim: false };
+  if (isWindows && /\.(?:cmd|bat)$/i.test(command)) {
+    // cmd.exe /s strips one outer pair of quotes, so a path with spaces needs the whole line quoted once more.
+    const quote = value => `"${String(value).replace(/"/g, '')}"`;
+    return { file: 'cmd.exe', argv: ['/d', '/s', '/c', `"${[command, ...args].map(quote).join(' ')}"`], verbatim: true };
+  }
+  return { file: command, argv: args, verbatim: false };
+}
+
 // `extra` is added to the environment of the child (a key goes there, never on the command line, which every process list shows).
 function run(command, args, timeoutMs, extra) {
   try {
-    let file = command;
-    let argv = args;
-    let verbatim = false;
-    if (isWindows && /\.(?:cmd|bat)$/i.test(command)) {
-      // cmd.exe /s strips one outer pair of quotes, so a path with spaces needs the whole line quoted once more.
-      const quote = value => `"${String(value).replace(/"/g, '')}"`;
-      argv = ['/d', '/s', '/c', `"${[file, ...args].map(quote).join(' ')}"`];
-      file = 'cmd.exe';
-      verbatim = true;
-    }
+    const { file, argv, verbatim } = launch(command, args);
     return execFileSync(file, argv, {
       encoding: 'utf8',
       stdio: 'pipe',
@@ -164,6 +167,64 @@ function expandFolder(pattern, home) {
   }
 
   return folders;
+}
+
+// Claude Code outside the desktop app: the app's folder moves with every update, so its copy is never asked. LEAN_CLAUDE
+// names another program, as it does for `lean-gate start`: the environment is the person's, never a repo's.
+const desktopCopy = file => /\/claude-code\//i.test(file) && /\/claude(-data)?\//i.test(file);
+function claudeProgram(home) {
+  if (process.env.LEAN_CLAUDE) return { program: process.env.LEAN_CLAUDE };
+  const hits = [...pathHits('claude'), executable(path.join(home, '.local', 'bin'), 'claude')].filter(Boolean).map(slash);
+  return { program: hits.find(file => !desktopCopy(file)), desktop: hits.some(desktopCopy) };
+}
+
+// The models Claude Code offers (E16): its start answer to an initialize request. No user message is sent, so no tokens are
+// used; it runs with no MCP server, no session file and no user settings (so no hooks or plugins), and is ended once answered.
+function askClaude(program, cwd) {
+  const request = 'lean-gate-scan';
+  const wait = Number(process.env.LEAN_CLAUDE_WAIT) || 30000;
+  const { file, argv, verbatim } = launch(program, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', 'project']);
+  // The owner's own login is what is asked about, so a backend a parent session points at is dropped, as a helper run drops it.
+  const { env } = R.claudeRunFor(R.BUILTIN_RUNNERS.claude, 'claude/list', 'read', process.env);
+  return new Promise(resolve => {
+    let output = '';
+    let errors = '';
+    let done = false;
+    const child = spawn(file, argv, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: verbatim });
+    const end = answer => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      // cmd.exe starts the program as its own child, so on Windows the whole tree is ended.
+      if (child.exitCode === null && child.pid !== undefined) {
+        if (isWindows) run('taskkill', ['/pid', String(child.pid), '/t', '/f'], 10000);
+        else child.kill('SIGKILL');
+      }
+      resolve(answer);
+    };
+    const failed = problem => end({ version: '', models: S.familyModels(), problem });
+    const timer = setTimeout(() => failed(`Claude Code did not answer within ${Math.round(wait / 1000)} s`), wait);
+    child.on('error', error => failed(`Claude Code could not be started: ${error.code ?? error.message}`));
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      output += chunk;
+      const answer = chunk.includes('\n') ? S.claudeAnswer(output, request) : undefined;
+      if (answer !== undefined) end(answer);
+    });
+    child.stderr.setEncoding('utf8').on('data', chunk => { errors = `${errors}${chunk}`.slice(0, 2000); });
+    child.on('close', code => failed(`Claude Code ended without an answer (exit ${code})${errors.trim() === '' ? '' : `: ${errors.trim().split('\n')[0].slice(0, 200)}`}`));
+    child.stdin.on('error', () => {});
+    child.stdin.end(`${JSON.stringify({ type: 'control_request', request_id: request, request: { subtype: 'initialize' } })}\n`);
+  });
+}
+
+// What the scan records of Claude Code; undefined when none is here.
+export async function claudeCode(home, cwd) {
+  const { program, desktop } = claudeProgram(home);
+  if (program === undefined) {
+    return desktop ? { version: '', path: '', models: S.familyModels(), problem: 'only the desktop app\'s Claude Code is here, which lean-gate does not ask' } : undefined;
+  }
+  fs.mkdirSync(cwd, { recursive: true }); // security-ok: the lean-gate folder under the person's own Claude folder
+  return { path: slash(program), ...await askClaude(program, cwd) };
 }
 
 function validEntry(value) {
@@ -295,7 +356,7 @@ function openCodeSettings(home) {
   return { disabled, localPrefixes };
 }
 
-function findModels(found, home, claudeDir) {
+function findModels(found, home, claudeDir, claude) {
   const models = [];
   const providers = new Set();
 
@@ -335,7 +396,8 @@ function findModels(found, home, claudeDir) {
       const output = run(tool.path, ['models'], 90000);
       if (output === undefined) continue;
       const { disabled, localPrefixes } = openCodeSettings(home);
-      const globalConfig = record(parseJson(readText(path.join(claudeDir, 'lean-gate.json'))));
+      // The owner's config: opencode_go may be in `_lean/who-does-what.md`.
+      const globalConfig = globalWithLean(record(parseJson(readText(path.join(claudeDir, 'lean-gate.json')))), process.cwd());
       const goOn = typeof globalConfig.opencode_go === 'string' && globalConfig.opencode_go.length > 0;
 
       for (const line of output.replace(/\r/g, '').split('\n')) {
@@ -383,8 +445,9 @@ function findModels(found, home, claudeDir) {
   // it on its own and only an approved, trialled model named for a run reaches it. claude@ollama/<model> runs Claude Code on
   // each model Ollama listed: local for a model on this machine, free for an Ollama cloud model (the owner's Ollama account).
   // shortcut: claude@omniroute and owner profiles are not listed (their model list needs the server up); name them in runners.json and approve by id
-  if (run(process.platform === 'win32' ? 'claude.exe' : 'claude', ['--version'], 15000) !== undefined) {
-    for (const alias of ['haiku', 'sonnet', 'opus']) models.push({ id: `claude/${alias}`, provider: 'claude', tier: 'pay', auth: 'claude-login' });
+  // Only with a program to run: the desktop app's copy gives no path.
+  if (claude?.path) {
+    for (const { id } of claude.models) models.push({ id, provider: 'claude', tier: 'pay', auth: 'claude-login' });
     const ollama = runners['claude@ollama'];
     for (const m of models.filter(x => x.provider === 'ollama')) {
       const bare = R.bareModel(m.id);
@@ -433,6 +496,7 @@ function printReport(machine, payLeftOut, changed = false) {
   }
 
   out(`models: ${machine.models.length} usable${payLeftOut === undefined ? '' : `, ${payLeftOut} pay-per-token left out`}`);
+  if (machine.claude !== undefined) out(S.claudeLine(machine.claude));
 
   for (const model of machine.models) {
     let line = `${model.tier} ${model.id}`;
@@ -669,7 +733,8 @@ export async function runScan(args = []) {
 
   if (args.length === 0) {
     const found = findTools(loadCatalog(userTools), home);
-    const allModels = findModels(found, home, claudeDir);
+    const claude = await claudeCode(home, leanDir);
+    const allModels = findModels(found, home, claudeDir, claude);
     const models = allModels.filter(model => model.tier !== 'pay');
     const payLeftOut = allModels.length - models.length;
     const signature = S.signature(found, models);
@@ -680,6 +745,7 @@ export async function runScan(args = []) {
       found,
       models,
       proposal: S.propose(models, rows, machine.demoted),
+      claude,
     };
 
     saveMachine(machineFile, next);

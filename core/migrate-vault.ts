@@ -25,7 +25,8 @@ export type Sources = {
   globalRules: Record<string, string> // lean-gate/rules/*.md of the Claude folder
   rules?: string // RULES.md
   projects?: string // PROJECTS.md
-  notes: Record<string, string> // the memory files that are not in _lean/notes yet, by path
+  memoryDir: string
+  notes: Record<string, string> // the files of memoryDir that are not in _lean/notes yet, by path
   missing: (path: string) => boolean // a project folder that is gone
 }
 
@@ -92,15 +93,56 @@ function calmFile(name: string, text: string, say: Say): string {
   return changed ? editFront(text, { modes: Object.fromEntries(modes) }) : text
 }
 
+// 5.0 E15: helpers.ponytail is ponytail.level now. An old false becomes off unless a level is set, and the old key goes. A map
+// that general.md sets wins whole over lean-gate.json's, so that is the one read.
+function newPonytail(json: Obj, general: string | undefined, say: Say): { json: Obj; general: string | undefined } {
+  const front = general === undefined ? {} : readFront(general).front
+  const helpers = isObj(json.helpers) ? json.helpers : {}
+  const mdHelpers = isObj(front.helpers) ? front.helpers : {}
+  const inJson = 'ponytail' in helpers
+  const inMd = 'helpers.ponytail' in front || 'ponytail' in mdHelpers
+  if (!inJson && !inMd) return { json, general }
+  const value = (map: string, name: string): unknown => {
+    const mine = front[map]
+    if (mine === undefined && !Object.keys(front).some(f => f.startsWith(`${map}.`))) {
+      const theirs = json[map]
+      return isObj(theirs) ? theirs[name] : undefined
+    }
+    return front[`${map}.${name}`] ?? (isObj(mine) ? mine[name] : undefined)
+  }
+  let text = general
+  let next = json
+  const off = value('helpers', 'ponytail') === false && (value('ponytail', 'level') ?? '') === ''
+  if (off) text = editFront(text ?? emptyLeanFile('general.md'), { 'ponytail.level': 'off' })
+  say(off ? 'helpers.ponytail: false becomes ponytail.level: off' : 'the old key helpers.ponytail is dropped: ponytail.level holds the level now (full unless set)')
+  if (inMd && text !== undefined) {
+    if ('helpers.ponytail' in front) text = editFront(text, { 'helpers.ponytail': undefined })
+    if ('ponytail' in mdHelpers) text = editFront(text, { helpers: Object.fromEntries(Object.entries(mdHelpers).filter(([k]) => k !== 'ponytail')) })
+  }
+  if (inJson) {
+    const rest = Object.fromEntries(Object.entries(helpers).filter(([k]) => k !== 'ponytail'))
+    next = { ...json, helpers: rest }
+    if (Object.keys(rest).length === 0) delete next.helpers
+  }
+  // A ponytail map without a level in lean-gate.json would write over the off.
+  if (off && next.ponytail !== undefined) {
+    next = { ...next }
+    delete next.ponytail
+  }
+  return { json: next, general: text }
+}
+
 function moveSettings(json: Obj, lean: Record<string, string>, say: Say): { json: Obj; lean: Record<string, string> } {
-  const kept: Obj = { ...json }
-  const texts: Record<string, string> = { ...lean }
+  const old = newPonytail(json, lean['general.md'], say)
+  const kept: Obj = { ...old.json }
+  const texts: Record<string, string> = { ...lean, ...(old.general === undefined ? {} : { 'general.md': old.general }) }
   for (const key of DROPPED_KEYS) {
     if (!(key in kept)) continue
     delete kept[key]
     say(`"${key}" is dropped from lean-gate.json: nothing reads it any more`)
   }
   for (const [name, file] of Object.entries(LEAN_FILES)) {
+    // What the md set before this move: its maps win whole, the old helpers.ponytail included.
     const front = lean[name] === undefined ? {} : readFront(lean[name]).front
     const adds: Obj = {}
     for (const key of file.keys) {
@@ -110,6 +152,8 @@ function moveSettings(json: Obj, lean: Record<string, string>, say: Say): { json
       if (Object.keys(front).some(f => f === key || f.startsWith(`${key}.`))) say(`${key}: _lean/${name} already sets it, so the copy in lean-gate.json goes`)
       else if (DOTTED.has(key) && isObj(value)) for (const [sub, v] of Object.entries(value)) adds[`${key}.${sub}`] = v
       else adds[key] = value
+      // An empty value is not set, in the old file and in the new one.
+      if (value === '' || (isObj(value) && Object.keys(value).length === 0)) say(`${key} is empty in lean-gate.json, which means not set: it stays so`)
     }
     if (Object.keys(adds).length > 0) texts[name] = editFront(texts[name] ?? emptyLeanFile(name), adds)
   }
@@ -249,7 +293,7 @@ export function planVault(s: Sources): Plan {
   const after = registry(projects, s.vault, [])
   const holds = (list: readonly Project[], p: Project) => list.some(x => x.path.toLowerCase() === p.path.toLowerCase())
   for (const p of before) if (!holds(after, p)) say(`${p.name} (${p.path}) is no longer registered: its row in PROJECTS.md says retired`)
-  if (s.projectsJson !== undefined) for (const p of after) if (!holds(before, p)) say(`${p.name} (${p.path}) is registered from now on: PROJECTS.md has its row`)
+  if (s.projectsJson !== undefined) for (const p of after) if (!holds(before, p)) say(`${p.name} (${p.path}) is registered from now on, because PROJECTS.md lists it: lean-gate's session rules apply to work in it`)
 
   const writes: Change[] = []
   const write = (path: string, was: string | undefined, now: string | undefined) => {
@@ -258,7 +302,7 @@ export function planVault(s: Sources): Plan {
   for (const [name, text] of Object.entries(settings.lean)) write(`${s.vault}/${LEAN_DIR}/${name}`, s.lean[name], text)
   write(`${s.vault}/RULES.md`, s.rules, rules)
   write(`${s.vault}/PROJECTS.md`, s.projects, projects)
-  for (const [rel, text] of Object.entries(s.notes)) writes.push({ path: `${s.vault}/${LEAN_DIR}/notes/${rel}`, after: text, from: `${s.claudeDir}/lean-gate/memory/${rel}` })
+  for (const [rel, text] of Object.entries(s.notes)) writes.push({ path: `${s.vault}/${LEAN_DIR}/notes/${rel}`, after: text, from: `${s.memoryDir}/${rel}` })
   // The vault is named only when it will hold _lean/, else the pointer would not count.
   const lean = s.leanThere || writes.some(c => c.path.startsWith(`${s.vault}/${LEAN_DIR}/`))
   if (lean && settings.json.vault !== s.vault) {
@@ -326,7 +370,8 @@ export type Io = {
   removeEmptyDir(path: string): void
 }
 
-export function readSources(io: Io, vault: string, claudeDir: string): Sources {
+// memoryDir: where the memory command keeps notes when no vault has them (~/.claude/lean-gate/memory by default).
+export function readSources(io: Io, vault: string, claudeDir: string, memoryDir = `${claudeDir}/lean-gate/memory`): Sources {
   const lean = `${vault}/${LEAN_DIR}`
   // Every *.md right in a folder, by name.
   const markdown = (dir: string) => Object.fromEntries(io.files(dir).filter(n => !n.includes('/') && /\.md$/i.test(n)).sort().flatMap(n => {
@@ -337,10 +382,10 @@ export function readSources(io: Io, vault: string, claudeDir: string): Sources {
     const text = io.read(path)
     return text === undefined ? {} : { [key]: text }
   }
-  const memory = `${claudeDir}/lean-gate/memory`
   return {
     vault,
     claudeDir,
+    memoryDir,
     ...some('json', `${claudeDir}/lean-gate.json`),
     ...some('projectsJson', `${claudeDir}/lean-projects.json`),
     leanThere: io.isDir(lean),
@@ -353,7 +398,7 @@ export function readSources(io: Io, vault: string, claudeDir: string): Sources {
     ...some('rules', `${vault}/RULES.md`),
     ...some('projects', `${vault}/PROJECTS.md`),
     // Only the notes _lean/notes lacks: a note changed there is never replaced by the older one.
-    notes: Object.fromEntries(io.files(memory).sort().filter(n => io.read(`${lean}/notes/${n}`) === undefined).map(n => [n, io.read(`${memory}/${n}`) ?? ''])),
+    notes: Object.fromEntries(io.files(memoryDir).sort().filter(n => io.read(`${lean}/notes/${n}`) === undefined).map(n => [n, io.read(`${memoryDir}/${n}`) ?? ''])),
     missing: path => !io.isDir(path),
   }
 }

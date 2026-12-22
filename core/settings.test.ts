@@ -11,6 +11,10 @@ import {
   lookup,
   originOk,
   parseChange,
+  ponytailLevel,
+  ponytailPick,
+  ponytailPlugin,
+  ponytailState,
   tokenOk,
   validate,
   view,
@@ -38,8 +42,13 @@ test('boolean keys take true or false, as text or as a boolean', () => {
   expect(value('quiet', 'yes')).toContain('expected true or false')
   expect(value('quiet', 1)).toContain('expected true or false')
   expect(value('helpers.guard_hints', 'false')).toBe(false)
-  expect(value('helpers.ponytail', 'true')).toBe(true)
+  expect(value('grill.docs', 'false')).toBe(false)
+  expect(value('helpers.ponytail', 'true')).toContain('unknown key')
   expect(value('helpers.nothing', 'true')).toContain('unknown key')
+  expect(value('ponytail.level', 'ultra')).toBe('ultra')
+  expect(value('ponytail.level', 'on')).toContain('expected one of off, lite, full, ultra')
+  expect(value('grill.when', 'plans')).toBe('plans')
+  expect(value('grill.when', 'always')).toContain('expected one of off, asked, fuzzy, plans')
 })
 
 test('integer keys take whole numbers inside their range', () => {
@@ -94,7 +103,8 @@ test('apply sets one key, keeps the rest, never mutates and can unset', () => {
   expect(apply(json, 'helpers.guard_hints', false)).toEqual({ ...json, helpers: { context_nudge: false, guard_hints: false } })
   expect(apply(json, 'helpers.context_nudge', true)).toEqual({ ...json, helpers: { context_nudge: true } })
   expect(apply({ rules: { a: 'off' } }, 'rules.max-agents', 'block')).toEqual({ rules: { a: 'off', 'max-agents': 'block' } })
-  expect(apply({ helpers: 'wrong' }, 'helpers.ponytail', false)).toEqual({ helpers: { ponytail: false } })
+  expect(apply({ helpers: 'wrong' }, 'helpers.guard_hints', false)).toEqual({ helpers: { guard_hints: false } })
+  expect(apply({}, 'ponytail.level', 'lite')).toEqual({ ponytail: { level: 'lite' } })
   expect(apply(json, 'default_mode', undefined)).toEqual({ mode: 'warn', routing: { code: 'sonnet:high' }, helpers: { context_nudge: false } })
   expect(JSON.stringify(json)).toBe(frozen)
 })
@@ -139,8 +149,35 @@ test('lookup gives the effective value and refuses unknown keys', () => {
   expect(lookup({ scope: 'everywhere' }, 'scope')).toMatchObject({ value: 'everywhere', source: 'file' })
   // The retired panel keys are unknown now: a file that still has them is left as it is.
   expect(lookup({ panel: true }, 'panel')).toBe(undefined)
-  expect(lookup({ helpers: { ponytail: false } }, 'helpers.ponytail')).toMatchObject({ value: 'false', source: 'file' })
+  expect(lookup({ helpers: { ponytail: false } }, 'ponytail.level')).toMatchObject({ value: 'off', source: 'file' })
+  expect(lookup({ helpers: { ponytail: false }, ponytail: { level: 'lite' } }, 'ponytail.level')).toMatchObject({ value: 'lite' })
   expect(lookup({}, 'workflow')).toBe(undefined)
+})
+
+test('E15: a session starts at the level set, a project may turn it off or on, and the state file is read strictly', () => {
+  expect(ponytailLevel({})).toBe('full')
+  expect(ponytailLevel({ ponytail: { level: 'ultra' } })).toBe('ultra')
+  expect(ponytailLevel({ ponytail: { level: 'loud' } })).toBe('full')
+  expect(ponytailLevel({ helpers: { ponytail: false } })).toBe('off')
+  expect(ponytailLevel({ ponytail: { level: 'lite' } }, { ponytail: false })).toBe('off')
+  expect(ponytailLevel({ ponytail: { level: 'off' } }, { ponytail: true })).toBe('full')
+  expect(ponytailState('pick:lite\n')).toEqual({ level: 'lite', picked: true })
+  expect(ponytailState('full\n')).toEqual({ level: 'full', picked: false })
+  for (const bad of [undefined, '', 'loud', 'pick:', 'full off']) expect(ponytailState(bad)).toBe(undefined)
+  expect(ponytailPlugin('{"enabledPlugins":{"ponytail@ponytail": true}}')).toBe(true)
+  for (const off of [undefined, '{"enabledPlugins":{"ponytail@ponytail":false}}', '{"enabledPlugins":{"lean-gate@lean-gate":true}}']) expect(ponytailPlugin(off)).toBe(false)
+})
+
+test('E15: what a prompt picks for the session', () => {
+  const pick = (prompt: string, now = 'full', start = 'full') => ponytailPick(prompt, now, start)
+  expect(pick('/ponytail lite')).toBe('lite')
+  expect(pick('/lean-gate:ponytail ultra and go')).toBe('ultra')
+  expect(pick('/ponytail off')).toBe('off')
+  expect(pick('Stop ponytail.')).toBe('off')
+  expect(pick('normal mode')).toBe('off')
+  expect(pick('/ponytail', 'off', 'lite')).toBe('lite')
+  expect(pick('/ponytail', 'off', 'off')).toBe('full')
+  for (const no of ['/ponytail', '/ponytail-review', '/ponytail loud', 'add a normal mode toggle', 'ponytail lite']) expect(pick(no)).toBe(undefined)
 })
 
 const same = (a: string, b: string) => a === b
