@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -36,6 +36,17 @@ test('pane: limits older than ten minutes say when they were read, with the day 
   // a time that is not a time says nothing
   expect(asOf(0, at)).toBe('')
   expect(asOf(Number.NaN, at)).toBe('')
+})
+
+test('pane: the limits in one line, and a warning only from 80 percent with when it resets', () => {
+  const now = 1_700_000_000_000
+  const at = (used: number, min: number) => ({ used, resetsAt: now / 1000 + min * 60, status: 'ok' })
+  expect(limitLine({ fiveHour: at(0.162, 60), sevenDay: at(0.26, 60), at: now })).toBe('5 h 16 %, 7 d 26 %')
+  expect(limitLine({ sevenDay: at(1.4, 0), at: now })).toBe('7 d 100 %')
+  expect(limitLine({ at: now })).toBe('')
+  expect(limitWarning({ fiveHour: at(0.79, 60), sevenDay: at(0.5, 60), at: now }, now)).toBe('')
+  expect(limitWarning({ fiveHour: at(0.83, 65), sevenDay: at(0.5, 60), at: now }, now)).toBe('Limit nearly used up: 5 h 83 %, resets in 1 h 5 min.')
+  expect(limitWarning({ fiveHour: at(0.8, 5), sevenDay: { used: 0.96, resetsAt: 0, status: 'ok' }, at: now }, now)).toBe('Limit nearly used up: 5 h 80 %, resets in 5 min; 7 d 96 %.')
 })
 
 test('pane: the cost line says plan use with the API price, credits, tokens when there is no price, and the cache saving', () => {

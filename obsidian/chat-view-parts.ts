@@ -1,6 +1,6 @@
 // What the chat pane works out without Obsidian: sizes, words, the cost line, the cache rule, and agent Markdown as a tree of words.
 // Pure, so the tests run it; chat-view.ts draws with it.
-import type { Attachment, ChatEvent, Pool } from './chat-types'
+import type { Attachment, ChatEvent, Limit, Limits, Pool } from './chat-types'
 import { clip } from './lean'
 import { money } from './ledger'
 
@@ -39,6 +39,22 @@ export function asOf(at: number, now: number): string {
   const today = new Date(now)
   const sameDay = read.getFullYear() === today.getFullYear() && read.getMonth() === today.getMonth() && read.getDate() === today.getDate()
   return `as of ${sameDay ? '' : `${two(read.getDate())}-${two(read.getMonth() + 1)} `}${two(read.getHours())}:${two(read.getMinutes())}`
+}
+
+// The plan's limits as one thin line, "5 h 16 %, 7 d 26 %"; '' when there is no bar.
+const bars = (l: Limits): [string, Limit][] => ([['5 h', l.fiveHour], ['7 d', l.sevenDay]] as const).flatMap(([name, x]) => (x === undefined || !Number.isFinite(x.used) ? [] : [[name, x]]))
+const percent = (used: number): number => Math.round(Math.min(1, Math.max(0, used)) * 100)
+
+export function limitLine(l: Limits): string {
+  return bars(l).map(([name, x]) => `${name} ${percent(x.used)} %`).join(', ')
+}
+
+// What needs attention: each bar at 80 % or more (the bars' own warning colour), with when it resets; '' while there is room.
+export function limitWarning(l: Limits, now: number): string {
+  const high = bars(l).filter(([, x]) => x.used >= 0.8)
+  if (high.length === 0) return ''
+  const words = high.map(([name, x]) => [`${name} ${percent(x.used)} %`, until(x.resetsAt, now)].filter(Boolean).join(', '))
+  return `Limit nearly used up: ${words.join('; ')}.`
 }
 
 // The cost line of one turn: account turns are labelled as plan use with the API price, API turns as credits; tokens only when

@@ -49,8 +49,9 @@ async function waitFor(what: string, ok: () => boolean, ms: number): Promise<voi
 }
 
 // ---- A small agent of our own: initialize, session/new with two modes, and a prompt that answers in two pieces. Its first argument picks
-// how it offers settings: 'config' (select options, and a boolean one that is to be left out) or 'models' (the older models field). What
-// it is asked to change it writes to calls.log in its folder.
+// how it offers settings: 'config' (select options, and a boolean one that is to be left out) or 'models' (the older models field), or
+// 'cards': it asks questions and permissions, sends a task list and an edit, and takes HTTP tool servers. What it is asked to change (and,
+// for 'cards', what it was started with and answered) it writes to calls.log in its folder.
 
 const FAKE_AGENT = `
 import { appendFileSync } from 'node:fs'
@@ -73,7 +74,8 @@ createInterface({ input: process.stdin }).on('line', line => {
   let msg
   try { msg = JSON.parse(line) } catch { return }
   if (msg.method === undefined && waiting.has(msg.id)) return waiting.get(msg.id)(msg)
-  if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } }, authMethods: [] } })
+  if (variant === 'cards' && (msg.method === 'initialize' || msg.method === 'session/new')) calls(msg.method, msg.params)
+  if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, ...(variant === 'cards' ? { mcpCapabilities: { http: true } } : {}) }, authMethods: [] } })
   else if (msg.method === 'session/new') {
     const modes = { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] }
     send({ id: msg.id, result: { sessionId: 'fake-1', modes, ...(variant === 'config' ? { configOptions: options() } : {}), ...(variant === 'models' ? { models } : {}) } })
@@ -103,6 +105,51 @@ createInterface({ input: process.stdin }).on('line', line => {
         send({ id: msg.id, result: { stopReason: 'end_turn' } })
       })
       return send({ jsonrpc: '2.0', id, method: 'fs/write_text_file', params: { sessionId: 'fake-1', path: text.slice(6), content: 'x' } })
+    }
+    if (variant === 'cards') {
+      const update = u => send({ method: 'session/update', params: { sessionId: 'fake-1', update: u } })
+      const request = (id, method, params, then) => {
+        waiting.set(id, then)
+        send({ id, method, params })
+      }
+      const form = { mode: 'form', sessionId: 'fake-1', message: 'Which color?', requestedSchema: { type: 'object', properties: { q: { type: 'string', title: 'Color', oneOf: [{ const: 'Red', title: 'Red' }, { const: 'Blue', title: 'Blue' }] }, q_custom: { type: 'string', title: 'Other' } } } }
+      const permission = sessionId => ({ sessionId, toolCall: { toolCallId: 't1' }, options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }] })
+      const end = stopReason => send({ id: msg.id, result: { stopReason } })
+      const answered = who => r => calls('answered ' + who, r.result ?? r.error)
+      update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit a.txt', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: 'a.txt', oldText: 'a', newText: 'b' }] })
+      if (text === 'ask') {
+        update({ sessionUpdate: 'plan', entries: [{ content: 'One', status: 'in_progress', priority: 'medium' }] })
+        return request('q', 'elicitation/create', form, r => {
+          answered('question')(r)
+          request('p', 'session/request_permission', permission('fake-1'), p => {
+            answered('permission')(p)
+            end('end_turn')
+          })
+        })
+      }
+      if (text === 'left') {
+        // asks and ends the turn without waiting; a subagent's request is its own
+        request('q', 'elicitation/create', form, answered('question'))
+        request('p', 'session/request_permission', permission('fake-1'), answered('permission'))
+        request('k', 'session/request_permission', permission('kid-1'), answered('kid'))
+        return setTimeout(() => end('end_turn'), 100)
+      }
+      if (text === 'wait') {
+        let open = 2
+        const done = who => r => {
+          answered(who)(r)
+          if (--open === 0) end('cancelled')
+        }
+        request('q', 'elicitation/create', form, done('question'))
+        return request('p', 'session/request_permission', permission('fake-1'), done('permission'))
+      }
+      if (text === 'withdraw') {
+        request('p', 'session/request_permission', permission('fake-1'), r => {
+          answered('permission')(r)
+          end('end_turn')
+        })
+        return setTimeout(() => send({ method: '$/cancel_request', params: { requestId: 'p' } }), 100)
+      }
     }
     say('hello ')
     say('there')
@@ -216,6 +263,103 @@ test('start says in words when the folder is not there or the program cannot be 
     await assert.rejects(engine.start({ agent, pool: 'account', env, cwd: join(dir, 'not-there') }), /Fake could not start: The folder .* does not exist/)
     const missing: ChatAgent = { ...agent, id: 'missing', name: 'Missing', command: 'lean-gate-no-such-chat-agent', args: [] }
     await assert.rejects(engine.start({ agent: missing, pool: 'account', env, cwd: dir }), /Missing could not start/)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+// ---- 5.0: question and permission cards, the task list, edits and the chat's own tool servers
+
+const startCards = async (engine: ReturnType<typeof createEngine>, dir: string): Promise<{ chat: Chat; seen: ChatEvent[] }> => {
+  const agent = fakeAgent(dir, 'cards')
+  const chat = await engine.start({
+    agent,
+    pool: 'account',
+    env: envFor(process.env, agent, 'account', undefined, undefined),
+    cwd: dir,
+    mcp: [{ name: 'obsidian', url: 'http://127.0.0.1:9/mcp', headers: { Authorization: 'Bearer test-token-1234' } }],
+  })
+  return { chat, seen: listen(chat) }
+}
+const ids = (seen: ChatEvent[], kind: 'ask' | 'question' | 'question-closed'): string[] => seen.flatMap(e => (e.kind === kind ? [e.id] : []))
+const answers = (dir: string): Map<string, unknown> => new Map(asked(dir).flatMap(c => (c.m.startsWith('answered ') ? [[c.m.slice(9), c.p] as const] : [])))
+
+test('5.0: a question, a permission with its diff and the task list reach the chat, and the answers reach the agent', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const { chat, seen } = await startCards(engine, dir)
+    chat.on(e => {
+      if (e.kind === 'question') chat.answerQuestion(e.id, { q: 'green' })
+      if (e.kind === 'ask') chat.answer(e.id, 'yes')
+    })
+    await chat.send('ask')
+    const init = asked(dir).find(c => c.m === 'initialize')?.p as { clientCapabilities: Record<string, unknown> }
+    assert.deepEqual(init.clientCapabilities.elicitation, { form: {} })
+    const made = asked(dir).find(c => c.m === 'session/new')?.p as { mcpServers: unknown; _meta: { claudeCode: { options: { env: Record<string, string> } } } }
+    assert.deepEqual(made.mcpServers, [{ type: 'http', name: 'obsidian', url: 'http://127.0.0.1:9/mcp', headers: [{ name: 'Authorization', value: 'Bearer test-token-1234' }] }])
+    assert.equal(made._meta.claudeCode.options.env.CLAUDE_CODE_ENABLE_TASKS, '1')
+    assert.deepEqual(seen.find(e => e.kind === 'plan'), { kind: 'plan', entries: [{ text: 'One', status: 'in_progress' }] })
+    const question = seen.find(e => e.kind === 'question')
+    assert.equal(question?.kind === 'question' && question.fields.length === 1 && question.fields[0]?.other, true)
+    const ask = seen.find(e => e.kind === 'ask')
+    assert.deepEqual(ask, {
+      kind: 'ask',
+      id: ask?.kind === 'ask' ? ask.id : '',
+      title: 'Edit a.txt',
+      options: [{ id: 'yes', name: 'Yes', kind: 'allow_once' }, { id: 'no', name: 'No', kind: 'reject_once' }],
+      toolKind: 'edit',
+      changes: [{ path: 'a.txt', before: 'a', after: 'b' }],
+    })
+    assert.deepEqual(Object.fromEntries(answers(dir)), { question: { action: 'accept', content: { q_custom: 'green' } }, permission: { outcome: { outcome: 'selected', optionId: 'yes' } } })
+    assert.deepEqual(ids(seen, 'question-closed'), [])
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('5.0: what is left open when the turn ends is cancelled; a subagent\'s own request stays', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const { chat, seen } = await startCards(engine, dir)
+    await chat.send('left')
+    const [question, permission, kid] = [ids(seen, 'question')[0], ids(seen, 'ask')[0], ids(seen, 'ask')[1]]
+    assert.deepEqual(ids(seen, 'question-closed').sort(), [permission, question].sort())
+    await waitFor('the two cancellations', () => answers(dir).size === 2, 10_000)
+    assert.deepEqual(Object.fromEntries(answers(dir)), { question: { action: 'cancel' }, permission: { outcome: { outcome: 'cancelled' } } })
+    chat.answer(kid ?? '', 'no')
+    await waitFor('the subagent\'s answer', () => answers(dir).has('kid'), 10_000)
+    assert.deepEqual(answers(dir).get('kid'), { outcome: { outcome: 'selected', optionId: 'no' } })
+    chat.close()
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('5.0: stop answers every open card as cancelled, and so does the agent taking a request back', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const { chat, seen } = await startCards(engine, dir)
+    const turn = chat.send('wait')
+    await waitFor('both cards', () => ids(seen, 'ask').length === 1 && ids(seen, 'question').length === 1, 10_000)
+    await chat.stop()
+    await turn
+    assert.equal(ids(seen, 'question-closed').length, 2)
+    assert.deepEqual(seen.filter(e => e.kind === 'done'), [{ kind: 'done', stop: 'cancelled' }])
+    assert.deepEqual(Object.fromEntries(answers(dir)), { question: { action: 'cancel' }, permission: { outcome: { outcome: 'cancelled' } } })
+    const before = ids(seen, 'question-closed').length
+    await chat.send('withdraw')
+    assert.equal(ids(seen, 'question-closed').length, before + 1)
+    // A card open when the chat closes is closed too.
+    void chat.send('wait').catch(() => undefined)
+    await waitFor('two new cards', () => ids(seen, 'ask').length === 3 && ids(seen, 'question').length === 2, 10_000)
+    chat.close()
+    assert.equal(ids(seen, 'question-closed').length, before + 3)
   } finally {
     engine.stopAll()
     clean(dir)
