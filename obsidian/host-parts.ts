@@ -3,6 +3,7 @@
 import { PRESETS } from './agents'
 import { fitCache, type CacheData } from './answer-cache'
 import type { Chat, ChatAgent, ConfigOption, Limit, Limits, Pool } from './chat-types'
+import { oneLine, slash } from './lean'
 import { prune, type LedgerData } from './ledger'
 import type { OwnSession } from './sessions'
 
@@ -347,28 +348,70 @@ export const keyId = (agentId: string): string =>
     ? `lean-gate-key-${agentId}`
     : `lean-gate-key-x--${Array.from(new TextEncoder().encode(agentId), b => b.toString(16).padStart(2, '0')).join('')}`
 
+const sendingThrough = (chat: Chat, send: Chat['send']): Chat => ({
+  get sessionId() {
+    return chat.sessionId
+  },
+  get caps() {
+    return chat.caps
+  },
+  send,
+  answer: (askId, optionId) => chat.answer(askId, optionId),
+  answerQuestion: (id, answers) => chat.answerQuestion(id, answers),
+  setMode: mode => chat.setMode(mode),
+  setConfig: (optionId, value) => chat.setConfig(optionId, value),
+  refreshQuota: () => chat.refreshQuota(),
+  stop: () => chat.stop(),
+  close: () => chat.close(),
+  on: listener => chat.on(listener),
+})
+
 // The chat the host hands out: every turn, whoever sends it (the pane, the note timer, a fallback), passes `check` first, which throws to
 // refuse it (the API pool's daily cap).
-export function gated(chat: Chat, check: () => void): Chat {
-  return {
-    get sessionId() {
-      return chat.sessionId
-    },
-    get caps() {
-      return chat.caps
-    },
-    send: async (text, images) => {
-      check()
-      await chat.send(text, images)
-    },
-    answer: (askId, optionId) => chat.answer(askId, optionId),
-    setMode: mode => chat.setMode(mode),
-    setConfig: (optionId, value) => chat.setConfig(optionId, value),
-    refreshQuota: () => chat.refreshQuota(),
-    stop: () => chat.stop(),
-    close: () => chat.close(),
-    on: listener => chat.on(listener),
+export const gated = (chat: Chat, check: () => void): Chat =>
+  sendingThrough(chat, async (text, images) => {
+    check()
+    await chat.send(text, images)
+  })
+
+// Lines waiting for a chat (a side session that ended its turn) go in front of its next prompt. A send that is refused puts them back.
+// Not an async function: the engine says 'busy' inside send, and the pane looks for that as soon as send returns.
+export const noted = (chat: Chat, take: () => string[], keep: (lines: string[]) => void): Chat =>
+  sendingThrough(chat, (text, images) => {
+    const lines = take()
+    if (lines.length === 0) return chat.send(text, images)
+    return chat.send(`${lines.join('\n')}\n\n${text}`, images).catch((error: unknown) => {
+      keep(lines)
+      throw error
+    })
+  })
+
+// ---- Side sessions: what a chat may ask for, and what it is told
+
+export const MAX_SIDE_CHATS = 6 // side sessions open at once; a chat that starts them in a loop stops here
+const SIDE_TITLE_CHARS = 80
+const SIDE_PROMPT_CHARS = 50_000
+
+// What an agent asked for, checked: it comes from a model. A folder is only looked at when one is given.
+export function sideRequest(o: { title?: unknown; prompt?: unknown; cwd?: unknown }): { title: string; prompt: string; cwd?: string } {
+  const title = typeof o.title === 'string' ? oneLine(o.title, SIDE_TITLE_CHARS) : ''
+  if (title === '') throw new Error('A side session needs a title.')
+  if (typeof o.prompt !== 'string' || o.prompt.trim() === '') throw new Error('A side session needs a prompt.')
+  if (o.prompt.length > SIDE_PROMPT_CHARS) throw new Error(`The prompt is too long: at most ${SIDE_PROMPT_CHARS} characters.`)
+  if (o.cwd !== undefined && typeof o.cwd !== 'string') throw new Error('The folder of a side session is a path.')
+  const cwd = o.cwd?.trim()
+  return { title, prompt: o.prompt, ...(cwd === undefined || cwd === '' ? {} : { cwd }) }
+}
+
+export const endedNote = (title: string, key: string): string => `The side session "${title}" ended its first turn. read_session with key ${key} gives its answer.`
+
+// Whether dir is root or below it. Both are real absolute paths (links followed already); fold: the system ignores letter case.
+export function withinFolder(root: string, dir: string, fold: boolean): boolean {
+  const clean = (p: string): string => {
+    const s = slash(p).replace(/\/+$/, '')
+    return fold ? s.toLowerCase() : s
   }
+  return clean(dir) === clean(root) || clean(dir).startsWith(`${clean(root)}/`)
 }
 
 export const poolName = (pool: Pool): string => (pool === 'api' ? 'API key' : 'account')

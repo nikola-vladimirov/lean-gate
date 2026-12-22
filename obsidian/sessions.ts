@@ -1,6 +1,6 @@
-// What the session list is made of, and how it is written out. Pure (no disk, no Obsidian), so the tests run it; the reader of the
+// What the chat list is made of, and how it is written out. Pure (no disk, no Obsidian), so the tests run it; the reader of the
 // Claude app's records is in app-records.ts.
-import type { SessionRow } from './chat-types'
+import type { ChatInfo, ChatState, SessionRow } from './chat-types'
 
 const RECENT_MS = 120_000
 
@@ -85,7 +85,83 @@ export function sessionTitle(now: Date, firstMessage: string): string {
   return `${prefix}${topic.slice(0, Math.max(0, 60 - prefix.length))}`
 }
 
-// ---- Words for the list (the sessions pane draws them)
+// ---- The chat list: the chats open in the pane and the saved sessions as one list, grouped by project
+
+export interface ListEntry {
+  id: string // the session id, or the conversation's key before it has one
+  key?: string // the open conversation, when the chat is open in the pane
+  row?: SessionRow // the saved or listed session, when there is one
+  title: string
+  agent: string
+  cwd: string
+  lastActivity: number
+  state?: ChatState // open chats only
+  sides: ListEntry[] // the open chats this one started
+}
+export interface ListGroup {
+  cwd: string
+  entries: ListEntry[]
+}
+
+// A saved title (the one given or renamed) is better than the conversation's own, which does not hear of a rename.
+export const chatTitle = (saved: string | undefined, own: string): string => saved || own || 'New chat'
+
+export const needsOwner = (open: readonly ChatInfo[]): number => open.filter(i => i.state === 'needs-you').length
+
+const latest = (e: ListEntry): number => e.sides.reduce((at, s) => Math.max(at, latest(s)), e.lastActivity)
+const newestFirst = (entries: ListEntry[]): ListEntry[] => {
+  for (const e of entries) newestFirst(e.sides)
+  return entries.sort((a, b) => latest(b) - latest(a))
+}
+
+// Open chats come with their state; a chat another open chat started sits under it. A search keeps a parent whose side session matches.
+export function chatGroups(
+  rows: readonly SessionRow[],
+  open: readonly ChatInfo[],
+  o: { query: string; archived: boolean; names: ReadonlyMap<string, string> },
+): ListGroup[] {
+  const byId = new Map(rows.map(r => [r.id, r]))
+  const opened = new Set<string>()
+  const byKey = new Map<string, ListEntry>()
+  const made = open.map(i => {
+    const row = i.sessionId === undefined ? undefined : byId.get(i.sessionId)
+    if (row !== undefined) opened.add(row.id)
+    const lastActivity = Math.max(i.lastActivity, row?.lastActivity ?? 0)
+    const entry: ListEntry = { id: i.sessionId ?? i.key, key: i.key, row, title: chatTitle(row?.title, i.title), agent: i.agentId, cwd: i.cwd || (row?.cwd ?? ''), lastActivity, state: i.state, sides: [] }
+    byKey.set(i.key, entry)
+    return { entry, parent: i.parent }
+  })
+  const top: ListEntry[] = []
+  for (const { entry, parent } of made) {
+    const above = parent === undefined ? undefined : byKey.get(parent)
+    if (above === undefined || above === entry) top.push(entry)
+    else above.sides.push(entry)
+  }
+  for (const row of rows) {
+    if (opened.has(row.id) || (row.archived && !o.archived)) continue
+    top.push({ id: row.id, row, title: row.title || 'Untitled chat', agent: row.agent, cwd: row.cwd, lastActivity: row.lastActivity, sides: [] })
+  }
+  const query = o.query.trim().toLowerCase()
+  const hit = (e: ListEntry): boolean => [e.title, folderName(e.cwd), o.names.get(e.agent) ?? e.agent].some(s => s.toLowerCase().includes(query))
+  const narrow = (entries: ListEntry[]): ListEntry[] =>
+    query === ''
+      ? entries
+      : entries.flatMap(e => {
+          if (hit(e)) return [e]
+          const sides = narrow(e.sides)
+          return sides.length > 0 ? [{ ...e, sides }] : []
+        })
+  const groups = new Map<string, ListEntry[]>()
+  for (const e of newestFirst(narrow(top))) {
+    const group = groups.get(e.cwd)
+    if (group === undefined) groups.set(e.cwd, [e])
+    else group.push(e)
+  }
+  // The entries are newest first already, so the groups are in the order of their newest chat.
+  return Array.from(groups, ([cwd, entries]) => ({ cwd, entries }))
+}
+
+// ---- Words for the list (chat-list.ts draws them)
 
 // The last folder of a path, or "this vault" for no path.
 export function folderName(cwd: string): string {

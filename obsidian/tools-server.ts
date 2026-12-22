@@ -187,7 +187,7 @@ function toolsOf(deps: ToolDeps, alive: (c: Caller) => boolean): Tool[] {
     {
       title: str('A short name for the side session.', { minLength: 1, maxLength: 120 }),
       prompt: str('Its first message: the whole task, as it cannot see this chat.', { minLength: 1, maxLength: 20_000 }),
-      cwd: str("Its folder, inside this chat's folder or the vault. Default: this chat's folder."),
+      cwd: str("Its folder. start_session takes this chat's folder or one inside it; for another folder of the vault use propose_session. Default: this chat's folder."),
     },
     ['title', 'prompt'],
   )

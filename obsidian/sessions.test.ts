@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { mergeSessions, parseAppRecord, sessionTitle } from './sessions'
+import { chatGroups, folderName, mergeSessions, needsOwner, parseAppRecord, relativeTime, sessionTitle } from './sessions'
 import type { AppRecord, OwnSession } from './sessions'
-import type { SessionRow } from './chat-types'
+import type { ChatInfo, SessionRow } from './chat-types'
 
 test('D1: an app record keeps the known fields and ignores the rest', () => {
   expect(parseAppRecord({
@@ -77,4 +77,57 @@ test('D1: a title is the local time, the date and the first six words on one lin
   const long = sessionTitle(now, 'a'.repeat(100))
   expect(long.length).toBe(60)
   expect(long).toBe(`09:05 18-12-2026 ${'a'.repeat(43)}`)
+})
+
+const row = (id: string, cwd: string, lastActivity: number, more: Partial<SessionRow> = {}): SessionRow => ({ id, agent: 'claude-code', title: `row ${id}`, cwd, lastActivity, fromApp: false, archived: false, live: false, recentInApp: false, own: false, ...more })
+const chat = (key: string, cwd: string, lastActivity: number, more: Partial<ChatInfo> = {}): ChatInfo => ({ key, title: `chat ${key}`, agentId: 'claude-code', pool: 'account', cwd, state: 'idle', lastActivity, ...more })
+const names = new Map([['claude-code', 'Claude Code']])
+const shape = (groups: ReturnType<typeof chatGroups>) => groups.map(g => [g.cwd, g.entries.map(e => `${e.key ?? e.id}:${e.title}${e.sides.length > 0 ? `[${e.sides.map(s => s.key).join(',')}]` : ''}`)])
+
+test('the chat list: open chats and saved sessions as one list, side sessions under their chat, newest project first', () => {
+  const rows = [row('s1', 'E:/a', 50, { title: 'saved title', own: true }), row('s2', 'E:/b', 900), row('s3', 'E:/a', 20, { archived: true })]
+  const open = [
+    chat('k1', 'E:/a', 100, { sessionId: 's1', state: 'working' }),
+    chat('k2', 'E:/c', 400, { parent: 'k1', state: 'needs-you' }),
+    chat('k3', 'E:/a', 10, { title: '' }),
+  ]
+  expect(shape(chatGroups(rows, open, { query: '', archived: false, names }))).toEqual([
+    ['E:/b', ['s2:row s2']],
+    // the side session is under its chat (not in its own folder), and its activity counts for that project
+    ['E:/a', ['k1:saved title[k2]', 'k3:New chat']],
+  ])
+  const all = chatGroups(rows, open, { query: '', archived: true, names })
+  expect(all[1]?.entries.map(e => e.id)).toEqual(['s1', 's3', 'k3'])
+  expect(needsOwner(open)).toBe(1)
+  // an open chat is listed even when its saved session is archived
+  expect(chatGroups([row('s1', 'E:/a', 5, { archived: true })], [chat('k1', 'E:/a', 6, { sessionId: 's1' })], { query: '', archived: false, names })[0]?.entries.length).toBe(1)
+})
+
+test('the chat list: a search looks at title, project and agent, and keeps a chat whose side session matches', () => {
+  const rows = [row('s2', 'E:/bravo', 90)]
+  const open = [chat('k1', 'E:/alpha', 10), chat('k2', 'E:/alpha', 20, { parent: 'k1', title: 'Fix the tests' })]
+  const find = (query: string) => shape(chatGroups(rows, open, { query, archived: false, names }))
+  expect(find('FIX')).toEqual([['E:/alpha', ['k1:chat k1[k2]']]])
+  expect(find('bravo')).toEqual([['E:/bravo', ['s2:row s2']]])
+  expect(find('claude code').length).toBe(2)
+  expect(find('nothing here')).toEqual([])
+})
+
+// The words the chat list draws; the countdown is until() of chat-view-parts.ts, tested there.
+test('relative time', () => {
+  const now = new Date(2026, 11, 18, 15, 0, 0).getTime()
+  expect(relativeTime(now - 30_000, now)).toBe('just now')
+  expect(relativeTime(now - 5 * 60_000, now)).toBe('5 min ago')
+  const today = new Date(2026, 11, 18, 12, 0, 0).getTime()
+  expect(relativeTime(today, now)).toBe('12:00')
+  const yesterday = new Date(2026, 11, 17, 14, 2, 0).getTime()
+  expect(relativeTime(yesterday, now)).toBe('yesterday 14:02')
+  const older = new Date(2026, 11, 16, 14, 2, 0).getTime()
+  expect(relativeTime(older, now)).toBe('16-12-2026 14:02')
+})
+
+test('folder name', () => {
+  expect(folderName('')).toBe('this vault')
+  expect(folderName('C:\\work\\project')).toBe('project')
+  expect(folderName('/home/me/project')).toBe('project')
 })
