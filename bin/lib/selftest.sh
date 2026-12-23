@@ -2285,9 +2285,9 @@ EOF
   printf '<?php (\n' > "$cv/app/sub/CREDENTIALS/y.php"
   out=$(cr app checks fast); [ "$out" = $'not checked: 1 folder named credentials: sub/CREDENTIALS\nchecks: nothing to check' ] || { echo "FAIL checks took a changed Credentials file, or did not name its folder: $out"; fail=1; }
 
-  # git lists the files behind a junction as the project's own: they are not opened either
+  # git on Windows lists the files behind a junction as the project's own: they are not opened either. Elsewhere it is a link, one entry
   node -e "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "$cv/Credentials" "$cv/app/linked"
-  out=$(cr app checks fast); [ "$out" = $'not checked: 2 folders named credentials: linked, sub/CREDENTIALS\nchecks: nothing to check' ] || { echo "FAIL checks opened a Credentials folder through a link: $out"; fail=1; }
+  out=$(cr app checks fast); [ "$out" = $'not checked: 2 folders named credentials: linked, sub/CREDENTIALS\nchecks: nothing to check' ] || { [ "$(node -p process.platform)" != win32 ] && [ "$out" = $'not checked: 1 folder named credentials: sub/CREDENTIALS\nchecks: nothing to check' ]; } || { echo "FAIL checks opened a Credentials folder through a link: $out"; fail=1; }
   quiet 'phpcs through a link' app phpcs
   cr . icm links . | grep -q 'ZZ' && { echo "FAIL icm links read a Credentials folder through a link"; fail=1; }
   rm "$cv/app/linked"; [ -f "$cv/Credentials/keys.md" ] || { echo "FAIL the test took its Credentials folder away"; fail=1; }

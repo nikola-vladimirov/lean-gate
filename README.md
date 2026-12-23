@@ -33,16 +33,16 @@ Contents table below: open only the section you need.
 
 <!-- toc -->
 - 48-91: Features
-- 92-104: Install
-- 105-132: Delegating work
-- 133-145: Use
-- 146-209: Commands
-- 210-213: Minimal install (low context)
-- 214-225: Settings
-- 226-242: What a project gets
-- 243-246: Where your data lives
-- 247-250: Credits
-- 251-253: License
+- 92-106: Install
+- 107-134: Delegating work
+- 135-147: Use
+- 148-211: Commands
+- 212-215: Minimal install (low context)
+- 216-227: Settings
+- 228-244: What a project gets
+- 245-248: Where your data lives
+- 249-252: Credits
+- 253-255: License
 <!-- /toc -->
 
 ## Features
@@ -99,6 +99,8 @@ In Claude Code:
 ```
 
 **Obsidian (optional, desktop only, 1.11.4 or later).** Copy `obsidian/main.js`, `obsidian/manifest.json` and `obsidian/styles.css` into `<vault>/.obsidian/plugins/lean-gate/`, then switch lean-gate on under Settings, Community plugins. Use the files of the same release as the Claude plugin, and keep the vault outside any git repository. Details: [the manual](docs/MANUAL.md#install-and-build).
+
+**Known problems on macOS (5.0.0).** The self-test fails there in several parts. In those tests a folder's own mode was not applied, so work could go to outside helpers although the folder should keep it in. Until this is fixed, do not rely on lean-gate to keep work private on a Mac.
 
 Requires bash: built in on macOS and Linux, and Git Bash on Windows (which Claude Code uses there). Everything except delegation needs no other dependencies. Delegation needs `node` and the OpenCode desktop app (its CLI runs the brief).
 
