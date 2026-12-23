@@ -577,6 +577,7 @@ Phase gates, in order. Commands: `claude plugin test .`, `bash bin/lean-gate sel
 
 ## Next
 
+- **5.0.1 is released (2026-12-23, tag `v5.0.1`, `main` pushed, GitHub release, installed for the user):** standards record, one self-test line and README notes only, so no full review; the 5.0.0 notes below still hold.
 - **Start here: 5.0.0 is released (2026-12-23, tag `v5.0.0` on `f5fb3c1`, `main` pushed, GitHub release, installed for the user).** Plan `docs/plans/5.0-obsidian-home.md` (E1 to E17), contract `docs/plans/5.0-contract.md`, what changed `CHANGELOG.md`, how it works `docs/MANUAL.md`.
   - **State:** all cards (F0 to F7), our own ponytail and grilling (E15) and the live model check (E16) are in. A full review over all code, old and new, before the release; the important findings are fixed.
   - **Installed:** the 5.0 build is in the vault's Obsidian plugin folder; the 4.1.0 files are in `E:/Claude Sessions/backups/obsidian-lean-gate-4.1.0-*`. The Claude side is 5.0.0 for the user; `NashenskiShop` and eight of its worktrees still have a project install of 3.0.2 whose files are gone. The vault has no `_lean/` yet: the owner runs `lean-gate move-to-vault --apply` (or the button in Settings) after installing 5.0 on the Claude side, not before, as 4.1.0 does not know all the new keys.
