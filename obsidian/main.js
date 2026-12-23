@@ -13481,6 +13481,9 @@ function limitWarning(l, now) {
   const words4 = high.map(([name, x]) => [`${name} ${percent(x.used)} %`, until(x.resetsAt, now)].filter(Boolean).join(", "));
   return `Limit nearly used up: ${words4.join("; ")}.`;
 }
+function poolFor(agent, want) {
+  return agent === void 0 || agent.pools.includes(want) ? want : agent.pools[0] ?? "account";
+}
 function costLine(pool, c, maybeHigh = false) {
   const parts = [];
   if (c.turnUsd !== void 0) parts.push(pool === "api" ? `${money(c.turnUsd)} from credits` : `on plan (API price ${money(c.turnUsd)})`);
@@ -14883,6 +14886,8 @@ var Conversation = class {
     this.gen = 0;
     this.agentId = "";
     this.pool = "account";
+    this.want = "account";
+    // the setting or the owner's last pick, kept while an agent that does not offer it is used
     this.cwd = "";
     this.sessionId = "";
     // busy: a turn runs, as the engine says ('busy' events), whoever sent it. sending: this chat is sending a message of its own.
@@ -14893,7 +14898,7 @@ var Conversation = class {
     // How many turns have begun (busy true from the engine), so deliver can tell whether its prompt was taken.
     this.begun = 0;
     this.starting = false;
-    // the pool of the start under way
+    // what the start under way will use: a message typed now goes there
     this.resuming = false;
     // the start under way reopens a saved session
     // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
@@ -14981,10 +14986,7 @@ var Conversation = class {
     this.el = parent.createDiv({ cls: "lgc-chat" });
     this.lean = new LeanChat(host.workStyle(), SKILLS);
     this.build();
-    const agents = this.enabled();
-    const first = agents.find((a) => a.id === host.defaultAgentId()) ?? agents[0];
-    this.agentId = first?.id ?? "";
-    this.pool = first === void 0 ? "account" : this.poolFor(first, void 0);
+    this.defaults();
     this.limits = host.limits();
     this.offLimits = host.onLimits((l) => {
       if (l.agent === this.agentId) this.setLimits(l);
@@ -14993,7 +14995,15 @@ var Conversation = class {
     this.drawLimits();
     this.drawBusy();
     this.drawMode();
-    if (agents.length === 0) this.say("No chat agent is enabled. Turn one on in the lean-gate settings.", true);
+    if (this.enabled().length === 0) this.say("No chat agent is enabled. Turn one on in the lean-gate settings.", true);
+  }
+  // The chat agent and pool of the settings, which a new chat starts with.
+  defaults() {
+    const agents = this.enabled();
+    const first = agents.find((a) => a.id === this.host.defaultAgentId()) ?? agents[0];
+    this.agentId = first?.id ?? "";
+    this.want = this.host.defaultPool();
+    this.pool = first === void 0 ? "account" : poolFor(first, this.want);
   }
   // ---- What the pane and the plugin call (ConversationApi)
   info() {
@@ -15016,7 +15026,8 @@ var Conversation = class {
     };
   }
   // Starts a session now (a new chat, or a session picked from the list), and sends the first message when one is given. A failure is
-  // told in the chat, not thrown.
+  // told in the chat, not thrown. The chat that was here goes first: when the new one cannot start (no key, the window about paying was
+  // cancelled), the next message must not go to the old one, which may be paid from the other pool.
   async startWith(o) {
     if (this.busy || this.sending) {
       const go = await this.host.confirm({ title: "Stop the running turn?", lines: ["The agent is still working. Opening another chat here ends this turn and clears the conversation."], yes: "Stop and open" });
@@ -15026,6 +15037,8 @@ var Conversation = class {
     if (o.parent !== void 0) this.parent = o.parent;
     this.report();
     try {
+      this.agentFor(o.agentId);
+      this.leave();
       await this.begin({ agentId: o.agentId, pool: o.pool, cwd: o.cwd, resume: o.resume }, false);
     } catch (error2) {
       this.say(plain(error2), true);
@@ -15034,6 +15047,20 @@ var Conversation = class {
     }
     const prompt = o.prompt;
     if (prompt !== void 0 && prompt !== "") this.run(() => this.send(prompt));
+  }
+  // The chat that was here ends, before another one is started in its place.
+  leave() {
+    this.off?.();
+    this.off = void 0;
+    this.chat?.close();
+    this.chat = void 0;
+    this.sessionId = "";
+    this.busy = false;
+    this.closeCards("Closed: a new session started.");
+    this.mode = "";
+    this.modes = [];
+    this.config = [];
+    this.drawMode();
   }
   async send(text3) {
     const typed = text3.trim();
@@ -15069,9 +15096,18 @@ var Conversation = class {
   // The session starts early, so the model and effort pickers and the limit bars are there before the first message (starting a session
   // costs no tokens, and it reaches the session list only with the first message). Only when no window would ask anything (the folder is
   // known without asking, and the pool is Account, which needs no yes) and nothing was tried yet: otherwise the first message starts it.
+  // Nothing was picked here yet either, so the settings are read again: they may have changed since the pane was opened.
   // With keep: the page is empty anyway, and a note "Ask about this note" set meanwhile stays for the question typed next.
   warm() {
-    if (this.closed || this.chat !== void 0 || this.starting || this.again !== void 0 || this.turns.length > 0 || this.pool !== "account" || this.enabled().length === 0) return;
+    if (this.closed || this.chat !== void 0 || this.starting || this.again !== void 0 || this.turns.length > 0 || this.enabled().length === 0) return;
+    if (!this.stopped) this.defaults();
+    this.drawBusy();
+    this.drawLimits();
+    if (this.pool !== "account") {
+      const api = this.host.apiAllowed(this.agentId);
+      if (!api.ok) this.say(api.why ?? "API turns are not allowed right now.", true);
+      return;
+    }
     const cwd = given(this.cwd) ?? given(this.host.projectFolder(this.host.noteOpen()));
     if (cwd === void 0) return;
     this.run(() => this.begin({ cwd }, true));
@@ -15223,26 +15259,22 @@ var Conversation = class {
     if (first === void 0) throw new Error("No chat agent is enabled. Turn one on in the lean-gate settings.");
     return first;
   }
-  // The pool asked for when the agent offers it, else the plan (Account) so nothing is paid by accident, else the one it offers.
-  poolFor(agent, want) {
-    if (want !== void 0 && agent.pools.includes(want)) return want;
-    return agent.pools.includes("account") ? "account" : agent.pools[0] ?? "account";
-  }
   syncSettings() {
     const agents = this.enabled();
-    const agent = agents.find((a) => a.id === this.agentId);
+    const { agentId, pool } = this.next ?? { agentId: this.agentId, pool: this.pool };
+    const agent = agents.find((a) => a.id === agentId);
     const lock = this.busy || this.sending || this.starting;
     this.agentSel.empty();
     for (const a of agents) this.agentSel.createEl("option", { text: a.name, value: a.id });
-    this.agentSel.value = this.agentId;
+    this.agentSel.value = agentId;
     this.agentSel.disabled = lock || agents.length === 0;
     shown2(this.agentSel);
     const pools = agent?.pools ?? [];
     this.poolEl.empty();
     this.poolEl.toggleClass("lgc-chat-off", pools.length < 2);
-    const api = pools.includes("api") ? this.host.apiAllowed(this.agentId) : { ok: true };
+    const api = pools.includes("api") ? this.host.apiAllowed(agentId) : { ok: true };
     for (const p of pools) {
-      const b = this.poolEl.createEl("button", { text: p === "api" ? "API" : "Account", cls: "lgc-chat-pool", attr: { "aria-pressed": String(this.pool === p) } });
+      const b = this.poolEl.createEl("button", { text: p === "api" ? "API" : "Account", cls: "lgc-chat-pool", attr: { "aria-pressed": String(pool === p) } });
       if (p === "api" && !api.ok) {
         b.setAttribute("aria-disabled", "true");
         b.title = api.why ?? "API turns are not allowed right now.";
@@ -15254,11 +15286,11 @@ var Conversation = class {
     this.leanSel.value = this.lean.level;
     this.grillBtn.toggleClass("lgc-chat-off", this.lean.style.grill.when === "off");
     this.infoEl.empty();
-    const model = this.modelName();
-    this.infoEl.createDiv({ text: `Next turn: ${this.pool === "api" ? "API (from credits)" : "Account (on plan)"}${model === "" ? "" : `, model ${model}`}` });
+    const model = this.next === void 0 ? this.modelName() : "";
+    this.infoEl.createDiv({ text: `Next turn: ${pool === "api" ? "API (from credits)" : "Account (on plan)"}${model === "" ? "" : `, model ${model}`}` });
     if (this.cwd !== "") this.infoEl.createDiv({ text: `Folder: ${folderName(this.cwd)}`, attr: { title: this.cwd } });
     if (pools.includes("api") && !api.ok) this.infoEl.createDiv({ text: `API is off: ${api.why ?? "not allowed right now"}` });
-    const paid = [this.pool, this.startingPool, this.again?.o.pool].includes("api");
+    const paid = pool === "api";
     this.paidEl.toggleClass("lgc-chat-off", !paid);
     if (paid) this.sendBtn.setAttribute("aria-label", "Send, API, paid");
     else this.sendBtn.removeAttribute("aria-label");
@@ -15466,10 +15498,12 @@ var Conversation = class {
   }
   async startSession(o, keep) {
     const agent = this.agentFor(o.agentId);
-    const pool = this.poolFor(agent, keep ? o.pool ?? this.pool : o.pool);
+    const want = o.pool ?? (keep ? this.want : this.host.defaultPool());
+    const pool = poolFor(agent, want);
     const gen = ++this.gen;
     this.starting = true;
-    this.startingPool = pool;
+    this.next = { agentId: agent.id, pool };
+    if (this.chat === void 0) this.pays(agent, pool, want);
     this.resuming = o.resume !== void 0;
     this.drawBusy();
     try {
@@ -15481,17 +15515,24 @@ var Conversation = class {
         if (this.closed) this.host.releaseTools(this.key);
         return;
       }
-      this.install(chat2, agent, pool, cwd, keep, o.resume !== void 0);
+      this.pays(agent, pool, want);
+      this.install(chat2, agent, cwd, keep, o.resume !== void 0);
     } catch (error2) {
-      if (gen === this.gen && this.chat === void 0) this.failed(o, keep, error2);
+      if (gen === this.gen && this.chat === void 0) this.failed({ ...o, agentId: agent.id, pool: want }, keep, error2);
       throw error2;
     } finally {
       if (gen === this.gen) {
         this.starting = false;
-        this.startingPool = void 0;
+        this.next = void 0;
         this.drawBusy();
       }
     }
+  }
+  pays(agent, pool, want) {
+    this.agentId = agent.id;
+    this.pool = pool;
+    if (agent.pools.length > 1) this.want = want;
+    this.drawLimits();
   }
   failed(o, keep, error2) {
     this.again = { o, keep };
@@ -15506,15 +15547,13 @@ var Conversation = class {
     await this.begin(again?.o ?? {}, again?.keep ?? true);
     this.input.focus();
   }
-  install(chat2, agent, pool, cwd, keep, resumed) {
+  install(chat2, agent, cwd, keep, resumed) {
     const had = this.turns.length > 0;
     const same2 = resumed && chat2.sessionId === this.sessionId;
     this.off?.();
     this.chat?.close();
     this.closeCards("Closed: a new session started.");
     this.chat = chat2;
-    this.agentId = agent.id;
-    this.pool = pool;
     this.cwd = cwd;
     this.sessionId = chat2.sessionId;
     this.resumed = resumed;
@@ -15543,7 +15582,7 @@ var Conversation = class {
     if (keep) {
       this.handoff = had ? this.host.handoff(this.turns) : void 0;
       if (had) {
-        this.note(`New session with ${agent.name} (${pool === "api" ? "API" : "Account"}). The conversation so far goes along as a short summary with your next message.`);
+        this.note(`New session with ${agent.name} (${this.pool === "api" ? "API" : "Account"}). The conversation so far goes along as a short summary with your next message.`);
       }
     } else {
       this.list.empty();
@@ -15564,7 +15603,7 @@ var Conversation = class {
     });
     this.complete();
     this.applying = resumed ? Promise.resolve() : this.applyPreferred(chat2).catch(() => void 0);
-    if (pool === "account" && chat2.caps.quota) void chat2.refreshQuota().catch(() => void 0);
+    if (this.pool === "account" && chat2.caps.quota) void chat2.refreshQuota().catch(() => void 0);
     this.drawBusy();
     this.drawMode();
     this.drawCost();
@@ -15578,8 +15617,9 @@ var Conversation = class {
       this.syncSettings();
       return;
     }
+    const again = this.chat === void 0 ? this.again : void 0;
     try {
-      await this.begin(o, true);
+      await this.begin({ ...again?.o, ...o.agentId === void 0 ? {} : { resume: void 0 }, ...o }, again?.keep ?? true);
       this.input.focus();
     } finally {
       this.syncSettings();
@@ -15605,8 +15645,22 @@ var Conversation = class {
       if (!await start && start === this.starts) return void 0;
     }
     if (this.closed) return void 0;
-    if (this.chat === void 0) await this.begin(this.again?.o ?? {}, this.again?.keep ?? true);
+    if (this.chat === void 0) {
+      const o = this.again?.o ?? {};
+      this.sameAsShown(o);
+      await this.begin(o, this.again?.keep ?? true);
+    }
     return this.chat;
+  }
+  // The settings can change under an open chat (an agent switched off, a pool taken from it). A message then does not go to an agent or a
+  // pool the page did not show: it stays in the box, the page shows the new one, and sending it again is the yes.
+  sameAsShown(o) {
+    const agent = this.agentFor(o.agentId);
+    const want = o.pool ?? this.want;
+    const pool = poolFor(agent, want);
+    if (agent.id === this.agentId && pool === this.pool) return;
+    this.pays(agent, pool, want);
+    throw new Error(`The settings changed: the next message goes to ${agent.name} and is paid ${pool === "api" ? "with the API key" : "by its account"}. Send it again to go on.`);
   }
   async setMode(mode) {
     if (this.chat === void 0) return;
@@ -16750,11 +16804,13 @@ var ChatView = class extends import_obsidian4.ItemView {
   async newChat() {
     this.closeList();
     const item2 = this.chats.currentItem();
-    if (item2?.fresh === true) {
+    const now = item2?.conv.info();
+    const want = this.host.filled({ cwd: now?.cwd });
+    if (item2?.fresh === true && now?.agentId === want.agentId && now?.pool === want.pool) {
       this.chats.show(item2.conv.key);
       return;
     }
-    await this.openChat(this.host.filled({ cwd: item2?.conv.info().cwd }));
+    await this.openChat(want);
   }
   openList() {
     this.listOut = true;
@@ -19384,10 +19440,8 @@ var Host = class {
     const on = this.agents();
     return on.find((a) => a.id === this.s.defaultAgent)?.id ?? on[0]?.id ?? this.s.defaultAgent;
   }
-  defaultPoolOf(agent) {
-    const want = this.s.defaultPool;
-    if (agent === void 0 || agent.pools.includes(want)) return want;
-    return agent.pools[0] ?? "account";
+  defaultPool() {
+    return this.s.defaultPool;
   }
   // What the owner picked in a chat for this agent (the model, the effort, the speed), as the value's id under the setting's category (or
   // its id): the pane applies what the agent offers to a new session.
@@ -19870,7 +19924,7 @@ var Host = class {
   // The chat agent and pool a chat opens with when none is named.
   filled(o) {
     const agentId = o.agentId ?? this.defaultAgentId();
-    return { ...o, agentId, pool: o.pool ?? this.defaultPoolOf(this.find(agentId)), cwd: o.cwd || void 0 };
+    return { ...o, agentId, pool: o.pool ?? poolFor(this.find(agentId), this.defaultPool()), cwd: o.cwd || void 0 };
   }
   // Shows the chat pane (a new one in the right sidebar when there is none) and opens a chat in it.
   async openChat(o) {

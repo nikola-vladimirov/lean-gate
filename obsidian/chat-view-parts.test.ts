@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, goneModel, grillWhen, levelCommand, levelWords, LeanChat, ownWords, ownsPonytail, plainWords, skillOf, typedCommand, withWords, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
+import { agentsOwn, asOf, cacheable, cachedHandoff, commandWords, costLine, goneModel, grillWhen, levelCommand, levelWords, LeanChat, ownWords, ownsPonytail, plainWords, poolFor, skillOf, typedCommand, withWords, dataUrl, finishedUpTo, fitSize, given, limitLine, limitWarning, mayChange, num, parseInline, parseMd, plain, safeUrl, sentEntry, statusOf, stopWords, until, type Inline, type MdBlock } from './chat-view-parts'
 
 test('pane: a picture is fitted to the longest side and never made larger', () => {
   expect(fitSize(3136, 1568, 1568)).toEqual({ w: 1568, h: 784 })
@@ -47,6 +47,15 @@ test('pane: the limits in one line, and a warning only from 80 percent with when
   expect(limitWarning({ fiveHour: at(0.79, 60), sevenDay: at(0.5, 60), at: now }, now)).toBe('')
   expect(limitWarning({ fiveHour: at(0.83, 65), sevenDay: at(0.5, 60), at: now }, now)).toBe('Limit nearly used up: 5 h 83 %, resets in 1 h 5 min.')
   expect(limitWarning({ fiveHour: at(0.8, 5), sevenDay: { used: 0.96, resetsAt: 0, status: 'ok' }, at: now }, now)).toBe('Limit nearly used up: 5 h 80 %, resets in 5 min; 7 d 96 %.')
+})
+
+test('pay: the pool asked for pays when the agent offers it, else the only one it has', () => {
+  const agent = (pools: ('account' | 'api')[]) => ({ id: 'a', name: 'A', command: 'a', args: [], keyVars: [], enabled: true, pools })
+  expect(poolFor(agent(['account', 'api']), 'api')).toBe('api')
+  expect(poolFor(agent(['account', 'api']), 'account')).toBe('account')
+  expect(poolFor(agent(['account']), 'api')).toBe('account')
+  expect(poolFor(agent(['api']), 'account')).toBe('api')
+  expect(poolFor(undefined, 'api')).toBe('api')
 })
 
 test('pane: the cost line says plan use with the API price, credits, tokens when there is no price, and the cache saving', () => {

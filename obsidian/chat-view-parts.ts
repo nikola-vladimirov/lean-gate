@@ -1,6 +1,6 @@
 // What the chat pane works out without Obsidian: sizes, words, the cost line, the cache rule, and agent Markdown as a tree of words.
 // Pure, so the tests run it; chat-view.ts draws with it.
-import type { Attachment, ChatEvent, ConfigOption, Limit, Limits, Pool, WorkStyle } from './chat-types'
+import type { Attachment, ChatAgent, ChatEvent, ConfigOption, Limit, Limits, Pool, WorkStyle } from './chat-types'
 import { clip } from './lean'
 import { money } from './ledger'
 
@@ -60,6 +60,11 @@ export function limitWarning(l: Limits, now: number): string {
 // The cost line of one turn: account turns are labelled as plan use with the API price, API turns as credits; tokens only when
 // there is no price; the cache saving whenever it is known. maybeHigh: the first price after a resume of an agent whose running total
 // was not measured (only Claude Code's is known to start again with each program), which may hold the cost of earlier programs too.
+// The pool that pays when `want` is asked for: that one when the agent offers it, else the one it does offer.
+export function poolFor(agent: ChatAgent | undefined, want: Pool): Pool {
+  return agent === undefined || agent.pools.includes(want) ? want : (agent.pools[0] ?? 'account')
+}
+
 export function costLine(pool: Pool, c: Ev<'cost'>, maybeHigh = false): string {
   const parts: string[] = []
   if (c.turnUsd !== undefined) parts.push(pool === 'api' ? `${money(c.turnUsd)} from credits` : `on plan (API price ${money(c.turnUsd)})`)

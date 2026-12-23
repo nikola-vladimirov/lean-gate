@@ -351,11 +351,14 @@ export class ChatView extends ItemView {
   private async newChat(): Promise<void> {
     this.closeList()
     const item = this.chats.currentItem()
-    if (item?.fresh === true) {
+    const now = item?.conv.info()
+    const want = this.host.filled({ cwd: now?.cwd })
+    // An untouched chat is the new chat, unless the settings changed since or another agent or pool was picked in it.
+    if (item?.fresh === true && now?.agentId === want.agentId && now?.pool === want.pool) {
       this.chats.show(item.conv.key)
       return
     }
-    await this.openChat(this.host.filled({ cwd: item?.conv.info().cwd }))
+    await this.openChat(want)
   }
 
   private openList(): void {

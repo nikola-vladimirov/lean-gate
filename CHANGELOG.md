@@ -29,6 +29,7 @@ Fixed:
 - Settings kept in `_lean` counted for the gate but not for some commands and hooks (session reminders, OpenCode Go, the PHPCS standard, the review choice).
 - A mistake in a settings note no longer switches anything off: the last good values stay, and the file, line and reason are shown.
 - Home no longer waits for a command to list the requests.
+- A chat in Obsidian follows "Pay with" however it is opened, and never moves to the other pool when there is no key or the question about paying is cancelled. Before, a chat pane opened by itself used the account, and a message after a failed API start could too.
 
 ## 4.1.0 (2026-12-19)
 

@@ -11,7 +11,7 @@ import { cacheKey, getAnswer, putAnswer } from './answer-cache'
 import { readAppRecords } from './app-records'
 import type { Chat, ChatAgent, ChatEvent, ChatInfo, ConfirmSpec, ConversationApi, Conversations, Engine, Limits, McpServerSpec, OpenOptions, Pool, SessionRow, SideSessions, ToolServer, Turn, WorkStyle } from './chat-types'
 import { CHAT_VIEW, ChatView, type HeldChats, type PaneHost } from './chat-view'
-import { safeUrl } from './chat-view-parts'
+import { poolFor, safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
 import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX_ASKED, MAX_OWN, MAX_SIDE_CHATS, mergeImported, noted, noteSent, noteUnsent, poolName, QUESTION_CHARS, sideRequest, withConfig, withinFolder, type ChatData, type ChatSettings } from './host-parts'
 import { claudeProgram, inFolder, oneLine } from './lean'
@@ -205,10 +205,8 @@ export class Host implements PaneHost {
     return on.find(a => a.id === this.s.defaultAgent)?.id ?? on[0]?.id ?? this.s.defaultAgent
   }
 
-  private defaultPoolOf(agent: ChatAgent | undefined): Pool {
-    const want = this.s.defaultPool
-    if (agent === undefined || agent.pools.includes(want)) return want
-    return agent.pools[0] ?? 'account'
+  defaultPool(): Pool {
+    return this.s.defaultPool
   }
 
   // What the owner picked in a chat for this agent (the model, the effort, the speed), as the value's id under the setting's category (or
@@ -779,7 +777,7 @@ export class Host implements PaneHost {
   // The chat agent and pool a chat opens with when none is named.
   filled(o: OpenOptions): OpenOptions {
     const agentId = o.agentId ?? this.defaultAgentId()
-    return { ...o, agentId, pool: o.pool ?? this.defaultPoolOf(this.find(agentId)), cwd: o.cwd || undefined }
+    return { ...o, agentId, pool: o.pool ?? poolFor(this.find(agentId), this.defaultPool()), cwd: o.cwd || undefined }
   }
 
   // Shows the chat pane (a new one in the right sidebar when there is none) and opens a chat in it.

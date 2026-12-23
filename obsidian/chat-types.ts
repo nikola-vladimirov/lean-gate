@@ -96,6 +96,7 @@ export interface Turn { role: 'user' | 'agent'; text: string }
 export interface ChatHost {
   agents(): ChatAgent[]
   defaultAgentId(): string
+  defaultPool(): Pool   // the setting "Pay with", also when it cannot be used now (no key): the chat says so, it never moves to the other pool
   start(o: { agentId: string; pool: Pool; cwd: string; resume?: string; key?: string }): Promise<Chat>   // checks the cap, builds env, asks once per session before an API chat; the host records the chat's cost itself
   apiAllowed(agentId: string): { ok: boolean; why?: string }
   todayUsd(agentId: string, pool: Pool): number
