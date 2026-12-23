@@ -3,7 +3,7 @@
 // choices that are the owner's stay buttons the owner presses. Desktop only.
 import { createHash } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
-import { readFile, readdir, realpath } from 'fs/promises'
+import { copyFile, readFile, readdir, realpath } from 'fs/promises'
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian'
 import { homedir } from 'os'
 import { keysInEnv } from './agents'
@@ -130,11 +130,17 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 
   override async onload(): Promise<void> {
     // Before anything here waits: Obsidian lists the vault once the plugins have loaded (E17).
+    const startSkipping = (read: (path: string) => string): Skip => bootSkip(this.app as unknown as Insides, this.manifest.dir, read, text => void new Notice(text, 15_000), o => this.sureOf(o))
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: this plugin's own data.json
-    this.skip = bootSkip(this.app as unknown as Insides, this.manifest.dir, path => readFileSync(path, 'utf8'), text => void new Notice(text, 15_000), o => this.sureOf(o))
+    this.skip = startSkipping(path => readFileSync(path, 'utf8'))
     this.register(() => this.stopSkip())
     const saved: unknown = await this.loadData()
+    // Obsidian answers undefined for a data.json it cannot read (null for none).
+    if (saved === undefined) await this.keepUnread()
     this.skipSettings = readSkip(saved)
+    // An update loads this while the old plugin still writes data.json, so the first look can meet half a file. Without the wrap a
+    // folder with left-out files would be deleted unasked.
+    if (this.skipSettings.skipCode && !this.skip.used.skipCode) this.skip = startSkipping(() => JSON.stringify(saved))
     this.options = readSettings(saved)
     // The chat's saved data is read before anything can save: a save writes what is held here.
     const chat = readChat(saved, APP_RECORDS_DEFAULT)
@@ -276,11 +282,28 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     window.clearTimeout(this.saving)
     this.saving = undefined
     this.writes = this.writes
-      .then(() => this.saveData({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }))
+      // Not saveData: that one ends well when the write failed.
+      .then(() => this.app.vault.adapter.write(this.dataFile(), JSON.stringify({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }, null, 2)))
       .catch(() => {
         new Notice('lean-gate could not save its settings.')
       })
     return this.writes
+  }
+
+  private dataFile(): string {
+    return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/data.json`
+  }
+
+  // A data.json that was only half written (a crash): the next save writes over it, so a copy is kept beside it first.
+  private async keepUnread(): Promise<void> {
+    const file = this.dataFile()
+    const kept = file.replace(/json$/, `unread-${Date.now()}.json`)
+    try {
+      await copyFile(this.abs(file), this.abs(kept))
+      new Notice(`lean-gate could not read its saved settings, so it starts with the usual ones. The old file is kept: ${kept}`, 0)
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'ENOENT') new Notice(`lean-gate could not read its saved settings (${file}), nor keep a copy of them: ${error instanceof Error ? error.message : 'something went wrong.'}`, 0)
+    }
   }
 
   // Called at every keystroke of a path; the data is written a moment later and the open panes draw again once typing has stopped,
@@ -396,10 +419,10 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     if (adapter === undefined) return { items: [], scanned: 0, capped: false }
     const matchers = filterMatchers(await this.excludedFiles())
     // Templates are copied and then filled in: the mark in a template waits on nobody. Secrets are never opened.
-    const all = this.app.vault.getMarkdownFiles().filter(f => !isExcluded(f.path, matchers) && !isSecretPath(f.path) && !f.path.split('/').includes('_templates'))
+    // The cache is asked first: it drops nearly every note of a big vault, and the other looks are slower.
+    const all = this.app.vault.getMarkdownFiles().filter(f => mayBeMarked(this.app.metadataCache.getFileCache(f)) && !isExcluded(f.path, matchers) && !isSecretPath(f.path) && !f.path.split('/').includes('_templates'))
     const files = all.slice(0, MAX_SCAN)
-    const marked = files.filter(f => mayBeMarked(this.app.metadataCache.getFileCache(f)))
-    const found = await mapLimit(marked, 32, async f => {
+    const found = await mapLimit(files, 32, async f => {
       try {
         return !(await this.secret(adapter, f.path)) && isPlaceholder(await readHead(adapter.getFullPath(f.path), HEAD_BYTES)) ? f.path : ''
       } catch {

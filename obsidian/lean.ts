@@ -360,7 +360,8 @@ export function indexVault(paths: readonly string[], matchers: readonly Matcher[
   const jobs = new Set<string>()
   const boards = new Set<string>()
   for (const p of paths) {
-    if (isExcluded(p, matchers) || isSecretPath(p)) continue
+    // Most paths go here, before the slower looks: a big vault has a hundred thousand of them.
+    if (!/(^|\/)(CONTEXT|BOARD|AGENTS)\.md$/.test(p) || isExcluded(p, matchers) || isSecretPath(p)) continue
     const parts = p.split('/')
     const file = parts.at(-1)
     const job = file === 'CONTEXT.md' ? jobOf(p) : undefined

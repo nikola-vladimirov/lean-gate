@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import * as S from './dist/sync.js'
 import { secretKind } from './dist/rules.js'
 import { globalWithLean, leanFor } from './vault-cli.mjs'
-import { isCredentials } from './shell-helpers.mjs'
+import { isCredentials, replaceFile } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -34,14 +34,13 @@ const timestamp = now => `${localDate(now).replace(/-/g, '')}-${pad(now.getHours
 
 function writeAtomic(file, text) {
   fs.mkdirSync(slash(path.dirname(file)), { recursive: true })
-  const temporary = `${file}.lean-gate-tmp`
-  fs.writeFileSync(temporary, text, 'utf8')
-  fs.renameSync(temporary, file)
+  replaceFile(file, text)
 }
 
 function loadGlobal(file) {
   const raw = read(file)
-  if (raw === undefined) return { settings: {}, exists: false, bad: false }
+  // One that is there but cannot be read (another program holds it) is bad, never empty: a write would lose it.
+  if (raw === undefined) return { settings: {}, exists: false, bad: fs.existsSync(file) }
   try {
     const value = JSON.parse(raw)
     if (isObject(value)) return { settings: value, exists: true, bad: false }
@@ -78,7 +77,7 @@ function readRules(dir) {
 function git(args, timeout = 60000) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
   if (!env.GIT_SSH_COMMAND) env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes'
-  const run = spawnSync('git', args, { env, encoding: 'utf8', timeout, windowsHide: true })
+  const run = spawnSync('git', args, { env, encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 256 * 1024 * 1024 })
   if (run.error) return { ok: false, out: '', err: run.error.code === 'ETIMEDOUT' ? 'timed out' : run.error.message }
   return { ok: run.status === 0, out: (run.stdout ?? '').trim(), err: S.gitErrorLine(run.stderr ?? '') }
 }
@@ -145,7 +144,8 @@ function secretInOutgoing(paths) {
   const upstream = gitIn(paths, ['rev-parse', '--verify', '--quiet', '@{u}'])
   const range = upstream.ok ? ['@{u}..HEAD'] : ['HEAD']
   const log = gitIn(paths, ['log', '-p', '--format=', '--no-color', ...range])
-  if (!log.ok) return undefined
+  // A log that cannot be read is no proof there is no key in it; an empty clone (no commit yet) has none.
+  if (!log.ok) return gitIn(paths, ['rev-parse', '--verify', '--quiet', 'HEAD']).ok ? 'something that could not be checked' : undefined
   const added = log.out.split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).join('\n')
   return secretKind(added)
 }
@@ -215,6 +215,8 @@ function init(paths, url) {
     }
     source = slash(path.resolve(url))
   }
+  // Before the clone: one that is made and not applied would look applied to the next pull.
+  if (loadGlobal(paths.globalFile).bad) return fail('sync: lean-gate.json is not a JSON object; fix it by hand first')
   fs.mkdirSync(slash(path.dirname(paths.clone)), { recursive: true })
   const cloned = git(['clone', '--quiet', '-c', 'core.autocrlf=false', '--', source, paths.clone])
   if (!cloned.ok) return fail(`sync: clone failed (${cloned.err})`)
@@ -249,14 +251,23 @@ function pull(paths, quiet) {
   if (!isClone(paths)) return
   const before = gitIn(paths, ['rev-parse', 'HEAD']).out
   const run = gitIn(paths, ['pull', '--ff-only', '--quiet'], 10000)
-  if (!run.ok) {
+  const moved = gitIn(paths, ['rev-parse', 'HEAD']).out !== before
+  // Cut off when the new commits were in already: they are applied all the same, the next pull would find nothing new.
+  if (!run.ok && !moved) {
     console.log(`sync: pull failed (${run.err})`)
     return
   }
   // Applying only when the clone moved keeps a local change that is not pushed yet.
-  if (gitIn(paths, ['rev-parse', 'HEAD']).out !== before) {
-    const result = applyClone(paths)
+  if (moved) {
+    let result
+    try {
+      result = applyClone(paths)
+    } catch (error) {
+      result = { error: error.message }
+    }
     if (result.error !== undefined) {
+      // Back to the commit from before the pull, so the next pull tries again instead of finding nothing new.
+      gitIn(paths, ['reset', '--quiet', '--keep', before])
       console.log(`sync: ${result.error}`)
       return
     }

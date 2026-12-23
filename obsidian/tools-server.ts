@@ -7,7 +7,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isAbsolute, relative, resolve, sep } from 'path'
 import type { App, FileSystemAdapter } from 'obsidian'
 import type { BrowserTools, PageRead } from './browser'
+import { HIDDEN } from './chat-map'
 import type { ChatInfo, ConfirmSpec, McpServerSpec, SideSessions, ToolServer } from './chat-types'
+import { isSecretPath } from './lean'
 import { entryFor, siteOf, type SiteList } from './sites'
 import type { RunInfo, TerminalTools } from './terminal'
 
@@ -53,9 +55,7 @@ interface Tool {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-// Control, zero-width, blank-looking and text-direction characters: they could make a command look different on the card from what runs.
-// eslint-disable-next-line no-control-regex, security/detect-unsafe-regex -- the control characters are what is looked for; one set of characters, nothing repeated
-export const hidden = (s: string): boolean => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u.test(s)
+const hidden = (s: string): boolean => HIDDEN.test(s)
 
 // The arguments against the tool's own schema: no unknown ones, the right types, within their sizes.
 export function checkArgs(schema: Schema, given: unknown): Args {
@@ -86,6 +86,7 @@ async function folderFor(given: string | undefined, chatCwd: string, vault: stri
   /* eslint-disable security/detect-non-literal-fs-filename -- security-ok: only asked whether it is a folder and where it really is */
   const real = await realpath(dir).catch(() => undefined)
   if (real === undefined || !(await stat(real)).isDirectory()) throw new Error(`There is no folder ${dir}.`)
+  if (isSecretPath(`${real}/x`)) throw new Error('A Credentials folder is never used.')
   for (const root of [chatCwd, vault]) {
     const at = root === undefined ? undefined : await realpath(root).catch(() => undefined)
     if (at !== undefined && within(at, real)) return dir

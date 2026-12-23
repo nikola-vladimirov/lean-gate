@@ -203,6 +203,14 @@ async function main() {
     }
   };
 
+  // The changed lines as git itself prints them: a diff tool or a text filter from someone's git settings would hide them. A diff that
+  // cannot be read is said, never taken for an empty one.
+  const lineDiff = (...rest) => {
+    const text = run('git', ['diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-color', ...rest]);
+    if (text === undefined) throw new Error('git diff gave no answer');
+    return text;
+  };
+
   const top = run('git', ['rev-parse', '--show-toplevel']);
   if (top !== undefined && top.trim() !== '') project = slash(top.trim());
   const scopePath = () => {
@@ -370,7 +378,7 @@ async function main() {
         base = id;
       }
     }
-    const diff = run('git', ['diff', '-U0', '--no-color', base, 'HEAD', ...DIFF_PATHS]) ?? '';
+    const diff = lineDiff(base, 'HEAD', ...DIFF_PATHS);
     const found = R.waivers(R.addedLines(diff));
     if (found.length === 0) {
       console.log(`no waivers since ${label}`);
@@ -387,7 +395,7 @@ async function main() {
   ) {
     let diff;
     if (args[1] === 'pre-commit') {
-      diff = run('git', ['diff', '--cached', '-U0', '--no-color']) ?? '';
+      diff = lineDiff('--cached');
     } else {
       const input = readFileSync(0, 'utf8');
       const diffs = [];
@@ -409,7 +417,7 @@ async function main() {
           const parent = `${oldest}^`;
           from = run('git', ['rev-parse', '--verify', '-q', parent]) === undefined ? EMPTY_TREE : parent;
         }
-        diffs.push(run('git', ['diff', '-U0', '--no-color', from, localSha]) ?? '');
+        diffs.push(lineDiff(from, localSha));
       }
       diff = diffs.join('\n');
     }

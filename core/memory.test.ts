@@ -47,12 +47,13 @@ test('upsertSection includes subsections in their parent section', () => {
   )
 })
 
-test('upsertSection normalizes CRLF input', () => {
+test('upsertSection keeps a CRLF file CRLF, also when the section is new', () => {
   const text = '## Decisions\r\n\r\nOld line\r\n\r\n## Next\r\n\r\nKeep this\r\n'
 
   expect(upsertSection(text, '## Decisions', ['New line'], 'replace')).toBe(
-    '## Decisions\n\nNew line\n\n## Next\n\nKeep this\n',
+    '## Decisions\r\n\r\nNew line\r\n\r\n## Next\r\n\r\nKeep this\r\n',
   )
+  expect(upsertSection('# Plan\r\n\r\nText\r\n', '## New', ['- One'], 'append')).toBe('# Plan\r\n\r\nText\r\n\r\n## New\r\n\r\n- One\r\n')
 })
 
 test('upsertSection ends the result with one newline', () => {

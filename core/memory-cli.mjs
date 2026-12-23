@@ -9,7 +9,7 @@ import * as Mem from './dist/memory.js'
 import * as Mig from './dist/migrate.js'
 import { loadLayers } from './dist/rules.js'
 import { inRepo } from './dist/vault.js'
-import { createIfMissing, die, editFile, findVault, git, homeDir, printLines, sessionsDir } from './shell-helpers.mjs'
+import { createIfMissing, die, editFile, findVault, git, homeDir, printLines, readStrict, sessionsDir } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -103,13 +103,6 @@ function gatherProject(root, key, dir) {
   }
 }
 
-function writeText(file, text) {
-  fs.mkdirSync(slash(path.dirname(file)), { recursive: true })
-  const temporary = `${file}.lean-gate-tmp`
-  fs.writeFileSync(temporary, text, 'utf8')
-  fs.renameSync(temporary, file)
-}
-
 function appendLines(file, lines) {
   if (lines.length === 0) return
   fs.mkdirSync(slash(path.dirname(file)), { recursive: true })
@@ -178,13 +171,18 @@ async function merge(options, root, key, dir, drafts, project) {
     return
   }
 
-  if (result.plan !== undefined) writeText(join(dir, result.plan.file), result.plan.text)
-  if (result.state !== undefined) writeText(join(dir, result.state.file), result.state.text)
+  // Each file is read again when it is written, so what another session or the owner changed meanwhile stays; a plan or state file that
+  // is not UTF-8 stops the merge before anything is written, and the notes wait. The archive gets the notes before the inbox loses them.
+  const again = change => Mem.mergeNotes({ ...gathered.input, ...change }, localDate(Date.now()))
+  for (const target of [result.plan, result.state]) if (target !== undefined) readStrict(join(dir, target.file))
+  if (result.archive.length > 0) readStrict(join(root, key, 'notes.md'))
+  if (result.plan !== undefined) editFile(join(dir, result.plan.file), planText => again({ planText }).plan?.text)
+  if (result.state !== undefined) editFile(join(dir, result.state.file), stateText => again({ stateText }).state?.text)
   // Only when notes moved: a project with no notes must not get a memory folder from a draft archive.
   if (result.archive.length > 0) {
-    const notes = result.notes !== '' && !result.notes.endsWith('\n') ? `${result.notes}\n` : result.notes
-    writeText(join(root, key, 'notes.md'), notes)
     appendLines(join(root, key, 'notes-archive.md'), result.archive)
+    const moved = new Set(result.archived.map(note => note.raw))
+    editFile(join(root, key, 'notes.md'), text => text.split('\n').filter(line => !moved.has(line.replace(/\r$/, ''))).join('\n'))
   }
   for (const name of mergedDrafts) {
     moveToArchive(join(drafts, name), join(drafts, 'archive'))
@@ -228,14 +226,15 @@ function inbox(options, root, key, dir, drafts, claude, project) {
 
 function archiveClaudeIndex(claude, ref) {
   const indexPath = join(claude, 'MEMORY.md')
-  const index = read(indexPath)
-  if (index === undefined) return
+  if (read(indexPath) === undefined) return
   const marker = `(${ref})`
-  const lines = index.replace(/\r/g, '').split('\n')
-  const moved = lines.filter(line => line.includes(marker))
-  const kept = lines.filter(line => !line.includes(marker))
+  let moved = []
+  editFile(indexPath, text => {
+    const lines = text.split('\n')
+    moved = lines.filter(line => line.includes(marker)).map(line => line.replace(/\r$/, ''))
+    return lines.filter(line => !line.includes(marker)).join('\n')
+  })
   if (moved.length === 0) return
-  writeText(indexPath, kept.join('\n'))
 
   const archivePath = join(claude, 'archive', 'MEMORY-archive.md')
   fs.mkdirSync(slash(path.dirname(archivePath)), { recursive: true })

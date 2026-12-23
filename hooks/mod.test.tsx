@@ -93,7 +93,7 @@ function world(on: On, files: Record<string, string>) {
     // A timeout rejects the call, as the engine does.
     if (ctx.gitSilent) return { deny: 'timeout' }
     // The output flags every call carries are kept in raw and left out of argv, so the cases below read the subcommand's own arguments.
-    const argv = e.argv.filter((x, i, all) => !['--no-ext-diff', '--no-color', 'core.quotepath=off'].includes(x) && !(x === '-c' && all[i + 1] === 'core.quotepath=off'))
+    const argv = e.argv.filter((x, i, all) => !['--no-ext-diff', '--no-textconv', '--no-color', 'core.quotepath=off'].includes(x) && !(x === '-c' && all[i + 1] === 'core.quotepath=off'))
     ctx.git.push({ argv, raw: [...e.argv], cwd, env: e.init?.env })
     // The repo is the longest known path that holds the cwd, as git finds its toplevel.
     const top = Object.keys(ctx.repos)
@@ -1056,7 +1056,28 @@ test('release review: with -a or a git add before it, a commit also has its unst
   expect((await $.tool.call({ tool: 'PowerShell', command: 'npm test; if ($?) { git commit -a -m x }' })).deny).toContain('a Stripe live key')
   expect(w.git.length).toBeGreaterThan(0)
   expect(w.git.every(g => g.raw[1] === '-c' && g.raw[2] === 'core.quotepath=off')).toBe(true)
-  expect(w.git.filter(g => g.argv[1] === 'diff').every(g => g.raw.includes('--no-ext-diff') && g.raw.includes('--no-color'))).toBe(true)
+  expect(w.git.filter(g => g.argv[1] === 'diff').every(g => g.raw.includes('--no-ext-diff') && g.raw.includes('--no-textconv') && g.raw.includes('--no-color'))).toBe(true)
+})
+
+test('5.0 full review: a key in a new file that is added and committed in one command is refused, and so is one in a path the commit names', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'lean-gate-first': 'off', 'ponytail-active': 'off' } }))
+  const KEY = `sk_live_${'a1B2'.repeat(6)}`
+  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), untracked: ['.env', 'src/new.php'] }
+  w.files['C:/proj/.env'] = `STRIPE=${KEY}\n`
+  w.files['C:/proj/src/new.php'] = '<?php\n'
+  const deny = (await $.tool.call(BASH('git add . && git commit -m "x"'))).deny
+  expect(deny).toContain('a Stripe live key in a new file this commit stages (.env)')
+  expect(deny).not.toContain('a1B2')
+  // An add on its own, a commit on its own and new files with no key pass.
+  expect((await $.tool.call(BASH('git add .'))).deny).toBeUndefined()
+  expect((await $.tool.call(BASH('git commit -m "x"'))).deny).toBeUndefined()
+  w.files['C:/proj/.env'] = 'STRIPE=\n'
+  expect((await $.tool.call(BASH('git add -A && git commit -m "x"'))).deny).toBeUndefined()
+  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), unstagedDiff: `+++ b/a.php\n+$k = '${KEY}';` }
+  w.git.length = 0
+  expect((await $.tool.call(BASH('git commit -m "x" a.php'))).deny).toContain('a Stripe live key')
+  // Only the named paths are read: a key in another changed file is not in this commit.
+  expect(w.git.filter(g => g.argv[1] === 'diff' && g.argv[2] === '-U0').map(g => g.argv.slice(3))).toEqual([['--', 'a.php']])
 })
 
 test('a key added under a Credentials folder is stopped, named by file and kind only; an encrypted credentials file passes', async ($, on) => {

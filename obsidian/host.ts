@@ -2,7 +2,7 @@
 // and the sessions of this plugin in the plugin's data, runs side sessions, and answers what the pane and its chats ask of ChatHost. The
 // rules are in agents.ts, ledger.ts, answer-cache.ts, handoff.ts, sessions.ts, note-context.ts and host-parts.ts; this file joins them to
 // Obsidian, the vault and the disk.
-import { Modal, Notice, TFile, type App, type WorkspaceLeaf } from 'obsidian'
+import { Modal, Notice, TFile, type App, type EventRef, type WorkspaceLeaf } from 'obsidian'
 import { realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join, normalize, resolve } from 'path'
@@ -15,7 +15,7 @@ import { poolFor, safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
 import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX_ASKED, MAX_OWN, MAX_SIDE_CHATS, mergeImported, noted, noteSent, noteUnsent, poolName, QUESTION_CHARS, sideRequest, withConfig, withinFolder, type ChatData, type ChatSettings } from './host-parts'
 import { claudeProgram, inFolder, oneLine } from './lean'
-import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
+import { addCost, capReached, hasPriced, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
 import { mergeSessions, type AppRecord } from './sessions'
@@ -127,6 +127,7 @@ export interface HostBacking {
   chatData: ChatData
   chatEngine: Engine
   persist(): void
+  flush(): Promise<void> // saves now
   vaultPath(): string | undefined
   reveal(type: string): Promise<WorkspaceLeaf>
 }
@@ -177,9 +178,15 @@ export class Host implements PaneHost {
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
   private readonly timer: NoteTimer
+  private readonly quit: EventRef
 
   constructor(private readonly b: HostBacking) {
     this.timer = new NoteTimer(b.chatSettings.noteDelaySec * 1000, path => this.noteContext(path))
+    // Obsidian quits without unloading its plugins, but waits for this: a turn that is cut off still counts what it has cost.
+    this.quit = b.app.workspace.on('quit', tasks => {
+      b.chatEngine.stopAll()
+      tasks.addPromise(b.flush())
+    })
   }
 
   private get s(): ChatSettings {
@@ -290,7 +297,9 @@ export class Host implements PaneHost {
     if (resume !== undefined && this.d.ledger.firstApiAsked.includes(resume)) return true
     const cap = capOf(this.s.capUsd, agent.id)
     const spent = `Spent with this key today: ${money(this.todayUsd(agent.id, 'api'))}${cap === undefined ? '' : ` of ${money(cap)}`}.`
-    const yes = await ask(this.b.app, { title: `Pay with the API key for ${agent.name}?`, lines: ['This chat is paid from your API credits, not from your plan.', spent], yes: 'Use the API key' })
+    // Claude Code always tells its price; for every other agent it is known once it has told one.
+    const uncounted = agent.id === 'claude-code' || hasPriced(this.d.ledger, agent.id) ? [] : [`${agent.name} has reported no price so far. While it reports none, its cost is not counted and the daily limit cannot stop it.`]
+    const yes = await ask(this.b.app, { title: `Pay with the API key for ${agent.name}?`, lines: ['This chat is paid from your API credits, not from your plan.', spent, ...uncounted], yes: 'Use the API key' })
     return yes !== undefined
   }
 
@@ -327,13 +336,15 @@ export class Host implements PaneHost {
     if (o.pool === 'api') {
       this.mustAllowApi(agent.id)
       if (!(await this.confirmApi(agent, o.resume))) throw new Error('Cancelled. The API key was not used.')
-      // The window can stay open a long time: the cap and the key are looked at again.
+      // The window can stay open a long time, also after the plugin went: the cap and the key are looked at again.
+      this.mustRun()
       this.mustAllowApi(agent.id)
       key = this.keyOf(agent.id)
     }
     const env = envFor(process.env, agent, o.pool, key, this.exe(), process.platform, this.s.chatAgents)
     const vault = this.b.vaultPath()
     const mcp = o.key === undefined ? undefined : await this.toolsFor(o.key, o.cwd)
+    this.mustRun()
     const starting = this.b.chatEngine.start({
       agent,
       pool: o.pool,
@@ -761,6 +772,11 @@ export class Host implements PaneHost {
     return this.ending
   }
 
+  // Nobody would end a chat that starts after the plugin went.
+  private mustRun(): void {
+    if (this.ending) throw new Error('lean-gate was switched off, so the chat did not start.')
+  }
+
   // The pane was closed while chats worked: they go on until the owner says. Anything but a yes brings the pane back with them.
   async keepRunning(held: HeldChats, working: number): Promise<void> {
     this.held.add(held)
@@ -855,6 +871,7 @@ export class Host implements PaneHost {
 
   dispose(): void {
     this.ending = true
+    this.b.app.workspace.offref(this.quit)
     this.timer.dispose()
     this.limitListeners.clear()
     for (const held of this.held) held.end()

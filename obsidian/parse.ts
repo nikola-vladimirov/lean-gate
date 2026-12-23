@@ -177,6 +177,19 @@ export interface ContractView {
   why: string
   inputs: string[]
 }
+// By hand, not by a pattern: that takes seconds on a note full of comments nobody closed.
+function withoutComments(text: string): string {
+  let out = ''
+  let at = 0
+  for (let from = text.indexOf('<!--'); from >= 0; from = text.indexOf('<!--', at)) {
+    const end = text.indexOf('-->', from + 4)
+    if (end < 0) break
+    out += text.slice(at, from)
+    at = end + 3
+  }
+  return out + text.slice(at)
+}
+
 const unquote = (s: string): string => clip(s.trim().replace(/^(["'])(.*)\1$/, '$2'), 200)
 
 export function parseContract(text: string): ContractView {
@@ -188,7 +201,7 @@ export function parseContract(text: string): ContractView {
     if (m !== null) fields.set(m[1] ?? '', unquote(m[2] ?? ''))
   }
   // The list under `## Inputs`: a line in a code fence or an HTML comment is not shown, as in the preview.
-  const rest = (front === null ? body : body.slice(front[0].length)).replace(/<!--[\s\S]*?-->/g, '')
+  const rest = withoutComments(front === null ? body : body.slice(front[0].length))
   const inputs: string[] = []
   let fence = ''
   let inInputs = false

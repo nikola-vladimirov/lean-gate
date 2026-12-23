@@ -5,7 +5,7 @@ import { Notice, Setting, type ButtonComponent, type DropdownComponent, type Tex
 import { APP_RECORDS_DEFAULT } from './app-records'
 import type { ChatAgent } from './chat-types'
 import type { HomeView, Part } from './home'
-import { actions, button, muted, plain, section } from './home-ui'
+import { actions, button, failed, muted, plain, section } from './home-ui'
 import { ask, defaultClaudeExe } from './host'
 import { capOf, configOf, configWords, withCap, withoutConfig } from './host-parts'
 import { isFile, run } from './run'
@@ -116,6 +116,9 @@ function chat(into: HTMLElement, view: HomeView): void {
   if (imported !== '') agents.createDiv({ cls: 'lg-muted', text: imported, attr: { role: 'status' } })
   for (const agent of s.chatAgents) agentRows(agents, view, agent)
   obsidianRows(into, view)
+  // Obsidian does not tie a row's name to its control: a screen reader would meet a field without a name.
+  for (const el of Array.from(into.querySelectorAll('.setting-item :is(input, select):not([aria-label])')))
+    el.setAttribute('aria-label', el.closest('.setting-item')?.querySelector('.setting-item-name')?.textContent ?? '')
 }
 
 // Obsidian loads notes only (E17): kept in data.json and read at each start of Obsidian.
@@ -224,7 +227,7 @@ function agentRows(into: HTMLElement, view: HomeView, a: ChatAgent): void {
       }),
   )
   if (!a.pools.includes('api')) return
-  row(into, `${a.name}: daily API limit (USD)`, 'Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. Empty means no limit.').addText(text => {
+  row(into, `${a.name}: daily API limit (USD)`, 'Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. It counts dollars, so an agent that reports no price never reaches it. Empty means no limit.').addText(text => {
     keyed(text, `${key}:cap`)
     text.inputEl.type = 'number'
     text.inputEl.min = '0'
@@ -234,7 +237,12 @@ function agentRows(into: HTMLElement, view: HomeView, a: ChatAgent): void {
       .setValue(cap === undefined ? '' : String(cap))
       .onChange(value => {
         const usd = Number(value)
-        s.capUsd = withCap(s.capUsd, a.id, value.trim() !== '' && Number.isFinite(usd) && usd > 0 ? usd : 0)
+        // Only an empty field means no limit: a 0, or what is no number, must not take the limit away.
+        const none = value.trim() === '' && !text.inputEl.validity.badInput
+        const bad = !none && !(Number.isFinite(usd) && usd > 0)
+        failed(text.inputEl, bad ? 'Not kept: a limit is an amount above 0. An empty field means no limit.' : '')
+        if (bad) return
+        s.capUsd = withCap(s.capUsd, a.id, none ? 0 : usd)
         save()
       })
   })

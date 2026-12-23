@@ -97,11 +97,12 @@ export function standard() {
 }
 
 function changedFiles(pathEnv) {
-  const git = args => output('git', args, pathEnv)
+  // Names as they are on disk (a letter beyond ASCII comes quoted otherwise) and from this folder, also in a subfolder of the repo.
+  const git = args => output('git', ['-c', 'core.quotepath=off', ...args], pathEnv)
   // The tag as a commit id: a cloned repo's tag named like an option must never reach git diff as one.
   const name = git(['describe', '--tags', '--abbrev=0'])?.trim().split(/\r?\n/)[0]
   const tag = name ? git(['rev-parse', '--verify', '-q', `refs/tags/${name}^{commit}`])?.trim() : undefined
-  const diff = (tag ? git(['diff', '--name-only', tag, '--', '*.php']) : undefined) ?? git(['diff', '--name-only', 'HEAD', '--', '*.php']) ?? ''
+  const diff = (tag ? git(['diff', '--name-only', '--relative', tag, '--', '*.php']) : undefined) ?? git(['diff', '--name-only', '--relative', 'HEAD', '--', '*.php']) ?? ''
   const untracked = git(['ls-files', '-o', '--exclude-standard', '--', '*.php']) ?? ''
   const files = new Set(`${diff}\n${untracked}`.split(/\r?\n/).filter(f => f !== '' && !/(^|\/)(vendor|node_modules)\//.test(f) && isFile(join(cwd, f))))
   return [...files].sort((a, b) => Buffer.from(a).compare(Buffer.from(b)))

@@ -287,21 +287,34 @@ export const effective = (c: Config, rule: string): Level => effectiveLevel(c.mo
 
 // The terminals of the Claude app and of an Obsidian chat run a command line too, so every shell rule holds there.
 const TERMINALS = ['mcp__obsidian__run_in_terminal', 'mcp__terminal__run_in_terminal']
-const isShellTool = (tool: string) => tool === 'Bash' || tool === 'PowerShell' || TERMINALS.includes(tool)
+const isShellTool = (tool: string) => tool === 'Bash' || tool === 'PowerShell' || tool === 'Monitor' || TERMINALS.includes(tool)
 // The folder a shell call runs in: a terminal tool may name one, else the session's.
 export const shellCwd = (tool: string, input: Record<string, unknown>, cwd: string) => (TERMINALS.includes(tool) && typeof input.cwd === 'string' && input.cwd !== '' ? resolveDir(cwd, input.cwd) : cwd)
 
-// The Obsidian terminal runs PowerShell on Windows, so there its command is read as PowerShell's: backtick escapes dropped.
-export const judgedInput = (tool: string, input: Record<string, unknown>, windows: boolean): Record<string, unknown> =>
-  windows && tool === 'mcp__obsidian__run_in_terminal' && typeof input.command === 'string' ? { ...input, command: input.command.replace(/`/g, '') } : input
+// PowerShell text in the spelling the command parser reads (bash's), quotes above all: there a backtick escapes and a backslash never
+// does, so `cd "C:\x\"; rm y` ends its quote before the semicolon. A here-string becomes one quoted word.
+export function psText(command: string): string {
+  const plain = (s: string) =>
+    s.replace(/`\r?\n|`([\s\S])|\\(?=["'\s$`]|$)/g, (m, c?: string) => (m[0] === '\\' ? '/' : c === undefined ? ' ' : c === '\\' ? '/' : '"\'`'.includes(c) ? `\\${c}` : c))
+  return command
+    .split(/(@'[^\S\n]*\n[\s\S]*?\n'@|@"[^\S\n]*\n[\s\S]*?\n"@)/)
+    .map((part, i) => {
+      if (i % 2 === 0) return plain(part)
+      const body = part.slice(part.indexOf('\n') + 1, part.lastIndexOf('\n'))
+      return part[1] === "'" ? `'${body.replaceAll("'", "'\\''")}'` : `"${plain(body).replace(/(?<!\\)"/g, '\\"')}"`
+    })
+    .join('')
+}
 
-// The command a shell tool runs, or undefined for any other tool. Bash and PowerShell are both shells to every rule; PowerShell's
-// backtick escapes are dropped, since the command parser reads a backtick as bash command substitution.
+// Both terminals run PowerShell on Windows, so there their command is read as PowerShell's.
+export const judgedInput = (tool: string, input: Record<string, unknown>, windows: boolean): Record<string, unknown> =>
+  windows && TERMINALS.includes(tool) && typeof input.command === 'string' ? { ...input, command: psText(input.command) } : input
+
+// The command a shell tool runs, or undefined for any other tool. Every shell counts for every rule, Monitor's script too.
 export function shellCommand(tool: string, input: Record<string, unknown>): string | undefined {
   if (!isShellTool(tool)) return undefined
   const c = typeof input.command === 'string' ? input.command : ''
-  // A backtick before a line break continues the line; before anything else it escapes that character.
-  return tool === 'PowerShell' ? c.replace(/`\r?\n/g, ' ').replace(/`(.)/g, '$1') : c
+  return tool === 'PowerShell' ? psText(c) : c
 }
 
 // What a tool call says, as text a rule can read: the command, the new file text, the agent's prompt, else the input as JSON.
@@ -321,6 +334,18 @@ export function customHit(r: CustomRule, tool: string, input: Record<string, unk
   } catch {
     return false
   }
+}
+
+// Every string an input holds, however deep (a message's blocks, a document's payload). A loop: a throw here would let the call through.
+function stringsIn(input: unknown): string[] {
+  const out: string[] = []
+  const left = [input]
+  while (left.length > 0) {
+    const v = left.pop()
+    if (typeof v === 'string') out.push(v)
+    else if (typeof v === 'object' && v !== null) for (const x of Object.values(v).reverse()) left.push(x)
+  }
+  return out
 }
 
 // gh pr, issue or release commands carry a title, body or notes.
@@ -351,7 +376,7 @@ export function proseTarget(tool: string, input: Record<string, unknown>): { tex
     const path = norm(String(input.file_path ?? ''))
     return isProseFile(path) ? { text: outwardText(tool, input) ?? '', where: path.split('/').pop() ?? path } : undefined
   }
-  if (isOutwardTool(tool)) return { text: Object.values(input).filter(v => typeof v === 'string').join('\n'), where: 'an outward post' }
+  if (isOutwardTool(tool)) return { text: stringsIn(input).join('\n'), where: 'an outward post' }
   return undefined
 }
 
@@ -374,7 +399,7 @@ export const isDelegation = (cmd: string) =>
   })
 
 // The plugin's CLI as node is given it: .../core/cli.mjs, or a bare cli.mjs run from inside core/. Another program's cli.mjs is not it.
-const isLeanCli = (v: string) => /^(\.\/)?cli\.mjs$/i.test(norm(v)) || `/${norm(v).toLowerCase()}`.endsWith('/core/cli.mjs')
+const isLeanCli = (v: string) => /^(\.\/+)?cli\.mjs$/i.test(norm(v)) || resolveDir('/', v).toLowerCase().endsWith('/core/cli.mjs')
 
 // The lean-gate arguments of a segment that runs lean-gate, however it is spelled: `lean-gate`, a path to it (quoted, backslashes,
 // .cmd, any case), `bash <path>/lean-gate` or `node <path>/core/cli.mjs`, with options before the script (`node -r a.js core/cli.mjs`,
@@ -402,8 +427,9 @@ const RELEASE_HELPERS = new Set(['plan', 'targets', 'requires', 'version', 'chan
 // files that hold them. The dry runs, --help and the read-only forms pass. Answers what it is, never the command.
 export const ANSWERING = 'answering a request'
 function ownerVerb(a: string[]): string | undefined {
-  // Help is asked for as the last word of a bare command; anywhere else it is a value (`request decline <id> --why -h`).
-  if (a.length <= 3 && /^(--help|-h)$/.test(a[a.length - 1] ?? '') && !a.some(v => /^--(yes|apply|undo|web)$/.test(v))) return undefined
+  // Help is asked for as the last word of a bare command; anywhere else it is a value (`request decline <id> --why -h`). vendor retire
+  // has no help: it does its work whatever follows.
+  if (a.length <= 3 && a[0] !== 'vendor' && /^(--help|-h)$/.test(a[a.length - 1] ?? '') && !a.some(v => /^--(yes|apply|undo|web)$/.test(v))) return undefined
   const [s0 = '', s1 = '', s2 = ''] = a
   const yes = a.includes('--yes')
   if (s0 === 'vendor' && s1 === 'retire') return 'switching a plugin off in the Claude settings'
@@ -431,12 +457,14 @@ const LEAN_PATH = /(^|[/:])_lean[. ]*(:|\/|$)/i
 const LEAN_NAME = 'the _lean settings folder'
 // The lean-gate plugin of any vault, whatever its settings folder is called: Obsidian runs that code and the programs its data.json
 // names, so a write there would be a way around every other rule.
-const PLUGIN_PATH = /(^|[/:])\.[^/]+\/plugins[. ]*(:[^/]*)?\/lean-gate[. ]*(:|\/|$)/i
+const PLUGIN_PATH = /(^|[/:])(\.[^/]+|obsidi~\d+)\/plugins[. ]*(:[^/]*)?\/(lean-gate|lean-g~\d+)[. ]*(:|\/|$)/i
 const PLUGIN_NAME = 'the lean-gate plugin in Obsidian (the owner installs a build: copy main.js, manifest.json and styles.css from obsidian/ into that folder, then turn the plugin off and on)'
 const ownerFolder = (p: string): string | undefined => (LEAN_PATH.test(p) ? LEAN_NAME : PLUGIN_PATH.test(resolveDir('', p)) ? PLUGIN_NAME : undefined)
+// Windows' short names of those files (LEAN-G~1.JSO) reach them too.
+const SHORT_NAME = /^(lean-[gp]|machin|setup-|migrat)~\d+(\.\w*)?$/
 const ownerFile = (p: string): string | undefined => {
   const s = p.replace(/^:(?:\([^)]*\)|[/!^])*/, '')
-  return OWNER_FILES[plainName(s)] ?? ownerFolder(norm(s).replace(/^["']|["']$/g, ''))
+  return OWNER_FILES[plainName(s)] ?? (SHORT_NAME.test(plainName(s)) ? 'a lean-gate settings file, by its short name' : undefined) ?? ownerFolder(norm(s).replace(/^["']|["']$/g, ''))
 }
 // The value glued to an option (`--output=x`, `-ox`), or the word itself.
 const optionValue = (v: string) => {
@@ -444,7 +472,8 @@ const optionValue = (v: string) => {
   if (eq) return eq[1] ?? ''
   return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
 }
-const namedOwnerFile = (v: string) => ownerFile(v) ?? ownerFile(optionValue(v))
+// A PowerShell list (`a.md,b/x.md`) and a brace list (`{a,b}/x`) name each of their parts.
+const namedOwnerFile = (v: string) => ownerFile(v) ?? ownerFile(optionValue(v)) ?? (/^[^\s,]*,\S*$/.test(v) ? v.split(/[,{}]+/).map(ownerFile).find(x => x !== undefined) : undefined)
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
   const match = (value: unknown): boolean => {
@@ -486,10 +515,10 @@ const writes = (n: string, v: string[]) =>
 // awk writes through a redirect or a pipe in print, system() or a command piped into getline; a script from a file is unknown.
 const AWK = new Set(['awk', 'gawk', 'mawk', 'nawk'])
 const awkWrites = (v: string[]) => v.some(x => /^-[ifElopd]|^--(file|include|exec|load|pretty-print|profile|dump-variables)/.test(x) || /\bprintf?\b[^;{}\n]*[>|]|\bsystem\s*\(|\|\s*getline|\|&|@(load|include)\b/.test(x))
-// The program xargs runs, its own options and their values skipped (none: it echoes).
+// The program xargs runs, its own options and their values skipped (none: it echoes), and any xargs it runs.
 function xargsProgram(a: Tok[]): Tok[] {
   let i = 0
-  while (a[i]?.v.startsWith('-')) i += /^-[InPLEdas]$/.test(a[i]?.v ?? '') ? 2 : 1
+  while (a[i]?.v.startsWith('-') || a[i]?.v === 'xargs') i += /^-[InPLEdas]$/.test(a[i]?.v ?? '') ? 2 : 1
   return a.slice(i)
 }
 // True when the program only reads; xargs counts as what it runs, and sed with read-only options only.
@@ -944,7 +973,7 @@ export function outwardText(tool: string, input: Record<string, unknown>): strin
   const s = (v: unknown) => (typeof v === 'string' ? v : '')
   if (tool === 'MultiEdit') return (Array.isArray(input.edits) ? input.edits : []).map(e => s(obj(e).new_string)).join('\n')
   if (tool === 'NotebookEdit') return s(input.new_source)
-  if (isOutwardTool(tool)) return Object.values(input).filter(v => typeof v === 'string').join('\n')
+  if (isOutwardTool(tool)) return stringsIn(input).join('\n')
   return shellCommand(tool, input) ?? (tool === 'Edit' ? s(input.new_string) : tool === 'Write' ? s(input.content) : undefined)
 }
 
@@ -953,7 +982,7 @@ export function outwardText(tool: string, input: Record<string, unknown>): strin
 // m: the word with each quoted `>` blanked, so a redirect check can tell text from a redirect; absent when there is none.
 export type Tok = { v: string; q: boolean; m?: string }
 
-// The line after the heredoc's closing delimiter, or the end of the text.
+// The line after the heredoc's closing delimiter. With none it was no heredoc (`(( x = 1 << 2 ))`), so the text after it is judged.
 function afterHeredoc(cmd: string, from: number, delim: string): number {
   let i = from
   while (i < cmd.length) {
@@ -962,22 +991,33 @@ function afterHeredoc(cmd: string, from: number, delim: string): number {
     if (cmd.slice(i, end).trim() === delim) return end + 1
     i = end + 1
   }
-  return cmd.length
+  return from
 }
 
 // Splits a shell command on unquoted && || ; | & newlines and ( ). A quoted word is one token flagged `q`.
 // Command substitutions ($( ) and backticks, also inside double quotes) are parsed too and their segments come last.
-// shortcut: no variable expansion, aliases, functions or arithmetic; a backslash outside quotes only escapes a space
-// (so a Windows path stays literal).
+// shortcut: no variable expansion, aliases, functions or arithmetic; a backslash outside quotes escapes only a space, a quote, a
+// backtick, another backslash and a line end (so a Windows path stays literal).
 export function segments(cmd: string): Tok[][] {
   const extra: Tok[][] = []
+  // Past 50 substitutions inside one another the rest is cut at every mark: a stack overflow here would let the call through.
+  let level = 0
   const scan = (start: number, inSub: boolean): { out: Tok[][]; end: number } => {
+    if (level >= 50) return { out: cmd.slice(start).split(/[\n;|&()"'`$]+/).map(p => p.split(/\s+/).filter(v => v !== '').map(v => ({ v, q: false }))).filter(x => x.length > 0), end: cmd.length }
+    level++
+    try {
+      return scanned(start, inSub)
+    } finally {
+      level--
+    }
+  }
+  const scanned = (start: number, inSub: boolean): { out: Tok[][]; end: number } => {
     const out: Tok[][] = [[]]
     let cur = ''
     let has = false
     let quoted = false
     // Where in the word a `>` stands inside quotes.
-    let quotedGt: number[] = []
+    let quotedGt = new Set<number>()
     // Where the word's quoted text starts and ends, so a brace outside it is known to be unquoted.
     let qStart = Infinity
     let qEnd = 0
@@ -990,7 +1030,7 @@ export function segments(cmd: string): Tok[][] {
         const lead = cur.includes('}') ? 0 : Math.min(/^\{*/.exec(cur)?.[0].length ?? 0, qStart)
         const trail = cur.includes('{') ? 0 : Math.min(/\}*$/.exec(cur)?.[0].length ?? 0, cur.length - qEnd)
         const v = cur.slice(lead, cur.length - trail)
-        const m = quotedGt.length === 0 ? undefined : cur.split('').map((ch, k) => (quotedGt.includes(k) ? ' ' : ch)).join('').slice(lead, cur.length - trail)
+        const m = quotedGt.size === 0 ? undefined : cur.split('').map((ch, k) => (quotedGt.has(k) ? ' ' : ch)).join('').slice(lead, cur.length - trail)
         if (lead > 0 && last().length > 0) out.push([])
         if (v !== '' || (lead === 0 && trail === 0)) last().push(m === undefined ? { v, q: quoted } : { v, q: quoted, m })
         if (trail > 0 && last().length > 0) out.push([])
@@ -998,13 +1038,13 @@ export function segments(cmd: string): Tok[][] {
       cur = ''
       has = false
       quoted = false
-      quotedGt = []
+      quotedGt = new Set()
       qStart = Infinity
       qEnd = 0
     }
     // Appends quoted text, noting each `>` in it.
     const quote = (s: string) => {
-      for (let k = 0; k < s.length; k++) if (s[k] === '>') quotedGt.push(cur.length + k)
+      for (let k = 0; k < s.length; k++) if (s[k] === '>') quotedGt.add(cur.length + k)
       cur += s
     }
     const cut = () => {
@@ -1052,13 +1092,28 @@ export function segments(cmd: string): Tok[][] {
         qEnd = cur.length
         has = quoted = true
         i++
+      } else if (c === '$' && next === "'") {
+        // $'...': here a backslash does escape a quote.
+        qStart = Math.min(qStart, cur.length)
+        for (i += 2; i < cmd.length && cmd[i] !== "'"; i++) {
+          const ch = cmd[i] === '\\' ? (cmd[++i] ?? '') : undefined
+          quote(ch === undefined ? (cmd[i] ?? '') : ch === 'n' ? '\n' : ch === 't' ? '\t' : ch)
+        }
+        qEnd = cur.length
+        has = quoted = true
+        i++
+      } else if (c === '$' && next === '"') {
+        i++
       } else if (c === '$' && next === '(') {
         const r = scan(i + 2, true)
         extra.push(...r.out)
         i = r.end
       } else if (c === '`') i = tick(i)
-      else if (c === '\\' && next === ' ') {
-        cur += ' '
+      else if (c === '\\' && (next === '\n' || (next === '\r' && cmd[i + 2] === '\n'))) {
+        // The command goes on in the next line.
+        i += next === '\n' ? 2 : 3
+      } else if (c === '\\' && next !== undefined && ' \\\'"`'.includes(next)) {
+        quote(next)
         has = true
         i += 2
       } else if (c === '\n') {
@@ -1120,7 +1175,11 @@ const baseName = (w: string) => (norm(w).split('/').pop() ?? w).toLowerCase()
 // A program's name without directory or launcher extension: C:\x\opencode.cmd -> opencode.
 export const progName = (w: string) => baseName(w).replace(/\.(exe|cmd|bat|phar|js|mjs|cjs)$/, '')
 const ENV_ASSIGN = /^[A-Za-z_]\w*=/
-const WRAPPERS = new Set(['env', 'npx', 'bunx', 'time', 'nohup', 'command', 'exec', 'sudo'])
+// The programs that run another one, with their options that take the next word.
+const WRAPPERS: Record<string, RegExp | undefined> = {
+  env: /^(-[uC]|--(unset|chdir))$/, sudo: /^(-[ugpCDhrtTU]|--(user|group))$/, timeout: /^(-[ks]|--(kill-after|signal))$/, npx: /^(-p|--package)$/, time: /^-[fo]$/, nice: /^(-n|--adjustment)$/,
+  stdbuf: /^(-[ioe]|--(input|output|error))$/, exec: /^-a$/, bunx: undefined, nohup: undefined, command: undefined, setsid: undefined, winpty: undefined, builtin: undefined,
+}
 // Keywords that open a segment but run nothing themselves: `if x; then git tag v1; fi`, `! git push`.
 const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'do', 'while', 'until', '!'])
 
@@ -1131,13 +1190,12 @@ export function exe(seg: Tok[]): Tok[] {
     const w = t[0]?.v
     if (w === undefined) return t
     if (ENV_ASSIGN.test(w) || (KEYWORDS.has(w.toLowerCase()) && t[0]?.q === false)) t.shift()
-    else if (WRAPPERS.has(progName(w))) {
+    else if (Object.hasOwn(WRAPPERS, progName(w))) {
+      const valued = WRAPPERS[progName(w)]
       t.shift()
-      while (t[0] !== undefined && (t[0].v.startsWith('-') || ENV_ASSIGN.test(t[0].v))) t.shift()
-    } else if (progName(w) === 'timeout') {
-      t.shift()
-      while (t[0]?.v.startsWith('-')) t.shift()
-      t.shift()
+      while (t[0] !== undefined && (t[0].v.startsWith('-') || ENV_ASSIGN.test(t[0].v))) if (valued?.test(t.shift()?.v ?? '')) t.shift()
+      // timeout's own first word is the time.
+      if (progName(w) === 'timeout') t.shift()
     } else return t
   }
 }
@@ -1145,31 +1203,59 @@ export function exe(seg: Tok[]): Tok[] {
 // A shell with no script and no -c takes its commands from what it is fed.
 function readsCommands(seg: Tok[]): boolean {
   const [p, ...a] = withoutRedirects(exe(seg))
+  if (['iex', 'invoke-expression'].includes(progName(p?.v ?? ''))) return a.length === 0
   if (!['bash', 'sh', 'zsh', 'dash', 'pwsh', 'powershell'].includes(progName(p?.v ?? ''))) return false
   return a.some(x => /^-(s|command)?$/i.test(x.v)) || a.every(x => x.v.startsWith('-') && !/^-[a-z]*c$/.test(x.v))
 }
 
 // The words of a segment that are a command handed to another shell: bash/sh/zsh -c|-lc|-ec, eval, cmd /c, powershell -Command.
+const SHELLS = ['bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh']
 function handedOn(t: Tok[]): Tok[] {
   const n = progName(t[0]?.v ?? '')
   const a = t.slice(1)
   const after = (k: number) => (k >= 0 ? a.slice(k + 1) : [])
-  if (['bash', 'sh', 'zsh', 'dash'].includes(n)) return after(a.findIndex(x => /^-[a-zA-Z]*c$/.test(x.v))).slice(0, 1)
+  if (['bash', 'sh', 'zsh', 'dash'].includes(n)) {
+    // Options may follow the c, in its word or after it: `bash -ce "x"`, `bash -c -- "x"`.
+    const rest = after(a.findIndex(x => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(x.v)))
+    return rest.slice(rest.findIndex(x => !/^[-+]/.test(x.v))).slice(0, 1)
+  }
   if (n === 'eval' || n === 'iex' || n === 'invoke-expression') return a
-  if (n === 'cmd') return after(a.findIndex(x => /^\/[ck]$/i.test(x.v)))
-  if (n === 'powershell' || n === 'pwsh') return after(a.findIndex(x => /^-(c|command)$/i.test(x.v)))
-  return []
+  // `//c` is Git Bash's spelling of `/c`.
+  if (n === 'cmd') return after(a.findIndex(x => /^\/{1,2}[ck]$/i.test(x.v)))
+  if (n === 'powershell' || n === 'pwsh') {
+    const k = a.findIndex(x => /^[-/]c(o|om|omm|omma|omman|ommand)?$/i.test(x.v))
+    if (k >= 0) return after(k)
+    // Windows PowerShell takes a command without -Command too.
+    const first = a.findIndex((x, i) => !x.v.startsWith('-') && !/^-(ex|ep|w|v|of|outputf|if|inputf|psc|config|wo)/i.test(a[i - 1]?.v ?? ''))
+    return first < 0 || a.some(x => /^-(f|file|e|ec|en|enc|encodedcommand)$/i.test(x.v)) || /\.ps1$/i.test(a[first]?.v ?? '') ? [] : a.slice(first)
+  }
+  // Behind a launcher exe() does not know (`xargs sh -c "x"`, `find -exec bash -c "x"`, `start cmd /c x`); a name in a reader's or a
+  // message's words runs nothing.
+  if ((READERS.has(n) && n !== 'find') || n === 'git' || n === 'gh') return []
+  const k = t.findIndex((w, i) => i > 0 && !w.q && SHELLS.includes(progName(w.v)))
+  return k < 0 ? [] : handedOn(t.slice(k))
 }
 // The command string a segment hands to another shell, if it does.
 function inner(t: Tok[]): string | undefined {
   const words = handedOn(t)
-  return words.length === 0 ? undefined : words.map(x => x.v).join(' ')
+  const text = words.map(x => x.v).join(' ')
+  const k = t.indexOf(words[0] as Tok)
+  return words.length === 0 ? undefined : t.slice(0, k).some(x => ['powershell', 'pwsh', 'iex', 'invoke-expression'].includes(progName(x.v))) ? psText(text) : text
+}
+// What a segment prints, for a shell that reads it from a pipe (`echo "x" | bash`, PowerShell's `"x" | iex`), or a shell's own `<<< "x"`.
+function piped(t: Tok[]): string | undefined {
+  const k = t.findIndex(x => x.v.startsWith('<<<'))
+  if (k >= 0 && readsCommands(t)) return t[k]?.v === '<<<' ? t[k + 1]?.v : t[k]?.v.slice(3)
+  const n = progName(t[0]?.v ?? '')
+  return ['echo', 'printf', 'write-output'].includes(n) ? t.slice(1).map(x => x.v).join(' ') : t.length === 1 && t[0]?.q ? t[0].v : undefined
 }
 
 // Every segment of the command, plus the segments of the string a shell is handed, right after that segment.
 export function allSegments(command: string, depth = 0): Tok[][] {
-  return segments(command).flatMap(seg => {
-    const s = depth < 3 ? inner(exe(seg)) : undefined
+  const segs = segments(command)
+  const fed = segs.some(readsCommands)
+  return segs.flatMap(seg => {
+    const s = depth < 3 ? (inner(exe(seg)) ?? (fed ? piped(exe(seg)) : undefined)) : undefined
     return s === undefined ? [seg] : [seg, ...allSegments(s, depth + 1)]
   })
 }
@@ -1473,7 +1559,8 @@ export function isTestCommand(command: string): boolean {
   const segs = allSegments(command)
   return segs.some((seg, i) => {
     const t = exe(seg)
-    const n = progName(varProgram(segs.slice(0, i), t[0]?.v ?? ''))
+    const w = t[0]?.v ?? ''
+    const n = progName(w.startsWith('$') ? varProgram(segs.slice(0, i), w) : w)
     const a = t.slice(1).map(x => x.v)
     if (TEST_NAMES.has(n)) return true
     if (TEST_SUBCOMMAND.has(n)) return a[0] === 'test'

@@ -277,3 +277,10 @@ test('P7: long words are cut, a finding has at most 20 lines, a line that is not
   expect(many?.findings.length).toBe(500)
   expect(many?.skipped).toBe(20)
 })
+
+test('a note full of comments nobody closed is read at once, and closed comments are still left out', () => {
+  const start = Date.now()
+  parseContract('<!--'.repeat(50_000))
+  expect(Date.now() - start).toBeLessThan(1000)
+  expect(parseContract('## Inputs\n<!-- - `a.md`\n-->\n- `b.md` <!-- x --> <!-- open\n- `c.md`').inputs).toEqual(['b.md', 'c.md'])
+})

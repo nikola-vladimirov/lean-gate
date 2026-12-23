@@ -1,9 +1,10 @@
 // 4.0 P8: `lean-gate pack status|on|off <name>`, ported from bin/lib/packs.sh. A skill set's skills are parked in
 // ~/.claude/skills-off/<name>/ and moved back; a plugin skill set flips its enabledPlugins switch. Changes apply next session.
 // `pack status` was checked against the bash version on the real folders (2026-12-17).
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { readStrict, replaceFile } from './shell-helpers.mjs'
 
 const die = message => {
   console.error(`lean-gate: ${message}`)
@@ -30,10 +31,18 @@ const list = dir => {
 const inSet = (name, entry) => PATTERNS[name].some(re => re.test(entry))
 
 function setPlugin(file, key, on) {
-  const json = JSON.parse(readFileSync(file, 'utf8'))
+  const json = JSON.parse(readStrict(file))
   json.enabledPlugins = json.enabledPlugins || {}
   json.enabledPlugins[key] = on
-  writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`, 'utf8')
+  replaceFile(file, `${JSON.stringify(json, null, 2)}\n`)
+}
+
+// Moves each skill; one whose name is there already stays where it is, and is named, so the rest still move.
+function moveAll(items, from, to) {
+  const free = items.filter(item => !existsSync(join(to, item)))
+  for (const item of free) renameSync(join(from, item), join(to, item))
+  for (const item of items.filter(i => !free.includes(i))) console.log(`left in ${from}: ${item} (${to} has one of that name)`)
+  return free.length
 }
 
 export async function runPack(args) {
@@ -69,11 +78,8 @@ export async function runPack(args) {
       console.log(`pack on ${name}: nothing parked`)
       return
     }
-    for (const item of items) renameSync(join(parked, item), join(active, item))
-    console.log(`${name} on: ${items.length} skills (next session)`)
+    console.log(`${name} on: ${moveAll(items, parked, active)} skills (next session)`)
     return
   }
-  const moving = list(active).filter(e => inSet(name, e))
-  for (const entry of moving) renameSync(join(active, entry), join(parked, entry))
-  console.log(`${name} off: ${moving.length} skills parked (next session)`)
+  console.log(`${name} off: ${moveAll(list(active).filter(e => inSet(name, e)), active, parked)} skills parked (next session)`)
 }

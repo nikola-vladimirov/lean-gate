@@ -314,3 +314,34 @@ test('E17: a remote vault is read from the own database of Sync, which is not ma
   expect(await syncConnected('x', idb(['x-sync'], { vaultId: null }))).toBe(false)
   expect(await syncConnected('x', idb(['x-sync'], undefined))).toBe(false)
 })
+
+test('E17: a change inside a named folder does not take the queue; what is known, written by Obsidian, hidden or not left out does', async () => {
+  const looked: string[] = []
+  const made = (): Adapter =>
+    Object.assign(new Adapter(), {
+      async reconcileFile(_real: string, path: string): Promise<void> {
+        looked.push(path)
+      },
+      async reconcileInternalFile(this: { reconcileFile(real: string, path: string): Promise<void> }, path: string): Promise<void> {
+        await this.reconcileFile(path, path)
+      },
+    })
+  const change = (a: Adapter, path: string): Promise<void> => (a as unknown as { reconcileFile(real: string, path: string, now: boolean): Promise<void> }).reconcileFile(path, path, false)
+  const adapter = made()
+  const skip = boot(adapter)
+  adapter.files['src/vendor/known.md'] = {}
+  const paths = ['src/vendor/a.md', 'Node_Modules/x/y.js', 'src/vendor/known.md', '.obsidian/plugins/x/node_modules/y.js', 'Node_Modules', 'src/b.md', 'code.php']
+  for (const path of paths) await change(adapter, path)
+  expect(looked).toEqual(paths.slice(2))
+  looked.length = 0
+  await adapter.reconcileInternalFile('src/vendor/a.md')
+  expect(looked).toEqual(['src/vendor/a.md'])
+  skip.stop()
+  await change(adapter, 'Node_Modules/x/y.js')
+  expect(looked.length).toBe(2)
+  // With Sync connected nothing is left out.
+  const synced = made()
+  boot(synced, ON, async () => true)
+  await change(synced, 'Node_Modules/x/y.js')
+  expect(looked.length).toBe(3)
+})

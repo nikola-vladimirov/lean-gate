@@ -30,6 +30,17 @@ Fixed:
 - A mistake in a settings note no longer switches anything off: the last good values stay, and the file, line and reason are shown.
 - Home no longer waits for a command to list the requests.
 - A chat in Obsidian follows "Pay with" however it is opened, and never moves to the other pool when there is no key or the question about paying is cancelled. Before, a chat pane opened by itself used the account, and a message after a failed API start could too.
+- Helpers outside Claude never get a brief or file with a key in it, and Ollama cloud models no longer count as local.
+- Settings that cannot be read, or that name a mode that does not exist, keep work on this machine.
+- Settings, memory, sync and vault commands no longer lose or rewrite text they cannot read.
+- The rules see through line continuations, escaped quotes, PowerShell quoting, launcher options and piped shells, and judge the Monitor tool.
+- Keys in new files, PEM files and behind an external diff tool are stopped at commit.
+- A dependency audit that could not run no longer counts as clean, and release audits count every finding.
+- `checks`, `phpcs` and `review-scope` handle names that are not plain ASCII; `audit perf` is much faster.
+- Chat in Obsidian: a turn cut short still counts toward the daily limit; agents that report no price are named before you pay; a key an agent prints is hidden; hidden characters in a command are shown; a yes to localhost is for one port; long commands work in a Terminal tab; text typed while a chat starts is kept.
+- Settings saved in Obsidian no longer undo a change made elsewhere at the same moment.
+- Unreadable plugin data is kept, and a failed save is said. Buttons keep the keyboard focus.
+- Paths and reasons with quotes, `*` or backslashes reach lean-gate unchanged from Obsidian, and a command that takes too long is really stopped.
 
 ## 4.1.0 (2026-12-19)
 

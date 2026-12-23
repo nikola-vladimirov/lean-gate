@@ -24,6 +24,9 @@ const START_MS = 20_000
 const MAX_RUNNING = 10
 const MAX_KEPT = 200_000
 const MAX_READ = 30_000
+const MAX_ECHO = 300
+// Windows' own programs by full path: by name alone, one of that name in the run's folder would start instead.
+const SYSTEM32 = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
 // An agent's run never gets the API key variables, so nothing it starts can spend the owner's money by accident.
 const KEYS = [...new Set([...ALWAYS_STRIP, ...PROVIDER_KEYS])]
 const GONE = 'This tab ran its command already. It is not run again.'
@@ -39,7 +42,8 @@ export function shellLaunch(platform: string, command: string, o: { ticket?: str
       `foreach ($name in ${KEYS.map(q).join(', ')}) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }`,
       "$ProgressPreference = 'SilentlyContinue'",
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
-      `Write-Host ('PS ' + (Get-Location).Path + '> ' + ${q(command)})`,
+      // Cut, as Windows takes a command line of 32,767 characters at most and the tab's script is encoded.
+      `Write-Host ('PS ' + (Get-Location).Path + '> ' + ${q(command.length > MAX_ECHO ? `${command.slice(0, MAX_ECHO)} ...` : command)})`,
       command,
       '',
       '$ok = $?; if (-not $ok) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }',
@@ -47,7 +51,7 @@ export function shellLaunch(platform: string, command: string, o: { ticket?: str
     // A tab gets the script encoded, so no quoting rule on the way can change it. Without a console PowerShell writes an
     // encoded script's warnings and errors as XML, so a background run gets it as text: one argument, quoted by node.
     const body = o.interactive ? ['-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] : ['-Command', script]
-    return { executable: 'powershell.exe', args: ['-NoLogo', '-NoProfile', ...(o.interactive ? [] : ['-NonInteractive']), '-OutputFormat', 'Text', ...body] }
+    return { executable: `${SYSTEM32}\\WindowsPowerShell\\v1.0\\powershell.exe`, args: ['-NoLogo', '-NoProfile', ...(o.interactive ? [] : ['-NonInteractive']), '-OutputFormat', 'Text', ...body] }
   }
   const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
   const script = [
@@ -206,7 +210,7 @@ export function createTerminalTools(app: App): TerminalTools {
   function kill(child: ChildProcess): boolean {
     if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return false
     // The whole tree: a dev server's own children would go on otherwise.
-    if (process.platform === 'win32') execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => undefined)
+    if (process.platform === 'win32') execFile(`${SYSTEM32}\\taskkill.exe`, ['/PID', String(child.pid), '/T', '/F'], () => undefined)
     else {
       try {
         process.kill(-child.pid, 'SIGTERM')

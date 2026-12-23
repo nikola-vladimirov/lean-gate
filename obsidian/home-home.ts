@@ -107,7 +107,7 @@ function decide(li: HTMLElement, r: RequestItem, view: HomeView): void {
       await plugin.once(`request:${r.id}`, 'This request', async () => {
         const answer = await plugin.cli(declineArgs(r.id, why.value), '')
         new Notice(answer.ok ? `Declined: ${r.title}` : shown(answer), 8000)
-        state.declining = ''
+        if (answer.ok) state.declining = ''
       })
     },
     { key: `declined:${r.id}`, primary: true, about: r.title },

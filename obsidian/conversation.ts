@@ -180,6 +180,8 @@ export class Conversation implements ConversationApi {
   private stopped = false // the chat agent's program ended; the next message starts a new session
   // A price came in this program (the first one after a resume may over-count, costLine).
   private priced = false
+  private turnPriced = false
+  private toldUnpriced = false // said once in a chat: an API turn came without a price
   // The note (and the text selected in it) the plugin's command or menu asked about: they go with the next question typed.
   private aim: { path: string; selection: string } | undefined
   private turns: Turn[] = []
@@ -915,6 +917,7 @@ export class Conversation implements ConversationApi {
     this.resumed = resumed
     this.stopped = false
     this.priced = false
+    this.toldUnpriced = false
     this.saved = undefined
     this.again = undefined
     this.retryEl.empty()
@@ -1410,7 +1413,8 @@ export class Conversation implements ConversationApi {
       chat.answer(e.id, optionId)
       this.input.focus()
     })
-    done = this.wait(e.id, card)
+    // A card the page closes itself (a failed turn) is answered too: a subagent may still wait for it.
+    done = this.wait(e.id, card, () => chat.answer(e.id, undefined))
   }
 
   private askQuestion(e: Ev<'question'>): void {
@@ -1422,7 +1426,7 @@ export class Conversation implements ConversationApi {
       chat.answerQuestion(e.id, answers)
       this.input.focus()
     })
-    done = this.wait(e.id, card)
+    done = this.wait(e.id, card, () => chat.answerQuestion(e.id, undefined))
   }
 
   // ---- Opening a changed file
@@ -1464,7 +1468,7 @@ export class Conversation implements ConversationApi {
 
   private cost(e: Ev<'cost'>): void {
     const line = costLine(this.pool, e, this.resumed && !this.priced && this.agentId !== 'claude-code')
-    if (e.turnUsd !== undefined) this.priced = true
+    if (e.turnUsd !== undefined) this.priced = this.turnPriced = true
     if (line !== '') {
       const model = this.modelName()
       this.costRow ??= this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-cost' })
@@ -1481,16 +1485,22 @@ export class Conversation implements ConversationApi {
   private ended(): void {
     this.flushAll()
     this.costRow = undefined
+    this.turnPriced = false
     this.lastActivity = Date.now()
     this.complete()
     this.setBusy(false)
   }
 
   private finish(stop: string): void {
+    const priced = this.turnPriced
     this.ended()
     if (stop === 'cancelled') this.closeCards('Stopped.')
     const words = stopWords(stop)
     if (words !== '') this.note(words)
+    if (this.pool === 'api' && !priced && !this.toldUnpriced) {
+      this.toldUnpriced = true
+      this.note(`${this.agentName()} reported no price for this turn: its cost is unknown and is not counted toward the daily limit.`)
+    }
     const p = this.pending
     if (p !== undefined && cacheable({ stop, answer: this.answer, askedMtime: p.mtime, nowMtime: this.host.noteMtime(p.path), changed: this.changed })) {
       this.host.saveAnswer(p.key, p.path, p.mtime, p.agent, this.answer.trim())
@@ -1582,6 +1592,8 @@ export class Conversation implements ConversationApi {
     let held: string | undefined
     let pushed = false
     const draft = this.input.value
+    // The box without what was sent: what was typed while the chat started stays.
+    const unsent = (): string => (this.input.value.startsWith(draft) ? this.input.value.slice(draft.length).trimStart() : this.input.value)
     try {
       const chat = await this.ensure()
       if (chat === undefined) return false
@@ -1599,7 +1611,7 @@ export class Conversation implements ConversationApi {
         // Only for the chat: a level picked by a command is done, so the box is cleared; a refused grill stays in it.
         this.say(part.say)
         if (part.clear && o.composer) {
-          this.input.value = ''
+          this.input.value = unsent()
           this.suggest()
         }
         this.syncSettings()
@@ -1617,8 +1629,8 @@ export class Conversation implements ConversationApi {
       this.turns.push({ role: 'user', text: m.shown })
       pushed = true
       if (o.composer) {
-        this.input.value = ''
-        this.images = []
+        this.input.value = unsent()
+        this.images = this.images.filter(i => !m.images.includes(i))
         this.drawThumbs()
         this.suggest()
       }
@@ -1639,9 +1651,9 @@ export class Conversation implements ConversationApi {
       // The message did not go: what was typed comes back, and so does the hand-off summary.
       if (held !== undefined && this.handoff === undefined) this.handoff = held
       if (pushed) this.turns.splice(this.turnStart)
-      if (o.composer && this.input.value === '') {
-        this.input.value = draft
-        this.images = m.images
+      if (o.composer && pushed) {
+        this.input.value = this.input.value === '' ? draft : `${draft}\n${this.input.value}`
+        this.images = [...m.images, ...this.images]
         this.drawThumbs()
       }
       this.say(plain(error), true)

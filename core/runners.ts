@@ -22,7 +22,8 @@ export const isLocal = (r: Runner): boolean => {
   return true
 }
 // An Ollama model named `...:cloud` or `...-cloud` runs on Ollama's servers, whatever the helper.
-export const modelIsLocal = (r: Runner, model: string): boolean => isLocal(r) && !/(?:^|[-:])cloud$/.test(model)
+export const isCloud = (model: string): boolean => /(?:^|[-:])cloud$/.test(model)
+export const modelIsLocal = (r: Runner, model: string): boolean => isLocal(r) && !isCloud(model)
 
 // Placeholders in `command` and `run`: {model} (the full id), {model_bare} (without its `runner/` prefix), {out}, {auto} (the
 // global opencode_auto flag; dropped when off), {opencode_cli} (the global or scanned OpenCode program).

@@ -39,8 +39,17 @@ export function packsOf(agents: string): string[] {
   return packs
 }
 
-// The lines of an audit that name a finding ("file:line:"), and the last lines of its output as the walk shows them.
-export const findingCount = (out: string): number => out.split('\n').filter(line => /^[^ ]+:[0-9]+:/.test(line)).length
+// How many findings an audit printed: the lines that name one ("file:line:") or what its closing count says, whichever is more (a finding
+// about a whole file has no line number, and a file name can hold a space). Then the last lines of its output, as the walk shows them.
+export function findingCount(out: string): number {
+  const lines = out.split('\n')
+  let said = 0
+  for (const line of lines) {
+    const n = /^SECURITY AUDIT: (\d+) finding|^SCAN: (\d+) critical, (\d+) warning, (\d+) info/.exec(line)
+    said += (n ?? []).slice(1).reduce((sum, part) => sum + Number(part ?? 0), 0)
+  }
+  return Math.max(said, lines.filter(line => /^[^ ]+:[0-9]+:/.test(line)).length)
+}
 export const lastLines = (out: string, count: number): string => tailLines(`${out}\n`, count)
 
 // What `scan chain review` printed, as the list the review plan takes: the lines joined by commas, none at the end.

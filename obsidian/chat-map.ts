@@ -468,7 +468,8 @@ export function tokensOf(u: unknown): Tokens | undefined {
   return { input: count(r.inputTokens), output: count(r.outputTokens), cacheRead: count(r.cachedReadTokens), cacheWrite: count(r.cachedWriteTokens) }
 }
 
-function costEvent(s: MapState, tokens: Tokens | undefined): ChatEvent[] {
+// What the turn has cost so far, given out once.
+export function costEvent(s: MapState, tokens: Tokens | undefined): ChatEvent[] {
   const { turn: turnUsd, moved } = s.cost
   s.cost.turn = undefined
   s.cost.moved = false
@@ -579,11 +580,19 @@ export function limitsOf(payload: unknown, now: number): Limits {
 
 // ---- Asking and answering
 
+// Control, zero-width, blank-looking and text-direction characters: they could make a command look different on a card from what runs.
+// eslint-disable-next-line no-control-regex, security/detect-unsafe-regex -- the control characters are what is looked for; one set of characters, nothing repeated
+export const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u
+// eslint-disable-next-line security/detect-non-literal-regexp -- security-ok: the set above, for every match
+const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu')
+const visible = (s: string): string => s.replace(/\r\n/g, '\n').replace(HIDDEN_ALL, c => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
+
 // What a permission request asks for in full: a command as written (with what it says about itself) when the title does not show all of
 // it, else what the call says (a description, a plan to approve), else the input of a call that shows nothing else.
 function askDetail(call: Rec, title: string, said: string | undefined, hasChanges: boolean): string | undefined {
   const input = rec(call.rawInput)
-  const command = str(input.command)
+  const given = str(input.command)
+  const command = given === undefined ? undefined : visible(given)
   // Never cut: the owner says yes to all of it.
   if (command !== undefined && command !== title) return said === undefined ? command : `${command}\n\n${said}`
   if (said !== undefined || command !== undefined || hasChanges || Object.keys(input).length === 0) return said
@@ -611,7 +620,9 @@ export function askOf(params: unknown, s?: MapState): { title: string; options: 
   }
   const call = rec(p.toolCall)
   const known = s?.tools.get(str(call.toolCallId) ?? '')
-  const title = clip(plain(str(call.title) ?? known?.title ?? 'Permission needed'), 300)
+  const named = plain(str(call.title) ?? known?.title ?? 'Permission needed')
+  // The title of a command is often the command itself.
+  const title = clip(str(rec(call.rawInput).command) === undefined ? named : visible(named), 300)
   const toolKind = str(call.kind) ?? known?.toolKind
   const changes = changesOf(call.content) ?? known?.changes
   const detail = askDetail(call, title, toolDetail(call) ?? known?.detail, changes !== undefined)

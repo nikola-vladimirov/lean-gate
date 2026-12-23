@@ -257,6 +257,20 @@ test('addedLines tracks new line numbers across unified diffs', () => {
   ])
 })
 
+test('5.0 full review: a private key is seen over two lines and inside a JSON string, and a long word full of names stays fast', () => {
+  const body = 'MIIEvQIB'.repeat(8)
+  const head = '-----BEGIN PRIVATE' + ' KEY-----'
+  const levels = { 'no-secrets-outward': 'block' } as const
+  const line = (n: number, text: string, file = 'k.pem') => ({ file, line: n, text })
+  expect(checkLines([line(1, head), line(2, body)], levels, 'block').findings.map(f => `${f.file}:${f.line} ${f.detail}`)).toEqual(['k.pem:1 a private key'])
+  // The header alone, or followed by another file's text, is no key.
+  expect(checkLines([line(1, head), line(1, body, 'b.txt')], levels, 'block').findings).toEqual([])
+  expect(checkLines([line(1, `{"private_key": "${head}\\n${body}\\n"}`)], levels, 'block').findings.length).toBe(1)
+  const start = Date.now()
+  checkLines([line(1, 'token='.repeat(40000))], levels, 'block')
+  expect(Date.now() - start).toBeLessThan(1500)
+})
+
 test('checkLines reports secrets and punctuation while honoring waivers and mode', () => {
   const aws = 'AKIA' + 'Q'.repeat(16)
   const awsText = `const key = '${aws}'`

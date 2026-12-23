@@ -7,6 +7,7 @@ const FILE = 'browser.md'
 const DIR = '_lean'
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]'])
 
+// port: always given for this PC's own addresses, else only when the address names one.
 export interface Site { host: string; port: string }
 export interface SiteIo { read(): Promise<string | undefined>; write(text: string): Promise<void> }
 
@@ -20,7 +21,9 @@ export function siteOf(address: string): Site | undefined {
   }
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== '') return undefined
   const host = url.hostname.toLowerCase().replace(/\.$/, '')
-  return host === '' ? undefined : { host, port: url.port }
+  if (host === '') return undefined
+  // Every port of this PC is another program, the usual one too: a yes to one is no yes to all.
+  return { host, port: url.port === '' && LOCAL.has(host) ? (url.protocol === 'http:' ? '80' : '443') : url.port }
 }
 
 // The line a yes writes: the exact host, with its port when it is one of this PC's own addresses.

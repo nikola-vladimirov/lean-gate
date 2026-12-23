@@ -20,22 +20,23 @@ export interface ButtonSpec {
   cls?: string
 }
 
-// A button. Its work may take a while and may fail: it is dimmed while it works, and a failure is told in a notice.
+// A button. Its work may take a while and may fail: it is dimmed while it works, and a failure is told in a notice. While it
+// works it is not `disabled`: that would take the keyboard focus away from it.
 export function button(parent: HTMLElement, label: string, click: Click, o: ButtonSpec): HTMLButtonElement {
   const b = parent.createEl('button', { text: label, attr: { 'data-key': o.key, type: 'button' } })
   if (o.primary === true) b.addClass('mod-cta')
   if (o.cls !== undefined) b.addClass(o.cls)
   if (o.about !== undefined && o.about !== '') b.setAttribute('aria-label', `${label} ${o.about}`)
   b.addEventListener('click', () => {
-    if (b.disabled) return
-    b.disabled = true
+    if (b.disabled || b.ariaDisabled === 'true') return
+    b.ariaDisabled = 'true'
     void (async () => {
       try {
         await click()
       } catch (error) {
         new Notice(plain(error))
       } finally {
-        b.disabled = false
+        b.ariaDisabled = null
       }
     })()
   })
@@ -220,8 +221,14 @@ export function swap(target: HTMLElement, fresh: HTMLElement): void {
     el.dataset.dirty = '1'
   }
   for (const [key, el] of next) if (failures.has(key)) mark(el)
-  const back = focused?.dataset.key === undefined ? undefined : next.get(focused.dataset.key)
-  if (back === undefined) return
+  if (focused === null) return
+  const back = next.get(focused.dataset.key ?? '')
+  if (back === undefined || back.matches(':disabled')) {
+    // Its control is gone (a removed row) or off now: the keyboard goes on from this part, not from the top of the window.
+    target.tabIndex = -1
+    target.focus({ preventScroll: true })
+    return
+  }
   back.focus({ preventScroll: true })
   if (caret !== undefined && 'setSelectionRange' in back) {
     try {

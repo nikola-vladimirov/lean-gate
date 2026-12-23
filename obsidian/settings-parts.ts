@@ -22,7 +22,6 @@ export function toggle(parent: HTMLElement, o: { key: string; value: boolean; la
   const box = parent.createEl('input', { type: 'checkbox', attr: { 'data-key': o.key, 'aria-label': o.label } })
   box.checked = o.value
   box.addEventListener('change', () => {
-    box.disabled = true
     failed(box, '')
     void o
       .change(box.checked)
@@ -30,9 +29,6 @@ export function toggle(parent: HTMLElement, o: { key: string; value: boolean; la
         box.checked = !box.checked
         failed(box, plain(error))
         new Notice(plain(error))
-      })
-      .finally(() => {
-        box.disabled = false
       })
   })
 }

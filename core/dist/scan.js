@@ -1,5 +1,6 @@
 // lean-gate core: the machine scan's rules (D3 to D6, D12, D38, D39, D57, D64, D65). Pure: core/scan-cli.mjs looks at the
 // machine and writes ~/.claude/lean-gate/machine.json (local only, never synced); bin/lib/delegate.sh asks before every run.
+import { isCloud } from './runners.js';
 export const TIER_ORDER = ['local', 'free', 'subscription'];
 export const KINDS = ['read', 'code', 'review'];
 // The tier of one model from its provider and the auth mode the scan read. Unknown auth counts as pay-per-token (S2).
@@ -8,15 +9,16 @@ export const KINDS = ['read', 'code', 'review'];
 export function tierOf(provider, id, auth, goOn = false, localPrefixes = []) {
     switch (provider) {
         case 'lmstudio':
-        case 'ollama':
             return 'local';
+        case 'ollama':
+            return isCloud(id) ? 'free' : 'local';
         case 'opencode': {
             const prefix = id.split('/')[0] ?? '';
             if (prefix === 'opencode' && /-free$/.test(id))
                 return 'free';
             if (prefix === 'opencode-go')
                 return goOn ? 'subscription' : 'pay';
-            return localPrefixes.includes(prefix) ? 'local' : 'pay';
+            return localPrefixes.includes(prefix) && !isCloud(id) ? 'local' : 'pay';
         }
         case 'gemini':
             return auth === 'oauth-personal' ? 'free' : 'pay';
@@ -116,7 +118,7 @@ export function parseMachine(text) {
     if (Array.isArray(o.models)) {
         for (const x of o.models) {
             if (x && typeof x.id === 'string' && typeof x.provider === 'string' && typeof x.auth === 'string' && ['local', 'free', 'subscription', 'pay'].includes(x.tier))
-                m.models.push({ id: x.id, provider: x.provider, tier: x.tier, auth: x.auth });
+                m.models.push({ id: x.id, provider: x.provider, tier: x.tier === 'local' && isCloud(x.id) ? 'free' : x.tier, auth: x.auth });
         }
     }
     if (Array.isArray(o.found)) {

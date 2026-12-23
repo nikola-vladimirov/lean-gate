@@ -38,7 +38,11 @@ export function duplicateLines(files, listed = 10) {
             pairs.add(row);
             // awk split the row on tabs and keyed on the second field only
             const field = row.split('\t')[1] ?? '';
-            where.set(field, [...(where.get(field) ?? []), file.path]);
+            const paths = where.get(field);
+            if (paths === undefined)
+                where.set(field, [file.path]);
+            else
+                paths.push(file.path);
         }
     }
     const shared = [...where].filter(([, paths]) => paths.length > 1);

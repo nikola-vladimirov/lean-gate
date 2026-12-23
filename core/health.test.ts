@@ -232,6 +232,11 @@ test('P7: the PATH check ignores slash style, case and trailing slashes on Windo
   const cmd = pathCommand("C:/Users/o'brien/.local/bin", 'E:/ws/backups/health-2026-12-17/user-path.txt', true)
   expect(cmd).toContain("[IO.File]::WriteAllText('E:\\ws\\backups\\health-2026-12-17\\user-path.txt', $p)")
   expect(cmd).toContain("'C:\\Users\\o''brien\\.local\\bin'")
+  // The backup's folder is made first, an earlier save stays, and with nothing saved the PATH does not change.
+  expect(cmd).toContain("if (-not [IO.File]::Exists('E:\\ws\\backups\\health-2026-12-17\\user-path.txt')) { [IO.File]::WriteAllText(")
+  expect(cmd).toContain("if ([IO.File]::Exists('E:\\ws\\backups\\health-2026-12-17\\user-path.txt')) { [Environment]::SetEnvironmentVariable(")
+  expect(cmd).toContain("CreateDirectory('E:\\ws\\backups\\health-2026-12-17')")
+  expect(cmd.indexOf('CreateDirectory')).toBeLessThan(cmd.indexOf('WriteAllText'))
   expect(cmd.indexOf('WriteAllText')).toBeLessThan(cmd.indexOf('SetEnvironmentVariable'))
   expect(pathCommand('/home/me/.local/bin', '/x', false)).toContain('export PATH="/home/me/.local/bin:$PATH"')
   expect(pathCommand('/home/m"e/.local/bin', '/x', false)).not.toContain('export')

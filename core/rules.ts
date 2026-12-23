@@ -453,12 +453,13 @@ export function waiverFor(text: string, rule: string): string | undefined {
 
 // no-secrets-outward: key-shaped strings, each with a name the message can use instead of the secret itself.
 // A hardcoded value counts only when it mixes lower case, upper case and digits (an option name or nonce action does not), and a
-// PEM header only with key data after it (code that builds a PEM does not).
+// PEM header only with key data after it (code that builds a PEM does not), on the next line or after a \n in a JSON string. The
+// lookaheads stop at 200 characters: on one long word full of `token=` they would take minutes, and a hook that waits lets the call pass.
 const anyCase = (s: string) => s.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
 const SECRETS: [string, RegExp][] = [
   ['a Stripe live key', /\b(sk|rk)_live_[A-Za-z0-9]{16,}/g],
   ['a webhook secret', /whsec_[A-Za-z0-9]{16,}/g],
-  ['a private key', /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----\s*[A-Za-z0-9+/]{40}/g],
+  ['a private key', /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----(?:\s|\\[rn])*[A-Za-z0-9+/]{40}/g],
   ['a GitHub token', /gh[pousr]_[A-Za-z0-9]{30,}/g],
   ['a GitHub token', /github_pat_[A-Za-z0-9_]{30,}/g],
   ['an AWS key', /AKIA[0-9A-Z]{16}/g],
@@ -470,8 +471,8 @@ const SECRETS: [string, RegExp][] = [
   ['an npm token', /\bnpm_[A-Za-z0-9]{36}\b/g],
   ['a bearer token', /\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)(?=[A-Za-z0-9._~+/-]*[A-Za-z])[A-Za-z0-9._~+/-]{24,}=*/g],
   // Unquoted: API_KEY=..., password: ... (YAML, .env). The same mixed-case-and-digit test keeps option names and words out.
-  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password|passwd)')}["']?\\s*[:=]\\s*(?=[^\\s"']*[a-z])(?=[^\\s"']*[A-Z])(?=[^\\s"']*\\d)[A-Za-z0-9_\\-+/=]{20,}`, 'g')],
-  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}["']?\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
+  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password|passwd)')}["']?\\s*[:=]\\s*(?=[^\\s"']{0,200}[a-z])(?=[^\\s"']{0,200}[A-Z])(?=[^\\s"']{0,200}\\d)[A-Za-z0-9_\\-+/=]{20,}`, 'g')],
+  ['a hardcoded secret', new RegExp(`${anyCase('(api[_-]?key|secret|token|password)')}["']?\\s*[:=]\\s*["'](?=[^"']{0,200}[a-z])(?=[^"']{0,200}[A-Z])(?=[^"']{0,200}\\d)[A-Za-z0-9_-]{20,}["']`, 'g')],
 ]
 const PLACEHOLDER = /example|xxxx|dummy|fake|0000/i
 // The name of the first real key-shaped string in the text, never the string: a placeholder (EXAMPLE, xxxx, dummy, ...) passes.
@@ -497,8 +498,11 @@ export function checkLines(lines: AddedLine[], levels: Record<string, Level>, mo
   for (const [rule, check] of Object.entries(LINE_CHECKS)) {
     const level = effectiveLevel(mode, levels[rule])
     if (level === 'off') continue
-    for (const l of lines) {
-      const detail = check(l.text, l.file)
+    for (const [i, l] of lines.entries()) {
+      // A key's body stands under its header line, so the header is read with the line after it.
+      const next = lines[i + 1]
+      const text = /PRIVATE KEY-----\s*$/.test(l.text) && next?.file === l.file ? `${l.text}\n${next.text}` : l.text
+      const detail = check(text, l.file)
       if (detail === undefined) continue
       const w = waiverFor(l.text, rule)
       ;(w === undefined ? findings : waived).push({ rule, level, file: l.file, line: l.line, detail, ...(w === undefined ? {} : { waiver: w }) })

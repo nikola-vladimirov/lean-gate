@@ -6,7 +6,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import { execFileSync } from 'node:child_process'
 import * as M from './dist/migrate.js'
-import { projectRegistry } from './shell-helpers.mjs'
+import { projectRegistry, replaceFile } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -212,9 +212,7 @@ function applyMigration(plan, paths, date) {
   try {
     for (const write of plan.writes) {
       fs.mkdirSync(slash(path.dirname(write.path)), { recursive: true })
-      const temporary = `${write.path}.lean-gate-tmp`
-      fs.writeFileSync(temporary, write.text, 'utf8')
-      fs.renameSync(temporary, write.path)
+      replaceFile(write.path, write.text)
     }
     for (const archive of plan.appendArchive) {
       fs.mkdirSync(slash(path.dirname(archive.path)), { recursive: true })

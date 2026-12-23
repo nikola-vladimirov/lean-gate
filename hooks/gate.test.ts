@@ -982,8 +982,8 @@ test('E4: approving or declining a request is the owner answer; filing, listing 
     expect(B(c)).toBeUndefined()
 })
 
-test('the terminal tools run shell commands; the Obsidian one is PowerShell on Windows and names its own folder', () => {
-  for (const tool of ['mcp__terminal__run_in_terminal', 'mcp__obsidian__run_in_terminal']) {
+test('the terminal tools and Monitor run shell commands; the terminals are PowerShell on Windows and name their own folder', () => {
+  for (const tool of ['mcp__terminal__run_in_terminal', 'mcp__obsidian__run_in_terminal', 'Monitor']) {
     expect(shellCommand(tool, { command: 'git status' })).toBe('git status')
     expect(toolMatches('Bash', tool)).toBe(true)
     expect(ownerOnly(tool, { command: 'rm _lean/careful.md' })).toBeDefined()
@@ -991,7 +991,8 @@ test('the terminal tools run shell commands; the Obsidian one is PowerShell on W
   const ps = { command: 'Remove-Item _le`an\\careful.md' }
   expect(judgedInput('mcp__obsidian__run_in_terminal', ps, true).command).toBe('Remove-Item _lean\\careful.md')
   expect(judgedInput('mcp__obsidian__run_in_terminal', ps, false)).toEqual(ps)
-  expect(judgedInput('mcp__terminal__run_in_terminal', ps, true)).toEqual(ps)
+  expect(judgedInput('mcp__terminal__run_in_terminal', ps, true).command).toBe('Remove-Item _lean\\careful.md')
+  expect(judgedInput('Bash', ps, true)).toEqual(ps)
   expect(shellCwd('mcp__obsidian__run_in_terminal', { command: 'ls', cwd: 'E:/ws' }, 'C:/x')).toBe('E:/ws')
   expect(shellCwd('Bash', { command: 'ls', cwd: 'E:/ws' }, 'C:/x')).toBe('C:/x')
 })
@@ -1094,6 +1095,77 @@ test('5.0 review: an owner command is seen behind any launcher, a variable, a he
   ], B)).toEqual([])
 })
 
+test('5.0 full review: a line that goes on, an escaped quote and the other ways to hand a shell its command hide nothing', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(slipped([
+    'lean-gate \\\n  request approve r1',
+    'lean-gate request \\\r\n  approve r1',
+    'cp a.md \\\n  _lean/careful.md',
+    'rm \\\n  -rf \\\n  _lean',
+    "echo it\\'s; lean-gate request approve r1",
+    'echo \\"hi; rm _lean/careful.md',
+    "echo \\\\'a'; rm _lean/careful.md",
+    "git commit -m $'it\\'s done'; lean-gate request approve r1",
+    "lean-gate request $'approve' r1",
+    'rm $"_lean/careful.md"',
+    'bash -ce "lean-gate request approve r1"',
+    'bash -c -- "lean-gate request approve r1"',
+    'cmd //c "lean-gate request approve r1"',
+    'powershell -Com "lean-gate request approve r1"',
+    'powershell -NoProfile -ExecutionPolicy Bypass "lean-gate request approve r1"',
+    `powershell -Command 'cd "C:\\ws\\"; lean-gate request approve r1'`,
+    'echo "lean-gate request approve r1" | bash',
+    'bash <<< "lean-gate request approve r1"',
+    'ls x | xargs -I{} sh -c "rm _lean/{}"',
+    'winpty bash -c "rm _lean/careful.md"',
+    '(( x = 1 << 2 ))\nrm _lean/careful.md',
+    'node core//cli.mjs request approve r1',
+    'node core/./cli.mjs request approve r1',
+    'lean-gate vendor retire --help',
+    'rm {a,_lean}/careful.md',
+    'cp x.json ~/.claude/LEAN-G~1.JSO',
+    'cd OBSIDI~1/plugins && cp a LEAN-G~1/main.js',
+    // Nested deeper than the parser follows: judged as plain words, never a crash that lets the call through.
+    `${'echo $('.repeat(9000)}lean-gate request approve r1${')'.repeat(9000)}`,
+  ], B)).toEqual([])
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  expect(slipped([
+    // In PowerShell a backslash escapes nothing, and a backtick does.
+    'cd "C:\\ws\\"; lean-gate request approve r1',
+    'cd C:\\ws\\\nlean-gate request approve r1',
+    'echo "a`"b"; lean-gate request approve r1',
+    'Remove-Item C:\\ws\\_lean\\ -Recurse',
+    "git commit -m @'\nit's done\n'@; lean-gate request approve r1",
+    'git commit -m @"\nsay "hi\n"@; lean-gate request approve r1',
+    'Remove-Item a.md,_lean\\careful.md',
+    '"lean-gate request approve r1" | iex',
+  ], P)).toEqual([])
+  expect(ownerOnly('Monitor', { command: 'lean-gate request approve r1' }, 'E:/ws')).toBe(ANSWERING)
+  expect(ownerOnly('Monitor', { ws: { url: 'wss://x' }, description: 'x' }, 'E:/ws')).toBeUndefined()
+  expect(stopped([
+    'grep -rn "x" \\\n  _lean core | head',
+    "git commit -m 'it'\\''s about _lean/careful.md'",
+    "echo it\\'s in _lean/careful.md",
+    'find . \\( -name "*.ts" -o -name "*.md" \\) | head',
+    'bash -c "cat _lean/careful.md"',
+    'echo bash -c "rm _lean/careful.md"',
+    'git commit -m "x" -m "run bash -c rm _lean/careful.md"',
+    'bash build.sh && echo "wrote _lean/careful.md"',
+    'echo a,b,c',
+  ], B)).toEqual([])
+  expect(stopped(['Get-Content "C:\\ws\\_lean\\careful.md"', "git commit -m @'\ndon't touch _lean/careful.md; rm it\n'@", 'powershell -NoProfile -File build.ps1', 'Get-Content a.md,_lean\\careful.md'], P)).toEqual([])
+})
+
+test('5.0 full review: the rules for models, tags and commits see past a line that goes on and a launcher with options', () => {
+  for (const c of ['opencode run \\\n  -m opencode/paid "x"', 'timeout -k 5 10 opencode run -m paid x', 'env -u X opencode run -m paid x', 'winpty opencode run -m paid x', 'nice -n 5 opencode run -m paid x']) expect(opencodeProblem(c)).toBeDefined()
+  expect(opencodeProblem('timeout 10 opencode run \\\n  -m x-free "y"')).toBeUndefined()
+  expect(releaseAction('git \\\n  push --tags', 'C:/p')).toBeDefined()
+  expect(isTestCommand('timeout -s KILL 20 npm test')).toBe(true)
+  // A post's text can sit deep in its input.
+  const key = 'Qw3'.repeat(9)
+  expect(secretKind(outwardText('mcp__slack__send_message', { channel: 'a', blocks: [{ text: { text: `API_KEY=${key}` } }] }) ?? '')).toBeDefined()
+})
+
 test('5.0 review: a heredoc that only becomes a file or a message is text; one a program runs is not', () => {
   const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
   expect(stopped([
@@ -1161,4 +1233,16 @@ test('5.0 review: the lean-gate plugin folder of any vault is the owner\'s; read
     'mkdir -p E:/work/lean-gate/obsidian',
   ], B)).toEqual([])
   for (const file_path of ['E:/ws/lean-project/obsidian/main.ts', 'E:/ws/.obsidian/plugins/other/main.js', 'E:/ws/.obsidian/app.json']) expect(ownerOnly('Write', { file_path }, 'E:/ws')).toBeUndefined()
+})
+
+test('5.0 full review: ordinary commands about the owner\'s commands pass, and a very deep input does not end the check', () => {
+  const run = (tool: string, command: string) => ownerOnly(tool, judgedInput(tool, { command }, true), 'E:/ws/proj', ['E:/ws'], 'C:/home')
+  for (const tool of ['Bash', 'Monitor', 'mcp__terminal__run_in_terminal']) {
+    for (const c of ['rg -n "lean-gate request (approve|decline)" docs', 'echo "Run: lean-gate request approve r1"', 'git commit -m "Docs: the _lean folder; rm _lean/x"', 'docker exec web sh -c "wp plugin list"', 'cat _lean/general.md RULES.md']) expect([c, run(tool, c)]).toEqual([c, undefined])
+  }
+  expect(run('PowerShell', "git commit -m @'\nFix\n\nIt's \"done\"; rm _lean/x\n'@")).toBeUndefined()
+  let deep: Record<string, unknown> = { text: `a ${String.fromCharCode(0x2014)} b` }
+  for (let k = 0; k < 20_000; k++) deep = { a: deep }
+  expect(hasEmDash('mcp__slack__send_message', deep)).toBe(true)
+  expect(outwardText('mcp__slack__send_message', { a: ['x', { b: 'y' }], c: 'z' })).toBe('x\ny\nz')
 })

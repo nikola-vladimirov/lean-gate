@@ -65,3 +65,14 @@ test('5.0 upgrade: the chats list turns into the chat only when there is none, a
   expect(tidyPanes([pane('chat', '', false), pane('chat'), pane('list', '', false, true)])).toEqual({ close: [0, 2], show: [1] })
   expect(tidyPanes([pane('home', 'work'), pane('chat'), pane('chat'), pane('home')])).toBeUndefined()
 })
+
+test('5.0 Home: a request that waits comes before the answered ones, so a long history never cuts it off', () => {
+  const old = file('2026-01-01-000000-old', '2026-01-01T00:00:00Z')
+  const done = Array.from({ length: 250 }, (_, i) => {
+    const f = file(`2026-12-22-${String(100000 + i)}-done`, '2026-12-22T16:05:00Z')
+    return { ...f, text: f.text.replace('status: waiting', 'status: approved') }
+  })
+  const got = requestItems([...done, old])
+  expect(got.length).toBe(200)
+  expect(got[0]?.id).toBe('2026-01-01-000000-old')
+})
