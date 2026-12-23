@@ -1,22 +1,22 @@
 // `npm test`: runs the *.io.ts tests under plain node. run.io.ts starts real processes and a server on this PC, chat.io.ts starts a
 // chat agent of its own and the real ones (one short turn each), tools.io.ts tries the chat's tool server, and pay.io.ts which pool pays
-// for a chat. A test file of `claude plugin test .` is not allowed to import what they need, so they are bundled here and each runs in a
+// for a chat; settings.io.ts tries the settings writes. A test file of `claude plugin test .` is not allowed to import what they need, so they are bundled here and each runs in a
 // child node. All of them run (one that is not written yet is said and skipped), and the exit code is 1 when any one failed.
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import esbuild from 'esbuild'
 
-// pay.io.ts drives a chat page, which imports Obsidian's names; none of them is used in the test.
+// pay.io.ts drives a chat page and the host, which import Obsidian's names; only a window that opens is used in the test.
 const obsidian = {
   name: 'obsidian',
   setup(build) {
     build.onResolve({ filter: /^obsidian$/ }, () => ({ path: 'obsidian', namespace: 'stub' }))
-    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export class FileSystemAdapter {}\nexport class MarkdownView {}\nexport class TFile {}\nexport const setIcon = () => undefined' }))
+    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: ['FileSystemAdapter', 'ItemView', 'MarkdownView', 'Menu', 'Notice', 'TFile'].map(n => `export class ${n} {}\n`).join('') + 'export class Modal { open() { globalThis.lgWindow = this } }\nexport const setIcon = () => undefined' }))
   },
 }
 
 let failed = false
-for (const file of ['run.io.ts', 'chat.io.ts', 'tools.io.ts', 'pay.io.ts']) {
+for (const file of ['settings.io.ts', 'run.io.ts', 'chat.io.ts', 'tools.io.ts', 'pay.io.ts']) {
   if (!existsSync(file)) {
     console.log(`\n# ${file}: not there yet, skipped`)
     continue

@@ -40,6 +40,12 @@ test('sites: an entry covers its host and subdomains, an entry with a port only 
   expect(covers('localhost', at('http://evil.localhost/'))).toBe(false)
   expect(entryFor(at('http://127.0.0.1:8080/'))).toBe('127.0.0.1:8080')
   expect(entryFor(at('https://example.com:8443/'))).toBe('example.com')
+  // a yes to this PC's own web server is no yes to every other port of it
+  expect(entryFor(at('http://localhost/'))).toBe('localhost:80')
+  expect(entryFor(at('https://127.0.0.1/'))).toBe('127.0.0.1:443')
+  expect(covers('localhost:80', at('http://localhost/x'))).toBe(true)
+  expect(covers('localhost:80', at('http://localhost:9222/json'))).toBe(false)
+  expect(covers('localhost', at('http://localhost/'))).toBe(true)
 })
 
 test('sites: a yes is added to browser.md and the owner text stays', async () => {

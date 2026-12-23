@@ -1,11 +1,12 @@
 // The few things the pane does with the machine: run the lean-gate command, ask a server on this PC, read the start of a file, look
 // for a file. No obsidian import, so the tests run them for real. The command is always a program and an argument list, never a
 // shell string.
-import { execFile } from 'child_process'
+import { execFile, spawn, type ChildProcess, type SpawnOptionsWithStdioTuple, type StdioNull, type StdioPipe } from 'child_process'
 import { statSync } from 'fs'
 import { open } from 'fs/promises'
 import { request as httpRequest } from 'http'
 import { request as httpsRequest } from 'https'
+import { join } from 'path'
 import { clip, isLocalUrl, plural, type Launch } from './lean'
 
 export interface Result {
@@ -30,15 +31,64 @@ function problemOf(error: { code?: string | number | null; killed?: boolean }, f
   return `${file} could not be started (${error.code ?? 'error'}).`
 }
 
+// Ends the program and the programs it started. On Windows killing a process leaves its children running, so the system's own
+// taskkill ends the whole tree.
+// shortcut: elsewhere only the program itself is killed, its children end when its input does; use a process group if that is not enough.
+export function killTree(child: ChildProcess): void {
+  const pid = child.pid
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform !== 'win32') {
+    child.kill('SIGKILL')
+    return
+  }
+  // security-ok: the system's own taskkill with an argument array; the process id is a number from our own child
+  execFile(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, error => {
+    if (error !== null) child.kill()
+  })
+}
+
+// Git Bash reads an argument that came without quotes again: 'one' loses its quotes, *.md becomes file names, @file is read. So each
+// one is quoted here, also when it holds no space. Inside its quotes Git Bash reads \\ as one backslash, wherever it stands.
+const quoted = (a: string): string => `"${a.replace(/[\\"]/g, '\\$&')}"`
+
+// Not execFile: it cannot give a quoted program its own name (argv0), which the quoting above needs.
 export function run(launch: Launch, cwd: string, timeoutMs: number): Promise<Result> {
   return new Promise(resolve => {
     try {
-      // security-ok: a program and an argument array, no shell; the arguments are checked in lean.ts before they get here
-      const child = execFile(launch.file, launch.args, { cwd, timeout: timeoutMs, maxBuffer: MAX_OUT, windowsHide: true, encoding: 'utf8' }, (error, out, err) => {
-        resolve(error === null ? { ok: true, code: 0, out, err } : { ok: false, ...(typeof error.code === 'number' ? { code: error.code } : {}), out, err, problem: problemOf(error, launch.file, timeoutMs) })
-      })
+      const { file, args } = launch
+      const bash = process.platform === 'win32' && /(^|[\\/])bash(\.exe)?$/i.test(file)
+      // The folder can be a repository from anywhere: Windows must not take a git.exe in it for git.
+      const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' }
       // Nothing is typed into it: a command that asks a question ends, it does not wait.
-      child.stdin?.end()
+      const options: SpawnOptionsWithStdioTuple<StdioNull, StdioPipe, StdioPipe> = { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
+      // security-ok: a program and an argument array, no shell; the arguments are checked in lean.ts before they get here
+      const child = bash ? spawn(file, args.map(quoted), { ...options, argv0: quoted(file), windowsVerbatimArguments: true }) : spawn(file, args, options)
+      const said = { out: '', err: '' }
+      let why: { code?: string; killed?: boolean } | undefined
+      const stop = (reason: typeof why): void => {
+        why ??= reason
+        // What it started may hold the pipes open; they are let go, so the answer comes now.
+        child.stdout.destroy()
+        child.stderr.destroy()
+        killTree(child)
+      }
+      const timer = setTimeout(() => stop({ killed: true }), timeoutMs)
+      /* eslint-disable security/detect-object-injection -- security-ok: to is one of two fixed names */
+      const keep = (to: 'out' | 'err') => (chunk: string): void => {
+        const all = said[to] + chunk
+        said[to] = all.slice(0, MAX_OUT)
+        if (all.length > MAX_OUT) stop({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' })
+      }
+      /* eslint-enable security/detect-object-injection */
+      child.stdout.setEncoding('utf8').on('data', keep('out'))
+      child.stderr.setEncoding('utf8').on('data', keep('err'))
+      const end = (error: { code?: string | number | null; killed?: boolean }): void => {
+        clearTimeout(timer)
+        if (error.code === 0) resolve({ ok: true, code: 0, ...said })
+        else resolve({ ok: false, ...(typeof error.code === 'number' ? { code: error.code } : {}), ...said, problem: problemOf(error, file, timeoutMs) })
+      }
+      child.on('error', (error: NodeJS.ErrnoException) => end(error))
+      child.on('close', code => end(why ?? { code }))
     } catch {
       // The system refuses some programs before they start, as a .cmd file.
       resolve({ ok: false, out: '', err: '', problem: `${launch.file} could not be started.` })

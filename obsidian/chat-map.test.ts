@@ -1032,3 +1032,14 @@ test('agent version: taken from the start-of-session message only, and only when
   expect(claudeCodeOf(init(''))).toBeUndefined()
   expect(claudeCodeOf(undefined)).toBeUndefined()
 })
+
+test('ask: a command shows the characters that could make it look different from what runs', () => {
+  const ask = (command: string, title = 'Bash'): string[] => {
+    const a = askOf({ options: [], toolCall: { toolCallId: 'x', title, kind: 'execute', rawInput: { command } } })
+    return [a.title, a.detail ?? '']
+  }
+  expect(ask('echo a\u202eb\u200b\r\n\tdone')).toEqual(['Bash', 'echo a\\u{202e}b\\u{200b}\n\tdone'])
+  expect(ask('rm \u2066x', 'rm \u2066x')).toEqual(['rm \\u{2066}x', ''])
+  // words that are no command stay as they are
+  expect(askOf({ options: [], toolCall: { toolCallId: 'x', title: 'Edit a\u200db.md', kind: 'edit' } }).title).toBe('Edit a\u200db.md')
+})

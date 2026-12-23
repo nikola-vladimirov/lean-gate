@@ -127,6 +127,17 @@ function parseBoardExport(text3, limit2 = 20) {
   }
   return cards.filter((c) => c.model !== "").reverse().slice(0, limit2);
 }
+function withoutComments(text3) {
+  let out = "";
+  let at = 0;
+  for (let from = text3.indexOf("<!--"); from >= 0; from = text3.indexOf("<!--", at)) {
+    const end = text3.indexOf("-->", from + 4);
+    if (end < 0) break;
+    out += text3.slice(at, from);
+    at = end + 3;
+  }
+  return out + text3.slice(at);
+}
 function parseContract(text3) {
   const body = noBom(text3.slice(0, MAX_TEXT2).replace(/\r/g, ""));
   const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(body);
@@ -135,7 +146,7 @@ function parseContract(text3) {
     const m = /^([A-Za-z_][\w-]*):[ \t]*(.*)$/.exec(line2);
     if (m !== null) fields.set(m[1] ?? "", unquote(m[2] ?? ""));
   }
-  const rest = (front === null ? body : body.slice(front[0].length)).replace(/<!--[\s\S]*?-->/g, "");
+  const rest = withoutComments(front === null ? body : body.slice(front[0].length));
   const inputs2 = [];
   let fence = "";
   let inInputs = false;
@@ -392,7 +403,7 @@ function indexVault(paths, matchers) {
   const jobs3 = /* @__PURE__ */ new Set();
   const boards = /* @__PURE__ */ new Set();
   for (const p of paths) {
-    if (isExcluded(p, matchers) || isSecretPath(p)) continue;
+    if (!/(^|\/)(CONTEXT|BOARD|AGENTS)\.md$/.test(p) || isExcluded(p, matchers) || isSecretPath(p)) continue;
     const parts = p.split("/");
     const file = parts.at(-1);
     const job = file === "CONTEXT.md" ? jobOf(p) : void 0;
@@ -997,7 +1008,8 @@ function limitsOf(payload, now) {
 }
 function askDetail(call, title, said2, hasChanges) {
   const input2 = rec(call.rawInput);
-  const command = str(input2.command);
+  const given2 = str(input2.command);
+  const command = given2 === void 0 ? void 0 : visible(given2);
   if (command !== void 0 && command !== title) return said2 === void 0 ? command : `${command}
 
 ${said2}`;
@@ -1020,7 +1032,8 @@ function askOf(params, s) {
   }
   const call = rec(p.toolCall);
   const known = s?.tools.get(str(call.toolCallId) ?? "");
-  const title = clip3(plain2(str(call.title) ?? known?.title ?? "Permission needed"), 300);
+  const named = plain2(str(call.title) ?? known?.title ?? "Permission needed");
+  const title = clip3(str(rec(call.rawInput).command) === void 0 ? named : visible(named), 300);
   const toolKind = str(call.kind) ?? known?.toolKind;
   const changes = changesOf(call.content) ?? known?.changes;
   const detail = askDetail(call, title, toolDetail(call) ?? known?.detail, changes !== void 0);
@@ -1213,7 +1226,7 @@ async function launchFor2(command, args, host) {
   if (node3 === void 0) return { problem: "Node.js was not found. Install it, or give the full path to the chat agent's own .exe." };
   return { file: node3, args: [shim.script, ...args] };
 }
-var isObj, rec, str, num2, list, clip3, plain2, micro, MAX_TRACKED, MAX_DETAIL, MAX_CHANGES, MAX_PLAN, MAX_FIELDS, MAX_FIELD_OPTIONS, MAX_VALUE, MAX_COMMANDS, MAX_OPTIONS, MAX_ROWS2, newState, textOf, capped, childEvent, MODEL_OPTION, MAX_SETTINGS, MAX_CHOICES, isModel, count, LIMIT_TEXT, IMAGE_TYPES, MAX_IMAGES, MAX_IMAGE_CHARS, BASE64, slash2, shortOf, folded2, KNOWN, SCRIPTS, dirOf, extOf, envOf, dirsOf, SHIM_NODE, SHIM_NODE_OLD, SHIM_EXE_HERE, SHIM_EXE_FULL;
+var isObj, rec, str, num2, list, clip3, plain2, micro, MAX_TRACKED, MAX_DETAIL, MAX_CHANGES, MAX_PLAN, MAX_FIELDS, MAX_FIELD_OPTIONS, MAX_VALUE, MAX_COMMANDS, MAX_OPTIONS, MAX_ROWS2, newState, textOf, capped, childEvent, MODEL_OPTION, MAX_SETTINGS, MAX_CHOICES, isModel, count, LIMIT_TEXT, HIDDEN, HIDDEN_ALL, visible, IMAGE_TYPES, MAX_IMAGES, MAX_IMAGE_CHARS, BASE64, slash2, shortOf, folded2, KNOWN, SCRIPTS, dirOf, extOf, envOf, dirsOf, SHIM_NODE, SHIM_NODE_OLD, SHIM_EXE_HERE, SHIM_EXE_FULL;
 var init_chat_map = __esm({
   "chat-map.ts"() {
     "use strict";
@@ -1267,6 +1280,9 @@ var init_chat_map = __esm({
     isModel = (o) => o.category === "model" || o.id === "model";
     count = (v) => Math.max(0, Math.round(num2(v) ?? 0));
     LIMIT_TEXT = /\b(?:quota exceeded|usage limit|limit reached|out of (?:credits|usage)|credit balance is too low)\b/i;
+    HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u;
+    HIDDEN_ALL = new RegExp(HIDDEN.source, "gu");
+    visible = (s) => s.replace(/\r\n/g, "\n").replace(HIDDEN_ALL, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
     IMAGE_TYPES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
     MAX_IMAGES = 8;
     MAX_IMAGE_CHARS = 14e6;
@@ -1299,13 +1315,48 @@ function problemOf(error2, file, timeoutMs) {
   if (error2.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "It printed more than 1 MB, so it was stopped.";
   return `${file} could not be started (${error2.code ?? "error"}).`;
 }
+function killTree(child) {
+  const pid = child.pid;
+  if (pid === void 0 || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform !== "win32") {
+    child.kill("SIGKILL");
+    return;
+  }
+  (0, import_child_process.execFile)((0, import_path2.join)(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (error2) => {
+    if (error2 !== null) child.kill();
+  });
+}
 function run(launch2, cwd, timeoutMs) {
   return new Promise((resolve3) => {
     try {
-      const child = (0, import_child_process.execFile)(launch2.file, launch2.args, { cwd, timeout: timeoutMs, maxBuffer: MAX_OUT, windowsHide: true, encoding: "utf8" }, (error2, out, err) => {
-        resolve3(error2 === null ? { ok: true, code: 0, out, err } : { ok: false, ...typeof error2.code === "number" ? { code: error2.code } : {}, out, err, problem: problemOf(error2, launch2.file, timeoutMs) });
-      });
-      child.stdin?.end();
+      const { file, args } = launch2;
+      const bash = process.platform === "win32" && /(^|[\\/])bash(\.exe)?$/i.test(file);
+      const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" };
+      const options = { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] };
+      const child = bash ? (0, import_child_process.spawn)(file, args.map(quoted), { ...options, argv0: quoted(file), windowsVerbatimArguments: true }) : (0, import_child_process.spawn)(file, args, options);
+      const said2 = { out: "", err: "" };
+      let why;
+      const stop = (reason) => {
+        why ?? (why = reason);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        killTree(child);
+      };
+      const timer = setTimeout(() => stop({ killed: true }), timeoutMs);
+      const keep = (to) => (chunk2) => {
+        const all = said2[to] + chunk2;
+        said2[to] = all.slice(0, MAX_OUT);
+        if (all.length > MAX_OUT) stop({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+      };
+      child.stdout.setEncoding("utf8").on("data", keep("out"));
+      child.stderr.setEncoding("utf8").on("data", keep("err"));
+      const end = (error2) => {
+        clearTimeout(timer);
+        if (error2.code === 0) resolve3({ ok: true, code: 0, ...said2 });
+        else resolve3({ ok: false, ...typeof error2.code === "number" ? { code: error2.code } : {}, ...said2, problem: problemOf(error2, file, timeoutMs) });
+      };
+      child.on("error", (error2) => end(error2));
+      child.on("close", (code) => end(why ?? { code }));
     } catch {
       resolve3({ ok: false, out: "", err: "", problem: `${launch2.file} could not be started.` });
     }
@@ -1357,7 +1408,7 @@ function probe(url2, timeoutMs) {
     }
   });
 }
-var import_child_process, import_fs, import_promises2, import_http, import_https, MAX_OUT;
+var import_child_process, import_fs, import_promises2, import_http, import_https, import_path2, MAX_OUT, quoted;
 var init_run = __esm({
   "run.ts"() {
     "use strict";
@@ -1366,8 +1417,10 @@ var init_run = __esm({
     import_promises2 = require("fs/promises");
     import_http = require("http");
     import_https = require("https");
+    import_path2 = require("path");
     init_lean();
     MAX_OUT = 1024 * 1024;
+    quoted = (a) => `"${a.replace(/[\\"]/g, "\\$&")}"`;
   }
 });
 
@@ -12316,24 +12369,13 @@ var chat_exports = {};
 __export(chat_exports, {
   createEngine: () => createEngine
 });
-function killTree(child) {
-  const pid = child.pid;
-  if (pid === void 0 || child.exitCode !== null || child.signalCode !== null) return;
-  if (!WIN) {
-    child.kill("SIGKILL");
-    return;
-  }
-  (0, import_child_process3.execFile)((0, import_path8.join)(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, (error2) => {
-    if (error2 !== null) child.kill();
-  });
-}
 async function launch(agent, env) {
   const plan = await launchFor2(agent.command, agent.args, { platform: process.platform, env, isFile, head: (p) => readHead(p, 65536).catch(() => void 0) });
   if ("problem" in plan) throw new Error(plan.problem);
   return plan;
 }
 async function checkFolder(cwd) {
-  if (!(0, import_path8.isAbsolute)(cwd)) throw new Error(`${cwd} is not a full folder path.`);
+  if (!(0, import_path9.isAbsolute)(cwd)) throw new Error(`${cwd} is not a full folder path.`);
   const info = await (0, import_promises6.stat)(cwd).catch(() => void 0);
   if (info === void 0 || !info.isDirectory()) throw new Error(`The folder ${cwd} does not exist.`);
 }
@@ -12373,7 +12415,7 @@ async function firstExisting(path) {
   let probe2 = path;
   for (let i = 0; i < 64; i++) {
     if (await (0, import_promises6.lstat)(probe2).then(() => true, () => false)) return probe2;
-    const up = (0, import_path8.dirname)(probe2);
+    const up = (0, import_path9.dirname)(probe2);
     if (up === probe2) break;
     probe2 = up;
   }
@@ -12410,7 +12452,7 @@ async function writeInside(root, p, noWrite) {
   if (obsidians || await hit(noWrite.filter(ours))) {
     throw new RequestError(-32602, `${p.path.slice(0, 120)} is in ${obsidians ? "Obsidian's" : "lean-gate's"} settings folder, which this chat may not change.`);
   }
-  await (0, import_promises6.mkdir)((0, import_path8.dirname)(file), { recursive: true });
+  await (0, import_promises6.mkdir)((0, import_path9.dirname)(file), { recursive: true });
   await (0, import_promises6.writeFile)(file, p.content, "utf8");
 }
 async function listSessions(agent, env, cwd, live, listing) {
@@ -12455,14 +12497,14 @@ function createEngine() {
     }
   };
 }
-var import_child_process3, import_promises6, import_os4, import_path8, import_stream2, WIN, WAIT, MAX_STDERR, MAX_HELD, DROP_HELD, MAX_FILE2, MAX_PAGES, MAX_LISTED, CLOSE_GRACE_MS, CLIENT, SESSION_META, NO_CAPS2, CANCELLED, noop, within4, AcpChat;
+var import_child_process3, import_promises6, import_os4, import_path9, import_stream2, WIN, WAIT, MAX_STDERR, MAX_HELD, DROP_HELD, MAX_FILE2, MAX_PAGES, MAX_LISTED, CLOSE_GRACE_MS, CLIENT, SESSION_META, NO_CAPS2, CANCELLED, noop, within4, AcpChat;
 var init_chat = __esm({
   "chat.ts"() {
     "use strict";
     import_child_process3 = require("child_process");
     import_promises6 = require("fs/promises");
     import_os4 = require("os");
-    import_path8 = require("path");
+    import_path9 = require("path");
     import_stream2 = require("stream");
     init_acp2();
     init_chat_map();
@@ -12520,11 +12562,18 @@ var init_chat = __esm({
         } catch (error2) {
           const said2 = chat2.proc?.stderr() ?? "";
           chat2.kill();
-          const secrets = (o.mcp ?? []).flatMap((m) => Object.values(m.headers)).flatMap((v) => [v, v.split(" ").at(-1) ?? ""]).filter((v) => v.length >= 8);
-          const why = secrets.reduce((text3, v) => text3.split(v).join("[hidden]"), startProblem(o.agent.name, error2, said2));
-          throw new Error(why, secrets.length > 0 ? void 0 : { cause: error2 });
+          const why = startProblem(o.agent.name, error2, said2);
+          const shown3 = chat2.masked(why);
+          throw new Error(shown3, shown3 === why ? { cause: error2 } : void 0);
         }
         return chat2;
+      }
+      // What the agent printed, without the secrets it was given: a tool server's token and, when the API key pays, the key.
+      masked(text3) {
+        const { o } = this;
+        const tokens = (o.mcp ?? []).flatMap((m) => Object.values(m.headers)).flatMap((v) => [v, v.split(" ").at(-1) ?? ""]);
+        const keys = o.pool === "api" ? Object.entries(o.env).flatMap(([name, v]) => o.agent.keyVars.includes(name) ? [v] : []) : [];
+        return [...tokens, ...keys].filter((v) => v.length >= 8).reduce((s, v) => s.split(v).join("[hidden]"), text3);
       }
       get agent() {
         if (this.proc === void 0) throw new Error("The chat agent is not running.");
@@ -12532,10 +12581,11 @@ var init_chat = __esm({
       }
       async init() {
         const { o } = this;
+        this.live.add(this);
         await checkFolder(o.cwd);
         const plan = await launch(o.agent, o.env);
+        if (this.closed) throw new Error("the chat was closed");
         this.proc = startProcess(plan, o.env, o.cwd, this.app(), (code) => this.onEnd(code));
-        this.live.add(this);
         const init = await this.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT }, within4(WAIT.init));
         if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error(`it speaks ACP version ${String(init.protocolVersion)}, and this plugin speaks ${PROTOCOL_VERSION}`);
         this.caps = capsOf(init);
@@ -12660,7 +12710,7 @@ var init_chat = __esm({
           for (const e of turnDone(this.map, response)) this.emit(e);
         } catch (error2) {
           const events = turnFailed(this.map, error2);
-          if (!this.exited && !this.closed) for (const e of events) this.emit(e);
+          for (const e of events) if (e.kind === "cost" || !this.exited && !this.closed) this.emit(e);
           if (events.some((e) => e.kind === "limit-hit")) void this.refreshLimits();
         } finally {
           this.withdrawAll(true);
@@ -12763,6 +12813,7 @@ var init_chat = __esm({
         this.closed = true;
         this.live.delete(this);
         this.withdrawAll();
+        for (const e of costEvent(this.map, void 0)) this.emit(e);
         if (this.killTimer !== void 0) clearTimeout(this.killTimer);
         this.proc?.conn.close();
         if (this.proc !== void 0) killTree(this.proc.child);
@@ -12774,7 +12825,7 @@ var init_chat = __esm({
         this.withdrawAll();
         this.proc?.conn.close();
         this.live.delete(this);
-        this.emit({ kind: "exit", code, stderr: this.proc?.stderr() ?? "" });
+        this.emit({ kind: "exit", code, stderr: this.masked(this.proc?.stderr() ?? "") });
       }
     };
   }
@@ -13418,6 +13469,7 @@ function todayUsd(d, agentId, pool, now) {
   const key = `${agentId}|${pool}`;
   return Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] ?? 0 : 0;
 }
+var hasPriced = (d, agentId) => Object.values(d.days).some((day) => Object.hasOwn(day, `${agentId}|account`) || Object.hasOwn(day, `${agentId}|api`));
 function sessionUsd(d, sessionId) {
   return Object.prototype.hasOwnProperty.call(d.sessions, sessionId) ? d.sessions[sessionId] ?? 0 : 0;
 }
@@ -14270,7 +14322,7 @@ function markOf(e) {
 // conversation.ts
 var import_fs2 = require("fs");
 var import_obsidian3 = require("obsidian");
-var import_path2 = require("path");
+var import_path3 = require("path");
 
 // ../skills/grill/SKILL.md
 var SKILL_default = '---\nname: grill\ndescription: Settle a loose idea or fuzzy request by asking rounds of questions, each with a recommended answer, until nothing is left to guess. Decisions go into the plan and the project\'s words into a glossary. Use for "grill me", "ask me first", a vague new project or feature, and before planning when grill.when says so.\nargument-hint: "[topic]"\n---\n# Grill\n\nTurn a loose idea into settled decisions before anything is built. The person decides; you find the facts.\n\n## When\n\nThe setting `grill.when` (`_lean/general.md`): `off` (never: if asked, say grilling is off and how to turn it on), `asked` (only when asked), `fuzzy` (default: also for a loose request), `plans` (before every plan).\n\n## Rounds\n\n1. List the open decisions and what each waits on. The **frontier** is every one you can ask now, because what it waits on is settled.\n2. Ask the whole frontier at once, as question cards (`AskUserQuestion` in Claude Code, four a call, more calls if needed). Without cards, ask a numbered list in plain text.\n3. Give each question two to four answers, your pick first and marked "(Recommended)", so one click or "yes" settles it.\n4. Wait for the answers, write them down, find the new frontier and ask the next round. A question that hangs on one still open waits for a later round.\n\nWith a plan file, write `needs D<n>` into a decision that waits on another one; `lean-gate frontier <plan>` then prints the round (without lean-gate, work it out from the list).\n\n## Ask well\n\n- Never ask what you can look up (files, tools, docs). Look it up, or let a helper do it, while you ask the rest.\n- A fact nobody can confirm yet (how a service behaves, a limit, a format) becomes an early check with a default, not a question.\n- A question that needs something to look at (how it should feel, one page or three) becomes a small prototype with a default.\n- "I do not know" is an answer: write down a default and keep it open.\n- Where code exists, check what the person says against it and name any clash.\n- Where a word is vague or used two ways, propose one word and its meaning.\n- Test where one thing ends and another begins with a concrete odd case.\n\n## Write it down (`grill.docs`, on by default)\n\n- Each answer goes into the plan as a numbered decision (`D1`, `D2`) marked decided, as soon as there is a plan, so nothing lives only in the chat.\n- A choice that is hard to undo and had a real trade-off also gets its reason and the rejected option in the decision log, or the project\'s ADR folder.\n- A project word goes into `GLOSSARY.md` in the docs folder once it is settled: one or two sentences, and the words to avoid. No general programming terms.\n- With `grill.docs: false`, keep the answers in the chat and sum them up.\n\n## Done\n\nThe frontier is empty. Sum up the decisions in a few lines and build only after the person agrees. Most topics take three to five rounds; if the questions still grow after the fourth, propose splitting the topic and grill the first part.\n\nIf you must stop midway, leave the open questions where the next session will find them (the state file\'s Next).\n';
@@ -14792,11 +14844,18 @@ var gated = (chat2, check2) => sendingThrough(chat2, async (text3, images) => {
 var noted = (chat2, take, keep) => sendingThrough(chat2, (text3, images) => {
   const lines2 = take();
   if (lines2.length === 0) return chat2.send(text3, images);
+  let failed3 = false;
+  const off = chat2.on((e) => {
+    if (e.kind === "error" || e.kind === "limit-hit" || e.kind === "exit") failed3 = true;
+  });
   return chat2.send(`${lines2.join("\n")}
 
 ${text3}`, images).catch((error2) => {
-    keep(lines2);
+    failed3 = true;
     throw error2;
+  }).finally(() => {
+    off();
+    if (failed3) keep(lines2);
   });
 });
 var MAX_SIDE_CHATS = 6;
@@ -14909,6 +14968,8 @@ var Conversation = class {
     // the chat agent's program ended; the next message starts a new session
     // A price came in this program (the first one after a resume may over-count, costLine).
     this.priced = false;
+    this.turnPriced = false;
+    this.toldUnpriced = false;
     this.turns = [];
     this.turnStart = 0;
     this.answer = "";
@@ -15559,6 +15620,7 @@ var Conversation = class {
     this.resumed = resumed;
     this.stopped = false;
     this.priced = false;
+    this.toldUnpriced = false;
     this.saved = void 0;
     this.again = void 0;
     this.retryEl.empty();
@@ -16011,7 +16073,7 @@ var Conversation = class {
       chat2.answer(e.id, optionId);
       this.input.focus();
     });
-    done2 = this.wait(e.id, card3);
+    done2 = this.wait(e.id, card3, () => chat2.answer(e.id, void 0));
   }
   askQuestion(e) {
     const chat2 = this.chat;
@@ -16022,7 +16084,7 @@ var Conversation = class {
       chat2.answerQuestion(e.id, answers);
       this.input.focus();
     });
-    done2 = this.wait(e.id, card3);
+    done2 = this.wait(e.id, card3, () => chat2.answerQuestion(e.id, void 0));
   }
   // ---- Opening a changed file
   // The path inside the vault of a file Obsidian can open, also before it is written (a card can come before its file). Obsidian
@@ -16051,12 +16113,12 @@ var Conversation = class {
       return;
     }
     if (/^[\\/]{2}/.test(path) || !/^(?:[A-Za-z]:[\\/]|\/)/.test(path)) throw new Error(`${path.slice(0, 200)} is not a path on this computer's disks.`);
-    showInFolder((0, import_path2.normalize)(path));
+    showInFolder((0, import_path3.normalize)(path));
   }
   // ---- The end of a turn
   cost(e) {
     const line2 = costLine(this.pool, e, this.resumed && !this.priced && this.agentId !== "claude-code");
-    if (e.turnUsd !== void 0) this.priced = true;
+    if (e.turnUsd !== void 0) this.priced = this.turnPriced = true;
     if (line2 !== "") {
       const model = this.modelName();
       this.costRow ?? (this.costRow = this.turnBox().createDiv({ cls: "lean-gate-muted lgc-chat-cost" }));
@@ -16071,15 +16133,21 @@ var Conversation = class {
   ended() {
     this.flushAll();
     this.costRow = void 0;
+    this.turnPriced = false;
     this.lastActivity = Date.now();
     this.complete();
     this.setBusy(false);
   }
   finish(stop) {
+    const priced = this.turnPriced;
     this.ended();
     if (stop === "cancelled") this.closeCards("Stopped.");
     const words4 = stopWords(stop);
     if (words4 !== "") this.note(words4);
+    if (this.pool === "api" && !priced && !this.toldUnpriced) {
+      this.toldUnpriced = true;
+      this.note(`${this.agentName()} reported no price for this turn: its cost is unknown and is not counted toward the daily limit.`);
+    }
     const p = this.pending;
     if (p !== void 0 && cacheable({ stop, answer: this.answer, askedMtime: p.mtime, nowMtime: this.host.noteMtime(p.path), changed: this.changed })) {
       this.host.saveAnswer(p.key, p.path, p.mtime, p.agent, this.answer.trim());
@@ -16165,6 +16233,7 @@ var Conversation = class {
     let held;
     let pushed = false;
     const draft = this.input.value;
+    const unsent = () => this.input.value.startsWith(draft) ? this.input.value.slice(draft.length).trimStart() : this.input.value;
     try {
       const chat2 = await this.ensure();
       if (chat2 === void 0) return false;
@@ -16178,7 +16247,7 @@ var Conversation = class {
       if ("say" in part) {
         this.say(part.say);
         if (part.clear && o.composer) {
-          this.input.value = "";
+          this.input.value = unsent();
           this.suggest();
         }
         this.syncSettings();
@@ -16198,8 +16267,8 @@ ${part.text}`, part.words);
       this.turns.push({ role: "user", text: m.shown });
       pushed = true;
       if (o.composer) {
-        this.input.value = "";
-        this.images = [];
+        this.input.value = unsent();
+        this.images = this.images.filter((i) => !m.images.includes(i));
         this.drawThumbs();
         this.suggest();
       }
@@ -16218,9 +16287,10 @@ ${part.text}`, part.words);
     } catch (error2) {
       if (held !== void 0 && this.handoff === void 0) this.handoff = held;
       if (pushed) this.turns.splice(this.turnStart);
-      if (o.composer && this.input.value === "") {
-        this.input.value = draft;
-        this.images = m.images;
+      if (o.composer && pushed) {
+        this.input.value = this.input.value === "" ? draft : `${draft}
+${this.input.value}`;
+        this.images = [...m.images, ...this.images];
         this.drawThumbs();
       }
       this.say(plain(error2), true);
@@ -16290,8 +16360,8 @@ ${part.text}`, part.words);
       sel = sel.slice(0, MAX_SELECTION);
       this.say(`Only the first ${num(MAX_SELECTION)} characters of the selection are sent.`);
     }
-    const quoted = sel === "" ? [] : ["Selected text:", ...sel.split("\n").map((l) => `> ${l}`)];
-    const msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, "", question].join("\n"), shown: question, images: this.images.slice(), note: path };
+    const quoted2 = sel === "" ? [] : ["Selected text:", ...sel.split("\n").map((l) => `> ${l}`)];
+    const msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted2, "", question].join("\n"), shown: question, images: this.images.slice(), note: path };
     this.host.noteAsked(path);
     const mtime = this.host.noteMtime(path);
     const first = this.turns.length === 0 && this.handoff === void 0 && !this.resumed;
@@ -16860,10 +16930,10 @@ var ChatView = class extends import_obsidian4.ItemView {
   }
   // The pane is really shown when it has a size: hidden behind another tab or in a folded sidebar it has none.
   lookedAt() {
-    const visible = this.contentEl.clientWidth > 0 && this.contentEl.clientHeight > 0;
-    if (visible === this.visible) return;
-    this.visible = visible;
-    if (!visible) return;
+    const visible2 = this.contentEl.clientWidth > 0 && this.contentEl.clientHeight > 0;
+    if (visible2 === this.visible) return;
+    this.visible = visible2;
+    if (!visible2) return;
     this.chats.currentItem()?.conv.show(false);
     this.warmSoon();
   }
@@ -17179,8 +17249,8 @@ function flowEnd(s) {
   return s.length;
 }
 function commentAt(value) {
-  const quoted = QUOTED.exec(value.trimStart());
-  const from = quoted !== null ? value.length - value.trimStart().length + quoted[0].length : /^\s*[[{]/.test(value) ? flowEnd(value) : 0;
+  const quoted2 = QUOTED.exec(value.trimStart());
+  const from = quoted2 !== null ? value.length - value.trimStart().length + quoted2[0].length : /^\s*[[{]/.test(value) ? flowEnd(value) : 0;
   const m = /(^|\s)#/.exec(value.slice(from));
   return m === null ? value.length : from + m.index;
 }
@@ -17800,7 +17870,7 @@ var anyCase = (s) => s.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
 var SECRETS = [
   ["a Stripe live key", /\b(sk|rk)_live_[A-Za-z0-9]{16,}/g],
   ["a webhook secret", /whsec_[A-Za-z0-9]{16,}/g],
-  ["a private key", /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----\s*[A-Za-z0-9+/]{40}/g],
+  ["a private key", /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----(?:\s|\\[rn])*[A-Za-z0-9+/]{40}/g],
   ["a GitHub token", /gh[pousr]_[A-Za-z0-9]{30,}/g],
   ["a GitHub token", /github_pat_[A-Za-z0-9_]{30,}/g],
   ["an AWS key", /AKIA[0-9A-Z]{16}/g],
@@ -17812,8 +17882,8 @@ var SECRETS = [
   ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/g],
   ["a bearer token", /\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)(?=[A-Za-z0-9._~+/-]*[A-Za-z])[A-Za-z0-9._~+/-]{24,}=*/g],
   // Unquoted: API_KEY=..., password: ... (YAML, .env). The same mixed-case-and-digit test keeps option names and words out.
-  ["a hardcoded secret", new RegExp(`${anyCase("(api[_-]?key|secret|token|password|passwd)")}["']?\\s*[:=]\\s*(?=[^\\s"']*[a-z])(?=[^\\s"']*[A-Z])(?=[^\\s"']*\\d)[A-Za-z0-9_\\-+/=]{20,}`, "g")],
-  ["a hardcoded secret", new RegExp(`${anyCase("(api[_-]?key|secret|token|password)")}["']?\\s*[:=]\\s*["'](?=[^"']*[a-z])(?=[^"']*[A-Z])(?=[^"']*\\d)[A-Za-z0-9_-]{20,}["']`, "g")]
+  ["a hardcoded secret", new RegExp(`${anyCase("(api[_-]?key|secret|token|password|passwd)")}["']?\\s*[:=]\\s*(?=[^\\s"']{0,200}[a-z])(?=[^\\s"']{0,200}[A-Z])(?=[^\\s"']{0,200}\\d)[A-Za-z0-9_\\-+/=]{20,}`, "g")],
+  ["a hardcoded secret", new RegExp(`${anyCase("(api[_-]?key|secret|token|password)")}["']?\\s*[:=]\\s*["'](?=[^"']{0,200}[a-z])(?=[^"']{0,200}[A-Z])(?=[^"']{0,200}\\d)[A-Za-z0-9_-]{20,}["']`, "g")]
 ];
 
 // ../core/request.ts
@@ -17852,11 +17922,12 @@ var ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,120}$/;
 var HASH = /^[0-9a-f]{64}$/;
 var MAX_REQUESTS = 200;
 function requestItems(files2) {
+  const answered = (r) => r.status !== "waiting" && r.status !== "running";
   return files2.flatMap(({ name, text: text3, seen }) => {
     const r = parseRequest(text3);
     if (r === void 0 || name !== `${r.id}.md`) return [];
     return [{ ...r, title: clip2(r.title, 300) || r.id, why: clip2(r.why, 4e3), from: clip2(r.from, 500), answer: clip2(r.answer, 6e3), seen }];
-  }).sort((a, b) => b.asked.localeCompare(a.asked) || b.id.localeCompare(a.id)).slice(0, MAX_REQUESTS);
+  }).sort((a, b) => Number(answered(a)) - Number(answered(b)) || b.asked.localeCompare(a.asked) || b.id.localeCompare(a.id)).slice(0, MAX_REQUESTS);
 }
 function tidyPanes(panes) {
   const of = (kind) => panes.flatMap((p, i) => p.kind === kind ? [i] : []);
@@ -17930,15 +18001,15 @@ function button(parent, label, click, o) {
   if (o.cls !== void 0) b.addClass(o.cls);
   if (o.about !== void 0 && o.about !== "") b.setAttribute("aria-label", `${label} ${o.about}`);
   b.addEventListener("click", () => {
-    if (b.disabled) return;
-    b.disabled = true;
+    if (b.disabled || b.ariaDisabled === "true") return;
+    b.ariaDisabled = "true";
     void (async () => {
       try {
         await click();
       } catch (error2) {
         new import_obsidian5.Notice(plain3(error2));
       } finally {
-        b.disabled = false;
+        b.ariaDisabled = null;
       }
     })();
   });
@@ -18072,8 +18143,13 @@ function swap(target, fresh) {
     el.dataset.dirty = "1";
   }
   for (const [key, el] of next) if (failures.has(key)) mark(el);
-  const back = focused?.dataset.key === void 0 ? void 0 : next.get(focused.dataset.key);
-  if (back === void 0) return;
+  if (focused === null) return;
+  const back = next.get(focused.dataset.key ?? "");
+  if (back === void 0 || back.matches(":disabled")) {
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    return;
+  }
   back.focus({ preventScroll: true });
   if (caret !== void 0 && "setSelectionRange" in back) {
     try {
@@ -18214,9 +18290,10 @@ async function openJob(into, view) {
   const choose = actions(box);
   choose.createSpan({ text: "Helper" });
   const approved = scan.models.filter((m) => m.approved);
+  if (!approved.some((m) => m.id === plugin.model)) plugin.model = "";
   select(choose, {
     key: "helper",
-    value: approved.some((m) => m.id === plugin.model) ? plugin.model : "",
+    value: plugin.model,
     label: "Helper to run this job",
     choices: [{ value: "", label: "The usual order (lean-gate chooses)" }, ...approved.map((m) => ({ value: m.id, label: modelLabel(m) }))],
     change: (value) => {
@@ -18341,7 +18418,7 @@ var import_obsidian6 = require("obsidian");
 var import_fs3 = require("fs");
 var import_promises3 = require("fs/promises");
 var import_os = require("os");
-var import_path3 = require("path");
+var import_path4 = require("path");
 
 // ../core/projectsmd.ts
 var slash4 = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -18764,7 +18841,7 @@ function siteHost(text3) {
 }
 
 // settings-io.ts
-var claudeDir = () => norm2(process.env.CLAUDE_CONFIG_DIR || (0, import_path3.join)((0, import_os.homedir)(), ".claude"));
+var claudeDir = () => norm2(process.env.CLAUDE_CONFIG_DIR || (0, import_path4.join)((0, import_os.homedir)(), ".claude"));
 async function readText(app, path) {
   const { adapter } = app.vault;
   if (!(adapter instanceof import_obsidian6.FileSystemAdapter)) return await adapter.exists(path) ? adapter.read(path) : void 0;
@@ -18779,10 +18856,14 @@ async function writeText(app, path, edit) {
     await app.vault.process(file, (data) => edit(data));
     return;
   }
-  const before = await readText(app, path);
+  const { adapter } = app.vault;
+  if (await adapter.exists(path)) {
+    await adapter.process(path, edit);
+    return;
+  }
   const dir = path.slice(0, Math.max(0, path.lastIndexOf("/")));
-  if (dir !== "" && !await app.vault.adapter.exists(dir)) await app.vault.adapter.mkdir(dir);
-  await app.vault.adapter.write(path, edit(before));
+  if (dir !== "" && !await adapter.exists(dir)) await adapter.mkdir(dir);
+  await adapter.write(path, edit(void 0));
 }
 var record = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
 function jsonOf(text3) {
@@ -18808,6 +18889,7 @@ async function load(plugin) {
   const files2 = Object.fromEntries(names.map((n, i) => [n, texts[i]]));
   return {
     values: readValues2({ json, files: files2, good: goodFor(lastGood, vault) }),
+    files: files2,
     hasSettings: texts.some((t) => t !== void 0),
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: looks for a .git above the vault
     inRepo: vault !== "" && inRepo(vault, (p) => (0, import_fs3.existsSync)(p)),
@@ -18843,10 +18925,13 @@ function refusal(file, changes, values) {
   }
   return readLeanFile(file, editFront(emptyLeanFile(file), changes)).problems[0]?.message;
 }
+var Changed = class extends Error {
+};
+var MOST_TRIES = 5;
 var queue = Promise.resolve();
 function save(plugin, change) {
-  const run2 = queue.then(async () => {
-    const { values, hasSettings } = await load(plugin);
+  const once = async () => {
+    const { values, files: files2, hasSettings } = await load(plugin);
     if (!hasSettings) throw new Error("There is no _lean folder with settings yet.");
     const changes = typeof change === "function" ? change(values) : change;
     const writes = planWrites(changes, values);
@@ -18856,9 +18941,21 @@ function save(plugin, change) {
     }
     for (const { file, changes: c } of writes) {
       const path = `${LEAN_DIR}/${file}`;
-      await writeText(plugin.app, path, (text3) => editLeanText(file, text3, c));
+      await writeText(plugin.app, path, (text3) => {
+        if (text3 !== files2[file]) throw new Changed(`${file} keeps changing on disk, so this was not saved. Try again.`);
+        return editLeanText(file, text3, c);
+      });
       const lost = unwritten(file, await readText(plugin.app, path), c);
       if (lost !== void 0) throw new Error(`${lost} was not saved to ${file}. Try again.`);
+    }
+  };
+  const run2 = queue.then(async () => {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await once();
+      } catch (error2) {
+        if (!(error2 instanceof Changed) || tries >= MOST_TRIES) throw error2;
+      }
     }
   });
   queue = run2.catch(() => void 0);
@@ -18965,7 +19062,7 @@ function decide(li, r, view) {
       await plugin.once(`request:${r.id}`, "This request", async () => {
         const answer = await plugin.cli(declineArgs(r.id, why.value), "");
         new import_obsidian7.Notice(answer.ok ? `Declined: ${r.title}` : shown(answer), 8e3);
-        state.declining = "";
+        if (answer.ok) state.declining = "";
       });
     },
     { key: `declined:${r.id}`, primary: true, about: r.title }
@@ -19140,14 +19237,14 @@ async function health(into, view) {
 var HEALTH_PARTS = [{ key: "health", draw: health, loading: CHECKING }];
 
 // home-projects.ts
-var import_path4 = require("path");
+var import_path5 = require("path");
 init_lean();
 init_run();
 var STATE_FILES = ["docs/HANDOFF.md", "HANDOFF.md", "STATE.md", "docs/STATE.md"];
 var PLAN_FILES = ["docs/PLAN.md", "PLAN.md"];
 var ROLE_WORDS = { read: "Reading", code: "Code", complex: "Complex work", review: "Review", plan: "Planning" };
 var SCOPE_WORDS = { on: "yes", read: "for reading only", local: "on this computer only", off: "no" };
-var full = (vault, path) => norm2(path === "" || path === "." || path.toLowerCase() === "root" ? vault : (0, import_path4.isAbsolute)(path) ? path : `${vault}/${path}`);
+var full = (vault, path) => norm2(path === "" || path === "." || path.toLowerCase() === "root" ? vault : (0, import_path5.isAbsolute)(path) ? path : `${vault}/${path}`);
 function noteOf(vault, project, cell, usual) {
   const named = cellPath(cell);
   const tries = named !== "" ? [`${project.path}/${named}`, full(vault, named)] : usual.map((u) => `${project.path}/${u}`);
@@ -19225,7 +19322,7 @@ var import_obsidian13 = require("obsidian");
 var import_obsidian8 = require("obsidian");
 var import_fs4 = require("fs");
 var import_os2 = require("os");
-var import_path5 = require("path");
+var import_path6 = require("path");
 
 // handoff.ts
 var HEADER = "Continuing a conversation from another agent.";
@@ -19345,7 +19442,7 @@ function isDir(path) {
     return false;
   }
 }
-var defaultClaudeExe = () => (0, import_path5.normalize)(claudeProgram(process.env, process.platform, (0, import_os2.homedir)(), isFile));
+var defaultClaudeExe = () => (0, import_path6.normalize)(claudeProgram(process.env, process.platform, (0, import_os2.homedir)(), isFile));
 var within = (ms, work, fallback) => new Promise((done2) => {
   const timer = window.setTimeout(() => done2(fallback), ms);
   const settle3 = (value) => {
@@ -19422,6 +19519,10 @@ var Host = class {
     this.limitListeners = /* @__PURE__ */ new Set();
     this.listed = /* @__PURE__ */ new Map();
     this.timer = new NoteTimer(b.chatSettings.noteDelaySec * 1e3, (path) => this.noteContext(path));
+    this.quit = b.app.workspace.on("quit", (tasks) => {
+      b.chatEngine.stopAll();
+      tasks.addPromise(b.flush());
+    });
   }
   get s() {
     return this.b.chatSettings;
@@ -19512,7 +19613,8 @@ var Host = class {
     if (resume !== void 0 && this.d.ledger.firstApiAsked.includes(resume)) return true;
     const cap = capOf(this.s.capUsd, agent.id);
     const spent = `Spent with this key today: ${money(this.todayUsd(agent.id, "api"))}${cap === void 0 ? "" : ` of ${money(cap)}`}.`;
-    const yes = await ask(this.b.app, { title: `Pay with the API key for ${agent.name}?`, lines: ["This chat is paid from your API credits, not from your plan.", spent], yes: "Use the API key" });
+    const uncounted = agent.id === "claude-code" || hasPriced(this.d.ledger, agent.id) ? [] : [`${agent.name} has reported no price so far. While it reports none, its cost is not counted and the daily limit cannot stop it.`];
+    const yes = await ask(this.b.app, { title: `Pay with the API key for ${agent.name}?`, lines: ["This chat is paid from your API credits, not from your plan.", spent, ...uncounted], yes: "Use the API key" });
     return yes !== void 0;
   }
   // Kept in data.json (the newest 500), so a session picked from the list days later is not asked about again.
@@ -19543,12 +19645,14 @@ var Host = class {
     if (o.pool === "api") {
       this.mustAllowApi(agent.id);
       if (!await this.confirmApi(agent, o.resume)) throw new Error("Cancelled. The API key was not used.");
+      this.mustRun();
       this.mustAllowApi(agent.id);
       key = this.keyOf(agent.id);
     }
     const env = envFor(process.env, agent, o.pool, key, this.exe(), process.platform, this.s.chatAgents);
     const vault = this.b.vaultPath();
     const mcp = o.key === void 0 ? void 0 : await this.toolsFor(o.key, o.cwd);
+    this.mustRun();
     const starting = this.b.chatEngine.start({
       agent,
       pool: o.pool,
@@ -19557,7 +19661,7 @@ var Host = class {
       resume: o.resume,
       // The config folder holds every plugin; this plugin's own folder is named too, so its short 8.3 name is refused as well. _lean holds
       // the owner's settings, job requests and allowed sites (browser.md); the vault's PROJECTS.md and RULES.md stay writable.
-      noWrite: vault === void 0 ? [] : [(0, import_path5.join)(vault, this.b.app.vault.configDir), (0, import_path5.join)(vault, this.b.app.vault.configDir, "plugins", "lean-gate"), (0, import_path5.join)(vault, "_lean")],
+      noWrite: vault === void 0 ? [] : [(0, import_path6.join)(vault, this.b.app.vault.configDir), (0, import_path6.join)(vault, this.b.app.vault.configDir, "plugins", "lean-gate"), (0, import_path6.join)(vault, "_lean")],
       ...mcp === void 0 ? {} : { mcp: [mcp] }
     });
     const toolsGone = () => {
@@ -19652,7 +19756,7 @@ var Host = class {
     const base = asker.info().cwd;
     let folder = base;
     if (cwd !== void 0) {
-      if (!(0, import_path5.isAbsolute)(cwd) || !isDir(cwd)) throw new Error(`${cwd} is not a folder on this computer. Give its full path.`);
+      if (!(0, import_path6.isAbsolute)(cwd) || !isDir(cwd)) throw new Error(`${cwd} is not a folder on this computer. Give its full path.`);
       folder = import_fs4.realpathSync.native(cwd);
       if (within5 && !withinFolder(import_fs4.realpathSync.native(base), folder, process.platform === "win32")) {
         throw new Error(`start_session only starts in ${base} or a folder below it. Use propose_session for another folder.`);
@@ -19762,7 +19866,7 @@ var Host = class {
     const folders = notePath === void 0 ? [] : notePath.split("/").slice(0, -1);
     for (let n = folders.length; n >= 0; n--) {
       const dir = folders.slice(0, n).join("/");
-      if (["AGENTS.md", "CLAUDE.md"].some((f) => this.b.app.vault.getAbstractFileByPath(inFolder(dir, f)) instanceof import_obsidian8.TFile)) return (0, import_path5.join)(base, dir);
+      if (["AGENTS.md", "CLAUDE.md"].some((f) => this.b.app.vault.getAbstractFileByPath(inFolder(dir, f)) instanceof import_obsidian8.TFile)) return (0, import_path6.join)(base, dir);
     }
     return void 0;
   }
@@ -19772,9 +19876,9 @@ var Host = class {
       lines: ["The chat agent starts in this folder and can read and change the files in it."],
       input: { label: "Folder", value: this.b.vaultPath() ?? "" },
       yes: "Start here",
-      check: (value) => (0, import_path5.isAbsolute)(value.trim()) && isDir(value.trim()) ? void 0 : "That is not a folder on this computer. Give its full path."
+      check: (value) => (0, import_path6.isAbsolute)(value.trim()) && isDir(value.trim()) ? void 0 : "That is not a folder on this computer. Give its full path."
     });
-    return typed === void 0 ? void 0 : (0, import_path5.resolve)(typed.trim());
+    return typed === void 0 ? void 0 : (0, import_path6.resolve)(typed.trim());
   }
   noteOpen() {
     return this.b.app.workspace.getActiveFile()?.path;
@@ -19782,7 +19886,7 @@ var Host = class {
   // The note's place on disk, which a chat started in a folder below the vault's top can still open.
   absolute(notePath) {
     const base = this.b.vaultPath();
-    return base === void 0 ? notePath : (0, import_path5.join)(base, notePath);
+    return base === void 0 ? notePath : (0, import_path6.join)(base, notePath);
   }
   // ---- Limits
   // The last limits an Account chat agent reported, kept in data.json with the time they were read and the agent that said them, so the
@@ -19909,6 +20013,10 @@ var Host = class {
   stopping() {
     return this.ending;
   }
+  // Nobody would end a chat that starts after the plugin went.
+  mustRun() {
+    if (this.ending) throw new Error("lean-gate was switched off, so the chat did not start.");
+  }
   // The pane was closed while chats worked: they go on until the owner says. Anything but a yes brings the pane back with them.
   async keepRunning(held, working) {
     this.held.add(held);
@@ -19988,6 +20096,7 @@ var Host = class {
   }
   dispose() {
     this.ending = true;
+    this.b.app.workspace.offref(this.quit);
     this.timer.dispose();
     this.limitListeners.clear();
     for (const held of this.held) held.end();
@@ -20020,14 +20129,11 @@ function toggle(parent, o) {
   const box = parent.createEl("input", { type: "checkbox", attr: { "data-key": o.key, "aria-label": o.label } });
   box.checked = o.value;
   box.addEventListener("change", () => {
-    box.disabled = true;
     failed(box, "");
     void o.change(box.checked).catch((error2) => {
       box.checked = !box.checked;
       failed(box, plain3(error2));
       new import_obsidian9.Notice(plain3(error2));
-    }).finally(() => {
-      box.disabled = false;
     });
   });
 }
@@ -20122,8 +20228,9 @@ function byName(path, folders) {
   if (parts.some((p) => folders.has(p))) return true;
   return KEPT.test(name) ? false : void 0;
 }
+var followed = (a, path, written) => Object.hasOwn(a.files, path) || [...written].some((w) => w === path || w.startsWith(`${path}/`));
 async function leftOut(a, real, path, folders, written) {
-  if (Object.hasOwn(a.files, path) || [...written].some((w) => w === path || w.startsWith(`${path}/`))) return false;
+  if (followed(a, path, written)) return false;
   const known = byName(path, folders);
   if (known !== void 0) return known;
   const at = await a.fsPromises.stat(a.getFullRealPath(real));
@@ -20239,6 +20346,16 @@ function startSkip(app, used, connected, notice, sure, forget = () => Promise.re
         written.delete(path);
       }
     }),
+    // A change on disk inside a named folder: for a folder it does not know, Obsidian lists every folder above it, for each file,
+    // in the one queue its own saves wait in. An npm install would hold it up for minutes. Names with a dot in front (its own
+    // settings folder) stay its business.
+    ...typeof adapter.reconcileFile !== "function" ? [] : [
+      hook(adapter, "reconcileFile", async (next, args) => {
+        const path = String(args[1]);
+        if (!/(^|\/)\./.test(path) && byName(path, folders) === true && !followed(adapter, path, written) && await allowed) return;
+        return next(...args);
+      })
+    ],
     hook(adapter, "reconcileFileInternal", async (next, args, self) => {
       const [real, path] = args;
       try {
@@ -20372,6 +20489,8 @@ function chat(into, view) {
   if (imported !== "") agents.createDiv({ cls: "lg-muted", text: imported, attr: { role: "status" } });
   for (const agent of s.chatAgents) agentRows(agents, view, agent);
   obsidianRows(into, view);
+  for (const el of Array.from(into.querySelectorAll(".setting-item :is(input, select):not([aria-label])")))
+    el.setAttribute("aria-label", el.closest(".setting-item")?.querySelector(".setting-item-name")?.textContent ?? "");
 }
 function obsidianRows(into, view) {
   const { plugin } = view;
@@ -20454,14 +20573,18 @@ function agentRows(into, view, a) {
     })
   );
   if (!a.pools.includes("api")) return;
-  row(into, `${a.name}: daily API limit (USD)`, "Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. Empty means no limit.").addText((text3) => {
+  row(into, `${a.name}: daily API limit (USD)`, "Past this much spent today, every API turn is refused (yours and the note context) until tomorrow or until you raise it. A turn already running is not cut off: its price is known only when it ends, so one long turn can go past the limit. It counts dollars, so an agent that reports no price never reaches it. Empty means no limit.").addText((text3) => {
     keyed(text3, `${key}:cap`);
     text3.inputEl.type = "number";
     text3.inputEl.min = "0";
     const cap = capOf(s.capUsd, a.id);
     text3.setPlaceholder("No limit").setValue(cap === void 0 ? "" : String(cap)).onChange((value) => {
       const usd = Number(value);
-      s.capUsd = withCap(s.capUsd, a.id, value.trim() !== "" && Number.isFinite(usd) && usd > 0 ? usd : 0);
+      const none2 = value.trim() === "" && !text3.inputEl.validity.badInput;
+      const bad = !none2 && !(Number.isFinite(usd) && usd > 0);
+      failed(text3.inputEl, bad ? "Not kept: a limit is an amount above 0. An empty field means no limit." : "");
+      if (bad) return;
+      s.capUsd = withCap(s.capUsd, a.id, none2 ? 0 : usd);
       save2();
     });
   });
@@ -20494,9 +20617,8 @@ var FILES = [
   ["RULES.md", 'Your rules for every project. A tag such as [gate: tests-before-done, warn] sets a guardrail; "## For <type>" holds the rules of one project type.'],
   ["PROJECTS.md", "Your projects. The first table with a Folder column lists them."]
 ];
-async function fileBox(into, view, path, about) {
+function fileBox(into, view, path, about, disk) {
   const { plugin, state } = view;
-  const disk = await readText(plugin.app, path);
   const body = section(into, `file:${path}`, path, false);
   muted(body, about);
   if (disk === void 0) {
@@ -20518,7 +20640,9 @@ async function fileBox(into, view, path, about) {
         if (current !== disk && current !== mine.base) throw new Error(`${path} changed on disk. Look at the new text first.`);
         return mine.base.includes("\r\n") ? mine.text.replace(/\r?\n/g, "\r\n") : mine.text;
       });
-      state.drafts.delete(path);
+      const now = state.drafts.get(path);
+      if (now === void 0 || now.text === mine.text) state.drafts.delete(path);
+      else state.drafts.set(path, { base: await readText(plugin.app, path) ?? "", text: now.text });
       new import_obsidian11.Notice(`Saved ${path}.`);
       view.refresh("files", 0);
     },
@@ -20543,7 +20667,8 @@ async function fileBox(into, view, path, about) {
   });
 }
 async function files(into, view) {
-  for (const [path, about] of FILES) await fileBox(into, view, path, about);
+  const disks = await Promise.all(FILES.map(([path]) => readText(view.plugin.app, path)));
+  FILES.forEach(([path, about], i) => fileBox(into, view, path, about, disks.at(i)));
 }
 var FILES_PART = { key: "files", title: "Rules and projects", draw: files, watch: (p) => p === "RULES.md" || p === "PROJECTS.md" };
 
@@ -20652,16 +20777,16 @@ function workflows(into, view, values) {
   const rows = listOf(values.effective.folder_workflows).filter(isRecord);
   muted(into, "A folder can have its own workflow text:");
   const items = list2(into);
-  rows.forEach((r, i) => {
+  rows.forEach((r) => {
     const li = item(items);
     const path = String(r.path ?? "");
     li.createDiv({ cls: "lg-strong", text: path });
     const change = (workflow) => save(plugin, (v) => {
       const all = listOf(v.effective.folder_workflows).filter(isRecord);
-      return { folder_workflows: workflow === void 0 ? all.filter((x) => x.path !== path) : all.map((x) => x.path === path ? { ...x, workflow } : x) };
+      return { folder_workflows: workflow === void 0 ? all.filter((x) => String(x.path ?? "") !== path) : all.map((x) => String(x.path ?? "") === path ? { ...x, workflow } : x) };
     });
-    area(li, { key: `workflow:${i}`, value: String(r.workflow ?? ""), label: `Workflow for ${path}`, rows: 2, commit: (v) => v.length > 600 ? "At most 600 characters." : change(v) });
-    button(li, "Remove", () => change(void 0), { key: `workflow:${i}:remove`, about: path });
+    area(li, { key: `workflow:${path}`, value: String(r.workflow ?? ""), label: `Workflow for ${path}`, rows: 2, commit: (v) => v.length > 600 ? "At most 600 characters." : change(v) });
+    button(li, "Remove", () => change(void 0), { key: `workflow:${path}:remove`, about: path });
   });
   addRow(into, {
     key: "add-workflow",
@@ -21081,9 +21206,9 @@ function projectSettings(into, view, values, project, remote, scan) {
   const choice = choiceFor(values, target);
   const own2 = choice.source === "path" || choice.source === "remote" ? choice.mode?.name : void 0;
   const fallback = defaultName(values);
-  const followed = fallback === "" ? "Default (not set)" : `Default (${carefulWord(fallback)})`;
+  const followed2 = fallback === "" ? "Default (not set)" : `Default (${carefulWord(fallback)})`;
   const key = `project:${target.path}`;
-  const word2 = own2 === void 0 ? followed : carefulWord(own2);
+  const word2 = own2 === void 0 ? followed2 : carefulWord(own2);
   const body = section(into, key, `${project.name}: ${word2}`, state.project === target.path);
   body.parentElement?.addEventListener("toggle", () => {
     const open3 = body.parentElement.open;
@@ -21095,7 +21220,7 @@ function projectSettings(into, view, values, project, remote, scan) {
     key: `${key}:careful`,
     value: own2 ?? "",
     label: `How careful in ${project.name}`,
-    choices: [{ value: "", label: followed }, ...carefulChoices(values)],
+    choices: [{ value: "", label: followed2 }, ...carefulChoices(values)],
     change: (value) => save(plugin, (v) => useMode(v, target, value === "" ? void 0 : value))
   });
   const mode = modeFor(values, choice);
@@ -21465,7 +21590,8 @@ function siteOf(address) {
   }
   if (url2.protocol !== "http:" && url2.protocol !== "https:" || url2.username !== "" || url2.password !== "") return void 0;
   const host = url2.hostname.toLowerCase().replace(/\.$/, "");
-  return host === "" ? void 0 : { host, port: url2.port };
+  if (host === "") return void 0;
+  return { host, port: url2.port === "" && LOCAL.has(host) ? url2.protocol === "http:" ? "80" : "443" : url2.port };
 }
 var entryFor = (site) => LOCAL.has(site.host) && site.port !== "" ? `${site.host}:${site.port}` : site.host;
 function covers(entry, site) {
@@ -21528,12 +21654,14 @@ var import_crypto = require("crypto");
 var import_fs6 = require("fs");
 var import_promises4 = require("fs/promises");
 var import_os3 = require("os");
-var import_path6 = require("path");
+var import_path7 = require("path");
 var VIEW2 = "terminal:terminal";
 var START_MS = 2e4;
 var MAX_RUNNING = 10;
 var MAX_KEPT = 2e5;
 var MAX_READ = 3e4;
+var MAX_ECHO = 300;
+var SYSTEM32 = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32`;
 var KEYS = [.../* @__PURE__ */ new Set([...ALWAYS_STRIP, ...PROVIDER_KEYS])];
 var GONE = "This tab ran its command already. It is not run again.";
 function shellLaunch(platform, command, o = {}) {
@@ -21544,13 +21672,14 @@ function shellLaunch(platform, command, o = {}) {
       `foreach ($name in ${KEYS.map(q2).join(", ")}) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }`,
       "$ProgressPreference = 'SilentlyContinue'",
       "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-      `Write-Host ('PS ' + (Get-Location).Path + '> ' + ${q2(command)})`,
+      // Cut, as Windows takes a command line of 32,767 characters at most and the tab's script is encoded.
+      `Write-Host ('PS ' + (Get-Location).Path + '> ' + ${q2(command.length > MAX_ECHO ? `${command.slice(0, MAX_ECHO)} ...` : command)})`,
       command,
       "",
       "$ok = $?; if (-not $ok) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
     ].join("\n");
     const body = o.interactive ? ["-EncodedCommand", Buffer.from(script2, "utf16le").toString("base64")] : ["-Command", script2];
-    return { executable: "powershell.exe", args: ["-NoLogo", "-NoProfile", ...o.interactive ? [] : ["-NonInteractive"], "-OutputFormat", "Text", ...body] };
+    return { executable: `${SYSTEM32}\\WindowsPowerShell\\v1.0\\powershell.exe`, args: ["-NoLogo", "-NoProfile", ...o.interactive ? [] : ["-NonInteractive"], "-OutputFormat", "Text", ...body] };
   }
   const q = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
   const script = [
@@ -21599,7 +21728,7 @@ function createTerminalTools(app) {
     run2.info.exit = exit;
   };
   async function inTab(run2) {
-    const ticket = (0, import_path6.join)((0, import_os3.tmpdir)(), `lean-gate-run-${(0, import_crypto.randomBytes)(12).toString("hex")}`);
+    const ticket = (0, import_path7.join)((0, import_os3.tmpdir)(), `lean-gate-run-${(0, import_crypto.randomBytes)(12).toString("hex")}`);
     await (0, import_promises4.writeFile)(ticket, "", { flag: "wx" });
     const drop = () => (0, import_promises4.unlink)(ticket).catch(() => void 0);
     let leaf;
@@ -21676,7 +21805,7 @@ ${error2.message}`);
   }
   function kill(child) {
     if (child.pid === void 0 || child.exitCode !== null || child.signalCode !== null) return false;
-    if (process.platform === "win32") (0, import_child_process2.execFile)("taskkill", ["/PID", String(child.pid), "/T", "/F"], () => void 0);
+    if (process.platform === "win32") (0, import_child_process2.execFile)(`${SYSTEM32}\\taskkill.exe`, ["/PID", String(child.pid), "/T", "/F"], () => void 0);
     else {
       try {
         process.kill(-child.pid, "SIGTERM");
@@ -21712,14 +21841,16 @@ ${error2.message}`);
 var import_crypto2 = require("crypto");
 var import_promises5 = require("fs/promises");
 var import_http2 = require("http");
-var import_path7 = require("path");
+var import_path8 = require("path");
+init_chat_map();
+init_lean();
 var PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 var MAX_BODY = 1024 * 1024;
 var MAX_ANSWER = 6e4;
 var STREAM_AFTER_MS = 5e3;
 var BEAT_MS = 15e3;
 var isObject3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var hidden = (s) => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u.test(s);
+var hidden = (s) => HIDDEN.test(s);
 function checkArgs(schema2, given2) {
   const args = given2 ?? {};
   if (!isObject3(args)) throw new Error("The arguments must be an object.");
@@ -21736,13 +21867,14 @@ function checkArgs(schema2, given2) {
   return args;
 }
 var within3 = (root, path) => {
-  const r = (0, import_path7.relative)(root, path);
-  return r !== ".." && !r.startsWith(`..${import_path7.sep}`) && !(0, import_path7.isAbsolute)(r);
+  const r = (0, import_path8.relative)(root, path);
+  return r !== ".." && !r.startsWith(`..${import_path8.sep}`) && !(0, import_path8.isAbsolute)(r);
 };
 async function folderFor(given2, chatCwd, vault) {
-  const dir = given2 === void 0 ? chatCwd : (0, import_path7.resolve)(chatCwd, given2);
+  const dir = given2 === void 0 ? chatCwd : (0, import_path8.resolve)(chatCwd, given2);
   const real = await (0, import_promises5.realpath)(dir).catch(() => void 0);
   if (real === void 0 || !(await (0, import_promises5.stat)(real)).isDirectory()) throw new Error(`There is no folder ${dir}.`);
+  if (isSecretPath(`${real}/x`)) throw new Error("A Credentials folder is never used.");
   for (const root of [chatCwd, vault]) {
     const at = root === void 0 ? void 0 : await (0, import_promises5.realpath)(root).catch(() => void 0);
     if (at !== void 0 && within3(at, real)) return dir;
@@ -22204,10 +22336,13 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     this.chatPaneCount = 0;
   }
   async onload() {
-    this.skip = bootSkip(this.app, this.manifest.dir, (path) => (0, import_fs7.readFileSync)(path, "utf8"), (text3) => void new import_obsidian15.Notice(text3, 15e3), (o) => this.sureOf(o));
+    const startSkipping = (read2) => bootSkip(this.app, this.manifest.dir, read2, (text3) => void new import_obsidian15.Notice(text3, 15e3), (o) => this.sureOf(o));
+    this.skip = startSkipping((path) => (0, import_fs7.readFileSync)(path, "utf8"));
     this.register(() => this.stopSkip());
     const saved = await this.loadData();
+    if (saved === void 0) await this.keepUnread();
     this.skipSettings = readSkip(saved);
+    if (this.skipSettings.skipCode && !this.skip.used.skipCode) this.skip = startSkipping(() => JSON.stringify(saved));
     this.options = readSettings(saved);
     const chat2 = readChat(saved, APP_RECORDS_DEFAULT);
     this.chatSettings = chat2.settings;
@@ -22335,10 +22470,24 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   flush() {
     window.clearTimeout(this.saving);
     this.saving = void 0;
-    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent })).catch(() => {
+    this.writes = this.writes.then(() => this.app.vault.adapter.write(this.dataFile(), JSON.stringify({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }, null, 2))).catch(() => {
       new import_obsidian15.Notice("lean-gate could not save its settings.");
     });
     return this.writes;
+  }
+  dataFile() {
+    return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/data.json`;
+  }
+  // A data.json that was only half written (a crash): the next save writes over it, so a copy is kept beside it first.
+  async keepUnread() {
+    const file = this.dataFile();
+    const kept = file.replace(/json$/, `unread-${Date.now()}.json`);
+    try {
+      await (0, import_promises7.copyFile)(this.abs(file), this.abs(kept));
+      new import_obsidian15.Notice(`lean-gate could not read its saved settings, so it starts with the usual ones. The old file is kept: ${kept}`, 0);
+    } catch (error2) {
+      if (error2.code !== "ENOENT") new import_obsidian15.Notice(`lean-gate could not read its saved settings (${file}), nor keep a copy of them: ${error2 instanceof Error ? error2.message : "something went wrong."}`, 0);
+    }
   }
   // Called at every keystroke of a path; the data is written a moment later and the open panes draw again once typing has stopped,
   // not for every letter.
@@ -22432,10 +22581,9 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     const adapter = this.adapter();
     if (adapter === void 0) return { items: [], scanned: 0, capped: false };
     const matchers = filterMatchers(await this.excludedFiles());
-    const all = this.app.vault.getMarkdownFiles().filter((f) => !isExcluded(f.path, matchers) && !isSecretPath(f.path) && !f.path.split("/").includes("_templates"));
+    const all = this.app.vault.getMarkdownFiles().filter((f) => mayBeMarked(this.app.metadataCache.getFileCache(f)) && !isExcluded(f.path, matchers) && !isSecretPath(f.path) && !f.path.split("/").includes("_templates"));
     const files2 = all.slice(0, MAX_SCAN);
-    const marked = files2.filter((f) => mayBeMarked(this.app.metadataCache.getFileCache(f)));
-    const found = await mapLimit(marked, 32, async (f) => {
+    const found = await mapLimit(files2, 32, async (f) => {
       try {
         return !await this.secret(adapter, f.path) && isPlaceholder(await readHead(adapter.getFullPath(f.path), HEAD_BYTES)) ? f.path : "";
       } catch {

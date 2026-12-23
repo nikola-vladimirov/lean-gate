@@ -72,9 +72,11 @@ async function openJob(into: HTMLElement, view: HomeView): Promise<void> {
   const choose = actions(box)
   choose.createSpan({ text: 'Helper' })
   const approved = scan.models.filter(m => m.approved)
+  // A pick that is not in the list any more is not kept: Run uses what the list shows.
+  if (!approved.some(m => m.id === plugin.model)) plugin.model = ''
   select(choose, {
     key: 'helper',
-    value: approved.some(m => m.id === plugin.model) ? plugin.model : '',
+    value: plugin.model,
     label: 'Helper to run this job',
     choices: [{ value: '', label: 'The usual order (lean-gate chooses)' }, ...approved.map(m => ({ value: m.id, label: modelLabel(m) }))],
     change: value => {

@@ -9,7 +9,7 @@ selftest_js() {
 # The parts, by lane: the lanes run side by side and the parts of one lane one after another. A part named x is selftest_x
 # <its own temporary folder> <this tool's path>; it prints a FAIL line per failed check and returns 1. Put a new part in the shortest lane.
 SELFTEST_LANES=(
-  "basics credentials"
+  "basics credentials owner_data"
   "jobs review_fix_sandbox review_fix_release_audit"
   "session_start p8b5 standards health"
   "p8b5mrt files p8b4 p6 moved_keys ponytail_grill claude_models review_fixes review_fix_templates shipped_levels"
@@ -1516,6 +1516,18 @@ EOF
   out=$(PATH="$p/slow:$PATH" rfe selftest_js "$core/release-cli.mjs" 'm.releaseDeps({ root: process.argv[2] }, 300); process.stdout.write("exit " + (process.exitCode ?? 0))' "$p/repo2" 2>&1)
   [ "$out" = "$(printf '%s\n' 'deps: the npm audit ran longer than 0.3 seconds and was stopped' 'exit 1')" ] || { echo "FAIL release deps did not fail a stopped audit: $out"; fail=1; }
 
+  # 5.0 full review: a changed file with a name beyond ASCII is found by checks, review-scope and phpcs (git quotes such a name unless told not to),
+  # and phpcs finds the changed files in a subfolder too
+  fn=$(printf '\303\251'); mkdir -p "$p/uni/sub"; git init -q "$p/uni"; printf 'a() {\n' > "$p/uni/sub/$fn.sh"; printf '<?php\n' > "$p/uni/sub/$fn.php"
+  (cd "$p/uni" && git add . && git -c user.email=t@example.com -c user.name=t commit -q -m x && git tag v1.0.0 && printf 'b\n' >> "sub/$fn.sh" && printf '// b\n' >> "sub/$fn.php") 2>/dev/null
+  out=$(cd "$p/uni" && rfe lg checks fast 2>&1); x=$?
+  [ "$x" = 1 ] && printf '%s\n' "$out" | grep -qx 'fail bash' || { echo "FAIL checks fast did not check a file with a name beyond ASCII: rc $x $out"; fail=1; }
+  out=$(cd "$p/uni/sub" && rfe lg review-scope 2>&1)
+  printf '%s\n' "$out" | grep -qx "  sub/$fn.php" || { echo "FAIL review-scope did not name a file beyond ASCII as it is: $out"; fail=1; }
+  mkdir -p "$p/uni/sub/vendor/bin"; printf '<?php echo implode( " ", array_slice( $argv, 1 ) );\n' > "$p/uni/sub/vendor/bin/phpcs"
+  out=$(cd "$p/uni/sub" && rfe lg phpcs 2>&1)
+  case "$out" in *'no PHP files to check'*) echo "FAIL phpcs did not find a changed file in a subfolder: $out"; fail=1 ;; esac
+
   # audit waste --apply: a file that is not UTF-8 comes back byte for byte outside the block it moved, and so does a UTF-8 one with a name beyond ASCII (the
   # pointer line names it in UTF-8), the archive holds each block's own bytes, and a file git does not track is left alone and named
   fn=$(printf '\303\251'); mkdir -p "$p/wl"; git init -q "$p/wl"
@@ -2296,6 +2308,10 @@ EOF
   out=$(cg push -q "$w/vault/Credentials/remote.git" HEAD:refs/heads/main); printf '%s\n' "$out" | grep -q 'no-em-dashes: .* at ok.php:' || { echo "FAIL a push to a remote inside a Credentials folder was checked for keys only: $out"; fail=1; }
   printf "<?php \$k = '%s';\n" "$key" > "$cv/app/sub/CREDENTIALS/key.php"; cg add sub/CREDENTIALS/key.php > /dev/null
   out=$(cg commit -qm key); refused $? || { echo "FAIL the pre-commit hook let a key under Credentials pass, or showed it: $out"; fail=1; }
+  # a diff tool or a text filter from the git settings does not hide the changed lines
+  cg config diff.external 'echo tool'; cg config diff.x.textconv 'echo hidden'; printf '*.php diff=x\n' > "$cv/app/.git/info/attributes"
+  out=$(cg commit -qm key); refused $? || { echo "FAIL a diff tool in the git settings hid a key from the pre-commit hook: $out"; fail=1; }
+  cg config --unset diff.external; cg config --unset diff.x.textconv; rm "$cv/app/.git/info/attributes"
   # no key: the other rules stay out of the folder, and an encrypted credentials file passes
   printf "<?php echo \$_GET['a']; // \342\200\224\n" > "$cv/app/sub/CREDENTIALS/key.php"
   mkdir -p "$cv/app/config/credentials"; printf 'aGVsbG8gd29ybGQ=--c2VjcmV0--dGFn\n' > "$cv/app/config/credentials/x.yml.enc"
@@ -2366,6 +2382,117 @@ EOF
   out=$(asked silent); printf '%s' "$out" | grep -q 'ended without an answer' || { echo "FAIL a Claude Code that ends without an answer: $out"; fail=1; }
   out=$(asked env); printf '%s' "$out" | grep -q '"version":"clean"' || { echo "FAIL the ask kept a parent session's backend: $out"; fail=1; }
   out=$(asked list "$w/no-such-claude"); printf '%s' "$out" | grep -q 'could not be started' || { echo "FAIL a missing Claude Code: $out"; fail=1; }
+  return $fail
+}
+
+# 5.0 full review: the owner's files keep what they hold, and nothing leaves the machine that should not. Each check failed before its
+# fix. Everything runs in a scratch home and Claude folder; no model starts. Returns 1 when a check fails.
+selftest_owner_data() {
+  local tmp="$1" self="$2" fail=0 root d w key rc out x
+  root="$(cd "$(dirname "$self")/.." && pwd)"; d="$tmp/od"
+  mkdir -p "$d/home/.claude/lean-gate/memory/proj" "$d/cfg/lean-gate" "$d/data" "$d/tmp" "$d/proj/docs"; git init -q "$d/proj"
+  w=$(cd "$d" && { pwd -W 2>/dev/null || pwd; })
+  key="ghp_$(printf 'a1B2%.0s' 1 2 3 4 5 6 7 8 9 10)"
+  # od <folder> <command...>: lean-gate in that folder, with the scratch home, Claude folder and data folder
+  od() { local at="$1"; shift; (cd "$at" && env HOME="$w/home" USERPROFILE="$w/home" CLAUDE_CONFIG_DIR="$w/cfg" CLAUDE_PLUGIN_DATA="$w/data" TMPDIR="$w/tmp" TEMP="$w/tmp" TMP="$w/tmp" PATH="${OD_PATH:-$PATH}" node "$root/core/cli.mjs" "$@"); }
+  bad() { echo "FAIL $1"; fail=1; }
+
+  # The sandbox judges what a file says, not only its name: a brief or a named file with a key in it never reaches a helper.
+  printf 'clean\n' > "$d/proj/a.md"; printf 'token %s\n' "$key" > "$d/proj/b.md"
+  printf '%s\n' 'Do the task.' '@file a.md' '@file b.md' > "$d/proj/brief.md"; printf 'Use %s.\n' "$key" > "$d/proj/brief2.md"
+  out=$(od "$d/proj" scan sandbox brief.md "$w/proj" "$w/sb1" 2>&1)
+  [ "$(cd "$d/sb1" && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = './a.md ./brief.md ' ] && printf '%s' "$out" | grep -q '^refused (it holds what looks like a GitHub token): b.md' && ! printf '%s' "$out" | grep -q "$key" \
+    || bad "a file with a key in it was copied for a helper: $(ls "$d/sb1") $out"
+  out=$(od "$d/proj" scan sandbox brief2.md "$w/proj" "$w/sb2" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ -z "$(ls "$d/sb2")" ] || bad "a brief with a key in it was copied for a helper: rc $rc $(ls "$d/sb2") $out"
+
+  # A folder that allows local models only gets no Ollama cloud model, also from a machine file an older version wrote.
+  cat > "$d/cfg/lean-gate/machine.json" <<'EOF'
+{"scanned":"2026-12-18T00:00:00.000Z","signature":"x","found":[],"models":[{"id":"ollama/big:cloud","provider":"ollama","tier":"local","auth":"local"},{"id":"ollama/small:8b","provider":"ollama","tier":"local","auth":"local"}],"proposal":{},"approved":["ollama/big:cloud","ollama/small:8b"],"prefer":{},"trials":{"ollama/big:cloud":{"result":"pass","date":"2026-12-18"},"ollama/small:8b":{"result":"pass","date":"2026-12-18"}},"confirmedTools":[],"demoted":{}}
+EOF
+  out=$(od "$d/proj" scan chain read --local | tr '\t\n' ' ;'); [ "$out" = 'ollama ollama/small:8b;' ] || bad "a cloud model counts as local: $out"
+
+  # A scan takes minutes: what the owner revoked meanwhile stays revoked. (The stand-in for Claude Code revokes it during the scan.)
+  cat > "$d/revoke.mjs" <<'EOF'
+import { readFileSync, writeFileSync } from 'node:fs'
+const file = `${process.env.CLAUDE_CONFIG_DIR}/lean-gate/machine.json`
+const machine = JSON.parse(readFileSync(file, 'utf8'))
+machine.approved = ['ollama/small:8b']
+writeFileSync(file, JSON.stringify(machine))
+EOF
+  (export LEAN_CLAUDE="$w/revoke.mjs" OD_PATH="$(dirname "$(command -v node)")"; od "$d/proj" scan) > "$d/out" 2>&1
+  x=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).approved.join(" ")' "$w/cfg/lean-gate/machine.json")
+  [ "$x" = 'ollama/small:8b' ] || bad "a scan brought back an approval that was revoked while it ran: $x $(cat "$d/out")"
+  # A machine file that cannot be read as JSON is kept aside, not written over.
+  printf '{"approved": ["ollama/small:8b"],,' > "$d/cfg/lean-gate/machine.json"
+  (export LEAN_CLAUDE="$w/none.mjs" OD_PATH="$(dirname "$(command -v node)")"; od "$d/proj" scan) > "$d/out" 2>&1
+  cat "$d/cfg/lean-gate/"machine.json.bad* 2>/dev/null | grep -q 'small:8b"\],,' || bad "a broken machine.json was written over: $(ls "$d/cfg/lean-gate")"
+
+  # Settings that cannot be read do not open the way out: the folder's choice is unknown, so nothing goes to a helper.
+  printf '{"default_mode": "Local",' > "$d/cfg/lean-gate.json"
+  out=$(od "$d/proj" mode scope 2> "$d/err"); [ "$out" = off ] && [ -s "$d/err" ] || bad "a broken lean-gate.json lets work go outside: $out"
+  printf '{"folder_modes": [{"path": "%s", "mode": "Locla"}]}' "$w/proj" > "$d/cfg/lean-gate.json"
+  out=$(od "$d/proj" mode scope 2> /dev/null); [ "$out" = off ] || bad "a folder set to a mode that does not exist lets work go outside: $out"
+  rm -f "$d/cfg/lean-gate.json"; out=$(od "$d/proj" mode scope); [ "$out" = on ] || bad "no settings at all is not the normal scope: $out"
+
+  # The board: a line after one with no line end (the owner's edit) starts on its own line, so no card or verdict is lost.
+  printf '# Board\n\n- 2026-01-01 10:00 | lead | add | D1 | first' > "$d/proj/BOARD.md"
+  (export LEAN_BOARD="$w/proj/BOARD.md"; od "$d/proj" board-cmd add D2 second) > /dev/null
+  [ "$(grep -c '^- 2.* | add | D' "$d/proj/BOARD.md")" = 2 ] || bad "a board line was glued to the one before: $(cat "$d/proj/BOARD.md")"
+
+  # _lean/ settings: a change of one entry leaves a line lean-gate cannot read as it is, and one inside a bad list writes nothing.
+  mkdir -p "$d/ws/_lean"; printf -- '---\nrules.tests-before-done: warn\n---\n' > "$d/ws/_lean/guardrails.md"
+  printf -- '---\nfolder_modes:\n  - {"path": "C:/one", "mode": "Lean"}\n---\n' > "$d/ws/_lean/careful.md"
+  od "$d/ws" settings check > /dev/null 2>&1
+  printf -- '---\nrules.tests-before-done: blokc\n---\n' > "$d/ws/_lean/guardrails.md"
+  od "$d/ws" settings set rules.no-haiku-coding off > "$d/out" 2>&1
+  grep -qx 'rules.tests-before-done: blokc' "$d/ws/_lean/guardrails.md" && grep -q '^rules.no-haiku-coding: "\{0,1\}off' "$d/ws/_lean/guardrails.md" || bad "a settings change rewrote another line: $(cat "$d/ws/_lean/guardrails.md" "$d/out")"
+  printf -- '---\nfolder_modes:\n  - {"path": "C:/two", "mode": "Lean"}\n  - {"path": "C:/three"}\n---\n' > "$d/ws/_lean/careful.md"; cp "$d/ws/_lean/careful.md" "$d/careful.was"
+  od "$d/ws" mode use Lean --path "$w/ws/new" > "$d/out" 2>&1; rc=$?
+  cmp -s "$d/ws/_lean/careful.md" "$d/careful.was" && [ "$rc" != 0 ] || bad "a list with a bad item was written over with older values: rc $rc $(cat "$d/ws/_lean/careful.md" "$d/out")"
+
+  # Memory notes at session end: the plan keeps its CRLF line ends, and one that is not UTF-8 is left alone with the notes still there.
+  printf '# Plan\r\n\r\nText\r\n' > "$d/proj/docs/PLAN.md"; printf -- '- 2026-12-01 [decision] Use SQLite\n' > "$d/home/.claude/lean-gate/memory/proj/notes.md"
+  od "$d/proj" memory-cmd merge --apply > "$d/out" 2>&1
+  grep -q 'Use SQLite' "$d/proj/docs/PLAN.md" && [ "$(tr -cd '\r' < "$d/proj/docs/PLAN.md" | wc -c)" = "$(tr -cd '\n' < "$d/proj/docs/PLAN.md" | wc -c)" ] && ! grep -q 'Use SQLite' "$d/home/.claude/lean-gate/memory/proj/notes.md" \
+    || bad "a memory merge changed the plan's line ends: $(cat -A "$d/proj/docs/PLAN.md") $(cat "$d/out")"
+  printf '# Plan \351\n' > "$d/proj/docs/PLAN.md"; cp "$d/proj/docs/PLAN.md" "$d/plan.was"; printf -- '- 2026-12-02 [decision] Keep bytes\n' > "$d/home/.claude/lean-gate/memory/proj/notes.md"
+  od "$d/proj" memory-cmd merge --apply > "$d/out" 2>&1
+  cmp -s "$d/proj/docs/PLAN.md" "$d/plan.was" && grep -q 'Keep bytes' "$d/home/.claude/lean-gate/memory/proj/notes.md" || bad "a memory merge rewrote a plan that is not UTF-8, or lost the note: $(cat "$d/out")"
+
+  # The settings repo: a key in an older commit stops the push however long the history is.
+  git init -q --bare "$d/remote.git"; od "$d/proj" sync init "$w/remote.git" > /dev/null 2>&1
+  x="$d/cfg/lean-gate/settings-repo"; sr_commit() { git -C "$x" add -A 2> /dev/null && git -C "$x" -c user.name=t -c user.email=t@localhost commit -q -m "$1"; }
+  printf 'k %s\n' "$key" > "$x/note.txt"; sr_commit one; rm "$x/note.txt"; head -c 3000000 /dev/zero | tr '\0' x | fold -w 100 > "$x/big.txt"; sr_commit two
+  out=$(od "$d/proj" sync push 2>&1); printf '%s' "$out" | grep -q 'refused, a commit not published yet holds a GitHub token' || bad "a key in a long history is not seen before a push: $(printf '%s' "$out" | head -n 3)"
+  # ... and settings that could not be applied are applied by the next pull, not forgotten.
+  rm -rf "$x"; git init -q "$d/up"; printf '{"mode": "warn"}\n' > "$d/up/settings.json"
+  up() { git -C "$d/up" add -A 2> /dev/null && git -C "$d/up" -c user.name=t -c user.email=t@localhost commit -q -m "$1"; }
+  up one; od "$d/proj" sync init "$w/up" > /dev/null 2>&1; printf '{"mode": "block"}\n' > "$d/up/settings.json"; up two
+  printf '{"mode": "warn",' > "$d/cfg/lean-gate.json"; od "$d/proj" sync pull > "$d/out" 2>&1
+  printf '{"mode": "warn"}\n' > "$d/cfg/lean-gate.json"
+  # (A pull stops git after 10 seconds, which a busy machine can need: then again.)
+  for rc in 1 2 3; do od "$d/proj" sync pull > "$d/out2" 2>&1; cat "$d/out2" >> "$d/out"; grep -q 'timed out' "$d/out2" || break; done
+  grep -q '"mode": "block"' "$d/cfg/lean-gate.json" || bad "settings that could not be applied were forgotten: $(cat "$d/cfg/lean-gate.json" "$d/out")"
+  # ... and so are those of a pull that was cut off when the new commits were in already (here by a slow hook).
+  printf '#!/bin/sh\nsleep 12\n' > "$x/.git/hooks/post-merge"; chmod +x "$x/.git/hooks/post-merge"; printf '{"mode": "off"}\n' > "$d/up/settings.json"; up three
+  od "$d/proj" sync pull > "$d/out" 2>&1; rm -f "$x/.git/hooks/post-merge"; od "$d/proj" sync pull >> "$d/out" 2>&1
+  grep -q '"mode": "off"' "$d/cfg/lean-gate.json" || bad "the settings of a pull that was cut off were forgotten: $(cat "$d/cfg/lean-gate.json" "$d/out")"
+
+  # The move into the vault stops at a note it cannot read as UTF-8: rewriting it would change the owner's text.
+  mkdir -p "$d/vault/.obsidian"; printf '# Rules \351\n\n- Keep it.\n' > "$d/vault/RULES.md"; cp "$d/vault/RULES.md" "$d/rules.was"
+  od "$d/vault" move-to-vault --path "$w/vault" --apply > "$d/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] && grep -q 'RULES.md' "$d/out" && cmp -s "$d/vault/RULES.md" "$d/rules.was" && [ ! -e "$d/vault/_lean" ] || bad "the move into the vault went on with a file that is not UTF-8: rc $rc $(ls "$d/vault") $(head -n 5 "$d/out")"
+
+  # A run where no helper answers leaves the answer file that was there.
+  sw_world "$d/sw" jobs; mkdir -p "$d/sw/proj"; git init -q "$d/sw/proj"; printf 'Do it.\n' > "$d/sw/proj/brief.md"; printf 'an earlier answer\n' > "$d/sw/proj/out.md"
+  (cd "$d/sw/proj" && sw_env "$d/sw" && export SW_SILENT=ollama/qwen3:8b LEAN_BOARD="$d/sw/proj/BOARD.md" && node "$root/core/cli.mjs" delegate run brief.md out.md read) > "$d/out" 2>&1; rc=$?
+  [ "$rc" = 3 ] && [ "$(cat "$d/sw/proj/out.md")" = 'an earlier answer' ] || bad "a run without an answer emptied the answer file: rc $rc [$(cat "$d/sw/proj/out.md")]"
+
+  # Skill sets: one that is there twice is left where it is, and the others still move.
+  mkdir -p "$d/skills/wp-a" "$d/skills-off/wp/wp-a" "$d/skills-off/wp/wp-b"; printf 'mine\n' > "$d/skills/wp-a/SKILL.md"; printf 'old\n' > "$d/skills-off/wp/wp-a/SKILL.md"
+  (export LEAN_SKILLS="$w/skills" LEAN_SKILLS_OFF="$w/skills-off"; od "$d/proj" pack on wp) > "$d/out" 2>&1; rc=$?
+  [ "$rc" = 0 ] && [ -d "$d/skills/wp-b" ] && [ "$(cat "$d/skills/wp-a/SKILL.md")" = mine ] && [ -e "$d/skills-off/wp/wp-a/SKILL.md" ] || bad "a skill that is there twice stopped the rest: rc $rc $(cat "$d/out" | head -n 3)"
   return $fail
 }
 

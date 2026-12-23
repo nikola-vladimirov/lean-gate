@@ -396,7 +396,7 @@ export function releaseDeps(context, timeout = AUDIT_MS) {
     }
     const counts = audit.counts(result.text)
     if (counts === undefined) {
-      console.log(`deps: could not read the ${audit.tool} audit output`)
+      console.log(`deps: the ${audit.tool} audit gave no counts, so it says nothing about the dependencies${/ENOLOCK/.test(result.text) ? ' (it needs a lockfile)' : ''}`)
       bad = true
       continue
     }
@@ -487,6 +487,9 @@ function changedSince(version, root) {
     .sort(byteCompare)
 }
 
+// Why a step had no file to look at: before the first release there is nothing to compare with, and then nothing was checked.
+const noFiles = (version, root, what) => (lastTag(version, root) === '' ? `no release tag yet, so no file was checked by this step (${what})` : 'nothing changed since the last tag')
+
 // The files a check or a review may open: none in a folder named Credentials. The folders left out are named, so their code is
 // not taken as checked.
 function openable(files, root) {
@@ -560,7 +563,7 @@ async function releaseStep(step, version, target, ack, root, claudeDir) {
   if (step === 'checks') {
     const files = changedSince(version, root)
     if (files.length === 0) {
-      console.log('checks: no files changed since the last tag')
+      console.log(`checks: ${noFiles(version, root, 'lean-gate checks deep <files> checks them')}`)
       return 0
     }
     process.exitCode = 0
@@ -600,7 +603,7 @@ async function releaseStep(step, version, target, ack, root, claudeDir) {
     }
     const files = openable(changedSince(version, root).filter(name => /\.(php|js)$/.test(name)), root)
     if (files.length === 0) {
-      console.log(`${step}: no PHP or JS changed since the last tag`)
+      console.log(`${step}: ${noFiles(version, root, `lean-gate audit ${step.slice('audit-'.length)} . reads them all`)}`)
       return 0
     }
     const { text: out, ran } = auditOutput(step.slice('audit-'.length), files)
@@ -788,7 +791,8 @@ function changedFiles(root) {
   const files = []
   for (const args of [['diff', '--name-only', 'HEAD'], ['ls-files', '--others', '--exclude-standard']]) {
     try {
-      const text = execFileSync(GIT, args, {
+      // quotepath off: a name with a letter beyond ASCII comes as it is on disk, else no file is found under it.
+      const text = execFileSync(GIT, ['-c', 'core.quotepath=off', ...args], {
         cwd: root,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
@@ -848,7 +852,7 @@ function executeCheck(root, found, argv) {
     })
     return { ok: true }
   } catch (error) {
-    return { ok: false, stdout: output(error?.stdout), stderr: output(error?.stderr) }
+    return { ok: false, stdout: output(error?.stdout), stderr: output(error?.stderr) || output(error?.message) }
   }
 }
 

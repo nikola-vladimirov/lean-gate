@@ -223,8 +223,11 @@ export function npmAuditCounts(json) {
         const v = j.metadata?.vulnerabilities;
         if (v !== undefined)
             return { critical: v.critical ?? 0, high: v.high ?? 0, other: (v.moderate ?? 0) + (v.low ?? 0) + (v.info ?? 0) };
+        // An answer with neither is npm saying why it did not audit (no lockfile, no network), never a clean audit.
+        if (j.advisories === undefined)
+            return undefined;
         const out = { critical: 0, high: 0, other: 0 };
-        for (const a of Object.values(j.advisories ?? {})) {
+        for (const a of Object.values(j.advisories)) {
             if (a.severity === 'critical')
                 out.critical++;
             else if (a.severity === 'high')
@@ -243,7 +246,9 @@ export function composerAuditCounts(json) {
     try {
         const j = JSON.parse(json);
         const out = { critical: 0, high: 0, other: 0 };
-        const lists = Array.isArray(j.advisories) ? [] : Object.values(j.advisories ?? {});
+        if (j.advisories === undefined)
+            return undefined;
+        const lists = Array.isArray(j.advisories) ? [] : Object.values(j.advisories);
         for (const list of lists) {
             for (const a of list) {
                 const s = (a.severity ?? '').toLowerCase();

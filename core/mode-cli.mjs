@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import * as os from 'node:os'
 import * as M from './dist/modes.js'
 import { isLevel } from './dist/rules.js'
+import { replaceFile } from './shell-helpers.mjs'
 import { globalWithLean, writeSettings } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
@@ -83,9 +84,7 @@ function writeGlobal(paths, before, after) {
     fs.copyFileSync(paths.globalFile, backup)
   }
   fs.mkdirSync(slash(path.dirname(paths.globalFile)), { recursive: true })
-  const temporary = `${paths.globalFile}.lean-gate-tmp`
-  fs.writeFileSync(temporary, `${JSON.stringify(done.json, null, 2)}\n`, 'utf8')
-  fs.renameSync(temporary, paths.globalFile)
+  replaceFile(paths.globalFile, `${JSON.stringify(done.json, null, 2)}\n`)
   return true
 }
 
@@ -160,11 +159,26 @@ async function showMode(paths, folder) {
   for (const problem of choice.problems) console.log(`problem: ${problem}`)
 }
 
+// What a folder's work may use outside. When the owner's choice cannot be read (a broken lean-gate.json, a mode that does not exist)
+// nothing goes outside: their choice may have been to keep it here.
 async function showScope(paths, folder) {
+  let whole = !fs.existsSync(paths.globalFile)
+  try {
+    whole ||= isObject(JSON.parse(read(paths.globalFile) ?? ''))
+  } catch {
+    // said below
+  }
+  if (!whole) {
+    console.error('lean-gate: lean-gate.json is not a JSON object, so no work goes to helpers outside; fix it by hand first')
+    console.log('off')
+    return
+  }
   const settings = globalWithLean(readGlobal(paths.globalFile), folder)
   const remote = await M.findRemote(read, folder)
   const choice = M.resolveMode(settings, { remote, dir: folder })
-  console.log(choice.mode === undefined ? 'on' : choice.mode.scope)
+  const unknown = choice.mode === undefined && choice.problems.length > 0
+  if (unknown) console.error(`lean-gate: ${choice.problems.join('; ')}, so no work goes to helpers outside`)
+  console.log(choice.mode?.scope ?? (unknown ? 'off' : 'on'))
 }
 
 function listModes(paths) {

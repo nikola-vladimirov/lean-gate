@@ -3,7 +3,7 @@
 // `claude plugin test .` may not, so they run under plain node (`npm test` in obsidian/, through io-check.mjs). Not a *.test.ts.
 /* eslint-disable security/detect-non-literal-fs-filename -- only the scratch folders made here */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -197,6 +197,10 @@ test('server: a command runs only after the owner agreed to it, each time, exact
   // hidden characters and a folder outside the chat's folder and the vault are refused before anything is asked
   assert.match((await tool(spec, 'run_in_terminal', { command: 'echo a\u202eb' })).text, /invisible/)
   assert.match((await tool(spec, 'run_in_terminal', { command: 'echo x', cwd: s.dir })).text, /inside/)
+  // nor in a Credentials folder, which lean-gate never opens
+  mkdirSync(join(s.chat, 'credentials'))
+  assert.match((await tool(spec, 'run_in_terminal', { command: 'dir', cwd: 'credentials' })).text, /Credentials folder/)
+  assert.match((await tool(spec, 'start_session', { title: 't', prompt: 'p', cwd: 'credentials' })).text, /Credentials folder/)
   assert.equal(s.asked.length, 3)
   await s.server.stop()
 })
@@ -263,7 +267,11 @@ test('server: a released chat loses its token at once, and the last one closes t
 
 test('terminal: the shell gets the command whole, with no key variables, and a tab runs it only once', () => {
   const win = shellLaunch('win32', "Write-Output 'it''s \u2019here\u2019'", { ticket: 'C:\\t\\x', interactive: true })
-  assert.equal(win.executable, 'powershell.exe')
+  // the system's own, by its full path: a program of that name in the run's folder would be found first
+  assert.match(win.executable, /^[A-Z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i)
+  // the longest command the tool takes still fits in what Windows lets a program be started with
+  const long = shellLaunch('win32', "'".repeat(8000), { ticket: 'C:\\t\\x', interactive: true })
+  assert.ok([long.executable, ...long.args].join(' ').length < 32_000)
   assert.ok(!win.args.includes('-NonInteractive'))
   const script = Buffer.from(win.args.at(-1) ?? '', 'base64').toString('utf16le')
   assert.ok(script.includes("Test-Path -LiteralPath 'C:\\t\\x'"))
@@ -302,6 +310,15 @@ test('terminal: without the Terminal plugin a run stays in the background, is re
   assert.doesNotMatch(done.text, /CLIXML|<Objs/)
   assert.equal(await tools.read('b', first.id, 10), undefined)
   assert.deepEqual(tools.list('b'), [])
+  // a program named as the shell in the run's own folder is not the one that starts
+  if (win) {
+    const dir = mkdtempSync(join(tmpdir(), 'lean-gate-tools-'))
+    copyFileSync('C:/Windows/System32/whoami.exe', join(dir, 'powershell.exe'))
+    delete process.env.NoDefaultCurrentDirectoryInExePath
+    const planted = await tools.run('a', { cwd: dir, title: 'planted', command: 'Write-Output real' })
+    await until(async () => (await read(planted.id)).info.state !== 'running')
+    assert.match((await read(planted.id)).text, /^real$/m)
+  }
   const long = await tools.run('a', {
     cwd: process.cwd(),
     title: 'long',

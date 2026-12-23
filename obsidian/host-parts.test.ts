@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
-import type { Chat, ChatAgent } from './chat-types'
+import type { Chat, ChatAgent, ChatEvent } from './chat-types'
 import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, MAX_UNSENT, capOf, configOf, configWords, endedNote, gated, keyId, mergeImported, nextPreferred, noted, noteSent, noteUnsent, poolName, prefKey, readChat, readLimits, sideRequest, withCap, withConfig, withinFolder, withoutConfig } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
@@ -419,6 +419,30 @@ test('host: what a chat was not told goes in front of its next prompt, and stays
   await chat.send('hello')
   await chat.send('again')
   expect(sent).toEqual(['note one\nnote two\n\nhello', 'again'])
+})
+
+test('host: what a chat was not told is kept for the next prompt when the turn fails, whichever way', async () => {
+  for (const [end, kept] of [
+    [{ kind: 'error', message: 'overloaded' }, true],
+    [{ kind: 'limit-hit', message: 'The limit is reached.' }, true],
+    [{ kind: 'exit', code: 1, stderr: '' }, true],
+    [{ kind: 'done', stop: 'end_turn' }, false],
+  ] as [ChatEvent, boolean][]) {
+    const heard = new Set<(e: ChatEvent) => void>()
+    const inner = {
+      send: async () => {
+        for (const f of heard) f(end)
+      },
+      on: (f: (e: ChatEvent) => void) => {
+        heard.add(f)
+        return () => heard.delete(f)
+      },
+    } as unknown as Chat
+    let waiting = ['note one']
+    await noted(inner, () => waiting.splice(0), lines => { waiting = [...lines, ...waiting] }).send('hello')
+    expect(waiting).toEqual(kept ? ['note one'] : [])
+    expect(heard.size).toBe(0)
+  }
 })
 
 test('host: a side session needs a title and a prompt, and its title is one short line', () => {

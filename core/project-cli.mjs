@@ -16,7 +16,7 @@ import { isPlaceholder, placeholderTitle } from './dist/placeholders.js'
 import * as R from './dist/projectsmd.js'
 import { PACK_NAME } from './dist/rules.js'
 import { twoReadCheck } from './dist/tworead.js'
-import { projectRegistry } from './shell-helpers.mjs'
+import { projectRegistry, readStrict, replaceFile } from './shell-helpers.mjs'
 import { globalWithLean, sharedFor, writeSettings } from './vault-cli.mjs'
 import { templateLine } from './templates-cli.mjs'
 
@@ -125,7 +125,15 @@ async function gather(dir, paths) {
 }
 
 // A backup of the old file, then a temp file and a rename, as lean-gate mode writes the global file.
+// One that is there and cannot be read as UTF-8 is left as it is: the new text was made from what was read, so it would lose the rest.
 function writeFile(file, text, backups) {
+  if (fs.existsSync(file)) {
+    try {
+      readStrict(file)
+    } catch {
+      throw new Error(`${file} cannot be read as UTF-8 text, so it is left as it is`)
+    }
+  }
   let backup
   if (backups !== undefined && fs.existsSync(file)) {
     fs.mkdirSync(backups, { recursive: true })
@@ -136,9 +144,7 @@ function writeFile(file, text, backups) {
     fs.copyFileSync(file, backup)
   }
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  const temporary = `${file}.lean-gate-tmp`
-  fs.writeFileSync(temporary, text, 'utf8')
-  fs.renameSync(temporary, file)
+  replaceFile(file, text)
   return backup
 }
 

@@ -7,6 +7,8 @@ import { fileURLToPath, URL } from 'node:url';
 import * as S from './dist/scan.js';
 import * as R from './dist/runners.js';
 import * as G from './dist/stages.js';
+import { secretKind } from './dist/rules.js';
+import { replaceFile } from './shell-helpers.mjs';
 import { globalWithLean, sharedFor, sharedReal } from './vault-cli.mjs';
 
 const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -51,9 +53,8 @@ function parseJson(text) {
   }
 }
 
-function record(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const record = value => (isRecord(value) ? value : {});
 
 function isFile(file) {
   try {
@@ -122,7 +123,8 @@ function pathHits(command) {
   const hits = [];
   const folders = (process.env.PATH || '').split(isWindows ? ';' : ':');
   for (const folder of folders) {
-    if (!folder) continue;
+    // Never the folder the command runs in ('.' in the PATH): a program there came with a repo.
+    if (!path.isAbsolute(folder)) continue;
     const file = executable(folder, command);
     if (!file) continue;
     if (slash(file).toLowerCase().includes('/windowsapps/')) continue;
@@ -436,7 +438,7 @@ function findModels(found, home, claudeDir, claude) {
     if (call === undefined) continue;
     const output = run(process.execPath, call.args, 6000, call.env);
     for (const id of (output ?? '').replace(/\r/g, '').split('\n').map(s => s.trim()).filter(s => /^[\w.:/@-]{1,120}$/.test(s))) {
-      const local = R.isLocal(r);
+      const local = R.modelIsLocal(r, id);
       models.push({ id: `${name}/${id}`, provider: name, tier: local ? 'local' : 'pay', auth: local ? 'local' : 'remote' });
     }
   }
@@ -460,15 +462,15 @@ function findModels(found, home, claudeDir, claude) {
 }
 
 function saveMachine(file, machine) {
+  // One that is there but is no JSON object (or cannot be read) is kept aside first: it may still hold the owner's approvals.
+  if (fs.existsSync(file) && !isRecord(parseJson(readText(file)))) fs.copyFileSync(file, `${file}.bad-${Date.now()}`, fs.constants.COPYFILE_EXCL);
   const normalized = {
     ...machine,
     found: machine.found.map(tool => ({ ...tool, path: slash(tool.path) })),
   };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   // A temp file and a rename: a crash mid-write must not lose the approvals and trials.
-  const temporary = `${file}.lean-gate-tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
-  fs.renameSync(temporary, file);
+  replaceFile(file, `${JSON.stringify(normalized, null, 2)}\n`);
 }
 
 function proposalLine(machine) {
@@ -565,6 +567,16 @@ function briefSource(briefFile, realProject, listed) {
   return { real };
 }
 
+// The kind of key a file holds, or undefined. Its bytes are read one by one and the zeros left out, so a UTF-16 file counts too; one that
+// cannot be read is not copied either.
+function secretIn(file) {
+  try {
+    return secretKind(fs.readFileSync(file, 'latin1').replaceAll('\0', ''));
+  } catch {
+    return 'something that cannot be read';
+  }
+}
+
 function makeSandbox(briefFile, projectDir, sandboxDir) {
   const project = path.resolve(projectDir);
   const sandbox = path.resolve(sandboxDir);
@@ -595,6 +607,11 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
     err(`no brief at ${slash(briefFile)}`);
     return exit(1);
   }
+  const inBrief = secretIn(source.real);
+  if (inBrief !== undefined) {
+    err(`refused (it holds what looks like ${inBrief}): ${slash(briefFile)}`);
+    return exit(1);
+  }
   fs.writeFileSync(path.join(sandbox, 'brief.md'), brief, 'utf8');
 
   let copied = 0;
@@ -620,6 +637,11 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
       if (real.rel === undefined || S.denied(real.rel)) {
         if (real.problem === 'missing') out(`missing: ${display}`);
         else err(`refused (shared data${real.problem === undefined ? '' : `: ${real.problem}`}): ${display}`);
+        continue;
+      }
+      const secret = secretIn(shared);
+      if (secret !== undefined) {
+        err(`refused (it holds what looks like ${secret}): ${display}`);
         continue;
       }
       const target = path.join(sandbox, real.rel);
@@ -655,6 +677,12 @@ function makeSandbox(briefFile, projectDir, sandboxDir) {
     const realRelative = path.relative(realProject, real);
     if (realRelative.startsWith('..') || path.isAbsolute(realRelative) || S.denied(slash(realRelative)) || !G.sharedAllowed(slash(realRelative), listed)) {
       err(`refused (secret or outside the project): ${display}`);
+      continue;
+    }
+
+    const secret = secretIn(source);
+    if (secret !== undefined) {
+      err(`refused (it holds what looks like ${secret}): ${display}`);
       continue;
     }
 
@@ -738,13 +766,15 @@ export async function runScan(args = []) {
     const models = allModels.filter(model => model.tier !== 'pay');
     const payLeftOut = allModels.length - models.length;
     const signature = S.signature(found, models);
+    // The scan took a while: what the owner approved, revoked or confirmed meanwhile is read again, and stays.
+    const now = S.parseMachine(readText(machineFile));
     const next = {
-      ...machine,
+      ...now,
       scanned: new Date().toISOString(),
       signature,
       found,
       models,
-      proposal: S.propose(models, rows, machine.demoted),
+      proposal: S.propose(models, rows, now.demoted),
       claude,
     };
 

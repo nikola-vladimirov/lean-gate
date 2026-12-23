@@ -2,10 +2,10 @@
 // and turns what it says into ChatEvents (the mapping itself is in chat-map.ts). One program and one session per chat. What only one
 // agent offers is optional, so any ACP agent works. A program is never started through a shell, the environment is the one the
 // caller built, and no value of it is ever logged.
-import { execFile, spawn, type ChildProcess } from 'child_process'
+import { spawn, type ChildProcess } from 'child_process'
 import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'fs/promises'
 import { homedir } from 'os'
-import { dirname, isAbsolute, join } from 'path'
+import { dirname, isAbsolute } from 'path'
 import { Readable, Writable } from 'stream'
 import {
   PROTOCOL_VERSION,
@@ -32,6 +32,7 @@ import {
   changed,
   claudeCodeOf,
   contentOf,
+  costEvent,
   errorText,
   insideRoot,
   launchFor,
@@ -55,7 +56,7 @@ import {
 } from './chat-map'
 import type { Answers, Attachment, Caps, Chat, ChatAgent, ChatEvent, Engine, SessionRow, StartOptions } from './chat-types'
 import { isSecretPath } from './lean'
-import { isFile, readHead } from './run'
+import { isFile, readHead, killTree } from './run'
 
 const WIN = process.platform === 'win32'
 // How long each step may take before the agent counts as not answering. A turn has no limit: the owner stops it.
@@ -94,22 +95,6 @@ interface Proc {
   child: ChildProcess
   conn: ClientConnection
   stderr: () => string
-}
-
-// Ends the program and the programs it started. On Windows killing a process leaves its children running, so the system's own
-// taskkill ends the whole tree.
-// shortcut: elsewhere only the program itself is killed, its children end when its input does; use a process group if that is not enough.
-function killTree(child: ChildProcess): void {
-  const pid = child.pid
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
-  if (!WIN) {
-    child.kill('SIGKILL')
-    return
-  }
-  // security-ok: the system's own taskkill with an argument array; the process id is a number from our own child
-  execFile(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, error => {
-    if (error !== null) child.kill()
-  })
 }
 
 async function launch(agent: ChatAgent, env: Record<string, string>): Promise<{ file: string; args: string[] }> {
@@ -263,12 +248,19 @@ class AcpChat implements Chat {
     } catch (error) {
       const said = chat.proc?.stderr() ?? ''
       chat.kill()
-      // A tool server's token must not come back in an error the owner reads, whatever the agent echoed.
-      const secrets = (o.mcp ?? []).flatMap(m => Object.values(m.headers)).flatMap(v => [v, v.split(' ').at(-1) ?? '']).filter(v => v.length >= 8)
-      const why = secrets.reduce((text, v) => text.split(v).join('[hidden]'), startProblem(o.agent.name, error, said))
-      throw new Error(why, secrets.length > 0 ? undefined : { cause: error })
+      const why = startProblem(o.agent.name, error, said)
+      const shown = chat.masked(why)
+      throw new Error(shown, shown === why ? { cause: error } : undefined)
     }
     return chat
+  }
+
+  // What the agent printed, without the secrets it was given: a tool server's token and, when the API key pays, the key.
+  private masked(text: string): string {
+    const { o } = this
+    const tokens = (o.mcp ?? []).flatMap(m => Object.values(m.headers)).flatMap(v => [v, v.split(' ').at(-1) ?? ''])
+    const keys = o.pool === 'api' ? Object.entries(o.env).flatMap(([name, v]) => (o.agent.keyVars.includes(name) ? [v] : [])) : []
+    return [...tokens, ...keys].filter(v => v.length >= 8).reduce((s, v) => s.split(v).join('[hidden]'), text)
   }
 
   private get agent(): ClientConnection['agent'] {
@@ -278,10 +270,12 @@ class AcpChat implements Chat {
 
   private async init(): Promise<void> {
     const { o } = this
+    // Known before anything is waited for, so stopping everything stops this one too.
+    this.live.add(this)
     await checkFolder(o.cwd)
     const plan = await launch(o.agent, o.env)
+    if (this.closed) throw new Error('the chat was closed')
     this.proc = startProcess(plan, o.env, o.cwd, this.app(), code => this.onEnd(code))
-    this.live.add(this)
     const init = await this.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT }, within(WAIT.init))
     if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error(`it speaks ACP version ${String(init.protocolVersion)}, and this plugin speaks ${PROTOCOL_VERSION}`)
     this.caps = capsOf(init)
@@ -435,8 +429,9 @@ class AcpChat implements Chat {
       for (const e of turnDone(this.map, response)) this.emit(e)
     } catch (error) {
       const events = turnFailed(this.map, error)
-      // A program that ended says so in its exit event, and a chat the pane closed has no one to tell: neither is an error.
-      if (!this.exited && !this.closed) for (const e of events) this.emit(e)
+      // A program that ended says so in its exit event, and a chat the pane closed has no one to tell: neither is an error. What the
+      // turn cost is always told: the ledger and the daily limit count it.
+      for (const e of events) if (e.kind === 'cost' || (!this.exited && !this.closed)) this.emit(e)
       if (events.some(e => e.kind === 'limit-hit')) void this.refreshLimits()
     } finally {
       // The turn is over: what it still asked is answered. A subagent's own questions stay, it may go on in the background.
@@ -561,6 +556,8 @@ class AcpChat implements Chat {
     this.closed = true
     this.live.delete(this)
     this.withdrawAll()
+    // Now, not when the turn's promise fails: the plugin saves the ledger right after this.
+    for (const e of costEvent(this.map, undefined)) this.emit(e)
     if (this.killTimer !== undefined) clearTimeout(this.killTimer)
     this.proc?.conn.close()
     if (this.proc !== undefined) killTree(this.proc.child)
@@ -573,7 +570,7 @@ class AcpChat implements Chat {
     this.withdrawAll()
     this.proc?.conn.close()
     this.live.delete(this)
-    this.emit({ kind: 'exit', code, stderr: this.proc?.stderr() ?? '' })
+    this.emit({ kind: 'exit', code, stderr: this.masked(this.proc?.stderr() ?? '') })
   }
 }
 

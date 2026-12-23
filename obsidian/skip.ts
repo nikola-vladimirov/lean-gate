@@ -126,10 +126,14 @@ function byName(path: string, folders: ReadonlySet<string>): boolean | undefined
   return KEPT.test(name) ? false : undefined
 }
 
-// Whether Obsidian is not told about this file or folder. What it knows already it goes on following, and what it writes itself
-// (with the folders on the way) it looks for afterwards, even inside a named folder.
+// What Obsidian knows already it goes on following, and what it writes itself (with the folders on the way) it looks for
+// afterwards, even inside a named folder.
+const followed = (a: Pick<Listing, 'files'>, path: string, written: ReadonlySet<string>): boolean =>
+  Object.hasOwn(a.files, path) || [...written].some(w => w === path || w.startsWith(`${path}/`))
+
+// Whether Obsidian is not told about this file or folder.
 async function leftOut(a: Listing, real: string, path: string, folders: ReadonlySet<string>, written: ReadonlySet<string>): Promise<boolean> {
-  if (Object.hasOwn(a.files, path) || [...written].some(w => w === path || w.startsWith(`${path}/`))) return false
+  if (followed(a, path, written)) return false
   const known = byName(path, folders)
   if (known !== undefined) return known
   // A folder is entered whatever its name looks like (a dot in it, no extension), unless it is one of the named ones.
@@ -281,6 +285,18 @@ export function startSkip(
         written.delete(path)
       }
     }),
+    // A change on disk inside a named folder: for a folder it does not know, Obsidian lists every folder above it, for each file,
+    // in the one queue its own saves wait in. An npm install would hold it up for minutes. Names with a dot in front (its own
+    // settings folder) stay its business.
+    ...(typeof (adapter as { reconcileFile?: unknown }).reconcileFile !== 'function'
+      ? []
+      : [
+          hook(adapter, 'reconcileFile', async (next, args) => {
+            const path = String(args[1])
+            if (!/(^|\/)\./.test(path) && byName(path, folders) === true && !followed(adapter, path, written) && (await allowed)) return
+            return next(...args)
+          }),
+        ]),
     hook(adapter, 'reconcileFileInternal', async (next, args, self) => {
       const [real, path] = args as [string, string]
       try {

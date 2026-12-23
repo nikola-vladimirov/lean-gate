@@ -375,16 +375,27 @@ export const gated = (chat: Chat, check: () => void): Chat =>
     await chat.send(text, images)
   })
 
-// Lines waiting for a chat (a side session that ended its turn) go in front of its next prompt. A send that is refused puts them back.
+// Lines waiting for a chat (a side session that ended its turn) go in front of its next prompt. A send that is refused puts them back,
+// and so does a turn that fails, which the send itself does not say: the agent may never have read them.
 // Not an async function: the engine says 'busy' inside send, and the pane looks for that as soon as send returns.
 export const noted = (chat: Chat, take: () => string[], keep: (lines: string[]) => void): Chat =>
   sendingThrough(chat, (text, images) => {
     const lines = take()
     if (lines.length === 0) return chat.send(text, images)
-    return chat.send(`${lines.join('\n')}\n\n${text}`, images).catch((error: unknown) => {
-      keep(lines)
-      throw error
+    let failed = false
+    const off = chat.on(e => {
+      if (e.kind === 'error' || e.kind === 'limit-hit' || e.kind === 'exit') failed = true
     })
+    return chat
+      .send(`${lines.join('\n')}\n\n${text}`, images)
+      .catch((error: unknown) => {
+        failed = true
+        throw error
+      })
+      .finally(() => {
+        off()
+        if (failed) keep(lines)
+      })
   })
 
 // ---- Side sessions: what a chat may ask for, and what it is told

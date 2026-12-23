@@ -83,7 +83,9 @@ export function boardAppend(verb, id, text, file = boardFile()) {
     if (/^- [0-9]/.test(line) && f[1] === who && f[3] === id) last = line.replace(/^- [^|]* \| /, '')
   }
   if (last === `${who} | ${verb} | ${id} | ${body}`) return false
-  appendFileSync(file, `- ${stamp(new Date())} | ${who} | ${verb} | ${id} | ${body}\n`)
+  // A board whose last line has no line end (the owner's edit) gets one first, or this line would be part of that one and be lost.
+  const before = read(file) ?? ''
+  appendFileSync(file, `${before === '' || before.endsWith('\n') ? '' : '\n'}- ${stamp(new Date())} | ${who} | ${verb} | ${id} | ${body}\n`)
   return true
 }
 

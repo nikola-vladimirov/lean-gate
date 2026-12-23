@@ -256,8 +256,10 @@ export function pathCommand(dir: string, backupFile: string, win: boolean): stri
   const w = (p: string) => p.replace(/\//g, '\\')
   return [
     `$p = [string][Environment]::GetEnvironmentVariable('Path', 'User')`,
-    `[IO.File]::WriteAllText(${psQuote(w(backupFile))}, $p)`,
-    `[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + ${psQuote(w(dir))}), 'User')`,
+    // PowerShell goes on after an error, so the PATH changes only when the save is there. A second run keeps the first save.
+    `[void][IO.Directory]::CreateDirectory(${psQuote(w(backupFile.slice(0, backupFile.lastIndexOf('/'))))})`,
+    `if (-not [IO.File]::Exists(${psQuote(w(backupFile))})) { [IO.File]::WriteAllText(${psQuote(w(backupFile))}, $p) }`,
+    `if ([IO.File]::Exists(${psQuote(w(backupFile))})) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + ${psQuote(w(dir))}), 'User') }`,
   ].join('; ')
 }
 

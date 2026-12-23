@@ -38,6 +38,8 @@ export async function runReviewScope(args) {
   const cards = cardCodes(linesOf(git(['log', '--format=%s', `${lastc}..HEAD`]).stdout))
   if (cards !== '') out.push(`Cards in this release: ${cards}`)
   out.push(`Changed since ${last}:`)
-  const changed = new Set([...linesOf(git(['diff', '--name-only', lastc, '--']).stdout), ...linesOf(git(['ls-files', '--others', '--exclude-standard']).stdout)])
+  const changed = new Set([['diff', '--name-only', lastc, '--'], ['ls-files', '--others', '--exclude-standard']]
+    // Every name from the top of the repo and as it is on disk (a letter beyond ASCII comes quoted otherwise).
+    .flatMap(list => linesOf(git(['-c', 'core.quotepath=off', ...list], top).stdout)))
   printLines([...out, ...[...changed].sort(byteCompare).map(file => `  ${file}`)])
 }

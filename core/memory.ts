@@ -11,11 +11,12 @@ export const DECISIONS_HEADING = '## Decisions from lean-gate memory'
 export const STATE_HEADING = '## Latest lean-gate memory state'
 
 // The text with `heading`'s section given these lines: appended to its body, or its body replaced; a new section at the end
-// when the heading is not there. A section runs to the next heading of the same or a higher level.
+// when the heading is not there. A section runs to the next heading of the same or a higher level. A CRLF file stays one.
 export function upsertSection(text: string, heading: string, lines: string[], mode: 'append' | 'replace'): string {
   const all = text.replace(/\r/g, '').split('\n')
+  const own = (out: string) => (text.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out)
   const start = all.findIndex(l => l.trim() === heading)
-  if (start < 0) return `${text.replace(/\s*$/, '')}\n\n${heading}\n\n${lines.join('\n')}\n`
+  if (start < 0) return own(`${all.join('\n').replace(/\s*$/, '')}\n\n${heading}\n\n${lines.join('\n')}\n`)
   const level = /^#+/.exec(heading)?.[0].length ?? 2
   let end = all.length
   for (let i = start + 1; i < all.length; i++) {
@@ -26,7 +27,7 @@ export function upsertSection(text: string, heading: string, lines: string[], mo
   while (body.length > 0 && (body[body.length - 1] ?? '').trim() === '') body.pop()
   const kept = mode === 'append' ? body : []
   const next = [...kept.length === 0 ? [''] : kept, ...lines, ...(end < all.length ? [''] : [])]
-  return [...all.slice(0, start + 1), ...next, ...all.slice(end)].join('\n').replace(/\n*$/, '\n')
+  return own([...all.slice(0, start + 1), ...next, ...all.slice(end)].join('\n').replace(/\n*$/, '\n'))
 }
 
 // D26 at session end: decision notes join the plan's decision section, the newest state note replaces the state section, and

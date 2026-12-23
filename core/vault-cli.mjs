@@ -10,7 +10,7 @@ import * as L from './dist/leanfile.js'
 import { applyVault, planLines, planVault, readSources, undoVault } from './dist/migrate-vault.js'
 import * as V from './dist/vault.js'
 import * as G from './dist/stages.js'
-import { claudeDir, createIfMissing, editFile, findVault, gateNorm, homeDir, inCredentials, registeredProjects, replaceFile } from './shell-helpers.mjs'
+import { claudeDir, createIfMissing, editFile, findVault, gateNorm, homeDir, inCredentials, readStrict, registeredProjects, replaceFile } from './shell-helpers.mjs'
 
 export { findVault }
 
@@ -97,6 +97,26 @@ export function settingsCheck(dir = process.cwd()) {
 
 const holds = (text, key) => text !== undefined && Object.keys(L.readFront(text).front).some(f => f === key || f.startsWith(`${key}.`))
 
+// What a change of one key writes into its `_lean/` file. A map with a line per entry: only the entries that changed, so a line lean-gate
+// cannot read stays as the owner wrote it. A list or an object on its own: the whole value, and that is made from the last good one
+// when the file holds a bad item, so then nothing is written and the owner fixes the item first.
+function leanChanges(vault, name, text, key, before, value) {
+  const { values, problems } = L.readLeanFile(name, text)
+  if (!L.DOTTED.has(key)) {
+    const bad = typeof (value ?? before) === 'object' ? problems.find(p => p.key === key) : undefined
+    if (bad !== undefined) throw new Error(`nothing is written, fix this line first: ${vault}/${V.LEAN_DIR}/${name}:${bad.line}: ${bad.message}`)
+    return { [key]: value }
+  }
+  const was = isObject(before) ? before : {}
+  const next = isObject(value) ? value : {}
+  const now = isObject(values[key]) ? values[key] : {}
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  return Object.fromEntries([...new Set([...Object.keys(was), ...Object.keys(next)])].flatMap(sub => {
+    const id = `${key}.${sub}`
+    return same(was[sub], next[sub]) && (same(now[sub], next[sub]) || problems.some(p => p.key === id)) ? [] : [[id, next[sub]]]
+  }))
+}
+
 // 5.0 E7: a settings write from the command line. A key `_lean/` sets goes into its file through editFront, and so does one that
 // lean-gate.json does not set while the vault keeps settings in `_lean/`; the rest stays for lean-gate.json. json: lean-gate.json
 // as it is; before: the settings as lean-gate reads them here (globalWithLean); after: the same with the change. Gives the
@@ -112,7 +132,7 @@ export function writeSettings(dir, json, before, after) {
     if (JSON.stringify(before[key]) === JSON.stringify(value)) continue
     const home = V.leanHome(key)
     const held = home !== undefined && kept && (holds(files[home], key) || !Object.hasOwn(json, key))
-    if (held) edits.set(home, { ...edits.get(home), [key]: value })
+    if (held) edits.set(home, { ...edits.get(home), ...leanChanges(vault, home, files[home] ?? '', key, before[key], value) })
     else if (value !== undefined) next[key] = value
     // What `_lean/` drops goes from lean-gate.json too, so it does not come back from there.
     if (value === undefined || (held && L.DOTTED.has(key) && Object.keys(value).length === 0)) delete next[key]
@@ -181,6 +201,16 @@ function insideGit(dir) {
     return execFileSync('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true'
   } catch {
     return false
+  }
+}
+
+// What the move reads becomes the text it writes, so a file that is not UTF-8 stops it.
+const readSource = file => {
+  if (!fs.existsSync(file)) return undefined
+  try {
+    return readStrict(file)
+  } catch (error) {
+    throw new Error(`${file}: ${error.message}`, { cause: error })
   }
 }
 
@@ -264,7 +294,7 @@ export function runVault(args) {
   if (insideGit(vault)) return fail(`${vault} is inside a git work tree; the vault is the folder next to the repos, never one of them`)
   let plan
   try {
-    plan = planVault(readSources(diskIo, vault, claudeDir(), `${homeDir()}/.claude/lean-gate/memory`))
+    plan = planVault(readSources({ ...diskIo, read: readSource }, vault, claudeDir(), `${homeDir()}/.claude/lean-gate/memory`))
   } catch (error) {
     return fail(`a file could not be read: ${error.message}`)
   }

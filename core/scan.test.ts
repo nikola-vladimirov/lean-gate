@@ -57,6 +57,12 @@ test('tierOf assigns tiers from providers authentication and local prefixes', ()
   expect(tierOf('opencode', 'myserver/x', 'api-key', false, ['myserver'])).toBe('local')
   expect(tierOf('opencode', 'remote/x', 'api-key', false, ['myserver'])).toBe('pay')
 
+  // An Ollama cloud model runs on Ollama's servers, so it is never local, also in a machine file that says it is.
+  expect(tierOf('ollama', 'ollama/big:cloud', 'local')).toBe('free')
+  expect(tierOf('opencode', 'myserver/big:480b-cloud', 'api-key', false, ['myserver'])).toBe('pay')
+  expect(tierOf('ollama', 'ollama/cloudy:8b', 'local')).toBe('local')
+  expect(parseMachine(JSON.stringify({ models: [{ id: 'ollama/big:cloud', provider: 'ollama', tier: 'local', auth: 'local' }] })).models[0]?.tier).toBe('free')
+
   expect(tierOf('gemini', 'gemini/x', 'oauth-personal')).toBe('free')
   expect(tierOf('gemini', 'gemini/x', 'gemini-api-key')).toBe('pay')
   expect(tierOf('gemini', 'gemini/x', 'unknown')).toBe('pay')

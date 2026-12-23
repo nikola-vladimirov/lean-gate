@@ -125,17 +125,18 @@ function workflows(into: HTMLElement, view: HomeView, values: Values): void {
   const rows = listOf(values.effective.folder_workflows).filter(isRecord)
   muted(into, 'A folder can have its own workflow text:')
   const items = list(into)
-  rows.forEach((r, i) => {
+  rows.forEach(r => {
     const li = item(items)
     const path = String(r.path ?? '')
     li.createDiv({ cls: 'lg-strong', text: path })
     const change = (workflow: string | undefined): Promise<void> =>
       save(plugin, v => {
         const all = listOf(v.effective.folder_workflows).filter(isRecord)
-        return { folder_workflows: workflow === undefined ? all.filter(x => x.path !== path) : all.map(x => (x.path === path ? { ...x, workflow } : x)) }
+        return { folder_workflows: workflow === undefined ? all.filter(x => String(x.path ?? '') !== path) : all.map(x => (String(x.path ?? '') === path ? { ...x, workflow } : x)) }
       })
-    area(li, { key: `workflow:${i}`, value: String(r.workflow ?? ''), label: `Workflow for ${path}`, rows: 2, commit: v => (v.length > 600 ? 'At most 600 characters.' : change(v)) })
-    button(li, 'Remove', () => change(undefined), { key: `workflow:${i}:remove`, about: path })
+    // Keyed by the folder: typed text must not move to another folder's field when the list changes under it.
+    area(li, { key: `workflow:${path}`, value: String(r.workflow ?? ''), label: `Workflow for ${path}`, rows: 2, commit: v => (v.length > 600 ? 'At most 600 characters.' : change(v)) })
+    button(li, 'Remove', () => change(undefined), { key: `workflow:${path}:remove`, about: path })
   })
   addRow(into, {
     key: 'add-workflow',

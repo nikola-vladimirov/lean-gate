@@ -363,6 +363,9 @@ test('npmAuditCounts and composerAuditCounts read both audit formats', () => {
     },
   }))).toEqual({ critical: 1, high: 1, other: 2 })
   expect(npmAuditCounts('{bad json')).toBeUndefined()
+  // npm says so in JSON when it could not audit (no lockfile, no network): that is no clean audit.
+  expect(npmAuditCounts(JSON.stringify({ error: { code: 'ENOLOCK', summary: 'This command requires an existing lockfile.' } }))).toBeUndefined()
+  expect(composerAuditCounts('{}')).toBeUndefined()
 
   expect(composerAuditCounts(JSON.stringify({
     advisories: {

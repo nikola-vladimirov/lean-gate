@@ -13,6 +13,7 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { URL } from 'node:url'
 import * as S from './dist/settings.js'
 import { TABS } from './dist/tabs.js'
+import { replaceFile } from './shell-helpers.mjs'
 import { globalWithLean, settingsCheck, writeSettings } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
@@ -62,9 +63,7 @@ function writeGlobal(paths, json) {
     fs.copyFileSync(paths.globalFile, backup)
   }
   fs.mkdirSync(slash(path.dirname(paths.globalFile)), { recursive: true })
-  const temporary = `${paths.globalFile}.lean-gate-tmp`
-  fs.writeFileSync(temporary, `${JSON.stringify(json, null, 2)}\n`, 'utf8')
-  fs.renameSync(temporary, paths.globalFile)
+  replaceFile(paths.globalFile, `${JSON.stringify(json, null, 2)}\n`)
   return { ok: true, backup }
 }
 

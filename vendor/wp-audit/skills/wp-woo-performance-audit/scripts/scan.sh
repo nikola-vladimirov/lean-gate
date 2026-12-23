@@ -22,51 +22,42 @@ else
   FILES=$(printf '%s\n' "$@" | grep -E '\.(php|js|jsx|ts|tsx)$' | sort -u)
 fi
 
+# The scanned files as arguments of one command, as many as fit at a time: a process per file and rule took 2 seconds a file on Windows.
+on_files() { printf '%s\n' "$FILES" | grep . | tr '\n' '\0' | xargs -0 "$@"; }
+
 # rule <SEVERITY> <rule-id> <extended regex> <message> [regex that clears a hit on the same line]
+# grep parts the file name from the rest with a zero byte, which awk gets as \001: a name may hold a colon or a space.
 rule() {
-  local sev=$1 id=$2 pat=$3 msg=$4 clear=${5:-@@never@@} f
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    grep -nE -- "$pat" "$f" 2>/dev/null | grep -vE -- "$clear" | while IFS= read -r hit; do
-      printf '%s:%s: %s %s: %s\n' "$f" "${hit%%:*}" "$sev" "$id" "$msg"
-    done
-  done <<EOF
-$FILES
-EOF
+  on_files grep --null -nHE -- "$3" 2>/dev/null | tr '\000' '\001' | SEV="$1" ID="$2" MSG="$4" CLR="${5:-@@never@@}" awk -F '\001' '
+    NF < 2 { next }
+    {
+      hit = substr($0, length($1) + 2)
+      if (hit ~ ENVIRON["CLR"]) next
+      printf "%s:%d: %s %s: %s\n", $1, hit + 0, ENVIRON["SEV"], ENVIRON["ID"], ENVIRON["MSG"]
+    }'
 }
 
 # rule_win <SEVERITY> <rule-id> <regex> <message> <clear regex> <lines before> <lines after>
 # A hit on a line matching <regex>, unless <clear regex> matches within the window around it. Handles calls
 # and checks that span several lines. Patterns go through ENVIRON, so backslashes reach awk unchanged.
 rule_win() {
-  local sev=$1 id=$2 pat=$3 msg=$4 clear=$5 before=$6 after=$7 f
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    PAT="$pat" CLR="$clear" BEF="$before" AFT="$after" SEV="$sev" ID="$id" MSG="$msg" FILE="$f" awk '
-      { line[NR] = $0 }
-      END {
-        for (i = 1; i <= NR; i++) {
-          if (line[i] !~ ENVIRON["PAT"]) continue
-          ok = 0
-          for (j = i - ENVIRON["BEF"]; j <= i + ENVIRON["AFT"]; j++)
-            if (j >= 1 && j <= NR && line[j] ~ ENVIRON["CLR"]) { ok = 1; break }
-          if (!ok) printf "%s:%d: %s %s: %s\n", ENVIRON["FILE"], i, ENVIRON["SEV"], ENVIRON["ID"], ENVIRON["MSG"]
-        }
-      }' "$f"
-  done <<EOF
-$FILES
-EOF
+  PAT="$3" CLR="$5" BEF="$6" AFT="$7" SEV="$1" ID="$2" MSG="$4" on_files awk '
+    function judge(   i, j, ok) {
+      for (i = 1; i <= n; i++) {
+        if (line[i] !~ ENVIRON["PAT"]) continue
+        ok = 0
+        for (j = i - ENVIRON["BEF"]; j <= i + ENVIRON["AFT"]; j++)
+          if (j >= 1 && j <= n && line[j] ~ ENVIRON["CLR"]) { ok = 1; break }
+        if (!ok) printf "%s:%d: %s %s: %s\n", file, i, ENVIRON["SEV"], ENVIRON["ID"], ENVIRON["MSG"]
+      }
+    }
+    FNR == 1 { judge() }
+    { line[FNR] = $0; n = FNR; file = FILENAME }
+    END { judge() }'
 }
 
 # files_matching <extended regex>: the scanned files with at least one matching line
-files_matching() {
-  local f
-  while IFS= read -r f; do
-    [ -n "$f" ] && grep -qE -- "$1" "$f" 2>/dev/null && printf '%s\n' "$f"
-  done <<EOF
-$FILES
-EOF
-}
+files_matching() { on_files grep -lE -- "$1" 2>/dev/null; }
 
 scan_all() {
   # CRITICAL: breaks at scale, on HPOS stores, or card data

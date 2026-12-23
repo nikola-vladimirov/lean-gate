@@ -58,7 +58,7 @@ async function claudeAnswer(r, model, kind, prompt) {
   const result = await new Promise(resolve => {
     let out = ''
     const timer = setTimeout(() => child.kill(), CLAUDE_TIMEOUT_MS)
-    child.stdout.on('data', d => { out += d })
+    child.stdout.setEncoding('utf8').on('data', d => { out += d })
     child.stdin.on('error', () => {})
     child.on('error', err => {
       clearTimeout(timer)

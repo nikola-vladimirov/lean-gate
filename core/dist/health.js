@@ -212,8 +212,10 @@ export function pathCommand(dir, backupFile, win) {
     const w = (p) => p.replace(/\//g, '\\');
     return [
         `$p = [string][Environment]::GetEnvironmentVariable('Path', 'User')`,
-        `[IO.File]::WriteAllText(${psQuote(w(backupFile))}, $p)`,
-        `[Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + ${psQuote(w(dir))}), 'User')`,
+        // PowerShell goes on after an error, so the PATH changes only when the save is there. A second run keeps the first save.
+        `[void][IO.Directory]::CreateDirectory(${psQuote(w(backupFile.slice(0, backupFile.lastIndexOf('/'))))})`,
+        `if (-not [IO.File]::Exists(${psQuote(w(backupFile))})) { [IO.File]::WriteAllText(${psQuote(w(backupFile))}, $p) }`,
+        `if ([IO.File]::Exists(${psQuote(w(backupFile))})) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + ${psQuote(w(dir))}), 'User') }`,
     ].join('; ');
 }
 // The end of a zip file (its last bytes): where the central directory is and how many entries it says it has. ZIP64 is followed.

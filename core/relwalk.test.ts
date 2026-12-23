@@ -48,6 +48,9 @@ test('P8 release: the packs are the lean-gate packs lines of AGENTS.md, split at
 test('P8 release: findings are the lines that start with file:line:, and the output is shown by its last lines', () => {
   expect(findingCount('a.php:3: bad\nSECURITY AUDIT: 1 finding(s) in 1 file(s).\nb.js:10: also\nnot a: 5: no')).toBe(2)
   expect(findingCount('')).toBe(0)
+  // A finding about a whole file has no line number, and a file name can hold a space: the closing counts say how many there are.
+  expect(findingCount('api.php: REST handler with no capability or nonce check in this file\nmy file.php:3: bad\nSECURITY AUDIT: 2 finding(s) in 2 file(s).')).toBe(2)
+  expect(findingCount('a.php: CRITICAL webhook-unverified: no signature check\nSCAN: 1 critical, 0 warning, 0 info in 1 file(s).\nSCAN: 0 critical, 0 warning, 0 info in 9 file(s).')).toBe(1)
   expect(lastLines('a\nb\nc', 2)).toBe('b\nc\n')
   expect(lastLines('', 30)).toBe('\n')
   expect(lastLines('x', 30)).toBe('x\n')

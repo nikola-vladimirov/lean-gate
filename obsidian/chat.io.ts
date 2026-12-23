@@ -62,6 +62,7 @@ const variant = process.argv[2] || ''
 const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
 const say = text => send({ method: 'session/update', params: { sessionId: 'fake-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
 const calls = (m, p) => appendFileSync('calls.log', JSON.stringify({ m, p }) + '\\n')
+if (variant === 'leak') process.stderr.write('bad key ' + process.env.FAKE_KEY, () => process.exit(1))
 let model = 'small'
 let effort = 'low'
 // the big model has no effort levels, as with some real agents
@@ -96,6 +97,12 @@ createInterface({ input: process.stdin }).on('line', line => {
     const text = (msg.params.prompt.find(b => b.type === 'text') || {}).text || ''
     if (text === 'fail') return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
     if (variant === 'words') calls(msg.method, msg.params)
+    if (text.startsWith('spend')) {
+      // money goes, and the turn never ends by itself; 'spend out': the program stops, after it printed its key
+      send({ method: 'session/update', params: { sessionId: 'fake-1', update: { sessionUpdate: 'usage_update', used: 1, size: 2, cost: { amount: 0.5, currency: 'USD' } } } })
+      if (text === 'spend out') process.stderr.write('bad key ' + process.env.FAKE_KEY, () => process.exit(3))
+      return say('spent')
+    }
     if (variant === 'version') {
       const raw = message => send({ method: '_claude/sdkMessage', params: { sessionId: 'fake-1', message } })
       raw({ type: 'system', subtype: 'status', claude_code_version: '9.9.9' })
@@ -355,6 +362,60 @@ test('start says in words when the folder is not there or the program cannot be 
     await assert.rejects(engine.start({ agent, pool: 'account', env, cwd: join(dir, 'not-there') }), /Fake could not start: The folder .* does not exist/)
     const missing: ChatAgent = { ...agent, id: 'missing', name: 'Missing', command: 'lean-gate-no-such-chat-agent', args: [] }
     await assert.rejects(engine.start({ agent: missing, pool: 'account', env, cwd: dir }), /Missing could not start/)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('what a turn has cost is told when the chat is closed or its program stops in the middle of it, and the key it was given is never shown', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const key = 'made-up-marker-123456' // security-ok: a made-up marker, to see that it is hidden
+    const agent: ChatAgent = { ...fakeAgent(dir), keyVars: ['FAKE_KEY'], pools: ['api'] }
+    const start = async (): Promise<{ chat: Chat; seen: ChatEvent[] }> => {
+      const chat = await engine.start({ agent, pool: 'api', env: envFor(process.env, agent, 'api', key, undefined), cwd: dir })
+      return { chat, seen: listen(chat) }
+    }
+    const costs = (seen: ChatEvent[]): (number | undefined)[] => seen.flatMap(e => (e.kind === 'cost' ? [e.turnUsd] : []))
+    const one = await start()
+    const turn = one.chat.send('spend')
+    await waitFor('the spending', () => said(one.seen) === 'spent', 10_000)
+    one.chat.close()
+    await turn
+    assert.deepEqual(costs(one.seen), [0.5])
+    const two = await start()
+    await two.chat.send('spend out')
+    await waitFor('the program to end', () => kinds(two.seen).includes('exit'), 10_000)
+    assert.deepEqual(costs(two.seen), [0.5])
+    const exit = two.seen.find(e => e.kind === 'exit')
+    assert.equal(exit?.kind === 'exit' ? exit.stderr : '', 'bad key [hidden]')
+    // the plugin goes: told before stopAll returns, as its last save comes right after; and told once
+    const three = await start()
+    const cut = three.chat.send('spend')
+    await waitFor('the spending', () => said(three.seen) === 'spent', 10_000)
+    engine.stopAll()
+    assert.deepEqual(costs(three.seen), [0.5])
+    await cut
+    assert.deepEqual(costs(three.seen), [0.5])
+    const leak = { ...agent, args: [...agent.args, 'leak'] }
+    await assert.rejects(engine.start({ agent: leak, pool: 'api', env: envFor(process.env, leak, 'api', key, undefined), cwd: dir }), (e: Error) => /bad key \[hidden\]/.test(e.message) && !e.message.includes(key) && e.cause === undefined)
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('stopping everything also stops a chat whose program has not started yet', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir, 'version')
+    const starting = engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir })
+    engine.stopAll()
+    await assert.rejects(starting, /closed/)
+    assert.equal(isFile(join(dir, 'calls.log')), false)
   } finally {
     engine.stopAll()
     clean(dir)

@@ -274,6 +274,22 @@ test('planMigration plans layer and memory writes without moving empty projects'
   expect(empty.appendArchive).toEqual([])
 })
 
+test('two memory folders of one project, and one file that is plan and state, keep every note', () => {
+  const base = { path: '/work/app', plans: ['PLAN.md'], states: ['STATE.md'], planText: '# Plan\n', stateText: '# State\n', links: [] }
+  const input = { date: '2026-12-01', layerPath: '/l.md', importPath: '~/l.md', layerExists: false, memoryRoot: '/memory' }
+  const plan = planMigration({ ...input, memory: [
+    { ...base, key: 'app', notes: '- 2026-11-01 [decision] First\n- 2026-11-01 [state] One' },
+    { ...base, key: 'old-app', notes: '- 2026-11-02 [decision] Second\n- 2026-11-02 [state] Two' },
+  ] })
+  const last = (path: string) => plan.writes.filter(w => w.path === path).at(-1)?.text ?? ''
+  for (const word of ['First', 'Second']) expect(last('/work/app/PLAN.md')).toContain(word)
+  for (const word of ['One', 'Two']) expect(last('/work/app/STATE.md')).toContain(word)
+
+  const both = planMigration({ ...input, memory: [{ ...base, plans: ['PLAN-STATE.md'], states: ['PLAN-STATE.md'], planText: '# Both\n', stateText: '# Both\n', key: 'app', notes: '- 2026-11-01 [decision] First\n- 2026-11-01 [state] One' }] })
+  const text = both.writes.filter(w => w.path === '/work/app/PLAN-STATE.md').at(-1)?.text ?? ''
+  for (const word of ['First', 'One']) expect(text).toContain(word)
+})
+
 test('tabs expose the expected order visibility and section homes', () => {
   expect(TABS.map(tab => tab.id)).toEqual(['status', 'work', 'project', 'rules'])
   expect(DEFAULT_TAB).toBe('status')

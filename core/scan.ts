@@ -1,6 +1,8 @@
 // lean-gate core: the machine scan's rules (D3 to D6, D12, D38, D39, D57, D64, D65). Pure: core/scan-cli.mjs looks at the
 // machine and writes ~/.claude/lean-gate/machine.json (local only, never synced); bin/lib/delegate.sh asks before every run.
 
+import { isCloud } from './runners.js'
+
 // ---- Tiers (D5, D6, S2): cheapest first. `pay` (pay-per-token, or an auth mode nobody could read) is never delegated to.
 export type Tier = 'local' | 'free' | 'subscription' | 'pay'
 export const TIER_ORDER: Tier[] = ['local', 'free', 'subscription']
@@ -15,13 +17,14 @@ export type Model = { id: string; provider: string; tier: Tier; auth: string }
 export function tierOf(provider: string, id: string, auth: string, goOn = false, localPrefixes: string[] = []): Tier {
   switch (provider) {
     case 'lmstudio':
-    case 'ollama':
       return 'local'
+    case 'ollama':
+      return isCloud(id) ? 'free' : 'local'
     case 'opencode': {
       const prefix = id.split('/')[0] ?? ''
       if (prefix === 'opencode' && /-free$/.test(id)) return 'free'
       if (prefix === 'opencode-go') return goOn ? 'subscription' : 'pay'
-      return localPrefixes.includes(prefix) ? 'local' : 'pay'
+      return localPrefixes.includes(prefix) && !isCloud(id) ? 'local' : 'pay'
     }
     case 'gemini':
       return auth === 'oauth-personal' ? 'free' : 'pay'
@@ -149,7 +152,7 @@ export function parseMachine(text: string | undefined): Machine {
   m.confirmedTools = strs(o.confirmedTools)
   if (Array.isArray(o.models)) {
     for (const x of o.models as Record<string, unknown>[]) {
-      if (x && typeof x.id === 'string' && typeof x.provider === 'string' && typeof x.auth === 'string' && ['local', 'free', 'subscription', 'pay'].includes(x.tier as string)) m.models.push({ id: x.id, provider: x.provider, tier: x.tier as Tier, auth: x.auth })
+      if (x && typeof x.id === 'string' && typeof x.provider === 'string' && typeof x.auth === 'string' && ['local', 'free', 'subscription', 'pay'].includes(x.tier as string)) m.models.push({ id: x.id, provider: x.provider, tier: x.tier === 'local' && isCloud(x.id) ? 'free' : (x.tier as Tier), auth: x.auth })
     }
   }
   if (Array.isArray(o.found)) {

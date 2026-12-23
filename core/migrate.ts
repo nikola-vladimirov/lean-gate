@@ -168,7 +168,9 @@ export function migrateMemory(m: MemoryInput, date: string, verb = 'migrated'): 
     report,
   }
   if (plan.file && toPlan.length > 0 && m.planText !== undefined) out.plan = { file: plan.file, text: appendSection(m.planText, `## Decisions from lean-gate memory (${verb} ${date})`, toPlan.map(n => `- ${n.date}: ${n.text}`)) }
-  if (state.file && toState && m.stateText !== undefined) out.state = { file: state.file, text: appendSection(m.stateText, `## Last lean-gate memory state (${verb} ${date})`, [`- ${toState.date}: ${toState.text}`]) }
+  // One file can be both the plan and the state: the state goes after what the plan just got.
+  const stateText = state.file !== undefined && state.file === out.plan?.file ? out.plan.text : m.stateText
+  if (state.file && toState && stateText !== undefined) out.state = { file: state.file, text: appendSection(stateText, `## Last lean-gate memory state (${verb} ${date})`, [`- ${toState.date}: ${toState.text}`]) }
   return out
 }
 
@@ -201,7 +203,15 @@ export function planMigration(i: MigrationInput): MigrationPlan {
     if (s.other > 0) report.push(`  ${s.other} other lines in the section (not bullets) are kept only in the backup; check them`)
   }
   report.push('', 'Memory notes (decision -> plan file, newest state -> state file, notes and links stay in the inbox):')
-  for (const m of i.memory) {
+  // Two memory folders can belong to one project (its name and an old one): the second builds on what the first wrote.
+  const written = (file: string | undefined, text: string | undefined) => writes.filter(w => w.path === file).at(-1)?.text ?? text
+  for (const given of i.memory) {
+    const at = (file: string | undefined) => (file === undefined ? undefined : `${given.path}/${file}`)
+    const m = {
+      ...given,
+      planText: written(at(pickFile(given.plans, PLAN_PREFERRED).file), given.planText),
+      stateText: written(at(pickFile(given.states, STATE_PREFERRED).file), given.stateText),
+    }
     const r = migrateMemory(m, i.date)
     report.push(...r.report)
     if (r.plan) writes.push({ path: `${m.path}/${r.plan.file}`, text: r.plan.text, why: `${r.toPlan.length} decisions from memory` })

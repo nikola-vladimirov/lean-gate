@@ -25,6 +25,16 @@ test('run gives what the command printed, and its exit code; a no from the comma
   assert.equal(shown(ok), 'hi\ncareful')
 })
 
+test('run tells what it starts not to look for programs in the folder it works in', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const before = process.env.NoDefaultCurrentDirectoryInExePath
+  delete process.env.NoDefaultCurrentDirectoryInExePath
+  try {
+    assert.equal((await run(node('console.log(process.env.NoDefaultCurrentDirectoryInExePath)'), here, 20000)).out, '1\n')
+  } finally {
+    if (before !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = before
+  }
+})
+
 test('run starts the command in the folder it is given and with nothing to type into it', async () => {
   const cwd = await run(node('console.log(process.cwd())'), here, 20000)
   assert.equal(cwd.out.trim().replace(/\\/g, '/').toLowerCase(), here.toLowerCase())
@@ -110,6 +120,47 @@ test('probe never asks an address that is not on this PC, and says nothing for a
 const where = resolveWhere({ leanGate: slash(resolve(here, '..', 'bin', 'lean-gate')), bash: '' }, { platform: process.platform, env: process.env, home: homedir(), isFile })
 if ('problem' in where) throw new Error(where.problem)
 const lean = (args: string[], cwd: string) => run(launchFor(where.where, args), cwd, 120_000)
+
+test('Git Bash gets every argument as it is, and runs nothing in it', { skip: process.platform !== 'win32' && 'Git Bash on Windows only' }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lean-gate-args-'))
+  try {
+    // the script lies in a folder with a quote in its name, and the folder it runs in holds files a pattern would match
+    const home = join(root, "O'Neil")
+    const work = join(root, 'work')
+    mkdirSync(home)
+    mkdirSync(work)
+    writeFileSync(join(home, 'args.sh'), 'printf \'%s\\0\' "$@"\n')
+    for (const f of ['a.md', 'b.md']) writeFileSync(join(work, f), 'from a file')
+    const args = [
+      "C:/Users/O'Neil/x", "it's", 'say "hi"', '"', "'", '*.md', '*', '?.md', '[ab].md', '{a,b}', '@a.md', '~', '~/x', 'C:\\dir\\', 'two words\\', 'x\\"y', '\\\\server\\share', 'a\\\\\\b', '\\\\"', '',
+      'line one\nline two', '100%', '%PATH%', '$HOME', '${HOME}', '$(touch ran)', '`touch ran`', '; touch ran', '& touch ran', '| touch ran', '> ran', '!!', '#x', '--reason=a b', 'Дневник é 日本', ' ',
+    ]
+    // Git's own bash.exe starts the other one, which the owner may have named in the settings
+    for (const bash of [where.where.bash, where.where.bash.replace('/Git/bin/', '/Git/usr/bin/')]) {
+      const r = await run(launchFor({ script: slash(join(home, 'args.sh')), bash }, args), work, 20_000)
+      assert.equal(r.err, '')
+      assert.deepEqual(r.out.split('\0').slice(0, -1), args)
+    }
+    assert.deepEqual(readdirSync(work), ['a.md', 'b.md'])
+    // the limits hold for it too, with the words they had
+    writeFileSync(join(home, 'slow.sh'), 'echo begun; sleep 4; touch late\n')
+    const begun = Date.now()
+    const slow = await run(launchFor({ script: slash(join(home, 'slow.sh')), bash: where.where.bash }, []), work, 1500)
+    assert.deepEqual({ ok: slow.ok, code: slow.code, out: slow.out, problem: slow.problem }, { ok: false, code: undefined, out: 'begun\n', problem: 'It took longer than 2 seconds and was stopped.' })
+    assert.ok(Date.now() - begun < 10_000)
+    // and stopped means the script itself, not only the bash.exe that starts it
+    await new Promise(done => setTimeout(done, 5000))
+    assert.equal(existsSync(join(work, 'late')), false)
+    writeFileSync(join(home, 'loud.sh'), 'head -c 2000000 /dev/zero | tr "\\0" x; sleep 30\n')
+    const loud = await run(launchFor({ script: slash(join(home, 'loud.sh')), bash: where.where.bash }, []), work, 20_000)
+    assert.deepEqual({ ok: loud.ok, code: loud.code, size: loud.out.length, problem: loud.problem }, { ok: false, code: undefined, size: 1024 * 1024, problem: 'It printed more than 1 MB, so it was stopped.' })
+    const no = await run(launchFor({ script: 'gone.sh', bash: where.where.bash }, []), work, 20_000)
+    assert.deepEqual({ ok: no.ok, code: no.code, problem: no.problem }, { ok: false, code: 127, problem: undefined })
+  } finally {
+    // a stopped script's own children can hold the folder a moment longer
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+  }
+})
 
 // The day n days ago, as the record of the WordPress standards writes it (local calendar days).
 function day(ago: number): string {

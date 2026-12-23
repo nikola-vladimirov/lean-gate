@@ -169,6 +169,15 @@
   outline-offset: 1px;
 }
 
+button[data-key][aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+/* A part takes the focus only when the control that had it is gone. */
+.lg-home .lg-part-body:focus {
+  outline: none;
+}
+
 .lg-chip {
   display: inline-block;
   padding: 0 7px;

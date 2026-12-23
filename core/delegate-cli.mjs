@@ -230,11 +230,12 @@ function scan(args, cwd, stdout = 'pipe') {
   return { status: run.error === undefined ? run.status : null, stdout: run.stdout ?? '' }
 }
 
-// The folder mode's outside delegation: on, read, local or off; "on" when there is no mode or the answer is not one of those.
+// The folder mode's outside delegation: on (also when there is no mode), read, local or off. Off when there is no usable answer: the
+// owner may have chosen to keep the work here. What is wrong goes to stderr.
 export function modeScope(cwd) {
-  const run = spawnSync(process.execPath, [CLI, 'mode', 'scope'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true, timeout: 30 * SECOND })
+  const run = spawnSync(process.execPath, [CLI, 'mode', 'scope'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], shell: false, windowsHide: true, timeout: 30 * SECOND })
   const scope = (run.stdout ?? '').replace(/\n+$/, '')
-  return ['on', 'read', 'local', 'off'].includes(scope) ? scope : 'on'
+  return ['on', 'read', 'local', 'off'].includes(scope) ? scope : 'off'
 }
 
 const boardPath = cwd => resolve(cwd, boardFile(cwd))
@@ -546,6 +547,8 @@ async function run(args, io) {
 
   let suspended = false
   if (pairs.length > 0) {
+    // Each helper empties the answer file before it starts: what was in it comes back when none answers.
+    const former = isFile(out) ? readFileSync(out) : undefined
     const dir = makeSandbox(brief, io.cwd)
     if (dir === undefined) {
       io.err('lean-gate: no sandbox (the brief was refused or is missing, or node and the built core are not there): do the work here')
@@ -572,6 +575,7 @@ async function run(args, io) {
         }
         io.err(`lean-gate: ${provider} (${model}) gave no answer, trying the next one`)
       }
+      if (former !== undefined && !(isFile(out) && former.equals(readFileSync(out)))) writeFileSync(out, former)
     } finally {
       dropSandbox(dir)
     }

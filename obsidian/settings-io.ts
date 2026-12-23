@@ -28,17 +28,22 @@ export async function readText(app: App, path: string): Promise<string | undefin
   })
 }
 
-// Edits one file of the vault; a new one is made, with its folder. A file Obsidian knows is changed in one step.
+// Edits one file of the vault; a new one is made, with its folder. One that is there is read and written in one step, also when
+// Obsidian does not know it (yet): its queue can be long, and a text read before the wait would undo what was written meanwhile.
 export async function writeText(app: App, path: string, edit: (text: string | undefined) => string): Promise<void> {
   const file = app.vault.getAbstractFileByPath(path)
   if (file instanceof TFile) {
     await app.vault.process(file, data => edit(data))
     return
   }
-  const before = await readText(app, path)
+  const { adapter } = app.vault
+  if (await adapter.exists(path)) {
+    await adapter.process(path, edit)
+    return
+  }
   const dir = path.slice(0, Math.max(0, path.lastIndexOf('/')))
-  if (dir !== '' && !(await app.vault.adapter.exists(dir))) await app.vault.adapter.mkdir(dir)
-  await app.vault.adapter.write(path, edit(before))
+  if (dir !== '' && !(await adapter.exists(dir))) await adapter.mkdir(dir)
+  await adapter.write(path, edit(undefined))
 }
 
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
@@ -59,6 +64,7 @@ const goodFor = (lastGood: Record<string, unknown>, vault: string): Record<strin
 
 export interface Loaded {
   values: Values
+  files: Record<string, string | undefined> // the settings files as they were read
   hasSettings: boolean // at least one settings file is in _lean/
   inRepo: boolean // the vault is inside a git repo, so lean-gate does not read its _lean/
   rules: string | undefined
@@ -79,6 +85,7 @@ export async function load(plugin: LeanGatePlugin): Promise<Loaded> {
   const files: Record<string, string | undefined> = Object.fromEntries(names.map((n, i) => [n, texts[i]]))
   return {
     values: readValues({ json, files, good: goodFor(lastGood, vault) }),
+    files,
     hasSettings: texts.some(t => t !== undefined),
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: looks for a .git above the vault
     inRepo: vault !== '' && inRepo(vault, p => existsSync(p)),
@@ -126,11 +133,16 @@ function refusal(file: string, changes: Record<string, unknown>, values: Values)
   return readLeanFile(file, editFront(emptyLeanFile(file), changes)).problems[0]?.message
 }
 
-// One write at a time: each change is worked out from the files as they are when its turn comes.
+// A file changed between the reading and the writing of a save.
+class Changed extends Error {}
+const MOST_TRIES = 5
+
+// One write at a time: each change is worked out from the files as they are when its turn comes, and worked out anew when one of
+// them was changed elsewhere before the write (a list such as folder_modes is written whole, so it would undo that change).
 let queue: Promise<unknown> = Promise.resolve()
 export function save(plugin: LeanGatePlugin, change: Record<string, unknown> | ((values: Values) => Record<string, unknown>)): Promise<void> {
-  const run = queue.then(async () => {
-    const { values, hasSettings } = await load(plugin)
+  const once = async (): Promise<void> => {
+    const { values, files, hasSettings } = await load(plugin)
     if (!hasSettings) throw new Error('There is no _lean folder with settings yet.')
     const changes = typeof change === 'function' ? change(values) : change
     const writes = planWrites(changes, values)
@@ -140,10 +152,22 @@ export function save(plugin: LeanGatePlugin, change: Record<string, unknown> | (
     }
     for (const { file, changes: c } of writes) {
       const path = `${LEAN_DIR}/${file}`
-      await writeText(plugin.app, path, text => editLeanText(file, text, c))
+      await writeText(plugin.app, path, text => {
+        if (text !== files[file]) throw new Changed(`${file} keeps changing on disk, so this was not saved. Try again.`)
+        return editLeanText(file, text, c)
+      })
       // Read back: a write that did not land is said, never silent.
       const lost = unwritten(file, await readText(plugin.app, path), c)
       if (lost !== undefined) throw new Error(`${lost} was not saved to ${file}. Try again.`)
+    }
+  }
+  const run = queue.then(async () => {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await once()
+      } catch (error) {
+        if (!(error instanceof Changed) || tries >= MOST_TRIES) throw error
+      }
     }
   })
   queue = run.catch(() => undefined)

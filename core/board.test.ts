@@ -2,7 +2,6 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   MIN_WHY,
-  STALE_RUN_HOURS,
   boardLine,
   checkVerdict,
   findBoard,

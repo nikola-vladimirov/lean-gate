@@ -72,7 +72,7 @@ import {
   readsPrivateInstructions,
   resolveDir,
 } from './gate'
-import type { Config, Release, RoutingKey } from './gate'
+import type { Config, GitCall, Release, RoutingKey } from './gate'
 import { layerPhrases, LEVEL_WORD, loadLayers, resolveLevels } from '../core/rules'
 import type { Layer } from '../core/rules'
 import { ponytailLevel, ponytailPlugin, ponytailState } from '../core/settings'
@@ -356,9 +356,32 @@ function trimLog($: EngineInterface, mem: Mem): Promise<void> {
 }
 
 // File names unquoted (a name with non-ASCII letters reads as itself), and a diff the gate reads is plain git output: no external
-// diff tool, no colour, whatever the repo or user config says.
+// diff tool or text filter, no colour, whatever the repo or user config says.
 const git = ($: EngineInterface, dir: string, ms: number, args: string[]) =>
-  $.process.run(['git', '-c', 'core.quotepath=off', ...(args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-color', ...args.slice(1)] : args)], { cwd: dir, timeoutMs: ms }).catch(() => undefined)
+  $.process.run(['git', '-c', 'core.quotepath=off', ...(args[0] === 'diff' ? ['diff', '--no-ext-diff', '--no-textconv', '--no-color', ...args.slice(1)] : args)], { cwd: dir, timeoutMs: ms }).catch(() => undefined)
+
+// Files a key is not looked for in, and that a read would only spend time on.
+const NOT_TEXT = /\.(pdf|png|jpe?g|gif|webp|bmp|ico|zip|gz|7z)$/i
+// The first key in a file a `git add` of this same command stages and git does not know yet: it has no diff, so it is read here.
+// A file under a Credentials folder is read by git, as its commit is. shortcut: the first 300 files of an add, none over 2 MB.
+async function newFileSecret($: EngineInterface, adds: GitCall[]): Promise<{ kind: string; file: string } | undefined> {
+  for (const g of adds) {
+    if (g.rest.some(v => v === '-u' || v === '--update')) continue
+    const paths = g.rest.filter(v => !v.startsWith('-'))
+    const forced = g.rest.some(v => v === '--force' || /^-[a-zA-Z]*f/.test(v))
+    const listed = await git($, g.dir, TOOL_MS, ['ls-files', '--others', ...(forced ? [] : ['--exclude-standard']), '--', ...(paths.length > 0 ? paths : [':/'])])
+    const files = (listed?.exitCode === 0 ? listed.stdout.split(/\r?\n/) : []).filter(n => n !== '' && !NOT_TEXT.test(n)).slice(0, 300)
+    const found = await Promise.all(files.map(async file => {
+      const path = resolveDir(g.dir, file)
+      if (inCredentials(path)) return secretInDiff((await git($, g.dir, TOOL_MS, ['diff', '--no-index', '-U0', '--', '/dev/null', file]))?.stdout ?? '')?.kind
+      const size = (await $.fs.stat(path).catch(() => undefined))?.size ?? 0
+      return size > 2_000_000 ? undefined : secretKind((await readText($, path)) ?? '')
+    }))
+    const k = found.findIndex(kind => kind !== undefined)
+    if (k >= 0) return { kind: found[k] as string, file: files[k] as string }
+  }
+  return undefined
+}
 
 // The projects lean-gate knows: the rows of the vault's PROJECTS.md, plus the lean-projects.json entries with no row (E6).
 async function loadRegistry($: EngineInterface) {
@@ -613,7 +636,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   }
   // shortcut: the engine has no stat, so the file is read to hash it; images, PDFs and archives are skipped, and files over 2 MB
   // are not judged. Upgrade to size and mtime when the engine offers them.
-  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && !inCredentials(rec.file_path) && !/\.(pdf|png|jpe?g|gif|webp|bmp|ico|zip|gz|7z)$/i.test(rec.file_path) && effective(cfg, 'read-cache') !== 'off') {
+  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && !inCredentials(rec.file_path) && !NOT_TEXT.test(rec.file_path) && effective(cfg, 'read-cache') !== 'off') {
     const path = norm(rec.file_path)
     const r = await readFile($, path)
     if (r.kind === 'ok' && r.text.length <= 2_000_000) {
@@ -630,13 +653,19 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
     const isShell = cmdText !== undefined
     let kind = secretKind(outward)
     let where = isShell ? 'a shell command' : base(String(rec.file_path ?? tool))
-    // With -a or a `git add` in the same command (which has not run yet), the unstaged tracked changes are read as well.
-    // shortcut: a new file that such a `git add` would stage is not read; untracked files have no diff.
+    // With -a or a `git add` in the same command (which has not run yet), the unstaged tracked changes are read as well, and so are
+    // the new files that such a `git add` stages. A commit that names paths takes the unstaged changes of those paths only.
     const calls = isShell && kind === undefined ? gitCalls(outward, cwd, (await home($)) ?? '') : []
-    const adds = calls.some(g => g.sub === 'add')
-    for (const g of calls) {
+    const adds = calls.filter(g => g.sub === 'add' || g.sub === 'stage')
+    const fresh = calls.some(g => g.sub === 'commit') ? await newFileSecret($, adds) : undefined
+    if (fresh !== undefined) {
+      kind = fresh.kind
+      where = `a new file this commit stages (${fresh.file})`
+    }
+    for (const g of kind === undefined ? calls : []) {
       if (g.sub !== 'commit') continue
-      for (const args of [['diff', '--cached', '-U0'], ...(adds || commitArgs(g.rest).all ? [['diff', '-U0']] : [])]) {
+      const { all, paths } = commitArgs(g.rest)
+      for (const args of [['diff', '--cached', '-U0'], ...(adds.length > 0 || all ? [['diff', '-U0']] : paths.length > 0 ? [['diff', '-U0', '--', ...paths]] : [])]) {
         const diff = await git($, g.dir, TOOL_MS, args)
         const hit = secretInDiff(diff?.stdout ?? '')
         if (hit !== undefined) {

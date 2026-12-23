@@ -38,6 +38,10 @@ export function todayUsd(d: LedgerData, agentId: string, pool: Pool, now: Date):
   return Object.prototype.hasOwnProperty.call(bucket, key) ? bucket[key] ?? 0 : 0
 }
 
+// Whether the agent has told a price here, in either pool, in the days that are kept.
+export const hasPriced = (d: LedgerData, agentId: string): boolean =>
+  Object.values(d.days).some(day => Object.hasOwn(day, `${agentId}|account`) || Object.hasOwn(day, `${agentId}|api`))
+
 export function sessionUsd(d: LedgerData, sessionId: string): number {
   return Object.prototype.hasOwnProperty.call(d.sessions, sessionId) ? d.sessions[sessionId] ?? 0 : 0
 }

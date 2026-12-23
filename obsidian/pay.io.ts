@@ -6,6 +6,9 @@ import type { App } from 'obsidian'
 
 import type { Chat, ChatAgent, ChatEvent, ChatHost, Pool } from './chat-types'
 import { Conversation } from './conversation'
+import { Host, type HostBacking } from './host'
+import { readChat } from './host-parts'
+import { addCost } from './ledger'
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -71,14 +74,14 @@ const agentOf = (id: string, name: string, pools: Pool[]): ChatAgent => ({ id, n
 // The chat as an untouched pane shows it, and what the owner can do in it. key: whether there is one; yes: the answer to the window
 // that asks about paying.
 function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
-  const s = { setting, key, yes: true, agents: [agentOf('claude-code', 'Claude Code', ['account', 'api']), agentOf('opencode', 'OpenCode', ['account'])], went: [] as string[], starts: [] as string[], limit: false }
+  const s = { setting, key, yes: true, agents: [agentOf('claude-code', 'Claude Code', ['account', 'api']), agentOf('opencode', 'OpenCode', ['account'])], went: [] as string[], starts: [] as string[], limit: false, usd: undefined as number | undefined, hold: Promise.resolve(), heard: undefined as ((e: ChatEvent) => void) | undefined, answered: [] as unknown[] }
   const host = {
     agents: () => s.agents,
     defaultAgentId: () => 'claude-code',
     defaultPool: () => s.setting,
     apiAllowed: () => (s.key ? { ok: true } : { ok: false, why: NO_KEY }),
     async start(o: { agentId: string; pool: Pool; resume?: string }): Promise<Chat> {
-      await Promise.resolve()
+      await s.hold
       if (o.pool === 'api' && !s.key) throw new Error(NO_KEY)
       if (o.pool === 'api' && !s.yes) throw new Error('Cancelled. The API key was not used.')
       s.starts.push(`${o.agentId} ${o.pool}${o.resume === undefined ? '' : ` ${o.resume}`}`)
@@ -89,6 +92,7 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
         caps: { images: false, load: true, quota: false },
         on(f: (e: ChatEvent) => void) {
           told.push(f)
+          s.heard = say
           f({ kind: 'commands', commands: [] })
           return () => undefined
         },
@@ -99,9 +103,12 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
           if (s.limit && o.pool === 'account') say({ kind: 'limit-hit', message: 'The limit is reached.' })
           else {
             s.went.push(`${text.split('\n')[0] ?? ''}: ${o.agentId} ${o.pool}`)
+            if (s.usd !== undefined) say({ kind: 'cost', turnUsd: s.usd })
             say({ kind: 'done', stop: 'end_turn' })
           }
         },
+        answer: (id: string, option: string | undefined) => void s.answered.push([id, option]),
+        answerQuestion: (id: string, given: unknown) => void s.answered.push([id, given]),
         close: () => undefined,
       } as unknown as Chat
     },
@@ -142,6 +149,12 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
       assert.ok(button !== undefined, `there is a button ${words}`)
       for (const f of button.heard.get('click') ?? []) f({})
       await settle()
+    },
+    count: (words: string): number => root.all().filter(el => el.own.includes(words)).length,
+    box(): El {
+      const box = find(el => el.attrs.get('aria-label') === 'Message')
+      assert.ok(box !== undefined)
+      return box
     },
     async agent(id: string) {
       const sel = find(el => el.attrs.get('aria-label') === 'Chat agent')
@@ -269,4 +282,116 @@ test('pay: a pool or an agent taken away in the settings stops the message once,
   assert.equal(c.page(), 'claude-code account')
   await c.send('one')
   assert.deepEqual(c.s.went, ['one: claude-code account'])
+})
+
+test('what is typed while the chat starts stays in the box when the message before it goes', async t => {
+  const c = setup(t, 'account', true)
+  let start = (): void => undefined
+  c.s.hold = new Promise<void>(resolve => (start = resolve))
+  c.box().value = 'one'
+  await c.click('Send')
+  c.box().value = 'one\nand another'
+  start()
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.deepEqual(c.s.went, ['one: claude-code account'])
+  assert.equal(c.box().value, 'and another')
+  c.box().value = 'two'
+  await c.click('Send')
+  assert.equal(c.box().value, '')
+})
+
+test('a card that a failed turn closes is answered, so a subagent does not wait for it for ever', async t => {
+  const c = setup(t, 'account', true)
+  await c.send('one')
+  c.s.heard?.({ kind: 'ask', id: 'a1', title: 'rm x', options: [{ id: 'yes', name: 'Yes', kind: 'allow_once' }] })
+  c.s.heard?.({ kind: 'question', id: 'q1', message: 'Which?', fields: [] })
+  assert.equal(c.conv.info().state, 'needs-you')
+  c.s.heard?.({ kind: 'error', message: 'boom' })
+  assert.deepEqual(c.s.answered, [['a1', undefined], ['q1', undefined]])
+  assert.equal(c.conv.info().state, 'idle')
+})
+
+test('pay: an API turn without a price is said to be not counted, once in a chat; one with a price, and an account turn, say nothing', async t => {
+  const c = setup(t, 'api', true)
+  c.s.usd = 0.5
+  await c.send('one')
+  assert.equal(c.count('cost is unknown'), 0)
+  c.s.usd = undefined
+  await c.send('two')
+  await c.send('three')
+  assert.equal(c.count('cost is unknown'), 1)
+  const plan = setup(t, 'account', true)
+  await plan.send('one')
+  assert.equal(plan.count('cost is unknown'), 0)
+})
+
+test('pay: the window about paying says that the daily limit cannot stop an agent that has reported no price', async () => {
+  const { settings, data } = readChat({ defaultPool: 'api' }, '')
+  const codex = settings.chatAgents.find(a => a.id === 'codex')
+  assert.ok(codex !== undefined)
+  codex.enabled = true
+  const backing = {
+    app: { workspace: { on: () => ({}), offref: () => undefined }, vault: { configDir: '.obsidian' }, secretStorage: { getSecret: () => 'made-up-marker', setSecret: () => undefined } },
+    chatSettings: settings,
+    chatData: data,
+    chatEngine: {},
+    persist: () => undefined,
+    vaultPath: () => process.cwd(),
+  }
+  const words = async (agentId: string): Promise<string> => {
+    const start = new Host(backing as unknown as HostBacking).start({ agentId, pool: 'api', cwd: process.cwd() })
+    const window = (globalThis as unknown as { lgWindow: { spec: { lines: string[] }; done(value?: string): void } }).lgWindow
+    window.done(undefined)
+    await assert.rejects(start, /Cancelled/)
+    return window.spec.lines.join(' ')
+  }
+  assert.match(await words(codex.id), /has reported no price .* the daily limit cannot stop it/)
+  assert.doesNotMatch(await words('claude-code'), /cannot stop/)
+  addCost(data.ledger, 's', codex.id, 'account', 0.1, new Date())
+  assert.doesNotMatch(await words(codex.id), /cannot stop/)
+})
+
+test('quitting Obsidian stops the chats, then saves, and Obsidian waits for the save', () => {
+  const did: string[] = []
+  const waits: unknown[] = []
+  const saved = Promise.resolve()
+  let quit: ((tasks: { addPromise(p: unknown): void }) => void) | undefined
+  const { settings, data } = readChat({}, '')
+  const host = new Host({
+    app: { workspace: { on: (name: string, f: typeof quit) => { if (name === 'quit') quit = f; return name }, offref: (ref: string) => did.push(`off ${ref}`) } },
+    chatSettings: settings,
+    chatData: data,
+    chatEngine: { stopAll: () => did.push('stop') },
+    flush: () => { did.push('save'); return saved },
+  } as unknown as HostBacking)
+  quit?.({ addPromise: p => waits.push(p) })
+  assert.deepEqual([did, waits], [['stop', 'save'], [saved]])
+  host.dispose()
+  assert.equal(did.at(-1), 'off quit')
+})
+
+test('pay: a yes in the window about paying starts nothing once the plugin has gone', async () => {
+  const starts: string[] = []
+  const { settings, data } = readChat({ defaultPool: 'api' }, '')
+  const backing = {
+    app: { workspace: { on: () => ({}), offref: () => undefined }, vault: { configDir: '.obsidian' }, secretStorage: { getSecret: () => 'made-up-marker', setSecret: () => undefined } },
+    chatSettings: settings,
+    chatData: data,
+    chatEngine: { start: async (o: { pool: Pool }) => { starts.push(o.pool); throw new Error('not needed further') } },
+    persist: () => undefined,
+    vaultPath: () => process.cwd(),
+  }
+  const pay = async (gone: boolean): Promise<string[]> => {
+    const tools: string[] = []
+    const host = new Host(backing as unknown as HostBacking)
+    host.useTools({ register: async key => { tools.push(key); return undefined }, release: () => undefined, stop: async () => undefined })
+    const start = host.start({ agentId: 'claude-code', pool: 'api', cwd: process.cwd(), key: 'k' })
+    const window = (globalThis as unknown as { lgWindow: { done(value: string): void } }).lgWindow
+    if (gone) host.dispose()
+    window.done('')
+    await assert.rejects(start, gone ? /switched off/ : /not needed further/)
+    return tools
+  }
+  assert.deepEqual([await pay(false), starts], [['k'], ['api']])
+  assert.deepEqual([await pay(true), starts], [[], ['api']])
 })
