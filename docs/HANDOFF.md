@@ -31,7 +31,7 @@ Contents table below: open only the section you need.
 - 195-204: 3.0.3: gate friction fixes (2026-12-14, released: tag `v3.0.3` on `4a6bbcd`, `main` and `hub` pushed, GitHub release, installed here)
 - 205-209: 3.0.4: owner-only git (2026-12-14, released: tag `v3.0.4` on `d32272b`, `main` and `hub` pushed, GitHub release, installed here)
 - 210-570: 4.0 build (branch `claude/lean-4-0-bff8e5`, from 2026-12-17)
-- 571-577: WordPress standards update (branch `claude/wp-standards-2026-12-18-e54f00`, 2026-12-18, not merged)
+- 571-577: WordPress standards updates (2026-12-18 and 2026-12-23, merged)
 - 578-605: Next
 - 606-609: Commands
 - 610-613: Last lean-gate memory state (migrated 2026-12-02)
@@ -568,11 +568,11 @@ Phase gates, in order. Commands: `claude plugin test .`, `bash bin/lean-gate sel
     - A workspace folder that is itself a git repo has no `_templates/` that counts (the same as for `_lean/`); the owner's real workspace and the TEST copy are not repos, and the real workspace has no `_lean/` or `_templates/` yet.
   - **Checks (2026-12-18):** `tsc -p tsconfig.json` in `core/` exit 0 (`core/dist/vault.js` rebuilt, and the selftest's fresh-build comparison passed); `tsc --noEmit -p .` exit 0; ESLint from `core/` on `jobs-cli.mjs`, `templates-cli.mjs`, `vault.ts` and `vault.test.ts` 0 errors (73 warnings of the usual kinds), and with that config on the hooks files `gate.ts` 13 errors, `register.tsx` 3 and `mod.test.tsx` 2 (all there before, none on a changed line) and `gate.test.ts` 0; `claude plugin test .` 587 pass, 0 fail in 40 files (581 before, 6 new); `selftest ok`, exit 0, 435 s, with no other builder running.
 
-## WordPress standards update (branch `claude/wp-standards-2026-12-18-e54f00`, 2026-12-18, not merged)
+## WordPress standards updates (2026-12-18 and 2026-12-23, merged)
 
 - Job `docs/jobs/2026-12-18-wp-standards-2/` in the main checkout (git-ignored); the what-changed list is its `output/what-changed.md`. Sources read for 2026-11-11 to 2026-12-18: handbook pages modified in that window (found through the developer.wordpress.org REST API with `modified_after`), the three tools' GitHub releases, core dev notes, the WooCommerce developer blog, Patchstack, Wordfence, WPScan.
 - Changed: `skills/lean-gate/WORDPRESS.md` (WordPress 7.2 and PHP 8.6 notes, minimum tool versions, WooCommerce gateway and block-hook rules, five security rules, two fix rows, Plugin Check 2.2.0), `skills/lean-gate/reference/wp-plugin-handbook.md` (four changed pages, a new plugin-security section, two machine-checkable patterns), `skills/lean-gate/reference/README.md`, `core/audit-cli.mjs` (two `audit security` checks: role from request data, `script` in an HTML allowlist) and `bin/lib/selftest.sh` (their tests). The three copied reference files match upstream, which has not changed them.
-- Waiting on the owner: the merge, then `updated` and the tool versions (WPCS 3.4.1, Plugin Check 2.2.0, phpstan-wordpress 2.0.5) in `skills/lean-gate/reference/wp-standards.json`.
+- Merged as `ffbbaa6`. 2026-12-23: sources read again from 2026-12-18, no rule or check changed; `skills/lean-gate/reference/wp-standards.json` now records that day and the tool versions.
 - The worktree had to be registered first: `bash bin/lean-gate project setup --yes` from PowerShell printed `node not found ... skipped (fail open)`, so the folder stayed unregistered; `node core/cli.mjs project setup --yes` worked. `.lean-project-setup` is left uncommitted.
 
 ## Next
