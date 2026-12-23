@@ -57,7 +57,9 @@ import {
   isWpSkill,
   reviewUnscoped,
   mergeConfig,
+  inCredentials,
   norm,
+  secretInDiff,
   projectLayer,
   tightenOnly,
   loweredRules,
@@ -611,7 +613,7 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
   }
   // shortcut: the engine has no stat, so the file is read to hash it; images, PDFs and archives are skipped, and files over 2 MB
   // are not judged. Upgrade to size and mtime when the engine offers them.
-  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && !/\.(pdf|png|jpe?g|gif|webp|bmp|ico|zip|gz|7z)$/i.test(rec.file_path) && effective(cfg, 'read-cache') !== 'off') {
+  if (isLead && tool === 'Read' && typeof rec.file_path === 'string' && !inCredentials(rec.file_path) && !/\.(pdf|png|jpe?g|gif|webp|bmp|ico|zip|gz|7z)$/i.test(rec.file_path) && effective(cfg, 'read-cache') !== 'off') {
     const path = norm(rec.file_path)
     const r = await readFile($, path)
     if (r.kind === 'ok' && r.text.length <= 2_000_000) {
@@ -636,9 +638,10 @@ async function gate($: EngineInterface, mem: Mem, e: ToolCallInput): Promise<str
       if (g.sub !== 'commit') continue
       for (const args of [['diff', '--cached', '-U0'], ...(adds || commitArgs(g.rest).all ? [['diff', '-U0']] : [])]) {
         const diff = await git($, g.dir, TOOL_MS, args)
-        kind = secretKind((diff?.stdout ?? '').slice(0, 2_000_000).split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++')).join('\n'))
-        if (kind !== undefined) {
-          where = args.includes('--cached') ? 'the staged changes' : 'the changes this commit stages'
+        const hit = secretInDiff(diff?.stdout ?? '')
+        if (hit !== undefined) {
+          kind = hit.kind
+          where = `${args.includes('--cached') ? 'the staged changes' : 'the changes this commit stages'} (${hit.file})`
           break
         }
       }

@@ -337,12 +337,16 @@ test('denied and briefFiles enforce sandbox file selection', () => {
     '.htpasswd',
     '.docker/config.json',
     '.mcp.json',
+    // a Credentials folder, any case and depth
+    'Credentials/notes.md',
+    'a/CREDENTIALS/b.php',
+    'x\\credentials. \\c.txt',
   ]
   for (const path of deniedPaths) {
     expect(denied(path)).toBe(true)
   }
 
-  for (const path of ['docs/PLAN.md', 'src/env.ts', 'README.md', './docs/a.md', 'C:/p/docs/a.md', '.github/workflows/ci.yml', 'docs/v1.2.md']) {
+  for (const path of ['docs/PLAN.md', 'src/env.ts', 'README.md', './docs/a.md', 'C:/p/docs/a.md', '.github/workflows/ci.yml', 'docs/v1.2.md', 'my-credentials/a.md']) {
     expect(denied(path)).toBe(false)
   }
 

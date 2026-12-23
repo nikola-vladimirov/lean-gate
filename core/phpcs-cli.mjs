@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { homedir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { claudeDir } from './shell-helpers.mjs'
+import { claudeDir, credentialsFolderOf, notChecked } from './shell-helpers.mjs'
 import { globalWithLean } from './vault-cli.mjs'
 
 const INSTALL = 'composer require --dev wp-coding-standards/wpcs dealerdirect/phpcodesniffer-composer-installer'
@@ -129,7 +129,11 @@ export async function runPhpcs(args) {
     console.error(`lean-gate: ${action === 'fix' ? 'phpcs fix: phpcbf is not installed' : 'phpcs: not installed'} (lean-gate phpcs status)`)
     process.exit(1)
   }
-  const files = rest.length > 0 ? rest : changedFiles(pathEnv)
+  const found = rest.length > 0 ? rest : changedFiles(pathEnv)
+  const held = found.map(f => credentialsFolderOf(f))
+  const left = notChecked(held)
+  if (left !== '') console.log(left)
+  const files = found.filter((_, i) => held[i] === undefined)
   if (files.length === 0) {
     console.log('phpcs: no PHP files to check')
     return

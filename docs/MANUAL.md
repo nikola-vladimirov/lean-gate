@@ -517,7 +517,7 @@ An inline comment `lean-gate: allow <rule> <reason>` waives one line for one rul
 
 `lean-gate hooks uninstall` removes the managed hooks and puts a `.lean-gate-chained` hook back under its own name (only when no other hook has taken that name since). `lean-gate hooks status` reports whether each hook is ours, ours with a chained hook, another hook or none.
 
-`pre-commit` checks the staged lines; `pre-push` checks the lines of the commits being pushed (for a new branch, those on no remote yet). A finding at Stop me (`block`) refuses the commit or push; one at Remind me (`warn`) is printed. If `core.hooksPath` points to a tracked folder, the hooks are written there; a tool that regenerates that folder (`husky install`) replaces them, so run `lean-gate hooks install` again.
+`pre-commit` checks the staged lines; `pre-push` checks the lines of the commits being pushed (for a new branch, those on no remote yet). What a commit adds under a folder named `Credentials` (or anywhere in a repo inside one) is checked for keys only, from git's data, and the hook names those files. A finding at Stop me (`block`) refuses the commit or push; one at Remind me (`warn`) is printed. If `core.hooksPath` points to a tracked folder, the hooks are written there; a tool that regenerates that folder (`husky install`) replaces them, so run `lean-gate hooks install` again.
 
 If `node`, `core/cli.mjs` or `core/dist/rules.js` cannot be found, or a check fails unexpectedly, the git hook prints a message to stderr and exits 0 (fail open).
 
@@ -749,6 +749,7 @@ Any path that tries to leave the project (using `..` segments, resolving outside
 - Key, certificate and keystore files ending in `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`, `.keystore` or `.jks`
 - SSH keys named `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519` (and their `.pub` files)
 - Files named `credentials`, `secret` or `secrets` (with any letter extension or none)
+- Anything in a folder named `Credentials`, in any letter case and at any depth
 - `.git-credentials`, `.npmrc`, `.pypirc` and `.netrc`
 - `auth.json` and `lean-gate.json`
 
@@ -1378,7 +1379,7 @@ These stop the release: an open critical or important finding; a skipped finding
 
 ### Audits and checks
 
-`audit-security` and `audit-perf` run only when the project lists the `wordpress` rule set. They scan the PHP and JS changed since the base. Findings stop the walk until each is recorded in the findings file and the walk is rerun with `--ack <step>`. `audit-wporg` and `audit-a11y` are optional and run only when named with `--with`.
+`audit-security` and `audit-perf` run only when the project lists the `wordpress` rule set. They scan the PHP and JS changed since the base. Findings stop the walk until each is recorded in the findings file and the walk is rerun with `--ack <step>`; an audit that could not run stops it the same way. `audit-wporg` and `audit-a11y` are optional and run only when named with `--with`.
 
 `audit-deps` runs `npm audit --json` when there is a `package.json`, and `composer audit --format=json --locked` when there is a `composer.json`. A known high or critical vulnerability stops the release. The repo may be a clone, and `release deps` runs without asking, so:
 
@@ -1595,7 +1596,7 @@ Setup resumes from the file: `project detect` leaves an answered question out an
 
 ## Health and housekeeping (4.0)
 
-`lean-gate health` looks at the Claude folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names), the settings in it and the launchers in `~/.local/bin`, and lists what is worth fixing in plain words (D17 to D19). It writes nothing. Each finding has an id and, where Health can do the work, one command: `lean-gate health fix <id>`. Fixes and `health housekeeping` are the owner's to run: the `owner-only` rule stops Claude from running them, since they remove files under the Claude folder. A Fix backs up what it changes before it changes it, says what it did, and says how to undo it. A Fix that would change one of the owner's files (`lean-gate.json`, `lean-projects.json`, `machine.json`, anything under `_lean/`) is printed for the owner and never run; a Fix that needs a choice is printed with its steps.
+`lean-gate health` looks at the Claude folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names), the settings in it and the launchers in `~/.local/bin`, and lists what is worth fixing in plain words (D17 to D19). It writes nothing. The listing stops reading after 6 s and says "at least" where it did not read everything; a Fix reads everything. Each finding has an id and, where Health can do the work, one command: `lean-gate health fix <id>`. Fixes and `health housekeeping` are the owner's to run: the `owner-only` rule stops Claude from running them, since they remove files under the Claude folder. A Fix backs up what it changes before it changes it, says what it did, and says how to undo it. A Fix that would change one of the owner's files (`lean-gate.json`, `lean-projects.json`, `machine.json`, anything under `_lean/`) is printed for the owner and never run; a Fix that needs a choice is printed with its steps.
 
 | Finding id | What it looks for | What its Fix does |
 | --- | --- | --- |

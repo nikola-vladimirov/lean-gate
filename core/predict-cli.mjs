@@ -5,6 +5,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { extOf, outline } from './dist/outline.js'
+import { credentialsFolderOf } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const git = (cwd, args) => {
@@ -77,7 +78,7 @@ export function runPredict(args) {
   for (const line of co) {
     const p = line.slice(line.indexOf('\t') + 1)
     const file = join(top, p)
-    if (!isFile(file)) continue
+    if (credentialsFolderOf(p, top) !== undefined || !isFile(file)) continue
     out.push('', `--- ${p} (${newlines(file)} lines)`, ...outlineOf(file))
   }
   console.log(out.join('\n'))

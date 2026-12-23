@@ -1,5 +1,6 @@
 /* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: the files of the folder the command was run on, the settings and the registry */
 import * as fs from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { Buffer } from 'node:buffer'
@@ -200,16 +201,16 @@ function readPlain(file, max = 200000) {
   return st?.isFile() && st.size <= max ? fs.readFileSync(file, 'utf8') : undefined
 }
 // The first bytes of a file as text (a cut multi-byte letter at the end does not matter: only the first lines are read).
-function firstBytes(file, count) {
-  let fd
+async function firstBytes(file, count) {
+  let handle
   try {
-    fd = fs.openSync(file, 'r')
+    handle = await fsp.open(file, 'r')
     const buf = Buffer.alloc(count)
-    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, count, 0))
+    return buf.toString('utf8', 0, (await handle.read(buf, 0, count, 0)).bytesRead)
   } catch {
     return undefined
   } finally {
-    if (fd !== undefined) fs.closeSync(fd)
+    await handle?.close()
   }
 }
 // Text from a file or a setting, one line, no control characters: it goes to a terminal.
@@ -223,18 +224,21 @@ const entriesOf = root => dir => {
 }
 
 // D45: the Markdown files whose first line is <!-- needs-input -->: what still waits for the owner. At most 2000 files and 6 folders
-// deep, shallow files first; node_modules, .git, vendor, _lean and _templates are not read; a link is never followed. shortcut: only
-// the first 2 KB of a file are read, so a title below that falls back to the file name; read more when that happens in real notes.
-const SCAN_SKIP = new Set(['node_modules', '.git', 'vendor', '_lean', '_templates'])
+// deep, shallow files first; node_modules, .git, vendor, _lean, _templates and Credentials (lean-gate never opens a file there) are
+// not read; a link is never followed. shortcut: only the first 2 KB of a file are read, so a title below that falls back to the file
+// name; read more when that happens in real notes.
+const SCAN_SKIP = new Set(['node_modules', '.git', 'vendor', '_lean', '_templates', 'credentials'])
 const SCAN_FILES = 2000
 const SCAN_DEPTH = 6
 const SHOWN = 200
-function placeholdersIn(dir) {
+async function placeholdersIn(dir) {
   const walk = F.walkBounded(entriesOf(dir), { maxFiles: SCAN_FILES, maxDepth: SCAN_DEPTH, skipDir: n => SCAN_SKIP.has(n.toLowerCase()) })
+  const notes = walk.files.filter(f => /\.md$/i.test(f))
   const found = []
-  for (const rel of walk.files.filter(f => /\.md$/i.test(f))) {
-    const text = firstBytes(`${dir}/${rel}`, 2048)
-    if (text !== undefined && isPlaceholder(text)) found.push({ rel, title: placeholderTitle(rel, text) })
+  // 16 files at once: on a disk that has not read them lately this is several times faster than one by one.
+  for (let i = 0; i < notes.length; i += 16) {
+    const texts = await Promise.all(notes.slice(i, i + 16).map(async rel => ({ rel, text: await firstBytes(`${dir}/${rel}`, 2048) })))
+    for (const { rel, text } of texts) if (text !== undefined && isPlaceholder(text)) found.push({ rel, title: placeholderTitle(rel, text) })
   }
   return { found, walk }
 }
@@ -359,7 +363,7 @@ function skillsLine(s) {
   return `skills: the ${s.set} set: ${{ missing: 'not linked here (lean-gate project links)', linked: 'linked', 'other-link': '.claude/skills links somewhere else', folder: '.claude/skills is a real folder', file: '.claude/skills is a file' }[s.state]}`
 }
 
-function cardLines(dir, paths, facts, detection) {
+async function cardLines(dir, paths, facts, detection) {
   const out = [`type: ${detection.type}${detection.evidence.type ? ` (${detection.evidence.type})` : ''}`]
   const tpl = templateLine(dir, facts.files['AGENTS.md'])
   if (tpl !== undefined) out.push(tpl)
@@ -373,7 +377,7 @@ function cardLines(dir, paths, facts, detection) {
     const items = F.parseQuestions(q)
     out.push(`setup questions: ${items.filter(i => !i.done).length} open, ${items.filter(i => i.done).length} answered (${F.QUESTIONS})`)
   }
-  out.push(...waitingLines(placeholdersIn(dir)))
+  out.push(...waitingLines(await placeholdersIn(dir)))
   return out
 }
 
@@ -584,7 +588,7 @@ export async function runProject(args = []) {
   const detection = P.detect(facts)
   try {
     if (command === 'status') {
-      for (const line of [...P.statusLines(detection), ...cardLines(dir, paths, facts, detection)]) console.log(line)
+      for (const line of [...P.statusLines(detection), ...(await cardLines(dir, paths, facts, detection))]) console.log(line)
       return
     }
     if (command === 'links') return links(dir, paths, detection, opts.apply === true)

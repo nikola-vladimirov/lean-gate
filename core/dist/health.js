@@ -54,7 +54,8 @@ export function archiveSkip(rel) {
         return 'memory';
     if (isOwnerFile(rel))
         return 'owner';
-    if (/(^|\/)\.credentials[^/]*$/i.test(norm(rel)))
+    // Nor anything in a folder named Credentials: lean-gate opens nothing there, and a zip would.
+    if (/(^|\/)(\.credentials[^/]*$|credentials\/)/i.test(norm(rel)))
         return 'sign-in';
     if (!/^[\x20-\x7e]+$/.test(rel) || /^[-@]/.test(rel))
         return 'name';
@@ -292,36 +293,49 @@ export function fmtBytes(n) {
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const few = (items, max = 4) => (items.length <= max ? items.join(', ') : `${items.slice(0, max).join(', ')} and ${items.length - max} more`);
+// The listing stops reading after a while (health-cli.mjs): what it had counted by then is a floor, and says so.
+const least = (s, text) => (s.partial === true ? `at least ${text}` : text);
 const ARCHIVE_TEXT = {
     'old-transcripts': s => ({
-        title: `Old chat logs: ${plural(s.files, 'file', 'files')} (${fmtBytes(s.bytes)}) not touched for ${AGE_DAYS.transcripts} days`,
-        lines: [`${plural(s.groups, 'chat', 'chats')} in all.`],
+        title: `Old chat logs: ${least(s, `${plural(s.files, 'file', 'files')} (${fmtBytes(s.bytes)})`)} not touched for ${AGE_DAYS.transcripts} days`,
+        lines: [s.partial === true ? `At least ${plural(s.groups, 'chat', 'chats')}.` : `${plural(s.groups, 'chat', 'chats')} in all.`],
     }),
     'removed-worktrees': s => ({
-        title: `Chat logs of ${plural(s.groups, 'worktree', 'worktrees')} that no longer exist: ${plural(s.files, 'file', 'files')} (${fmtBytes(s.bytes)})`,
+        title: `Chat logs of ${least(s, plural(s.groups, 'worktree', 'worktrees'))} that no longer exist: ${least(s, `${plural(s.files, 'file', 'files')} (${fmtBytes(s.bytes)})`)}`,
         lines: [`Folders: ${few(s.examples, 3)}.`],
     }),
     'old-snapshots': s => ({
-        title: `Undo snapshots older than ${AGE_DAYS.snapshots} days: ${plural(s.files, 'file', 'files')} (${fmtBytes(s.bytes)}) from ${plural(s.groups, 'session', 'sessions')}`,
+        title: `Undo snapshots older than ${AGE_DAYS.snapshots} days: ${least(s, `${plural(s.files, 'file', 'files')} (${fmtBytes(s.bytes)})`)} from ${plural(s.groups, 'session', 'sessions')}`,
         lines: [],
     }),
     'old-plugin-versions': s => ({
-        title: `Old plugin versions that are no longer installed: ${few(s.examples, 5)} (${fmtBytes(s.bytes)})`,
+        title: `Old plugin versions that are no longer installed: ${few(s.examples, 5)} (${least(s, fmtBytes(s.bytes))})`,
         lines: [],
     }),
     'old-claude-copy': s => ({
-        title: `A copy of the Claude folder sits beside it: ${few(s.examples, 3)} (${plural(s.files, 'file', 'files')}, ${fmtBytes(s.bytes)})`,
+        title: `A copy of the Claude folder sits beside it: ${few(s.examples, 3)} (${least(s, `${plural(s.files, 'file', 'files')}, ${fmtBytes(s.bytes)}`)})`,
         lines: [],
     }),
 };
+// What a finding is called when the time ran out before anything of its kind was counted.
+const ARCHIVE_NAME = {
+    'old-transcripts': 'Old chat logs',
+    'removed-worktrees': 'Chat logs of removed worktrees',
+    'old-snapshots': 'Old undo snapshots',
+    'old-plugin-versions': 'Old plugin versions',
+    'old-claude-copy': 'A copy of the Claude folder',
+};
 function archiveFinding(f, kind) {
     const s = f.storage[kind];
-    if (s === undefined || s.files < 1)
+    if (s === undefined || (s.files < 1 && s.partial !== true))
         return undefined;
-    const t = ARCHIVE_TEXT[kind](s);
+    const uncounted = { title: `${ARCHIVE_NAME[kind]}${s.examples.length > 0 ? ` (${few(s.examples, 3)})` : ''}: not read in full in the time Health has`, lines: [] };
+    const t = s.files < 1 ? uncounted : ARCHIVE_TEXT[kind](s);
     const lines = [...t.lines];
+    if (s.partial === true)
+        lines.push('Not all of it was read in time. The Fix reads all of it before it archives anything.');
     if (s.left > 0)
-        lines.push(`Left in place: ${plural(s.left, 'file', 'files')} (memory folders, your lean-gate settings files, sign-in files, names a zip list cannot carry).`);
+        lines.push(`Left in place: ${least(s, plural(s.left, 'file', 'files'))} (memory folders, your lean-gate settings files, sign-in files, names a zip list cannot carry).`);
     return {
         id: kind,
         title: t.title,

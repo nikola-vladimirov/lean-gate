@@ -2,6 +2,7 @@
 # Heuristic scan for WordPress and WooCommerce performance and HPOS problems. Read-only.
 # Usage: scan.sh <folder>           every PHP and JS file under it (vendor, node_modules, build and .git skipped)
 #        scan.sh <file> [file ...]  only those files (the review scope rule)
+# A folder named Credentials is not read, whatever its case or depth.
 # Output: file:line: SEVERITY rule-id: message, then a count. Each hit is a line to read, not a verdict.
 # Hits in admin, CLI, cron or test paths are marked as lower risk, since they do not face public traffic.
 set -u
@@ -12,9 +13,11 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 
+HELD=''
 if [ $# -eq 1 ] && [ -d "$1" ]; then
-  FILES=$(find "$1" -type f \( -name '*.php' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \) \
-    -not -path '*/vendor/*' -not -path '*/node_modules/*' -not -path '*/build/*' -not -path '*/.git/*' | sort)
+  FILES=$(find "$1" -type d -iname credentials -prune -o -type f \( -name '*.php' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \) \
+    -not -path '*/vendor/*' -not -path '*/node_modules/*' -not -path '*/build/*' -not -path '*/.git/*' -print | sort)
+  HELD=$(find "$1" -type d -iname credentials -not -path '*/vendor/*' -not -path '*/node_modules/*' -not -path '*/build/*' -not -path '*/.git/*' -prune -print | sort)
 else
   FILES=$(printf '%s\n' "$@" | grep -E '\.(php|js|jsx|ts|tsx)$' | sort -u)
 fi
@@ -123,4 +126,9 @@ out=$(scan_all | sed -E '/\/(admin|cli|cron|tests?|bin)\//s/$/  [admin, CLI, cro
 [ -n "$out" ] && printf '%s\n' "$out"
 count() { printf '%s\n' "$out" | grep -c " $1 "; }
 echo "SCAN: $(count CRITICAL) critical, $(count WARNING) warning, $(count INFO) info in $(printf '%s\n' "$FILES" | grep -c .) file(s). Heuristic: read each hit in context before you report it."
+# Folders left out are named, so their code is not taken as checked.
+if [ -n "$HELD" ]; then
+  n=$(printf '%s\n' "$HELD" | grep -c .)
+  printf 'not checked: %s %s named credentials: %s\n' "$n" "$([ "$n" = 1 ] && echo folder || echo folders)" "$(printf '%s\n' "$HELD" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')"
+fi
 exit 0

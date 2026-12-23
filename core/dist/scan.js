@@ -243,6 +243,8 @@ const DENY = [
     /\.(pem|key|p12|pfx|kdbx|keystore|jks)$/i,
     /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
     /(^|\/)(credentials|secrets?)(\.[a-z]+)?$/i,
+    // Anything in a folder named Credentials: the owner's secrets.
+    /(^|\/)credentials\//i,
     /(^|\/)\.(git-credentials|npmrc|pypirc|netrc)$/i,
     /(^|\/)auth\.json$/i,
     /(^|\/)lean-gate\.json$/i,

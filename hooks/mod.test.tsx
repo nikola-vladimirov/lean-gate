@@ -1059,6 +1059,22 @@ test('release review: with -a or a git add before it, a commit also has its unst
   expect(w.git.filter(g => g.argv[1] === 'diff').every(g => g.raw.includes('--no-ext-diff') && g.raw.includes('--no-color'))).toBe(true)
 })
 
+test('a key added under a Credentials folder is stopped, named by file and kind only; an encrypted credentials file passes', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'lean-gate-first': 'off', 'ponytail-active': 'off' } }))
+  const KEY = `sk_live_${'a1B2'.repeat(6)}`
+  const added = (file: string, line: string) => [`diff --git a/${file} b/${file}`, 'new file mode 100644', '--- /dev/null', `+++ b/${file}`, '@@ -0,0 +1 @@', `+${line}`].join('\n')
+  const commit = async (diffs: { stagedDiff?: string; unstagedDiff?: string }, cmd = 'git commit -m "x"') => {
+    w.repos['C:/proj'] = { ...clean('aaaaaaa1'), ...diffs }
+    return (await $.tool.call(BASH(cmd))).deny
+  }
+  const deny = await commit({ stagedDiff: added('app/Credentials/k.php', `$k = '${KEY}';`) })
+  expect(deny).toContain('a Stripe live key in the staged changes (app/Credentials/k.php)')
+  expect(deny).not.toContain('a1B2')
+  expect(await commit({ stagedDiff: added('app/Credentials/k.php', '$k = load();') })).toBeUndefined()
+  expect(await commit({ stagedDiff: added('config/credentials/x.yml.enc', 'aGVsbG8gd29ybGQ=--c2VjcmV0--dGFn') })).toBeUndefined()
+  expect(await commit({ unstagedDiff: added('Credentials/k.php', `$k = '${KEY}';`) }, 'git commit -am "x"')).toContain('(Credentials/k.php)')
+})
+
 test('OpenCode Go: a Go run passes only while Go is on, and go routing refuses Claude agents for routed work', async ($, on) => {
   const w = world(on, config({ mode: 'block', routing: { read: 'go' } }))
   const run = 'opencode run -m opencode-go/glm-5.3 "x"'
@@ -1339,6 +1355,12 @@ test('read-cache and repeat-to-script: warnings on the lead calls (D29, D37)', a
   // A changed file is a new read.
   w.files['C:/proj/a.md'] = 'two'
   await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })
+  await settle()
+  expect(hits('read-cache')).toBe(1)
+  // A file in a Credentials folder is never read to be hashed.
+  w.files['C:/proj/CREDENTIALS/k.txt'] = 'k'
+  for (const path of ['C:/proj/Credentials./k.txt', 'C:/proj/CREDEN~1/k.txt']) w.files[path] = 'k'
+  for (let i = 0; i < 2; i++) for (const file_path of ['C:\\proj\\CREDENTIALS\\k.txt', 'C:/proj/Credentials./k.txt', 'C:/proj/CREDEN~1/k.txt']) await $.tool.call({ tool: 'Read', file_path })
   await settle()
   expect(hits('read-cache')).toBe(1)
 

@@ -397,23 +397,37 @@ export function addedLines(diff) {
     const out = [];
     let file = '';
     let n = 0;
+    // The lines of the current hunk still to come: inside one, a line that starts with +++ is an added line, not a file name (a
+    // message about it must never show it).
+    let olds = 0;
+    let news = 0;
     for (const raw of diff.replace(/\r/g, '').split('\n')) {
-        if (raw.startsWith('+++ ')) {
-            const p = raw.slice(4).trim();
-            file = p === '/dev/null' ? '' : p.replace(/^b\//, '');
-            continue;
+        if (olds <= 0 && news <= 0) {
+            if (raw.startsWith('+++ ')) {
+                const p = raw.slice(4).trim();
+                file = p === '/dev/null' ? '' : p.replace(/^b\//, '');
+                continue;
+            }
+            const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+            if (h) {
+                olds = Number(h[1] ?? 1);
+                n = Number(h[2]);
+                news = Number(h[3] ?? 1);
+                continue;
+            }
         }
-        const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-        if (h) {
-            n = Number(h[1]);
-            continue;
+        if (raw.startsWith('+')) {
+            if (file !== '')
+                out.push({ file, line: n++, text: raw.slice(1) });
+            news--;
         }
-        if (file === '' || raw.startsWith('--- '))
-            continue;
-        if (raw.startsWith('+'))
-            out.push({ file, line: n++, text: raw.slice(1) });
-        else if (raw.startsWith(' '))
+        else if (raw.startsWith('-'))
+            olds--;
+        else if (raw.startsWith(' ')) {
             n++;
+            olds--;
+            news--;
+        }
     }
     return out;
 }

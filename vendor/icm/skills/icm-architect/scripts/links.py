@@ -93,7 +93,8 @@ def main():
     root = Path(args[0]).resolve() if args else Path(__file__).resolve().parent.parent
 
     files = sorted(f for f in root.rglob("*.md")
-                   if not any(p.startswith(".") or p in skip for p in f.relative_to(root).parts[:-1]))
+                   if not any(p.startswith(".") or p in skip for p in f.relative_to(root).parts[:-1])
+                   and not any(p.lower() == "credentials" for p in f.resolve().parts[:-1]))
     broken, nodes, edges, checked = [], [], [], 0
 
     def link(f, rel, target):

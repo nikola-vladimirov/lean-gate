@@ -22,6 +22,9 @@ Added:
 - A vault without settings can start them with one button.
 
 Fixed:
+- lean-gate leaves folders named Credentials alone: scans, maps, audits, checks, ICM tools and delegated runs skip them, a check that skips one says so, and a command given a path inside one is refused. Only the commit secret check still reads what a commit adds there, so a key cannot pass.
+- `health` answers in seconds on a large Claude folder: it reads several files at once and stops reading after 6 s, saying "at least" (a Fix still reads everything).
+- A release no longer passes an audit that could not run.
 - Settings kept in `_lean` counted for the gate but not for some commands and hooks (session reminders, OpenCode Go, the PHPCS standard, the review choice).
 - A mistake in a settings note no longer switches anything off: the last good values stay, and the file, line and reason are shown.
 - Home no longer waits for a command to list the requests.

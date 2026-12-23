@@ -9,7 +9,7 @@ selftest_js() {
 # The parts, by lane: the lanes run side by side and the parts of one lane one after another. A part named x is selftest_x
 # <its own temporary folder> <this tool's path>; it prints a FAIL line per failed check and returns 1. Put a new part in the shortest lane.
 SELFTEST_LANES=(
-  "basics"
+  "basics credentials"
   "jobs review_fix_sandbox review_fix_release_audit"
   "session_start p8b5 standards health"
   "p8b5mrt files p8b4 p6 moved_keys ponytail_grill claude_models review_fixes review_fix_templates shipped_levels"
@@ -812,9 +812,12 @@ EOF
     [ "$(hrun --workspace "$hws" --json | "$hnode" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).findings.map(f=>f.id).join(" ")))')" = "guards-everywhere path-local-bin moved-lmstudio" ] || { echo "FAIL health still lists what its Fixes dealt with"; fail=1; }
     # the count check: a zip with one file missing removes nothing and is kept for a look
     hh="$tmp/hh2"; mkdir -p "$hh"; hmk "$hh"; hset "$hh"
-    hout=$(hmod 'const plan = m.gather(env, "old-plugin-versions").plans["old-plugin-versions"]; try { m.archivePlan(env, plan, { zip: (files, o) => m.defaultZip(files.slice(1), o) }); console.log("NOT REFUSED") } catch (e) { console.log(e.message) }')
+    hout=$(hmod 'const plan = (await m.gather(env, "old-plugin-versions")).plans["old-plugin-versions"]; try { m.archivePlan(env, plan, { zip: (files, o) => m.defaultZip(files.slice(1), o) }); console.log("NOT REFUSED") } catch (e) { console.log(e.message) }')
     echo "$hout" | grep -q 'the zip holds 2 files but 3 were archived. Nothing was removed' && [ "$(cd "$hh/home/.claude/plugins/cache" && find . -type f | wc -l | tr -d ' ')" = 4 ] \
       && ls "$hh"/ws/backups/claude-home-cleanup-*/old-plugin-versions-*.failed.zip > /dev/null 2>&1 || { echo "FAIL health removed files after a zip with a file missing: $hout"; fail=1; }
+    # a listing whose time is up says so for every kind, and such a plan archives nothing
+    hout=$(hmod 'const { plans } = await m.gather(env, undefined, { ms: -1 }); for (const plan of Object.values(plans)) { try { m.archivePlan(env, plan); console.log("NOT REFUSED") } catch (e) { console.log(plan.partial, e.message) } }')
+    [ "$(echo "$hout" | grep -c '^true not all of it was read; nothing was removed')" = 5 ] && [ "$(cd "$hh/home/.claude/plugins/cache" && find . -type f | wc -l | tr -d ' ')" = 4 ] || { echo "FAIL health archived from a listing that ran out of time: $hout"; fail=1; }
     # housekeeping: off until lean-gate.json says monthly; then the four archives once in 30 days, memory folders untouched
     hrun housekeeping --workspace "$hws" | grep -q '^Housekeeping is off' && [ -f "$hh/home/.claude/file-history/$hu4/a@v1" ] || { echo "FAIL housekeeping ran while it was off"; fail=1; }
     printf '{"housekeeping":"monthly"}\n' > "$hh/home/.claude/lean-gate.json"
@@ -1121,7 +1124,10 @@ selftest_p6() {
   echo "$out" | grep -q 'from the wp-plugin template 1.0 (.* files; the vault)' && [ -f "$p6/elsewhere/AGENTS.md" ] || { echo "FAIL template new outside the vault did not use the vault's template: $out"; fail=1; }
 
   # D49 new: copies the template (not TEMPLATE.md) into a new folder, fills nothing, stamps AGENTS.md, records what it gave
+  mkdir -p "$t/config/credentials"; echo x > "$t/config/credentials/a.md"
   out=$(pw template new wp-plugin "$v/proj1"); rc=$?
+  [ ! -e "$v/proj1/config" ] && echo "$out" | grep -q '^not copied: the folder of the template named credentials' || { echo "FAIL template new did not name the credentials folder it left out: $out"; fail=1; }
+  rm -r "$t/config"
   [ "$rc" = 0 ] && ! echo "$out" | grep -q 'inside a git repository' && grep -qx 'template: wp-plugin@1.0' "$v/proj1/AGENTS.md" && diff <(grep -v '^template: ' "$v/proj1/AGENTS.md") "$t/AGENTS.md" > /dev/null && [ ! -e "$v/proj1/TEMPLATE.md" ] \
     && cmp -s "$t/docs/HANDOFF.md" "$v/proj1/docs/HANDOFF.md" && cmp -s "$t/docs/PLAN.md" "$v/proj1/docs/PLAN.md" && grep -q '"template": "wp-plugin@1.0"' "$v/proj1/setup/template.json" || { echo "FAIL template new: rc $rc $out"; fail=1; }
   pw template new wp-plugin "$v/proj1" > /dev/null && { echo "FAIL template new filled a folder that is not empty"; fail=1; }
@@ -1836,7 +1842,7 @@ selftest_p8b5mrt() {
   (cd "$rl/proj" && git init -q -b main && printf '<?php\n/**\n * Plugin Name: P\n * Version: 1.0.0\n */\n' > p.php && printf '# C\n\n## 1.0.0\n\n- first\n' > CHANGELOG.md \
     && git add -A && git -c user.email=t@t -c user.name=t commit -qm one && git -c user.email=t@t -c user.name=t tag -a v1.0.0 -m v1.0.0 \
     && printf '<?php\n/**\n * Plugin Name: P\n * Version: 1.1.0\n */\necho $_GET["x"];\n' > p.php && printf '# C\n\n## 1.1.0\n\n- second\n\n## 1.0.0\n\n- first\n' > CHANGELOG.md \
-    && printf -- '- lean-gate packs: wordpress\n\n## Release\n\ntarget a: bump, changelog, tag, push, github-release\ntarget c: bump, tag, deploy\ntarget d: bump, audit-security\n' > AGENTS.md \
+    && printf -- '- lean-gate packs: wordpress\n\n## Release\n\ntarget a: bump, changelog, tag, push, github-release\ntarget c: bump, tag, deploy\ntarget d: bump, audit-security\ntarget e: bump, audit-perf\n' > AGENTS.md \
     && git add -A && git -c user.email=t@t -c user.name=t commit -qm two && git remote add origin "$rlw/remote.git") > /dev/null 2>&1
   cat > "$rl/gh-stub.cjs" <<'EOF'
 const word = require('node:path').basename(process.argv[1] || '')
@@ -1868,6 +1874,8 @@ EOF
   [ "$rc" = 1 ] && echo "$out" | grep -q '^audit-security: 2 finding(s): record each in the findings file (fixed with its failing test, or skipped with a reason), then rerun with --ack audit-security$' \
     && echo "$out" | grep -q '^release: stopped at audit-security$' || { echo "FAIL release audit with a finding: rc $rc $out"; fail=1; }
   out=$(rw d --version 1.1.0 --ack audit-security); echo "$out" | grep -q '^release: d 1.1.0 done$' || { echo "FAIL release audit with --ack: $out"; fail=1; }
+  # an audit that cannot run has no findings: that is not a pass
+  out=$(WP_PERF_AUDIT_HOME="$rl/none" rw e --version 1.1.0); [ $? = 1 ] && echo "$out" | grep -q '^audit-perf: the audit did not run' || { echo "FAIL release passed an audit that did not run: $out"; fail=1; }
   cat > "$rl/cfg/lean-gate.json" <<EOF
 {"release_commands":{"deploy":"echo \$LG_VERSION \$LG_TARGET > '$rlw/deployed.txt'"}}
 EOF
@@ -2194,6 +2202,132 @@ selftest_ponytail_grill() {
   printf -- '---\ngrill.when: plans\ngrill.docs: false\n---\n' > "$pg/vault/_lean/general.md"
   out=$(printf '{"source":"startup"}' | CLAUDE_PLUGIN_ROOT="$rootw" TMPDIR="$w" pgrun node "$root/scripts/session-start.mjs")
   printf '%s\n' "$out" | grep -qx 'lean-gate grilling (grill.when plans): grill before every plan (/lean-gate:grill). Keep the answers in the chat.' || { echo "FAIL the grill line: $out"; fail=1; }
+  return $fail
+}
+
+# 5.0: lean-gate opens nothing in a folder named Credentials, any case, any depth; only the secret check reads what git holds there.
+# A preload notes every file Node opens or folder it lists there; what git, grep, find and Python read is judged by what gets
+# printed (the marker ZZ, or the folder's name). Returns 1 when a check fails.
+selftest_credentials() {
+  local tmp="$1" self="$2" fail=0 root w cv out rc
+  root="$(cd "$(dirname "$self")/.." && pwd)"
+  # its own _lean, so that no command takes a folder above the temp folder for the vault
+  mkdir -p "$tmp/cr/home/.claude" "$tmp/cr/data" "$tmp/cr/vault/_lean" "$tmp/cr/vault/Credentials" "$tmp/cr/vault/app/sub/CREDENTIALS"
+  w=$(cd "$tmp/cr" && { pwd -W 2>/dev/null || pwd; }); cv="$tmp/cr/vault"
+  cat > "$tmp/cr/trace.cjs" <<'EOF'
+// Notes every file or folder this process opens or lists inside a Credentials folder.
+const fs = require('node:fs')
+const { syncBuiltinESMExports } = require('node:module')
+const note = fs.appendFileSync
+// A look for a file that is not there opens nothing.
+const seen = p => { if (/(^|[\\/])credentials([\\/]|$)/i.test(String(p)) && fs.existsSync(p)) note(process.env.LG_TRACE, `${p}\n`) }
+for (const [on, names] of [[fs, ['openSync', 'open', 'readFileSync', 'readFile', 'readdirSync', 'readdir', 'opendirSync', 'copyFileSync', 'createReadStream']], [fs.promises, ['open', 'readFile', 'readdir', 'opendir', 'copyFile']]]) {
+  for (const name of names) {
+    const real = on[name]
+    on[name] = function (p, ...rest) { seen(p); return real.call(this, p, ...rest) }
+  }
+}
+syncBuiltinESMExports()
+EOF
+  # lean-gate from a folder of the scratch vault: $1 the folder, the rest the command
+  cr() { local at="$1"; shift; (cd "$cv/$at" && HOME="$w/home" USERPROFILE="$w/home" CLAUDE_CONFIG_DIR="$w/home/.claude" CLAUDE_PLUGIN_DATA="$w/data" LG_TRACE="$w/trace.log" NODE_OPTIONS="--require \"$w/trace.cjs\"" bash "$self" "$@" 2>&1); }
+  # quiet <what> <command...>: it may not print the marker or anything inside a Credentials folder
+  quiet() { local what="$1"; shift; out=$(cr "$@"); printf '%s\n' "$out" | grep -qiE 'ZZ|credentials/' && { echo "FAIL $what read a Credentials folder: $out"; fail=1; }; }
+  printf '<!-- needs-input -->\n# ZZ title\n[gone](ZZgone.md)\n' > "$cv/Credentials/keys.md"
+  printf '{"require":{"woocommerce/x":"1"}}\n' > "$cv/Credentials/composer.json"
+  printf '<!-- needs-input -->\n# Waiting note\n' > "$cv/app/notes.md"
+  cp "$cv/Credentials/composer.json" "$cv/app/composer.json"
+  printf "<?php echo \$_GET['a']; // Plugin Name: cr\n" > "$cv/app/ok.php"
+  { printf "<?php\nsession_start();\necho \$_GET['ZZ'];\nerror_log('ZZ');\n"; for rc in 1 2 3 4 5 6 7 8 9; do echo "// ZZ $rc"; done; } > "$cv/app/sub/CREDENTIALS/x.php"
+  printf '# ZZ record\n' > "$cv/app/sub/CREDENTIALS/CONTEXT.md"
+  printf 'Read these.\n@file Credentials/keys.md\n@file app/ok.php\n' > "$cv/brief.md"
+  # the preload itself sees a read, so an empty note below means something
+  LG_TRACE="$w/trace.log" NODE_OPTIONS="--require \"$w/trace.cjs\"" node -e "require('fs').readFileSync(process.argv[1])" "$w/vault/Credentials/keys.md"
+  [ -s "$tmp/cr/trace.log" ] || { echo "FAIL the Credentials preload noted nothing"; fail=1; }
+  : > "$tmp/cr/trace.log"
+
+  quiet status . status; printf '%s\n' "$out" | grep -q 'app/notes.md: Waiting note' || { echo "FAIL status lost the waiting file: $out"; fail=1; }
+  quiet map . map . 1; printf '%s\n' "$out" | grep -q 'app/ok.php' || { echo "FAIL map lost ok.php: $out"; fail=1; }
+  quiet cost . cost .; printf '%s\n' "$out" | grep -q 'app/notes.md' || { echo "FAIL cost lost notes.md: $out"; fail=1; }
+  quiet 'audit security' . audit security .; printf '%s\n' "$out" | grep -q '^app/ok.php:1:' || { echo "FAIL audit security lost ok.php: $out"; fail=1; }
+  # a check that leaves a folder out names it
+  printf '%s\n' "$out" | grep -qx 'not checked: 2 folders named credentials: Credentials, app/sub/CREDENTIALS' || { echo "FAIL audit security did not name the folders it left out: $out"; fail=1; }
+  quiet 'audit waste' . audit waste .; printf '%s\n' "$out" | grep -q '^TOTAL' || { echo "FAIL audit waste did not run: $out"; fail=1; }
+  quiet 'audit perf' . audit perf app; printf '%s\n' "$out" | grep -q '^SCAN:' && printf '%s\n' "$out" | grep -qx 'not checked: 1 folder named credentials: app/sub/CREDENTIALS' || { echo "FAIL audit perf did not run, or did not name the folder it left out: $out"; fail=1; }
+  quiet 'audit wporg' . audit wporg app; printf '%s\n' "$out" | grep -q 'ok.php' && printf '%s\n' "$out" | grep -qx 'not checked: 1 folder named credentials: sub/CREDENTIALS' || { echo "FAIL audit wporg lost ok.php, or did not name the folder it left out: $out"; fail=1; }
+  quiet 'move-to-vault' . move-to-vault
+  out=$(cr . scan sandbox brief.md . sbox)
+  printf '%s\n' "$out" | grep -q '^refused (secret or outside the project): Credentials/keys.md' && printf '%s\n' "$out" | grep -q '^sandbox: 1 files copied' && [ ! -e "$cv/sbox/Credentials" ] || { echo "FAIL the sandbox took a Credentials file: $out"; fail=1; }
+  cr . icm links . > "$tmp/cr/icm.log"
+  # without Python the ICM scripts read nothing
+  grep -qE ' files, |Python 3 is not installed' "$tmp/cr/icm.log" || { echo "FAIL icm links did not run: $(cat "$tmp/cr/icm.log")"; fail=1; }
+  grep -q 'ZZ' "$tmp/cr/icm.log" && { echo "FAIL icm links read a Credentials folder: $(cat "$tmp/cr/icm.log")"; fail=1; }
+  cr . icm index app/sub > /dev/null; [ ! -f "$cv/app/sub/_index.md" ] || ! grep -q 'ZZ' "$cv/app/sub/_index.md" || { echo "FAIL icm index read a Credentials folder"; fail=1; }
+
+  # a repo inside the vault: changed files, co-changed files and waivers leave the folder out
+  (cd "$cv/app" && git init -q && git config core.autocrlf false && git add ok.php notes.md composer.json && git -c user.email=t@t -c user.name=t commit -qm a && git tag v1.0.0 \
+    && printf '// lean-gate: al%s no-em-dashes a kept line of ok\n' low >> ok.php && printf '// lean-gate: al%s no-em-dashes ZZ kept line\n' low >> sub/CREDENTIALS/x.php \
+    && git add ok.php sub/CREDENTIALS/x.php && git -c user.email=t@t -c user.name=t commit -qm b) || { echo "FAIL the scratch repo could not be made"; fail=1; }
+  quiet 'rules waivers' app rules waivers; printf '%s\n' "$out" | grep -q 'ok.php:2 no-em-dashes' || { echo "FAIL rules waivers lost the ok.php waiver: $out"; fail=1; }
+  out=$(cr app map predict ok.php); printf '%s\n' "$out" | grep -qE '^--- sub/CREDENTIALS|echo \$_GET\[.ZZ' && { echo "FAIL map predict outlined a Credentials file: $out"; fail=1; }
+  printf '<?php (\n' > "$cv/app/sub/CREDENTIALS/y.php"
+  out=$(cr app checks fast); [ "$out" = $'not checked: 1 folder named credentials: sub/CREDENTIALS\nchecks: nothing to check' ] || { echo "FAIL checks took a changed Credentials file, or did not name its folder: $out"; fail=1; }
+
+  # git lists the files behind a junction as the project's own: they are not opened either
+  node -e "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "$cv/Credentials" "$cv/app/linked"
+  out=$(cr app checks fast); [ "$out" = $'not checked: 2 folders named credentials: linked, sub/CREDENTIALS\nchecks: nothing to check' ] || { echo "FAIL checks opened a Credentials folder through a link: $out"; fail=1; }
+  quiet 'phpcs through a link' app phpcs
+  cr . icm links . | grep -q 'ZZ' && { echo "FAIL icm links read a Credentials folder through a link"; fail=1; }
+  rm "$cv/app/linked"; [ -f "$cv/Credentials/keys.md" ] || { echo "FAIL the test took its Credentials folder away"; fail=1; }
+  # a file that is itself called credentials is no such folder
+  printf 'plain\n' > "$cv/app/credentials"; out=$(cr app audit security ok.php credentials); printf '%s\n' "$out" | grep -q '^SECURITY AUDIT:' || { echo "FAIL a file called credentials was refused: $out"; fail=1; }
+  rm "$cv/app/credentials"
+
+  # the git hooks read what a commit adds under a Credentials folder for keys only, and name the file and the kind, never the key
+  local key; key="sk_live_$(printf 'a1B2%.0s' 1 2 3 4 5 6)"
+  cg() { (cd "$cv/app" && HOME="$w/home" USERPROFILE="$w/home" CLAUDE_CONFIG_DIR="$w/home/.claude" CLAUDE_PLUGIN_DATA="$w/data" LG_TRACE="$w/trace.log" NODE_OPTIONS="--require \"$w/trace.cjs\"" git -c user.email=t@t -c user.name=t "$@" 2>&1); }
+  refused() { [ "$1" != 0 ] && printf '%s\n' "$out" | grep -q '^lean-gate block no-secrets-outward: a Stripe live key at sub/CREDENTIALS/key.php:1' && ! printf '%s\n' "$out" | grep -q 'a1B2'; }
+  git init -q --bare "$tmp/cr/remote.git"
+  cr app hooks install > /dev/null
+  out=$(cg push -q "$w/remote.git" HEAD:refs/heads/main) || { echo "FAIL the pre-push hook refused commits with no key: $out"; fail=1; }
+  # the address of a remote says nothing about the repo: every rule still runs
+  git init -q --bare "$cv/Credentials/remote.git"
+  printf '// \342\200\224\n' >> "$cv/app/ok.php"; cg commit -qm dash --no-verify ok.php > /dev/null
+  out=$(cg push -q "$w/vault/Credentials/remote.git" HEAD:refs/heads/main); printf '%s\n' "$out" | grep -q 'no-em-dashes: .* at ok.php:' || { echo "FAIL a push to a remote inside a Credentials folder was checked for keys only: $out"; fail=1; }
+  printf "<?php \$k = '%s';\n" "$key" > "$cv/app/sub/CREDENTIALS/key.php"; cg add sub/CREDENTIALS/key.php > /dev/null
+  out=$(cg commit -qm key); refused $? || { echo "FAIL the pre-commit hook let a key under Credentials pass, or showed it: $out"; fail=1; }
+  # no key: the other rules stay out of the folder, and an encrypted credentials file passes
+  printf "<?php echo \$_GET['a']; // \342\200\224\n" > "$cv/app/sub/CREDENTIALS/key.php"
+  mkdir -p "$cv/app/config/credentials"; printf 'aGVsbG8gd29ybGQ=--c2VjcmV0--dGFn\n' > "$cv/app/config/credentials/x.yml.enc"
+  cg add sub/CREDENTIALS/key.php config/credentials/x.yml.enc > /dev/null
+  out=$(cg commit -qm nokey) && ! printf '%s\n' "$out" | grep -qE 'no-em-dashes|insecure-code|no-secrets' && printf '%s\n' "$out" | grep -q '^lean-gate: checked for keys only, under a Credentials folder: .*sub/CREDENTIALS/key.php' || { echo "FAIL the pre-commit hook judged Credentials files with no key: $out"; fail=1; }
+  printf "<?php \$k = '%s';\n" "$key" > "$cv/app/sub/CREDENTIALS/key.php"; cg add sub/CREDENTIALS/key.php > /dev/null; cg commit -qm key --no-verify > /dev/null
+  out=$(cg push -q "$w/remote.git" HEAD:refs/heads/main); refused $? || { echo "FAIL the pre-push hook let a key under Credentials pass, or showed it: $out"; fail=1; }
+  # a repo that is itself inside a Credentials folder: its hooks still stop a key (and only that), and Node opens nothing there
+  local cin="$cv/Credentials/repo"; mkdir -p "$cin"; git -C "$cin" init -q; git -C "$cin" config core.autocrlf false; git -C "$cin" config core.hooksPath "$w/vault/app/.git/hooks"
+  printf '<?php // %s\n' "$(printf '\342\200\224')" > "$cin/a.php"; printf "<?php \$k = '%s';\n" "$key" > "$cin/k.php"
+  ci() { (cd "$cin" && HOME="$w/home" USERPROFILE="$w/home" CLAUDE_CONFIG_DIR="$w/home/.claude" CLAUDE_PLUGIN_DATA="$w/data" LG_TRACE="$w/trace.log" NODE_OPTIONS="--require \"$w/trace.cjs\"" git -c user.email=t@t -c user.name=t "$@" 2>&1); }
+  ci add a.php k.php > /dev/null
+  out=$(ci commit -qm key); [ $? != 0 ] && printf '%s\n' "$out" | grep -q '^lean-gate block no-secrets-outward: a Stripe live key at k.php:1' && ! printf '%s\n' "$out" | grep -qE 'a1B2|no-em-dashes' || { echo "FAIL the pre-commit hook of a repo inside a Credentials folder let a key pass, or showed it: $out"; fail=1; }
+  ci rm -q --cached k.php > /dev/null
+  out=$(ci commit -qm nokey) || { echo "FAIL the pre-commit hook of a repo inside a Credentials folder refused a commit with no key: $out"; fail=1; }
+
+  # a path or a folder inside one is refused, and nothing is rewritten
+  for rc in 'map Credentials/keys.md' 'toc Credentials/keys.md --force' 'audit security Credentials'; do
+    out=$(cr . $rc); [ $? = 1 ] && printf '%s\n' "$out" | grep -q 'where lean-gate opens nothing' && ! printf '%s\n' "$out" | grep -q 'ZZ' || { echo "FAIL $rc was not refused: $out"; fail=1; }
+  done
+  out=$(cr Credentials status); [ $? = 1 ] && printf '%s\n' "$out" | grep -q 'where lean-gate opens nothing' || { echo "FAIL status ran inside a Credentials folder: $out"; fail=1; }
+
+  # the session start says nothing about what a Credentials folder holds (the same composer.json in app is read)
+  start() { (cd "$cv/$1" && printf '{"source":"startup"}' | HOME="$w/home" USERPROFILE="$w/home" CLAUDE_CONFIG_DIR="$w/home/.claude" CLAUDE_PLUGIN_DATA="$w/data" TMPDIR="$w" LG_TRACE="$w/trace.log" NODE_OPTIONS="--require \"$w/trace.cjs\"" node "$root/scripts/session-start.mjs" 2>&1); }
+  start app | grep -q 'WooCommerce code detected' || { echo "FAIL the session start missed the app's composer.json"; fail=1; }
+  start Credentials | grep -q 'WooCommerce code detected' && { echo "FAIL the session start read a Credentials folder"; fail=1; }
+  node -e "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')" "$cv/Credentials" "$cv/held"
+  # started by another program, as the app does: a shell would hand on the folder's real name
+  HOME="$w/home" USERPROFILE="$w/home" CLAUDE_CONFIG_DIR="$w/home/.claude" CLAUDE_PLUGIN_DATA="$w/data" TMPDIR="$w" node -e "process.stdout.write(require('child_process').spawnSync(process.execPath, [process.argv[1]], { cwd: process.argv[2], input: '{\"source\":\"startup\"}' }).stdout)" "$root/scripts/session-start.mjs" "$w/vault/held" | grep -q 'WooCommerce code detected' && { echo "FAIL the session start read a Credentials folder through a link"; fail=1; }
+  rm "$cv/held"
+
+  [ ! -s "$tmp/cr/trace.log" ] || { echo "FAIL Node opened inside a Credentials folder: $(sort -u "$tmp/cr/trace.log")"; fail=1; }
   return $fail
 }
 

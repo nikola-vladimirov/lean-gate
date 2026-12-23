@@ -10,7 +10,7 @@ import * as L from './dist/leanfile.js'
 import { applyVault, planLines, planVault, readSources, undoVault } from './dist/migrate-vault.js'
 import * as V from './dist/vault.js'
 import * as G from './dist/stages.js'
-import { claudeDir, createIfMissing, editFile, findVault, gateNorm, homeDir, registeredProjects, replaceFile } from './shell-helpers.mjs'
+import { claudeDir, createIfMissing, editFile, findVault, gateNorm, homeDir, inCredentials, registeredProjects, replaceFile } from './shell-helpers.mjs'
 
 export { findVault }
 
@@ -196,7 +196,7 @@ const diskIo = {
     }
   },
   isDir,
-  files: dir => (isDir(dir) ? fs.readdirSync(dir, { recursive: true }).map(slash).filter(f => fs.statSync(join(dir, f)).isFile()) : []),
+  files: dir => (isDir(dir) ? fs.readdirSync(dir, { recursive: true }).map(slash).filter(f => !inCredentials(f) && fs.statSync(join(dir, f)).isFile()) : []),
   write: (file, text) => {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     replaceFile(file, text)

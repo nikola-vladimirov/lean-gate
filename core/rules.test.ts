@@ -248,6 +248,13 @@ test('addedLines tracks new line numbers across unified diffs', () => {
     '-const gone = true',
   ].join('\n')
   expect(addedLines(deleted)).toEqual([])
+
+  // An added line that starts with +++ is content: it must not pass for a file name, which messages print.
+  const plus = ['--- a/x.txt', '+++ b/x.txt', '@@ -0,0 +1,2 @@', '+++ not a name', '+two'].join('\n')
+  expect(addedLines(plus)).toEqual([
+    { file: 'x.txt', line: 1, text: '++ not a name' },
+    { file: 'x.txt', line: 2, text: 'two' },
+  ])
 })
 
 test('checkLines reports secrets and punctuation while honoring waivers and mode', () => {

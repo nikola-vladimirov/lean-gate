@@ -33,6 +33,38 @@ export function die(message) {
 
 export const printLines = lines => process.stdout.write(lines.map(line => `${line}\n`).join(''))
 
+// ---- A folder named Credentials holds the owner's secrets: lean-gate opens no file in one, whatever its case or depth.
+
+export const isCredentials = name => name.toLowerCase() === 'credentials'
+export const inCredentials = path => path.split(/[\\/]/).some(isCredentials)
+// The Credentials folder a file path (relative to root) lies in, or undefined: the path up to it, or the file's own folder when a
+// link leads there (git lists the files behind a junction as the project's own).
+export function credentialsFolderOf(file, root = '.') {
+  const parts = file.split(/[\\/]/)
+  const at = parts.slice(0, -1).findIndex(isCredentials)
+  if (at >= 0) return parts.slice(0, at + 1).join('/')
+  return reachesCredentials(resolve(root, file)) ? dirname(file) : undefined
+}
+// The line a check prints for the folders it left out, so their code is not taken as checked; '' when it left none out.
+export function notChecked(folders) {
+  const all = [...new Set(folders.filter(Boolean))].sort()
+  if (all.length === 0) return ''
+  return `not checked: ${all.length} ${all.length === 1 ? 'folder' : 'folders'} named credentials: ${all.slice(0, 10).join(', ')}${all.length > 10 ? `, and ${all.length - 10} more` : ''}`
+}
+// The same for a path given to a command, by what it really is (a link into a Credentials folder counts). A file that is not there
+// yet is judged by its folder; a plain file that is itself called credentials is no such folder.
+export function reachesCredentials(path) {
+  for (const at of [path, dirname(path)]) {
+    try {
+      const real = realpathSync.native(at)
+      return inCredentials(isDir(real) ? real : dirname(real))
+    } catch {
+      // not there
+    }
+  }
+  return false
+}
+
 // ---- Files and folders
 
 export const stat = p => {
@@ -80,8 +112,9 @@ export function countNewlines(file) {
 // tok: the estimate of what a file costs, bytes / 4.
 export const tok = file => Math.floor((stat(file)?.size ?? 0) / 4)
 
-// find_files: the files under dir (not links), leaving out version control, dependencies, build output, archives and every
-// hidden name, and a start folder with such a name. Paths are shown as find shows them, dir first. accept is asked each file name.
+// find_files: the files under dir (not links), leaving out version control, dependencies, build output, archives, every
+// hidden name, a start folder with such a name, and every Credentials folder below the start. Paths are shown as find shows
+// them, dir first. accept is asked each file name.
 // (`find .` inside a folder never prunes the start, whatever the folder is called: say checkStart false for that.)
 const PRUNED = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', 'archive', 'backups'])
 const pruned = name => PRUNED.has(name) || (name.length > 1 && name.startsWith('.'))
@@ -97,7 +130,7 @@ export function findFiles(dir, accept = () => true, limit = Infinity, checkStart
       continue
     }
     for (const entry of entries) {
-      if (pruned(entry.name)) continue
+      if (pruned(entry.name) || (entry.isDirectory() && isCredentials(entry.name))) continue
       if (entry.isDirectory()) work.push([`${item[1]}${entry.name}`, `${item[1]}${entry.name}/`])
       else if (entry.isFile() && accept(entry.name)) {
         found.push(`${item[1]}${entry.name}`)

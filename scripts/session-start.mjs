@@ -6,7 +6,7 @@
 // A hook never blocks Claude Code because of its own error: a step that fails prints nothing, and the exit code is always 0.
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname } from 'node:path'
 import { clearTimeout, setTimeout } from 'node:timers'
@@ -309,6 +309,15 @@ async function fromVault(claude, session, fresh) {
   }
 }
 
+// The folder by its real name: a session may be started through a link.
+const realCwd = () => {
+  try {
+    return realpathSync.native(process.cwd())
+  } catch {
+    return ''
+  }
+}
+
 async function build(src, started, session) {
   const root = process.env.CLAUDE_PLUGIN_ROOT || slash(pluginDir)
   const home = process.env.HOME || homedir()
@@ -318,6 +327,8 @@ async function build(src, started, session) {
   const fresh = src !== 'resume' && src !== 'compact'
 
   echo('lean-gate (always on): read the index and state file first (in a tracker folder, run its start command instead); `lean-gate map` before big files; keep the state file current; reviews are a release gate (`lean-gate review-scope`); WordPress, WooCommerce, Bricks and block-editor code follows WORDPRESS.md.')
+  // A session that starts inside a Credentials folder gets that line and no more: everything below looks into the folder.
+  if (/[\\/]credentials([\\/]|$)/i.test(`${process.cwd()}\n${realCwd()}`)) return
   try {
     const { workStyle } = await import(core('dist/leanfile.js'))
     echo(grillLine(workStyle(ownerSettings(claude)).grill))

@@ -1,7 +1,7 @@
 // Pure rule logic for lean-gate: config merge and command checks. No engine calls here.
 
 // The rule model (levels, rule ids, defaults, secrets, precedence) is host-neutral and lives in core/rules.ts.
-import { DEFAULT_LEVELS, LEVELS, RETIRED_RULES, RULES, effectiveLevel, isLevel, parseLayer, ruleSections } from '../core/rules'
+import { DEFAULT_LEVELS, LEVELS, RETIRED_RULES, RULES, addedLines, effectiveLevel, isLevel, parseLayer, ruleSections, secretKind } from '../core/rules'
 import { isProseFile } from '../core/prose'
 import { sameRegistry } from '../core/projectsmd'
 export { LEVELS, RULES, secretKind, tightenOnly } from '../core/rules'
@@ -112,6 +112,20 @@ export const DEFAULTS: Config = {
 }
 
 export const norm = (p: string) => p.replace(/\\/g, '/')
+// A folder named Credentials holds the owner's secrets: lean-gate opens no file in one, whatever its case or depth. Windows drops
+// trailing dots and spaces, and CREDEN~1 is its short name.
+export const inCredentials = (p: string) => /(^|\/)(credentials|creden~\d+)[. ]*\//i.test(norm(p))
+// The first key-shaped string a diff adds: its kind and the file it is in, never the text. Per file, so a key over two lines counts.
+// A Credentials folder is read here too, from git's data: a key may not pass because of the folder it is in.
+export function secretInDiff(diff: string): { kind: string; file: string } | undefined {
+  const added = new Map<string, string>()
+  for (const { file, text } of addedLines(diff.slice(0, 2_000_000))) added.set(file, `${added.get(file) ?? ''}${text}\n`)
+  for (const [file, text] of added) {
+    const kind = secretKind(text)
+    if (kind !== undefined) return { kind, file }
+  }
+  return undefined
+}
 
 // undefined = not a JSON object: the caller decides whether that is "defaults" (reading) or "do not touch" (writing).
 export function parseStrict(text: string): Record<string, unknown> | undefined {

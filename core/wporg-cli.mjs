@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process'
 import { zipEnd } from './dist/health.js'
 import { findExecutable, searchPath } from './phpcs-cli.mjs'
 import { isFile, records, walk } from './audit-cli.mjs'
+import { isCredentials, notChecked } from './shell-helpers.mjs'
 
 class Stop extends Error {}
 const byBytes = (a, b) => Buffer.from(a).compare(Buffer.from(b))
@@ -184,7 +185,7 @@ function crawl(root, visit) {
   const go = (dir, prefix) => {
     for (const e of entriesOf(dir)) {
       const rel = `${prefix}${e.name}`
-      if (visit(rel, e) && e.isDirectory()) go(join(dir, e.name), `${rel}/`)
+      if (visit(rel, e) && e.isDirectory() && !isCredentials(e.name)) go(join(dir, e.name), `${rel}/`)
     }
   }
   go(root, '')
@@ -394,7 +395,8 @@ function audit(src) {
     // A plugin folder's own .git is not shipped; a .git inside a zip is, and is reported.
     const skipGit = tmp === undefined
     const main = rootPhp(dir).find(f => (read(join(dir, f)) ?? '').includes('Plugin Name:'))
-    const files = walk(dir, n => /\.(php|js)$/.test(n), skipNames).sort(byBytes)
+    const left = []
+    const files = walk(dir, n => /\.(php|js)$/.test(n), skipNames, left).sort(byBytes)
     const texts = new Map(files.map(f => [f, read(join(dir, f)) ?? '']))
     const uploadsAny = [...texts.values()].some(t => t.includes('wp_upload_dir'))
     // The External services section, lowercased: hosts must be named there, not anywhere in the readme.
@@ -482,6 +484,7 @@ function audit(src) {
     if (tmp === undefined && isFile(join(dir, 'composer.lock'))) out.push(...outdated(dir))
     if (out.length > 0) console.log(out.join('\n'))
     console.log(`WPORG AUDIT: ${out.filter(l => l !== '').length} finding(s) in ${files.length} file(s). Heuristic: run it on the release zip, read each line. Rules and fixes: skills/lean-gate/WORDPRESS.md, WordPress.org review.`)
+    if (left.length > 0) console.log(notChecked(left))
   } finally {
     finish()
   }

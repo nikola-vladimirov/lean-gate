@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import * as S from './dist/sync.js'
 import { secretKind } from './dist/rules.js'
 import { globalWithLean, leanFor } from './vault-cli.mjs'
+import { isCredentials } from './shell-helpers.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -62,8 +63,9 @@ function readRules(dir) {
     }
     for (const entry of entries) {
       const rel = `${prefix}${entry.name}`
-      if (entry.isDirectory()) walk(join(folder, entry.name), `${rel}/`)
-      else if (entry.isFile() && S.safeRulePath(rel)) {
+      if (entry.isDirectory()) {
+        if (!isCredentials(entry.name)) walk(join(folder, entry.name), `${rel}/`)
+      } else if (entry.isFile() && S.safeRulePath(rel)) {
         const text = read(join(folder, entry.name))
         if (text !== undefined) files[rel] = lf(text)
       }

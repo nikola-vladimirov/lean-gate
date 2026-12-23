@@ -5,6 +5,7 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are built from the Claude folder, the home folder, the backups folder or a folder the owner named; the few that come from a file (a transcript's folder, the machine scan's tool paths) are only looked at, never written */
 /* eslint-disable security/detect-object-injection -- keys are list positions or ids this file and health.ts made */
 import * as fs from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { Buffer } from 'node:buffer'
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import * as H from './dist/health.js'
 import { standingNow } from './standards-cli.mjs'
 import { findVault } from './vault-cli.mjs'
+import { isCredentials } from './shell-helpers.mjs'
 
 const WIN = process.platform === 'win32'
 const pluginRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -79,24 +81,60 @@ const names = dir => {
 }
 const newest = files => files.reduce((m, f) => Math.max(m, f.mtimeMs), 0)
 
-// Every file under root (never through a link): relative path, size, mtime; links are listed apart and left alone.
-function walk(root, prefix) {
-  const files = []
-  const links = []
-  const stack = ['']
-  while (stack.length > 0) {
-    const rel = stack.pop()
-    for (const e of names(rel === '' ? root : `${root}/${rel}`)) {
-      const r = rel === '' ? e.name : `${rel}/${e.name}`
-      if (e.isSymbolicLink()) links.push(`${prefix}/${r}`)
-      else if (e.isDirectory()) stack.push(r)
-      else if (e.isFile()) {
-        const st = lstat(`${root}/${r}`)
-        if (st !== undefined) files.push({ rel: `${prefix}/${r}`, size: st.size, mtimeMs: st.mtimeMs })
-      }
+// ---- Reading, several at once (the chat folders, the snapshots, the plugin cache and the copies: thousands of files)
+
+// At most this many reads run at a time. libuv reads with 4 threads unless it is told otherwise before its first such read, and
+// loading lean-gate's own files takes none.
+const AT_ONCE = 16
+process.env.UV_THREADPOOL_SIZE ??= String(AT_ONCE)
+let reading = 0
+let turns = []
+let served = 0
+// One read, when a turn is free. skip is asked at that moment: true means nobody needs the answer any more, and gives undefined.
+async function inTurn(skip, run) {
+  if (reading >= AT_ONCE) await new Promise(go => turns.push(go))
+  else reading++
+  try {
+    return skip?.() ? undefined : await run()
+  } finally {
+    // The oldest waiter goes next, taken by its place: a huge copy queues very many, and shifting them all along is slow.
+    if (served < turns.length) turns[served++]()
+    else {
+      reading--
+      turns = []
+      served = 0
     }
   }
-  return { files, links }
+}
+const lstatSoon = (p, skip) => inTurn(skip, () => fsp.lstat(p).catch(() => undefined))
+const namesSoon = (dir, skip) => inTurn(skip, () => fsp.readdir(dir, { withFileTypes: true }).catch(() => []))
+
+// Every file under root (never through a link): relative path, size, mtime, in path order; links are listed apart and left alone.
+// days: a file changed within them makes the whole recent, and the walk stops there. until: after that time nothing more is read,
+// and the walk says partial. countOnly(rel): a file that is only counted, so it is not looked at.
+async function walk(root, prefix, { now, days, until = Infinity, countOnly } = {}) {
+  const out = { files: [], links: [], recent: false, partial: false }
+  const stop = () => out.recent || (Date.now() > until && (out.partial = true))
+  const visit = async rel => {
+    const entries = (await namesSoon(rel === '' ? root : `${root}/${rel}`, stop)) ?? []
+    await Promise.all(entries.map(async e => {
+      const r = rel === '' ? e.name : `${rel}/${e.name}`
+      const name = `${prefix}/${r}`
+      if (e.isSymbolicLink()) out.links.push(name)
+      else if (e.isDirectory()) await visit(r)
+      else if (e.isFile()) {
+        if (countOnly?.(name)) return out.files.push({ rel: name, size: 0, mtimeMs: 0 })
+        const st = await lstatSoon(`${root}/${r}`, stop)
+        if (st === undefined) return
+        if (days !== undefined && !H.isOlder(st.mtimeMs, now, days)) out.recent = true
+        else out.files.push({ rel: name, size: st.size, mtimeMs: st.mtimeMs })
+      }
+    }))
+  }
+  await visit('')
+  out.files.sort((a, b) => (a.rel < b.rel ? -1 : 1))
+  out.links.sort()
+  return out
 }
 
 // The command's file on the PATH (PATHEXT on Windows), found by looking, never by running it.
@@ -114,7 +152,7 @@ function which(command) {
 
 // ---- What an archive would hold
 
-const newPlan = (kind, base) => ({ kind, base, files: [], left: [], groups: 0, examples: [] })
+const newPlan = (kind, base) => ({ kind, base, files: [], left: [], groups: 0, examples: [], partial: false })
 function addGroup(plan, group, example) {
   for (const f of group.files) {
     const why = H.archiveSkip(f.rel)
@@ -125,36 +163,46 @@ function addGroup(plan, group, example) {
   plan.groups++
   if (example !== undefined && plan.examples.length < 30) plan.examples.push(example)
 }
-const summary = plan => ({ files: plan.files.length, bytes: plan.files.reduce((n, f) => n + f.size, 0), groups: plan.groups, examples: plan.examples, left: plan.left.length })
+const summary = plan => ({ files: plan.files.length, bytes: plan.files.reduce((n, f) => n + f.size, 0), groups: plan.groups, examples: plan.examples, left: plan.left.length, partial: plan.partial })
+// A walked folder goes in the plan when all of it was read and nothing in it is recent.
+function addOld(plan, w, example) {
+  if (w.recent) return
+  if (w.partial) plan.partial = true
+  else if (w.files.length > 0) addGroup(plan, w, example)
+}
 
 const SESSION = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\.jsonl)?$/i
 
 // D18: chats not touched for 30 days: the .jsonl and the folder beside it that holds the helper chats and tool output.
-function collectTranscripts(env, skipSlugs) {
+async function collectTranscripts(env, skipSlugs, until) {
   const plan = newPlan('old-transcripts', env.claudeDir)
   const root = `${env.claudeDir}/projects`
-  for (const p of names(root)) {
-    if (!p.isDirectory() || skipSlugs.has(p.name)) continue
-    const dir = `${root}/${p.name}`
-    const groups = new Map()
-    const group = id => groups.get(id) ?? groups.set(id, { files: [], links: [] }).get(id)
-    for (const e of names(dir)) {
+  const late = () => Date.now() > until && (plan.partial = true)
+  const projects = ((await namesSoon(root, late)) ?? []).filter(p => p.isDirectory() && !skipSlugs.has(p.name))
+  const chats = await Promise.all(projects.map(async p => {
+    const sessions = new Map()
+    for (const e of (await namesSoon(`${root}/${p.name}`, late)) ?? []) {
       const m = SESSION.exec(e.name)
-      if (m === null) continue
-      if (m[2] !== undefined && e.isFile()) {
-        const st = lstat(`${dir}/${e.name}`)
-        if (st !== undefined) group(m[1]).files.push({ rel: `projects/${p.name}/${e.name}`, size: st.size, mtimeMs: st.mtimeMs })
-      } else if (m[2] === undefined && e.isDirectory()) {
-        const w = walk(`${dir}/${e.name}`, `projects/${p.name}/${e.name}`)
-        group(m[1]).files.push(...w.files)
-        group(m[1]).links.push(...w.links)
-      }
+      if (m === null || !(m[2] === undefined ? e.isDirectory() : e.isFile())) continue
+      const s = sessions.get(m[1]) ?? sessions.set(m[1], {}).get(m[1])
+      if (m[2] === undefined) s.folder = e.name
+      else s.log = e.name
     }
-    for (const g of groups.values()) {
-      if (g.files.length > 0 && H.isOlder(newest(g.files), env.now, H.AGE_DAYS.transcripts)) addGroup(plan, g)
-    }
-  }
+    return Promise.all([...sessions.values()].map(s => readChat(env, root, p.name, s, until)))
+  }))
+  for (const w of chats.flat()) addOld(plan, w)
   return plan
+}
+
+// One chat. The log is looked at first: most chats are recent, and then the folder beside it is never read.
+async function readChat(env, root, slug, { log, folder }, until) {
+  let late = false
+  const st = log === undefined ? undefined : await lstatSoon(`${root}/${slug}/${log}`, () => (late = Date.now() > until))
+  if (st !== undefined && !H.isOlder(st.mtimeMs, env.now, H.AGE_DAYS.transcripts)) return { recent: true }
+  const age = { now: env.now, days: H.AGE_DAYS.transcripts, until }
+  const w = folder === undefined || late ? { files: [], links: [], partial: late } : await walk(`${root}/${slug}/${folder}`, `projects/${slug}/${folder}`, age)
+  if (st !== undefined) w.files.unshift({ rel: `projects/${slug}/${log}`, size: st.size, mtimeMs: st.mtimeMs })
+  return w
 }
 
 function readHead(file) {
@@ -170,69 +218,90 @@ function readHead(file) {
   }
 }
 
-// D18: the chat folders of worktrees that were removed. The folder a chat ran in is read from its transcript.
-function collectWorktrees(env) {
+// D18: the chat folders of worktrees that were removed. The folder a chat ran in is read from its newest log, and the rest of the
+// chat folder only when that folder is gone. slugs: what old transcripts leaves alone, also the ones not checked in time.
+async function collectWorktrees(env, until) {
   const plan = newPlan('removed-worktrees', env.claudeDir)
   const slugs = new Set()
   const root = `${env.claudeDir}/projects`
-  for (const p of names(root)) {
-    if (!p.isDirectory() || !/worktree/i.test(p.name)) continue
-    const w = walk(`${root}/${p.name}`, `projects/${p.name}`)
-    const top = w.files.filter(f => f.rel.split('/').length === 3 && f.rel.endsWith('.jsonl')).sort((a, b) => b.mtimeMs - a.mtimeMs)[0]
-    if (top === undefined) continue
-    const cwd = H.cwdOf(readHead(`${env.claudeDir}/${top.rel}`))
-    if (cwd === undefined || !path.isAbsolute(cwd)) continue
-    const gone = H.removedWorktree({ slug: p.name, cwd, cwdExists: fs.existsSync(cwd), rootExists: fs.existsSync(path.parse(cwd).root), newestMs: newest(w.files), nowMs: env.now })
-    if (!gone) continue
-    slugs.add(p.name)
-    addGroup(plan, w, p.name)
-  }
+  const listed = (await namesSoon(root, () => Date.now() > until && (plan.partial = true))) ?? []
+  const projects = listed.filter(p => p.isDirectory() && /worktree/i.test(p.name))
+  const gone = await Promise.all(projects.map(p => readWorktree(env, `${root}/${p.name}`, p.name, until)))
+  gone.forEach((w, i) => {
+    if (w === undefined) return
+    slugs.add(projects[i].name)
+    addOld(plan, w, projects[i].name)
+  })
   return { plan, slugs }
 }
 
+// One worktree's chat folder: its files when the worktree is gone and nothing in it is recent, else undefined.
+async function readWorktree(env, dir, slug, until) {
+  let late = false
+  const stop = () => (late ||= Date.now() > until)
+  const logs = ((await namesSoon(dir, stop)) ?? []).filter(e => e.isFile() && e.name.endsWith('.jsonl'))
+  const seen = await Promise.all(logs.map(async e => ({ name: e.name, st: await lstatSoon(`${dir}/${e.name}`, stop) })))
+  if (late) return { partial: true }
+  const top = seen.filter(l => l.st !== undefined).sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)[0]
+  if (top === undefined) return undefined
+  const cwd = H.cwdOf(readHead(`${dir}/${top.name}`))
+  if (cwd === undefined || !path.isAbsolute(cwd) || fs.existsSync(cwd)) return undefined
+  const w = await walk(dir, `projects/${slug}`, { now: env.now, days: H.AGE_DAYS.worktrees, until })
+  if (w.recent) return undefined
+  if (w.partial) return w
+  const facts = { slug, cwd, cwdExists: false, rootExists: fs.existsSync(path.parse(cwd).root), newestMs: newest(w.files), nowMs: env.now }
+  return H.removedWorktree(facts) ? w : undefined
+}
+
 // D18: rewind snapshots (file-history/<session>/) not touched for 14 days.
-function collectSnapshots(env) {
+async function collectSnapshots(env, until) {
   const plan = newPlan('old-snapshots', env.claudeDir)
   const root = `${env.claudeDir}/file-history`
-  for (const d of names(root)) {
-    if (!d.isDirectory()) continue
-    const w = walk(`${root}/${d.name}`, `file-history/${d.name}`)
-    if (w.files.length > 0 && H.isOlder(newest(w.files), env.now, H.AGE_DAYS.snapshots)) addGroup(plan, w)
-  }
+  const sessions = (await namesSoon(root, () => Date.now() > until && (plan.partial = true))) ?? []
+  const age = { now: env.now, days: H.AGE_DAYS.snapshots, until }
+  const walked = await Promise.all(sessions.filter(d => d.isDirectory()).map(d => walk(`${root}/${d.name}`, `file-history/${d.name}`, age)))
+  for (const w of walked) addOld(plan, w)
   return plan
 }
 
 // D18: plugin versions in the cache that installed_plugins.json no longer names, of a plugin that is installed.
-function collectVersions(env) {
+async function collectVersions(env, until) {
   const plan = newPlan('old-plugin-versions', env.claudeDir)
   const registry = parseObject(read(`${env.claudeDir}/plugins/installed_plugins.json`))
   if (registry === undefined || !isObject(registry.plugins)) return plan
   const installed = Object.values(registry.plugins).flatMap(v => (Array.isArray(v) ? v : [])).map(e => (isObject(e) && typeof e.installPath === 'string' ? e.installPath : '')).filter(Boolean)
   if (installed.length === 0) return plan
-  const keys = installed.map(H.versionKey)
+  const late = () => Date.now() > until && (plan.partial = true)
+  const folders = async dir => ((await namesSoon(dir, late)) ?? []).filter(e => e.isDirectory()).map(e => e.name)
   const cache = `${env.claudeDir}/plugins/cache`
-  for (const market of names(cache).filter(e => e.isDirectory())) {
-    for (const plugin of names(`${cache}/${market.name}`).filter(e => e.isDirectory())) {
-      for (const version of names(`${cache}/${market.name}/${plugin.name}`).filter(e => e.isDirectory())) {
-        const dir = `${cache}/${market.name}/${plugin.name}/${version.name}`
-        if (keys.includes(H.versionKey(dir))) continue
-        const w = walk(dir, `plugins/cache/${market.name}/${plugin.name}/${version.name}`)
-        if (w.files.length > 0 && H.oldPluginVersion(dir, installed, newest(w.files), env.now)) addGroup(plan, w, `${plugin.name} ${version.name}`)
+  const versions = []
+  for (const market of await folders(cache)) {
+    for (const plugin of await folders(`${cache}/${market}`)) {
+      for (const version of await folders(`${cache}/${market}/${plugin}`)) {
+        const rel = `plugins/cache/${market}/${plugin}/${version}`
+        // Only a version that is not installed, of a plugin that is, can be old (asked with a time of 0): no other one is read.
+        if (H.oldPluginVersion(`${env.claudeDir}/${rel}`, installed, 0, env.now)) versions.push({ rel, example: `${plugin} ${version}` })
       }
     }
   }
+  const age = { now: env.now, days: H.AGE_DAYS.plugins, until }
+  const walked = await Promise.all(versions.map(v => walk(`${env.claudeDir}/${v.rel}`, v.rel, age)))
+  walked.forEach((w, i) => addOld(plan, w, versions[i].example))
   return plan
 }
 
-// A copy of the Claude folder left beside it (`.claude.old-...`), archived with the same exclusions as everything else.
-function collectCopies(env) {
+// A copy of the Claude folder left beside it (`.claude.old-...`), archived with the same exclusions as everything else. Only what
+// an archive would hold is measured; the rest is only counted.
+async function collectCopies(env, until) {
   const parent = path.posix.dirname(env.claudeDir)
   const plan = newPlan('old-claude-copy', parent)
   const own = path.posix.basename(env.claudeDir)
-  for (const e of names(parent)) {
-    if (!e.isDirectory() || e.name === own || !H.staleCopy(e.name, own)) continue
-    addGroup(plan, walk(`${parent}/${e.name}`, e.name), e.name)
-  }
+  const copies = names(parent).filter(e => e.isDirectory() && e.name !== own && H.staleCopy(e.name, own)).map(e => e.name)
+  const walked = await Promise.all(copies.map(c => walk(`${parent}/${c}`, c, { until, countOnly: rel => H.archiveSkip(rel) !== undefined })))
+  walked.forEach((w, i) => {
+    if (w.partial) plan.partial = true
+    addGroup(plan, w, copies[i])
+  })
   return plan
 }
 
@@ -265,7 +334,7 @@ function findMoved(target, scanned) {
       for (const e of names(d)) {
         seen++
         if (e.isFile() && e.name.toLowerCase() === base) found.add(`${d}/${e.name}`)
-        else if (e.isDirectory() && depth < 3 && e.name !== 'node_modules' && e.name !== '.git') queue.push([`${d}/${e.name}`, depth + 1])
+        else if (e.isDirectory() && depth < 3 && e.name !== 'node_modules' && e.name !== '.git' && !isCredentials(e.name)) queue.push([`${d}/${e.name}`, depth + 1])
       }
     }
   }
@@ -312,11 +381,12 @@ function toolFacts(env) {
 function launcherFacts(env, scanned) {
   const stale = new Map()
   for (const e of names(env.binDir)) {
-    if (!e.isFile()) continue
+    const ext = path.extname(e.name).toLowerCase()
+    // parseShim knows these kinds of launcher only: a program in the folder is not looked at.
+    if (!e.isFile() || !['', '.sh', '.cmd', '.bat'].includes(ext)) continue
     const file = `${env.binDir}/${e.name}`
     const st = lstat(file)
     const text = st !== undefined && st.size <= 1024 ? read(file) : undefined
-    const ext = path.extname(e.name).toLowerCase()
     const shim = text === undefined ? undefined : H.parseShim(text, ext)
     if (shim === undefined) continue
     const native = H.inFlavor(shim.target, 'drive', WIN)
@@ -344,20 +414,28 @@ function acpVersionFact() {
   return null
 }
 
-// ---- Everything Health looks at. `only`: one finding's id, so a Fix does not walk what it will not touch.
+// ---- Everything Health looks at. `only`: one finding's id, so a Fix does not walk what it will not touch. ms: how long the
+// listing reads before it gives what it has as "at least"; a Fix and the housekeeping take all the time they need.
+const LIST_MS = 6000
 
-export function gather(env, only) {
+export async function gather(env, only, { ms = Infinity } = {}) {
+  const until = Date.now() + ms
   const want = id => only === undefined || only === id
-  const plans = {}
-  const worktrees = want('removed-worktrees') || want('old-transcripts') ? collectWorktrees(env) : { plan: newPlan('removed-worktrees', env.claudeDir), slugs: new Set() }
-  plans['removed-worktrees'] = worktrees.plan
-  plans['old-transcripts'] = want('old-transcripts') ? collectTranscripts(env, worktrees.slugs) : newPlan('old-transcripts', env.claudeDir)
-  plans['old-snapshots'] = want('old-snapshots') ? collectSnapshots(env) : newPlan('old-snapshots', env.claudeDir)
-  plans['old-plugin-versions'] = want('old-plugin-versions') ? collectVersions(env) : newPlan('old-plugin-versions', env.claudeDir)
-  plans['old-claude-copy'] = want('old-claude-copy') ? collectCopies(env) : newPlan('old-claude-copy', env.claudeDir)
+  const run = (kind, collect) => (want(kind) ? collect() : newPlan(kind, env.claudeDir))
+  // The small things first, so their time counts against the limit and the listing is never much longer than it.
+  const tools = toolFacts(env)
+  const staleLaunchers = launcherFacts(env, tools.scanned)
+  const worktrees = want('removed-worktrees') || want('old-transcripts') ? await collectWorktrees(env, until) : { plan: newPlan('removed-worktrees', env.claudeDir), slugs: new Set() }
+  const [transcripts, snapshots, versions] = await Promise.all([
+    run('old-transcripts', () => collectTranscripts(env, worktrees.slugs, until)),
+    run('old-snapshots', () => collectSnapshots(env, until)),
+    run('old-plugin-versions', () => collectVersions(env, until)),
+  ])
+  // The copies last: a copy of the whole Claude folder can be huge, and its size is the one that can wait.
+  const copies = await run('old-claude-copy', () => collectCopies(env, until))
+  const plans = { 'removed-worktrees': worktrees.plan, 'old-transcripts': transcripts, 'old-snapshots': snapshots, 'old-plugin-versions': versions, 'old-claude-copy': copies }
   const loose = collectLoose(env)
   const settings = parseObject(read(`${env.claudeDir}/settings.json`))
-  const tools = toolFacts(env)
   const binNames = names(env.binDir).filter(e => !e.isDirectory()).map(e => e.name)
   const facts = {
     win: WIN,
@@ -370,7 +448,7 @@ export function gather(env, only) {
     skills: names(`${env.claudeDir}/skills`).filter(e => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.')).map(e => e.name),
     loose: loose.map(l => l.name),
     storage: Object.fromEntries(Object.entries(plans).map(([k, p]) => [k, summary(p)])),
-    staleLaunchers: launcherFacts(env, tools.scanned),
+    staleLaunchers,
     strayTools: tools.strayTools,
     movedTools: tools.movedTools,
     // 3.1 D14 to D16: how old the WordPress standards are, from the record in the plugin.
@@ -418,7 +496,7 @@ const writeManifest = (env, name, data) => {
 }
 
 // Two Fixes at once (a zip of gigabytes and a second one on the same files) is never wanted.
-function withLock(env, fn) {
+async function withLock(env, fn) {
   const lock = `${env.claudeDir}/lean-gate/health.lock`
   fs.mkdirSync(path.posix.dirname(lock), { recursive: true })
   try {
@@ -430,7 +508,7 @@ function withLock(env, fn) {
     fs.writeFileSync(lock, `${process.pid} ${new Date().toISOString()}\n`)
   }
   try {
-    return fn()
+    return await fn()
   } finally {
     try {
       fs.unlinkSync(lock)
@@ -517,6 +595,8 @@ function prune(base, relDirs, keepTop) {
 
 // Zips the plan's files, checks the zip, and only then removes them. Returns what was done; a refusal throws and removes nothing.
 export function archivePlan(env, plan, { zip = defaultZip } = {}) {
+  // Only a plan that was read in full is ever archived.
+  if (plan.partial) throw new Refusal('not all of it was read; nothing was removed')
   const files = plan.files
   const dir = `${env.backups}/claude-home-cleanup-${env.date}`
   fs.mkdirSync(dir, { recursive: true })
@@ -692,8 +772,9 @@ const unknownId = (list, id) => {
   process.exitCode = 2
 }
 
-function runFix(env, id) {
-  const { facts, plans, loose } = gather(env, id)
+async function runFix(env, id) {
+  // A Fix reads all it will touch, however long that takes: no time limit here.
+  const { facts, plans, loose } = await gather(env, id)
   const list = H.findings(facts)
   const f = list.find(x => x.id === id)
   if (f === undefined) return unknownId(list, id)
@@ -718,7 +799,7 @@ function runFix(env, id) {
     process.exitCode = 3
     return
   }
-  withLock(env, () => {
+  await withLock(env, () => {
     if (H.ARCHIVE_KINDS.includes(id)) {
       const plan = plans[id]
       reportArchive(plan, archivePlan(env, plan))
@@ -733,7 +814,7 @@ function runFix(env, id) {
 const slugOf = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 // D18, Q6: off until the owner switches it on in lean-gate.json ("housekeeping": "monthly" or true); then once in 30 days.
-function runHousekeeping(env) {
+async function runHousekeeping(env) {
   const config = parseObject(read(`${env.claudeDir}/lean-gate.json`))
   if (config?.housekeeping !== true && config?.housekeeping !== 'monthly') {
     console.log('Housekeeping is off. It stays off until you add "housekeeping": "monthly" to lean-gate.json (that file is yours); lean-gate health lists what it would archive.')
@@ -746,10 +827,10 @@ function runHousekeeping(env) {
     console.log(`Housekeeping is not due: the last run was ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} and it runs once in 30 days.`)
     return
   }
-  withLock(env, () => {
+  await withLock(env, async () => {
     let failed = false
     for (const kind of H.HOUSEKEEPING_KINDS) {
-      const plan = gather(env, kind).plans[kind]
+      const plan = (await gather(env, kind)).plans[kind]
       if (plan.files.length === 0) continue
       try {
         reportArchive(plan, archivePlan(env, plan))
@@ -782,7 +863,7 @@ function parseArgs(args) {
   return out.cmd === 'fix' && out.id === undefined ? undefined : out
 }
 
-export function runHealth(args) {
+export async function runHealth(args) {
   process.exitCode = 0
   const opts = parseArgs(args)
   if (opts === undefined) {
@@ -797,10 +878,10 @@ export function runHealth(args) {
   }
   const env = makeEnv({ workspace: opts.workspace })
   try {
-    if (opts.cmd === 'fix') runFix(env, opts.id)
-    else if (opts.cmd === 'housekeeping') runHousekeeping(env)
+    if (opts.cmd === 'fix') await runFix(env, opts.id)
+    else if (opts.cmd === 'housekeeping') await runHousekeeping(env)
     else {
-      const list = H.findings(gather(env).facts)
+      const list = H.findings((await gather(env, undefined, { ms: LIST_MS })).facts)
       if (opts.json) console.log(JSON.stringify({ date: env.date, backups: env.backups, workspace: env.workspace ?? null, findings: list.map(f => ({ id: f.id, title: f.title, lines: f.lines, fix: f.fix })) }, null, 2))
       else for (const line of H.render(list, { backups: env.backups }, env.workspace !== undefined)) console.log(line)
     }
