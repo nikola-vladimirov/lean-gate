@@ -3,154 +3,155 @@
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 158-175: The words used here (4.0)
-- 176-188: How to keep this manual current
-- 189-223: Install, update and the old names
-- 224-367: Working with lean-gate (5.0)
-  - 228-233: Hard stops and reminders
-  - 234-241: Requests
-  - 242-251: What Claude may read and write
-  - 252-255: Projects
-  - 256-260: Tracker
-  - 261-272: Who does what
-  - 273-286: Workflow and limits
-  - 287-300: Rule settings
-  - 301-313: Built-in helpers
-  - 314-319: Project memory
-  - 320-325: Board
-  - 326-331: Lessons and local rules
-  - 332-335: Review
-  - 336-343: Ponytail and grilling
-  - 344-351: WordPress checks
-  - 352-363: Skill sets
-  - 364-367: Rule stats
-- 368-462: Rules
-  - 450-462: Custom rules
-- 463-536: Rule layers and git hooks
-  - 467-474: Rule files
-  - 475-483: Where layers live
-  - 484-497: Precedence
-  - 498-505: The generated block in `AGENTS.md`
-  - 506-513: Changed-line checks and waivers
-  - 514-523: Git hooks
-  - 524-536: CLI commands
-- 537-571: Settings in the vault (`_lean/`, 4.0)
-  - 562-571: `lean-gate move-to-vault`
-- 572-612: Migrating from 2.x
-  - 576-581: Dry run, apply and undo
-  - 582-591: Standing rules
-  - 592-602: Memory notes
-  - 603-612: Backups
-- 613-690: How careful, and the lead session
-  - 617-631: Presets and your own settings
-  - 632-657: How careful a folder is
-  - 658-663: How the setting applies
-  - 664-667: The lead session
-  - 668-678: Outside delegation scope in practice
-  - 679-690: Commands
-- 691-809: Machine scan and delegation
-  - 697-702: The catalog
-  - 703-712: Bands and pay-per-token
-  - 713-722: Ranking, proposal and approval
-  - 723-730: The approved list and try-outs
-  - 731-736: Toolchains and versions
-  - 737-756: Sandboxed runs
-  - 757-779: Commands
-  - 780-809: Helpers: adapters as data (4.0)
-- 810-876: Delegation cards, accept, fix or redo, and lessons
-  - 812-819: Board format and 3.0 verbs
-  - 820-833: Cards for delegated runs
-  - 834-843: Accept, fix or redo
-  - 844-851: Waiting for accept, fix or redo
-  - 852-861: Lessons and model demotion
-  - 862-865: Workflow card in `AGENTS.md`
-  - 866-876: Commands
-- 877-922: Jobs as folders (4.0)
-- 923-1015: The Obsidian plugin (5.0)
-  - 931-934: Install and build
-  - 935-945: Obsidian's settings page
-  - 946-949: How the command is started
-  - 950-985: Home
-  - 986-1001: Health
-  - 1002-1005: Commands and ribbon
-  - 1006-1015: What it reads
-- 1016-1145: Chat in Obsidian (5.0)
-  - 1020-1026: What it needs
-  - 1027-1041: Chat agents and pools
-  - 1042-1049: API keys and the daily limit
-  - 1050-1055: Price lines and limit bars
-  - 1056-1062: Saving tokens
-  - 1063-1070: The open note
-  - 1071-1077: The chat list
-  - 1078-1081: Many chats, two panes and popouts
-  - 1082-1105: In the chat itself
-  - 1106-1113: The chat's Obsidian tools
-  - 1114-1127: Chat settings
-  - 1128-1131: One rules file for the other agents
-  - 1132-1135: Health checks the adapter
-  - 1136-1141: What it does not do
-  - 1142-1145: Where its data is, and how it is tested
-- 1146-1155: What this does not stop
-- 1156-1217: Memory: three homes and layers
-  - 1158-1171: Homes and inboxes
-  - 1172-1191: Merging at session end and session start
-  - 1192-1201: Layered memory
-  - 1202-1217: Commands
-- 1218-1265: Tokens: session start, ledger and limits
-  - 1220-1225: What a fresh chat really costs
-  - 1226-1233: Session-start budget and the start card
-  - 1234-1241: The ledger and capped delegation output
-  - 1242-1249: Token-saving rules
-  - 1250-1255: AGENTS.md and MCP servers at start
-  - 1256-1265: Commands
-- 1266-1300: Text rules and end-of-turn rules
-  - 1268-1273: The text rules and banned phrases
-  - 1274-1281: Write-time prose rules
-  - 1282-1288: End-of-turn reply checks
-  - 1289-1300: Rule levels
-- 1301-1417: Releases
-  - 1303-1321: Recipes in `AGENTS.md`
-  - 1322-1345: The step library
-  - 1346-1361: The walk
-  - 1362-1378: Reviews and findings
-  - 1379-1392: Audits and checks
-  - 1393-1402: Release rules
-  - 1403-1417: Commands
-- 1418-1480: Settings repo, setup and other apps
-  - 1422-1431: The settings repo (D9)
-  - 1432-1451: First-run setup and tracker presets (D13)
-  - 1452-1455: Other agent apps (D49)
-  - 1456-1465: Settings views (D51)
-  - 1466-1480: Commands
-- 1481-1515: Project setup and the mandatory gate
-  - 1485-1497: Detect first (D14)
-  - 1498-1501: The mandatory gate (D8, D65 G4)
-  - 1502-1515: Commands
-- 1516-1555: Project templates (4.0)
-- 1556-1595: The project card (4.0)
-  - 1571-1574: Waiting on you (D45)
-  - 1575-1580: Setup questions (D46)
-  - 1581-1584: Two-read check (D47)
-  - 1585-1588: Shared folders on the card (D50)
-  - 1589-1595: Skill links and guards by type (D15, D16)
-- 1596-1648: Health and housekeeping (4.0)
-  - 1618-1624: Every Fix
-  - 1625-1632: Archives (D18)
-  - 1633-1636: The PATH and the launchers (D19)
-  - 1637-1640: Housekeeping (D18, Q6)
-  - 1641-1648: Commands
-- 1649-1712: WordPress standards updates (4.0)
-  - 1653-1670: The record
-  - 1671-1679: Where it shows
-  - 1680-1689: The nudge at session start (D14)
-  - 1690-1704: The update (D15, D16)
-  - 1705-1712: Commands
-- 1713-1836: Configuration
-  - 1774-1812: Trackers
-  - 1813-1836: Files
-- 1837-1888: CLI reference
-- 1889-1915: Hooks and helpers
-- 1916-1945: Skills and vendored tools
+- 159-176: The words used here (4.0)
+- 177-189: How to keep this manual current
+- 190-224: Install, update and the old names
+- 225-368: Working with lean-gate (5.0)
+  - 229-234: Hard stops and reminders
+  - 235-242: Requests
+  - 243-252: What Claude may read and write
+  - 253-256: Projects
+  - 257-261: Tracker
+  - 262-273: Who does what
+  - 274-287: Workflow and limits
+  - 288-301: Rule settings
+  - 302-314: Built-in helpers
+  - 315-320: Project memory
+  - 321-326: Board
+  - 327-332: Lessons and local rules
+  - 333-336: Review
+  - 337-344: Ponytail and grilling
+  - 345-352: WordPress checks
+  - 353-364: Skill sets
+  - 365-368: Rule stats
+- 369-463: Rules
+  - 451-463: Custom rules
+- 464-537: Rule layers and git hooks
+  - 468-475: Rule files
+  - 476-484: Where layers live
+  - 485-498: Precedence
+  - 499-506: The generated block in `AGENTS.md`
+  - 507-514: Changed-line checks and waivers
+  - 515-524: Git hooks
+  - 525-537: CLI commands
+- 538-572: Settings in the vault (`_lean/`, 4.0)
+  - 563-572: `lean-gate move-to-vault`
+- 573-613: Migrating from 2.x
+  - 577-582: Dry run, apply and undo
+  - 583-592: Standing rules
+  - 593-603: Memory notes
+  - 604-613: Backups
+- 614-691: How careful, and the lead session
+  - 618-632: Presets and your own settings
+  - 633-658: How careful a folder is
+  - 659-664: How the setting applies
+  - 665-668: The lead session
+  - 669-679: Outside delegation scope in practice
+  - 680-691: Commands
+- 692-811: Machine scan and delegation
+  - 698-703: The catalog
+  - 704-713: Bands and pay-per-token
+  - 714-723: Ranking, proposal and approval
+  - 724-731: The approved list and try-outs
+  - 732-737: Toolchains and versions
+  - 738-758: Sandboxed runs
+  - 759-781: Commands
+  - 782-811: Helpers: adapters as data (4.0)
+- 812-878: Delegation cards, accept, fix or redo, and lessons
+  - 814-821: Board format and 3.0 verbs
+  - 822-835: Cards for delegated runs
+  - 836-845: Accept, fix or redo
+  - 846-853: Waiting for accept, fix or redo
+  - 854-863: Lessons and model demotion
+  - 864-867: Workflow card in `AGENTS.md`
+  - 868-878: Commands
+- 879-924: Jobs as folders (4.0)
+- 925-1031: The Obsidian plugin (5.0)
+  - 933-936: Install and build
+  - 937-947: Obsidian's settings page
+  - 948-951: How the command is started
+  - 952-987: Home
+  - 988-1003: Health
+  - 1004-1017: Load notes only
+  - 1018-1021: Commands and ribbon
+  - 1022-1031: What it reads
+- 1032-1161: Chat in Obsidian (5.0)
+  - 1036-1042: What it needs
+  - 1043-1057: Chat agents and pools
+  - 1058-1065: API keys and the daily limit
+  - 1066-1071: Price lines and limit bars
+  - 1072-1078: Saving tokens
+  - 1079-1086: The open note
+  - 1087-1093: The chat list
+  - 1094-1097: Many chats, two panes and popouts
+  - 1098-1121: In the chat itself
+  - 1122-1129: The chat's Obsidian tools
+  - 1130-1143: Chat settings
+  - 1144-1147: One rules file for the other agents
+  - 1148-1151: Health checks the adapter
+  - 1152-1157: What it does not do
+  - 1158-1161: Where its data is, and how it is tested
+- 1162-1173: What this does not stop
+- 1174-1235: Memory: three homes and layers
+  - 1176-1189: Homes and inboxes
+  - 1190-1209: Merging at session end and session start
+  - 1210-1219: Layered memory
+  - 1220-1235: Commands
+- 1236-1283: Tokens: session start, ledger and limits
+  - 1238-1243: What a fresh chat really costs
+  - 1244-1251: Session-start budget and the start card
+  - 1252-1259: The ledger and capped delegation output
+  - 1260-1267: Token-saving rules
+  - 1268-1273: AGENTS.md and MCP servers at start
+  - 1274-1283: Commands
+- 1284-1318: Text rules and end-of-turn rules
+  - 1286-1291: The text rules and banned phrases
+  - 1292-1299: Write-time prose rules
+  - 1300-1306: End-of-turn reply checks
+  - 1307-1318: Rule levels
+- 1319-1435: Releases
+  - 1321-1339: Recipes in `AGENTS.md`
+  - 1340-1363: The step library
+  - 1364-1379: The walk
+  - 1380-1396: Reviews and findings
+  - 1397-1410: Audits and checks
+  - 1411-1420: Release rules
+  - 1421-1435: Commands
+- 1436-1498: Settings repo, setup and other apps
+  - 1440-1449: The settings repo (D9)
+  - 1450-1469: First-run setup and tracker presets (D13)
+  - 1470-1473: Other agent apps (D49)
+  - 1474-1483: Settings views (D51)
+  - 1484-1498: Commands
+- 1499-1533: Project setup and the mandatory gate
+  - 1503-1515: Detect first (D14)
+  - 1516-1519: The mandatory gate (D8, D65 G4)
+  - 1520-1533: Commands
+- 1534-1573: Project templates (4.0)
+- 1574-1613: The project card (4.0)
+  - 1589-1592: Waiting on you (D45)
+  - 1593-1598: Setup questions (D46)
+  - 1599-1602: Two-read check (D47)
+  - 1603-1606: Shared folders on the card (D50)
+  - 1607-1613: Skill links and guards by type (D15, D16)
+- 1614-1666: Health and housekeeping (4.0)
+  - 1636-1642: Every Fix
+  - 1643-1650: Archives (D18)
+  - 1651-1654: The PATH and the launchers (D19)
+  - 1655-1658: Housekeeping (D18, Q6)
+  - 1659-1666: Commands
+- 1667-1730: WordPress standards updates (4.0)
+  - 1671-1688: The record
+  - 1689-1697: Where it shows
+  - 1698-1707: The nudge at session start (D14)
+  - 1708-1722: The update (D15, D16)
+  - 1723-1730: Commands
+- 1731-1854: Configuration
+  - 1792-1830: Trackers
+  - 1831-1854: Files
+- 1855-1906: CLI reference
+- 1907-1933: Hooks and helpers
+- 1934-1963: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the rules, the settings, the requests, the command line, the hooks, the Obsidian plugin and the bundled tools. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -946,7 +947,7 @@ Under Obsidian's Settings, lean-gate:
 
 ### How the command is started
 
-`lean-gate` is a bash script, so the plugin starts Git Bash with the script as its first argument and the command's own arguments after it, through Node's `execFile`: a program and a list, never a shell string and never a `.cmd` file (Node refuses those). The folder it runs in is the project's folder in the vault, so `lean-gate` finds that project's `docs/jobs/` and board. Every name that goes into the list is checked first (a job folder like `2026-12-17-fix-login`, a helper like `tool/model` or `tool@profile/model`, a project's full folder path, a request's id, a Health finding's id), so a note can never become an option. What a command prints is read up to 1 MB. `job run`, approving a request and a Health Fix may take 30 minutes, `scan` 5 minutes, moving the settings 2 minutes and everything else one minute; then it is stopped. Nothing is ever typed into the command. The exit code is kept (the Health tab tells the answers of a Fix apart by it).
+`lean-gate` is a bash script, so the plugin starts Git Bash with the script as its first argument and the command's own arguments after it, through Node's `spawn`: a program and a list, never a shell string and never a `.cmd` file (Node refuses those). The folder it runs in is the project's folder in the vault, so `lean-gate` finds that project's `docs/jobs/` and board. Every name that goes into the list is checked first (a job folder like `2026-12-17-fix-login`, a helper like `tool/model` or `tool@profile/model`, a project's full folder path, a request's id, a Health finding's id), so a note can never become an option. What a command prints is read up to 1 MB. `job run`, approving a request and a Health Fix may take 30 minutes, `scan` 5 minutes, moving the settings 2 minutes and everything else one minute; then it is stopped. Nothing is ever typed into the command. The exit code is kept (the Health tab tells the answers of a Fix apart by it).
 
 ### Home
 

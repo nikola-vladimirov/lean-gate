@@ -1,10 +1,21 @@
 # lean-gate
 
-**A rule gate for how Claude works on your projects.** lean-gate is a hard gate before any work: a folder is registered with a mode (Lean, Balanced, Quality, Local or your own) that picks the models per kind of work, a machine scan finds your providers and you approve which models may run, delegated runs are sandboxed, and rule layers (workspace, group, packs, repo) build one rules block that git hooks check again. It warns or blocks on model and effort, agent caps, owner-only choices, secrets, releases and project habits (state file, tests, PHPCS). In the Claude app it is hooks and commands; settings and requests live in your Obsidian vault, handled in its Obsidian plugin. It carries token-saving project guides (plans, docs, file maps, memory, lessons, a shared board for agents), ponytail, the WordPress performance audit, PHPCS with the WordPress standard and the ICM project layout, and it registers, detects, starts and adopts projects.
+**A rule gate for how Claude works on your projects.** lean-gate is a hard gate before any work: a folder is registered with a mode (Lean, Balanced, Quality, Local or your own; shown as Quick, Normal, Careful and Private) that picks the models per kind of work, a machine scan finds your providers and you approve which models may run, delegated runs are sandboxed, and rule layers (workspace, group, packs, repo) build one rules block that git hooks check again. It warns or blocks on model and effort, agent caps, owner-only choices, secrets, releases and project habits (state file, tests, PHPCS). In the Claude app it is hooks and commands; settings and requests live in your Obsidian vault, handled in its Obsidian plugin. It carries token-saving project guides (plans, docs, file maps, memory, lessons, a shared board for agents), ponytail, the WordPress performance audit, PHPCS with the WordPress standard and the ICM project layout, and it registers, detects, starts and adopts projects.
 
 The full manual, with every button, rule, setting and command: [docs/MANUAL.md](docs/MANUAL.md).
 
-**New in 3.0.** lean-gate is now a hard gate before any work, with modes that fit any machine, app and workspace:
+**New in 5.0.** Obsidian is now the place to see and steer lean-gate. The window inside Claude is gone; the gate, the hooks and the commands stay.
+
+- **One Home pane in Obsidian** with Home, Projects, Work, Settings and Health: requests with Approve and Decline, chats that wait, running jobs and your plan's limits.
+- **Settings are notes in your vault** (`_lean/`, `RULES.md`, `PROJECTS.md`). `lean-gate move-to-vault` shows the move, `--apply` does it, `--undo` puts it back.
+- **Requests instead of the "Reviewed" button.** What only you decide, Claude asks for (`lean-gate request`), and you answer in Obsidian or in a terminal.
+- **Chats in Obsidian** with Claude Code, OpenCode and other agents: many side by side, tools for the browser and the terminal that ask first, and "API, paid" beside Send whenever a paid key is in use.
+- **Only the ten hard stops stop Claude by default;** every other rule reminds.
+- **Load notes only** (off by default): a vault that holds code starts faster, because Obsidian leaves code files, `node_modules` and `vendor` out.
+
+**Upgrading from 4.x:** the old settings files keep working. Update the plugin, copy the new Obsidian files (see [Install](#install)), then run `lean-gate move-to-vault` when you want your settings in the vault. Every change: [CHANGELOG.md](CHANGELOG.md).
+
+**Since 3.0** lean-gate is a hard gate before any work, with modes that fit any machine, app and workspace:
 
 - **Modes** (Lean, Balanced, Quality, Local and your own) pick the models per kind of work; folders map to a mode by git remote, then path, then a default (`lean-gate mode`).
 - **A machine scan** finds the providers, models and toolchains you have; you approve which models may run, and delegated runs are sandboxed (`lean-gate scan`).
@@ -21,17 +32,17 @@ A Claude Code plugin that makes every session cheaper. Claude re-sends the whole
 Contents table below: open only the section you need.
 
 <!-- toc -->
-- 37-80: Features
-- 81-91: Install
-- 92-119: Delegating work
-- 120-132: Use
-- 133-189: Commands
-- 190-193: Minimal install (low context)
-- 194-205: Settings
-- 206-222: What a project gets
-- 223-226: Where your data lives
-- 227-230: Credits
-- 231-233: License
+- 48-91: Features
+- 92-104: Install
+- 105-132: Delegating work
+- 133-145: Use
+- 146-209: Commands
+- 210-213: Minimal install (low context)
+- 214-225: Settings
+- 226-242: What a project gets
+- 243-246: Where your data lives
+- 247-250: Credits
+- 251-253: License
 <!-- /toc -->
 
 ## Features
@@ -86,6 +97,8 @@ In Claude Code:
 /plugin marketplace add nikola-vladimirov/lean-gate
 /plugin install lean-gate@lean-gate
 ```
+
+**Obsidian (optional, desktop only, 1.11.4 or later).** Copy `obsidian/main.js`, `obsidian/manifest.json` and `obsidian/styles.css` into `<vault>/.obsidian/plugins/lean-gate/`, then switch lean-gate on under Settings, Community plugins. Use the files of the same release as the Claude plugin, and keep the vault outside any git repository. Details: [the manual](docs/MANUAL.md#install-and-build).
 
 Requires bash: built in on macOS and Linux, and Git Bash on Windows (which Claude Code uses there). Everything except delegation needs no other dependencies. Delegation needs `node` and the OpenCode desktop app (its CLI runs the brief).
 
@@ -184,7 +197,12 @@ The `lean-gate` command is on Claude's PATH while the plugin is enabled (you can
 | `lean-gate release [<target>]` and `lean-gate checks fast\|deep` | Walk the release recipe (stops before outward steps); lint, syntax and static checks |
 | `lean-gate tokens` | Session-start size against its budget, and what delegated runs kept out of Claude |
 | `lean-gate sync init\|pull\|push\|status` | Your settings in a private git repo, pulled at session start, pushed only with `--yes` |
-| `lean-gate settings [--web]` | The four tabs in a terminal, or as a local page behind a token |
+| `lean-gate settings [--web]` | Your settings in a terminal, or as a local page behind a token |
+| `lean-gate settings check` | Mistakes in the settings notes, with file, line and reason |
+| `lean-gate move-to-vault [--apply\|--undo]` | Move your settings, rules and projects into the vault: a preview, the move after a backup, and undo |
+| `lean-gate request add\|list\|approve\|decline` | What only the owner decides: Claude files a request, you answer it here or on Home in Obsidian |
+| `lean-gate project list` | Every registered project with its folder and mode |
+| `lean-gate health` | What costs tokens or space in your Claude folder, each with a Fix |
 | `lean-gate adapters` | What other agent apps (Codex, OpenCode, Gemini CLI, Antigravity) get in this repo |
 
 Board environment variables: `LEAN_BOARD` is the board file (default: `docs/BOARD.md` of the main checkout, so every worktree shares one; outside git, pass an absolute path) and `LEAN_AS` is the writer's name (default `lead`).
