@@ -81,9 +81,10 @@ export interface ChatData {
 
 export const MAX_UNSENT = 500
 
-// A session started with no message yet: kept (once, the newest MAX_UNSENT) until its first turn begins (sent).
-export function noteUnsent(unsent: string[], id: string): void {
-  if (id === '' || unsent.includes(id)) return
+// A session started with no message yet: kept (once, the newest MAX_UNSENT) until its first turn begins (sent). Not one of Claude
+// Code, which does not list such a session (measured in chat.io.ts), so there is nothing to leave out.
+export function noteUnsent(unsent: string[], agentId: string, id: string): void {
+  if (id === '' || agentId === 'claude-code' || unsent.includes(id)) return
   unsent.push(id)
   if (unsent.length > MAX_UNSENT) unsent.splice(0, unsent.length - MAX_UNSENT)
 }

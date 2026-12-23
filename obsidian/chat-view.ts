@@ -275,6 +275,12 @@ export class ChatView extends ItemView {
 
   // ---- What the plugin calls
 
+  // Whether closing the pane would lose something: a chat with messages, words typed or a picture not sent yet.
+  inUse(): boolean {
+    const typed = Array.from(this.contentEl.querySelectorAll('textarea')).some(t => t.value.trim() !== '')
+    return typed || this.contentEl.querySelector('.lgc-chat-thumb-x') !== null || this.chats.list().some(i => i.state !== 'new')
+  }
+
   // A session open already is shown; else the untouched chat on screen is used, or a new one is made. A failure is told in the chat.
   async openChat(o: OpenOptions): Promise<void> {
     await this.ready

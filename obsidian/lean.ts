@@ -344,7 +344,7 @@ const PROJECT_DEPTH = 2
 export function jobOf(path: string): { project: string; name: string } | undefined {
   const parts = path.split('/')
   const name = parts.at(-2) ?? ''
-  if (parts.at(-1) !== 'CONTEXT.md' || parts.at(-3) !== 'jobs' || parts.at(-4) !== 'docs' || !JOB_NAME.test(name)) return undefined
+  if (isSecretPath(path) || parts.at(-1) !== 'CONTEXT.md' || parts.at(-3) !== 'jobs' || parts.at(-4) !== 'docs' || !JOB_NAME.test(name)) return undefined
   return { project: parts.slice(0, -4).join('/'), name }
 }
 
@@ -360,7 +360,7 @@ export function indexVault(paths: readonly string[], matchers: readonly Matcher[
   const jobs = new Set<string>()
   const boards = new Set<string>()
   for (const p of paths) {
-    if (isExcluded(p, matchers)) continue
+    if (isExcluded(p, matchers) || isSecretPath(p)) continue
     const parts = p.split('/')
     const file = parts.at(-1)
     const job = file === 'CONTEXT.md' ? jobOf(p) : undefined
@@ -376,6 +376,11 @@ export function indexVault(paths: readonly string[], matchers: readonly Matcher[
 
 // By lower-case text, not by locale: the same order on every machine.
 export const byLower = (s: Iterable<string>): string[] => [...s].sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))
+
+// A folder named Credentials holds the owner's secrets: lean-gate reads no file in one by itself, whatever its case or depth. Windows
+// drops dots and spaces from the end of a name, and a stream after a colon is the folder itself.
+export const isSecretPath = (path: string): boolean =>
+  path.split(/[\\/]/).slice(0, -1).some(part => part.replace(/:.*$/s, '').replace(/[. ]+$/, '').toLowerCase() === 'credentials')
 
 // D45: a note whose first line is this is a placeholder the owner still has to fill. head is the start of the file. The same rule as
 // core/placeholders.ts (a BOM, spaces and the case of the mark are ignored); lean.test.ts checks the two agree.

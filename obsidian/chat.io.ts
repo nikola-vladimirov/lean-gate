@@ -106,6 +106,15 @@ createInterface({ input: process.stdin }).on('line', line => {
       effort = 'low'
       send({ method: 'session/update', params: { sessionId: 'fake-1', update: { sessionUpdate: 'config_option_update', configOptions: options() } } })
     }
+    if (text.startsWith('read ')) {
+      // asks this side to read a file, and says what came back: the text, or the refusal's words
+      const id = 'r' + msg.id
+      waiting.set(id, r => {
+        say(r.error ? 'refused: ' + r.error.message : r.result.content)
+        send({ id: msg.id, result: { stopReason: 'end_turn' } })
+      })
+      return send({ jsonrpc: '2.0', id, method: 'fs/read_text_file', params: { sessionId: 'fake-1', path: text.slice(5) } })
+    }
     if (text.startsWith('write ')) {
       // asks this side to write a file, and says what came back: ok, or the refusal's words
       const id = 'w' + msg.id
@@ -242,6 +251,37 @@ test('busy: a failed turn still ends with busy false, and a send refused while a
     await slow
     const busy = seen.filter(e => e.kind === 'busy').map(e => (e.kind === 'busy' ? e.busy : undefined))
     assert.deepEqual(busy, [true, false, true, false])
+    chat.close()
+  } finally {
+    engine.stopAll()
+    clean(dir)
+  }
+})
+
+test('an agent neither reads nor writes a file in a Credentials folder, whatever its spelling or through a link into it', async () => {
+  const dir = scratch()
+  const engine = createEngine()
+  try {
+    const agent = fakeAgent(dir)
+    mkdirSync(join(dir, 'a', 'CREDENTIALS'), { recursive: true })
+    writeFileSync(join(dir, 'a', 'CREDENTIALS', 'TEST.md'), 'secret')
+    writeFileSync(join(dir, 'plain.md'), 'plain')
+    symlinkSync(join(dir, 'a', 'CREDENTIALS'), join(dir, 'ln'), 'junction')
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, undefined), cwd: dir, noWrite: [] })
+    const seen = listen(chat)
+    const answer = async (path: string): Promise<string> => {
+      const from = seen.length
+      await chat.send(`read ${path}`)
+      return said(seen.slice(from))
+    }
+    assert.equal(await answer(join(dir, 'plain.md')), 'plain')
+    for (const bad of [join(dir, 'a', 'CREDENTIALS', 'TEST.md'), join(dir, 'a', 'credentials', 'TEST.md'), `${join(dir, 'a')}/Credentials./TEST.md`, join(dir, 'ln', 'TEST.md')]) {
+      assert.match(await answer(bad), /^refused: .*Credentials folder/)
+      const from = seen.length
+      await chat.send(`write ${bad}`)
+      assert.match(said(seen.slice(from)), /^refused: .*Credentials folder/)
+    }
+    assert.equal(readFileSync(join(dir, 'a', 'CREDENTIALS', 'TEST.md'), 'utf8'), 'secret')
     chat.close()
   } finally {
     engine.stopAll()

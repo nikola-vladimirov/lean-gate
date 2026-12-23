@@ -1,7 +1,7 @@
 // Reading and writing what the Settings and Projects tabs show: _lean/*.md, RULES.md and PROJECTS.md in the vault (through
 // Obsidian, so an open note follows), and lean-gate.json and lean-good.json in the Claude folder (read only).
 /* eslint-disable security/detect-object-injection -- security-ok: keys are role, rule, level and settings names from fixed lists, or array indexes */
-import { TFile, type App } from 'obsidian'
+import { FileSystemAdapter, TFile, type App } from 'obsidian'
 import { existsSync, readFileSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { homedir } from 'os'
@@ -10,13 +10,22 @@ import { LEAN_FILES, editFront, emptyLeanFile, readLeanFile, workStyle, type Wor
 import { findRemote } from '../core/modes'
 import { parseProjects, type Project } from '../core/projectsmd'
 import { LEAN_DIR, inRepo } from '../core/vault'
+import { isSecretPath } from './lean'
 import type LeanGatePlugin from './main'
 import { claudeScan, editLeanText, norm, planWrites, readValues, samePath, unwritten, type ClaudeScan, type Values } from './settings-model'
 
 export const claudeDir = (): string => norm(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))
 
+// Read with Node where the vault is a folder: Obsidian runs every adapter call one after another, so a read there waits behind
+// its listing of the whole vault and everything else queued at a start.
 export async function readText(app: App, path: string): Promise<string | undefined> {
-  return (await app.vault.adapter.exists(path)) ? app.vault.adapter.read(path) : undefined
+  const { adapter } = app.vault
+  if (!(adapter instanceof FileSystemAdapter)) return (await adapter.exists(path)) ? adapter.read(path) : undefined
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a settings or note file of this vault
+  return readFile(adapter.getFullPath(path), 'utf8').catch((error: unknown) => {
+    if ((error as { code?: unknown }).code === 'ENOENT') return undefined
+    throw error
+  })
 }
 
 // Edits one file of the vault; a new one is made, with its folder. A file Obsidian knows is changed in one step.
@@ -153,6 +162,6 @@ export async function projectsOf(plugin: LeanGatePlugin, text?: string): Promise
 export const remoteOf = (dir: string): Promise<string | undefined> =>
   findRemote(
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: git's own files of a registered project
-    p => readFile(p, 'utf8').catch(() => undefined),
+    p => (isSecretPath(p) ? Promise.resolve(undefined) : readFile(p, 'utf8').catch(() => undefined)),
     dir,
   )

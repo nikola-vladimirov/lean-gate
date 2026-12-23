@@ -1,15 +1,16 @@
 // The chat's settings (agents, keys, daily limits, the note timer). Kept in the plugin's data.json, not in the vault; every change is
 // in memory at once, where the host reads it, and written a moment later. API keys go to Obsidian's secret storage only.
 import { statSync } from 'fs'
-import { Notice, type ButtonComponent, type DropdownComponent, type TextComponent } from 'obsidian'
+import { Notice, Setting, type ButtonComponent, type DropdownComponent, type TextComponent } from 'obsidian'
 import { APP_RECORDS_DEFAULT } from './app-records'
 import type { ChatAgent } from './chat-types'
 import type { HomeView, Part } from './home'
-import { muted, plain, section } from './home-ui'
+import { actions, button, muted, plain, section } from './home-ui'
 import { ask, defaultClaudeExe } from './host'
 import { capOf, configOf, configWords, withCap, withoutConfig } from './host-parts'
 import { isFile, run } from './run'
 import { row } from './settings-parts'
+import { folderNames, skipSays } from './skip'
 
 // What Import said last, shown under its button.
 let imported = ''
@@ -114,6 +115,48 @@ function chat(into: HTMLElement, view: HomeView): void {
   )
   if (imported !== '') agents.createDiv({ cls: 'lg-muted', text: imported, attr: { role: 'status' } })
   for (const agent of s.chatAgents) agentRows(agents, view, agent)
+  obsidianRows(into, view)
+}
+
+// Obsidian loads notes only (E17): kept in data.json and read at each start of Obsidian.
+function obsidianRows(into: HTMLElement, view: HomeView): void {
+  const { plugin } = view
+  const s = plugin.skipSettings
+  const redraw = (): void => view.refresh('chat', 0)
+
+  new Setting(into).setName('Obsidian').setHeading()
+  row(into, 'Load notes only', 'Obsidian does not load code and program files, only notes, canvases, bases, pictures, PDF, sound and video. The files stay on disk and agents still see them. Leave it off if a sync plugin works in this vault.').addToggle(toggle => {
+    toggle.toggleEl.dataset.key = 'obsidian:skip'
+    toggle.toggleEl.setAttribute('aria-label', 'Load notes only')
+    toggle.setValue(s.skipCode).onChange(on => {
+      s.skipCode = on
+      plugin.persist()
+      redraw()
+    })
+  })
+  row(into, 'Folders not entered', 'While only notes are loaded, folders of these names are left out too. Separate the names with commas.').addText(text => {
+    keyed(text, 'obsidian:folders')
+      .setValue(s.skipFolders.join(', '))
+      .onChange(value => {
+        s.skipFolders = folderNames(value.split(','))
+        plugin.persist()
+      })
+    // What follows from the names is said once the field is left, so the typing is not redrawn under the cursor.
+    text.inputEl.addEventListener('change', redraw)
+  })
+  const said = skipSays(plugin.skip, s)
+  if (said.text === '') return
+  muted(into, said.text)
+  if (!said.reload) return
+  button(
+    actions(into),
+    'Reload Obsidian',
+    async () => {
+      await plugin.flush()
+      ;(plugin.app as unknown as { commands: { executeCommandById(id: string): void } }).commands.executeCommandById('app:reload')
+    },
+    { key: 'obsidian:reload' },
+  )
 }
 
 // One chat agent: its switch, and, while it is on, its command, arguments, pools, daily API limit and API key.
@@ -221,4 +264,4 @@ function agentRows(into: HTMLElement, view: HomeView, a: ChatAgent): void {
   )
 }
 
-export const CHAT_SETTINGS_PART: Part = { key: 'chat', title: 'Chat', draw: chat }
+export const CHAT_SETTINGS_PART: Part = { key: 'chat', title: 'Chat and Obsidian', draw: chat }

@@ -29,7 +29,7 @@ function noteOf(vault: string, project: Project, cell: string, usual: string[]):
 function noteLink(row: HTMLElement, view: HomeView, vault: string, label: string, path: string, key: string): void {
   const inside = path.toLowerCase().startsWith(`${vault.toLowerCase()}/`)
   const rel = path.slice(vault.length + 1)
-  if (inside && view.plugin.hasNote(rel)) link(row, label, () => view.plugin.openNote(rel), key)
+  if (inside && view.plugin.hasFile(rel)) link(row, view.plugin.hasNote(rel) ? label : `${label} (show in folder)`, () => view.plugin.openNote(rel), key)
   else muted(row, `${label}: ${inside ? `${rel} (not found)` : `${path} (outside this vault)`}`)
 }
 

@@ -980,7 +980,7 @@ The Home pane has five tabs and a Refresh button. A part draws again when its fi
 - **General**: the built-in helpers, memory and limits, workflow text and trackers.
 - **Browser sites**: the sites Claude may open in the browser without asking.
 - **Rules and projects**: edit `RULES.md` and `PROJECTS.md` with **Save**, **Discard** and **Open**. It says when a file changed on disk since you started.
-- **Chat**: see [Chat settings](#chat-settings).
+- **Chat and Obsidian**: see [Chat settings](#chat-settings) and [Load notes only](#load-notes-only).
 
 The settings kept in `_lean/` can be changed once it has settings files and the vault is in no git repository. A change goes into the `_lean/` file (or `RULES.md`, for a rule level set there) and is read back.
 
@@ -1000,6 +1000,20 @@ The Health tab runs `lean-gate health --json` and lists what it found in your Cl
 
 The plugin never runs an exit 3 command for you: you copy it into a terminal. `wp-standards-stale` always ends there, because its Fix is yours: `lean-gate standards update` (see [WordPress standards updates](#wordpress-standards-updates-40)). Only one Fix runs at a time. `lean-gate health housekeeping` has no button: it stays a terminal or scheduler command.
 
+### Load notes only
+
+A vault with code projects in it starts slowly, because Obsidian lists every file. With **Load notes only** on (Home, Settings, Chat and Obsidian; off by default), Obsidian loads notes, canvases, bases, pictures, PDF, sound and video, and leaves everything else out. Folders named under **Folders not entered** (`node_modules` and `vendor` at first) are left out whole, notes included. Nothing on disk is touched, and agents still see every file.
+
+- **When it counts.** At the next start of Obsidian; **Reload Obsidian** does it at once. When more than 1,000 known files are newly left out, Obsidian's cache of the vault is dropped once and it indexes the notes again, which takes some minutes in a big vault. Your settings, notes and File recovery copies are not part of that cache.
+- **What you no longer see.** Left-out files are missing from the file list, search and links. Where lean-gate would open one, it offers "Show in folder". A file of another kind that you add in Obsidian shows until the next start.
+- **Deleting a folder.** A folder can look empty and still hold code. When it holds left-out files, lean-gate names some of them and asks once more, whether the folder goes to a trash or for good. Files whose names start with a dot (`.git`, `.env`) are hidden by Obsidian itself and are not counted. Deleting outside Obsidian asks nothing.
+- **Renaming and moving a folder** takes the left-out files along. Moving a note out of a folder leaves them where they are.
+- **Same names.** A new note, attachment or folder never overwrites a left-out file: an attachment gets a free name, anything else is refused with "already exists".
+- **Obsidian Sync.** While a remote vault is connected, or Sync cannot be asked, everything is loaded, since a left-out file would look deleted to it. While files are left out, connecting Sync is refused: turn the setting off, reload Obsidian, then connect.
+- **Other sync plugins.** Leave the setting off if one works in this vault: lean-gate knows only Obsidian Sync.
+- **Switching lean-gate off.** Obsidian does not know the left-out files until it is reloaded, and nobody asks before a folder goes with them. A notice says so. Reload Obsidian first.
+- The setting uses functions inside Obsidian that are not promised to plugins. When a version of Obsidian lacks one, everything is loaded and Settings says so.
+
 ### Commands and ribbon
 
 In the command palette: Open Home, Open Projects, Open Work, Show the open job, Show helpers, Open Settings, Open Health, Run this job (the job whose `CONTEXT.md` is open, with the helper picked on the Work tab or the usual order), New chat, Show chats, Ask about this note (also in the editor and file menus) and Stop the chat's background runs. Two ribbon icons: the inbox opens Home and carries the number of things waiting on you (requests to answer and chats that need you); the speech bubble opens the chat.
@@ -1007,7 +1021,7 @@ In the command palette: Open Home, Open Projects, Open Work, Show the open job, 
 ### What it reads
 
 - The vault's note list, from Obsidian, and `<vault>/.obsidian/app.json` for the Excluded files: plain names and paths with at most one `*` (such as `*-reference/`) are used; an entry written as a regular expression is ignored.
-- Files waiting for your input: the first 64 bytes of each note, at most 20,000 notes, then the first 2 KB of each note that has the mark, for its title (at most 200 are listed). Notes under `_templates/` are skipped.
+- Files waiting for your input: the first 64 bytes of each note that starts with a comment (Obsidian's cache says which; a note it does not know yet is opened too), at most 20,000 notes, then the first 2 KB of each note that has the mark, for its title (at most 200 are listed). Notes under `_templates/` are skipped.
 - A job's `CONTEXT.md` and `check.md`, only for the open job on the Work tab.
 - `PROJECTS.md`, `RULES.md`, the `_lean/` files (requests included) and, for the values they do not set, `lean-gate.json` (read only).
 - What the `lean-gate` commands print, the Health listing included. Everything from a note or a command is shown as text, never as HTML.
@@ -1114,7 +1128,7 @@ A chat whose agent can use an HTTP MCP server (Claude Code can) gets tools named
 
 ### Chat settings
 
-On Home, Settings, Chat:
+On Home, Settings, Chat and Obsidian:
 
 | Setting | What it is |
 |---|---|

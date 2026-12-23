@@ -54,6 +54,7 @@ import {
   type MapState,
 } from './chat-map'
 import type { Answers, Attachment, Caps, Chat, ChatAgent, ChatEvent, Engine, SessionRow, StartOptions } from './chat-types'
+import { isSecretPath } from './lean'
 import { isFile, readHead } from './run'
 
 const WIN = process.platform === 'win32'
@@ -185,7 +186,9 @@ async function inside(root: string, file: string): Promise<{ here: string; real:
 }
 
 async function readInside(root: string, p: ReadTextFileRequest): Promise<string> {
-  const file = (await inside(root, p.path)).here
+  const { here: file, real } = await inside(root, p.path)
+  // A link in the chat's folder can lead into one, so the real path is checked too.
+  if (isSecretPath(file) || isSecretPath(real)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in a Credentials folder, which lean-gate does not read.`)
   const info = await stat(file)
   if (!info.isFile() || info.size > MAX_FILE) throw new RequestError(-32602, 'That is not a file this chat can read (not a file, or over 5 MB).')
   const text = await readFile(file, 'utf8')
@@ -200,6 +203,7 @@ async function readInside(root: string, p: ReadTextFileRequest): Promise<string>
 async function writeInside(root: string, p: WriteTextFileRequest, noWrite: readonly string[]): Promise<void> {
   if (p.content.length > MAX_FILE) throw new RequestError(-32602, 'The file is too large to write from here (over 5 MB).')
   const { here: file, real } = await inside(root, p.path)
+  if (isSecretPath(file) || isSecretPath(real)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in a Credentials folder, which lean-gate does not change.`)
   // Obsidian's own settings and every plugin's code live there, and lean-gate's settings in _lean: a write could change this plugin's
   // commands, plant code or move the owner's limits. Both the path as written and the real one are checked (a link in the chat's
   // folder can lead there), against the barred folders as written and as they really are.

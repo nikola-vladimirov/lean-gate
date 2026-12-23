@@ -5,6 +5,8 @@ import { actions, button, copy, item, list, muted } from './home-ui'
 import { clip, oneLine, plural } from './lean'
 import { shown } from './run'
 
+const CHECKING = 'Checking your Claude folder with lean-gate health. It can take a while.'
+
 // What the last Fix said. The command, when the Fix is the owner's, is in a box that can be selected and has a Copy button; it is
 // never run from here. The printed words are under it, as text.
 function fixResult(view: HomeView, parent: HTMLElement, last: FixResult): void {
@@ -41,6 +43,16 @@ async function health(into: HTMLElement, view: HomeView): Promise<void> {
   const { report, result } = await plugin.health()
   if (report === undefined) {
     muted(into, result.ok ? `lean-gate answered, but not in a form this plugin reads. Is lean-gate up to date? ${clip(oneLine(shown(result)), 200)}` : shown(result))
+    const said = muted(into, '')
+    button(
+      actions(into),
+      'Try again',
+      async () => {
+        said.setText(CHECKING)
+        await view.again('health')
+      },
+      { key: 'health:again', primary: true },
+    )
     return
   }
   if (report.findings.length === 0 && report.skipped === 0) muted(into, 'Nothing to fix.')
@@ -58,4 +70,4 @@ async function health(into: HTMLElement, view: HomeView): Promise<void> {
   if (report.skipped > 0) muted(into, `${plural(report.skipped, 'finding')} left out: lean-gate described ${report.skipped === 1 ? 'it' : 'them'} in a way this plugin does not read. In a terminal: lean-gate health.`)
 }
 
-export const HEALTH_PARTS: Part[] = [{ key: 'health', draw: health }]
+export const HEALTH_PARTS: Part[] = [{ key: 'health', draw: health, loading: CHECKING }]

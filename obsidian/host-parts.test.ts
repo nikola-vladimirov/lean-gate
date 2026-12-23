@@ -373,14 +373,15 @@ test('host: every turn of a gated chat passes the check first, and a refused tur
 
 test('unsent sessions: kept once, newest MAX_UNSENT, dropped at their first turn, read back from data.json', () => {
   const u: string[] = []
-  noteUnsent(u, 's1')
-  noteUnsent(u, 's1')
-  noteUnsent(u, '')
+  noteUnsent(u, 'opencode', 's1')
+  noteUnsent(u, 'opencode', 's1')
+  noteUnsent(u, 'opencode', '')
+  noteUnsent(u, 'claude-code', 'c1')
   expect(u).toEqual(['s1'])
   expect(noteSent(u, 's2')).toBe(false)
   expect(noteSent(u, 's1')).toBe(true)
   expect(u).toEqual([])
-  for (let i = 0; i < MAX_UNSENT + 3; i++) noteUnsent(u, `s${i}`)
+  for (let i = 0; i < MAX_UNSENT + 3; i++) noteUnsent(u, 'opencode', `s${i}`)
   expect(u.length).toBe(MAX_UNSENT)
   expect(u[0]).toBe('s3')
   expect(readChat({ unsent: ['a', '', 'b'] }, 'x').data.unsent).toEqual(['a', 'b'])

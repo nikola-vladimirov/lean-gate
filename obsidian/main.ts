@@ -2,8 +2,8 @@
 // does goes through the lean-gate command (an argument list, never a shell string) and shows what the command printed; the
 // choices that are the owner's stay buttons the owner presses. Desktop only.
 import { createHash } from 'crypto'
-import { existsSync } from 'fs'
-import { readFile } from 'fs/promises'
+import { existsSync, readFileSync } from 'fs'
+import { readFile, readdir, realpath } from 'fs/promises'
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian'
 import { homedir } from 'os'
 import { keysInEnv } from './agents'
@@ -12,9 +12,9 @@ import { createBrowserTools } from './browser'
 import type { Engine } from './chat-types'
 import { CHAT_VIEW, ChatView, SESSIONS_VIEW, SessionsRedirect } from './chat-view'
 import { HOME_VIEW, HomeView, registerOldViews, type HomeTab } from './home'
-import { requestItems, type RequestItem } from './home-model'
+import { mayBeMarked, requestItems, type RequestItem } from './home-model'
 import { askFix, askWhy } from './home-ui'
-import { Host, type HostBacking } from './host'
+import { Host, ask, type HostBacking } from './host'
 import { readChat, type ChatData, type ChatSettings } from './host-parts'
 import {
   DEFAULT_SETTINGS,
@@ -31,6 +31,7 @@ import {
   inFolder,
   isExcluded,
   isPlaceholder,
+  isSecretPath,
   jobOf,
   launchFor,
   mapLimit,
@@ -51,8 +52,9 @@ import {
   type Verdict,
 } from './lean'
 import { parseBoardExport, parseHealth, parseJobList, parseRunnerList, parseScanStatus, type Helper, type HealthFinding, type HealthReport, type JobRow, type RunRow, type Tool } from './parse'
-import { isFile, probe, readHead, run, shown, type Result } from './run'
+import { isFile, probe, readHead, run, showInFolder, shown, type Result } from './run'
 import { SiteList, vaultSiteIo } from './sites'
+import { MOST_UNSEEN, NO_SKIP, bootSkip, readSkip, type Insides, type Skip, type SkipSettings, type Sure } from './skip'
 import { createTerminalTools } from './terminal'
 import { createToolServer } from './tools-server'
 import { LEAN_DIR, inRepo } from '../core/vault'
@@ -99,6 +101,9 @@ function lazyEngine(): Engine {
 
 export default class LeanGatePlugin extends Plugin implements HostBacking {
   options: Settings = { ...DEFAULT_SETTINGS }
+  // Obsidian loads notes only (E17): what data.json says now, and what this start did with it.
+  skipSettings: SkipSettings = readSkip(undefined)
+  skip: Skip = NO_SKIP
   // The helper picked on the Work tab for the next run; empty is the usual order.
   model = ''
   // The answer of the last Fix, kept here so the Health tab draws it again after it reads the list anew. Dismiss clears it.
@@ -124,7 +129,12 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   private chatPaneCount = 0
 
   override async onload(): Promise<void> {
+    // Before anything here waits: Obsidian lists the vault once the plugins have loaded (E17).
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: this plugin's own data.json
+    this.skip = bootSkip(this.app as unknown as Insides, this.manifest.dir, path => readFileSync(path, 'utf8'), text => void new Notice(text, 15_000), o => this.sureOf(o))
+    this.register(() => this.stopSkip())
     const saved: unknown = await this.loadData()
+    this.skipSettings = readSkip(saved)
     this.options = readSettings(saved)
     // The chat's saved data is read before anything can save: a save writes what is held here.
     const chat = readChat(saved, APP_RECORDS_DEFAULT)
@@ -153,6 +163,8 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
       // The other panes are registered already: a chat that cannot start does not take them down.
       new Notice(`The lean-gate chat could not start: ${error instanceof Error ? error.message : 'something went wrong.'}`)
     }
+    // Obsidian reads its cache once every plugin has loaded, so this comes before (E17).
+    await this.skip.ready
   }
 
   // The chat's two panes, its commands and menus, and the wait before the open note's path is said to an idle chat.
@@ -213,7 +225,8 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
       const path = workspace.getActiveFile()?.path
       if (path === this.seen) return
       this.seen = path
-      this.chatHost.noteOpened(path)
+      // The wait sends a path by itself: never one of a secret.
+      this.chatHost.noteOpened(path !== undefined && isSecretPath(path) ? undefined : path)
     }
     this.registerEvent(workspace.on('file-open', follow))
     this.registerEvent(workspace.on('active-leaf-change', follow))
@@ -263,7 +276,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     window.clearTimeout(this.saving)
     this.saving = undefined
     this.writes = this.writes
-      .then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }))
+      .then(() => this.saveData({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }))
       .catch(() => {
         new Notice('lean-gate could not save its settings.')
       })
@@ -330,9 +343,34 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 
   // ---- What the vault holds
 
+  // Asked before a folder is deleted that holds files Obsidian does not show (E17).
+  private async sureOf({ folder, files, forGood }: Parameters<Sure>[0]): Promise<boolean> {
+    const count = files.length < MOST_UNSEEN ? plural(files.length, 'file') : `${MOST_UNSEEN} files or more`
+    const named = files.slice(0, 8).map(f => f.slice(folder.length + 1) || 'this folder cannot be read')
+    const lines = [
+      'lean-gate leaves code files out of Obsidian ("Load notes only"), so the folder can look empty.',
+      files.length > named.length ? `${named.join(', ')} and more.` : `${named.join(', ')}.`,
+      forGood ? 'They are deleted for good.' : 'They go to the trash with the folder.',
+    ]
+    return (await ask(this.app, { title: `${folder} holds ${count} Obsidian does not show. Delete them too?`, lines, yes: 'Delete everything in it' })) !== undefined
+  }
+
+  // Switched off while files are left out: Obsidian goes on not knowing them until it lists the vault again. An update loads the
+  // plugin again at once, and says nothing.
+  private stopSkip(): void {
+    this.skip.stop()
+    if (this.skip.state !== 'on') return
+    window.setTimeout(() => {
+      if ((this.app as unknown as { plugins?: { plugins?: object } }).plugins?.plugins?.[this.manifest.id as never] !== undefined) return
+      new Notice('Obsidian still does not know the code files lean-gate left out. Reload Obsidian before you delete a folder or connect Sync.', 0)
+    }, 3000)
+  }
+
   private async excludedFiles(): Promise<string[]> {
     try {
-      const raw: unknown = JSON.parse(await this.app.vault.adapter.read(`${this.app.vault.configDir}/app.json`))
+      // Node's read: the adapter would queue it behind everything else, the listing of the vault at a start too.
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: Obsidian's own settings file of this vault
+      const raw: unknown = JSON.parse(await readFile(`${this.abs(this.app.vault.configDir)}/app.json`, 'utf8'))
       const list = typeof raw === 'object' && raw !== null ? (raw as { userIgnoreFilters?: unknown }).userIgnoreFilters : undefined
       return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []
     } catch {
@@ -344,18 +382,26 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     return indexVault(this.app.vault.getMarkdownFiles().map(f => f.path), filterMatchers(await this.excludedFiles()))
   }
 
-  // The notes whose first line says the owner still has to fill them in (D45). Only the first bytes of each note are read: 64 to
-  // see the mark, and 2 KB more of each note that has it, for its title.
+  // Whether a file is in a Credentials folder, by its own path or where a link leads.
+  private async secret(adapter: FileSystemAdapter, path: string): Promise<boolean> {
+    const full = adapter.getFullPath(path)
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a note of this vault, only resolved
+    return isSecretPath(path) || isSecretPath(await realpath(full).catch(() => full))
+  }
+
+  // The notes whose first line says the owner still has to fill them in (D45). Only notes that may hold the mark are opened
+  // (the metadata cache knows), and only their first bytes: 64 to see it, 2 KB more of each note that has it, for its title.
   async placeholders(): Promise<{ items: Placeholder[]; scanned: number; capped: boolean }> {
     const adapter = this.adapter()
     if (adapter === undefined) return { items: [], scanned: 0, capped: false }
     const matchers = filterMatchers(await this.excludedFiles())
-    // Templates are copied and then filled in: the mark in a template waits on nobody.
-    const all = this.app.vault.getMarkdownFiles().filter(f => !isExcluded(f.path, matchers) && !f.path.split('/').includes('_templates'))
+    // Templates are copied and then filled in: the mark in a template waits on nobody. Secrets are never opened.
+    const all = this.app.vault.getMarkdownFiles().filter(f => !isExcluded(f.path, matchers) && !isSecretPath(f.path) && !f.path.split('/').includes('_templates'))
     const files = all.slice(0, MAX_SCAN)
-    const found = await mapLimit(files, 32, async f => {
+    const marked = files.filter(f => mayBeMarked(this.app.metadataCache.getFileCache(f)))
+    const found = await mapLimit(marked, 32, async f => {
       try {
-        return isPlaceholder(await readHead(adapter.getFullPath(f.path), HEAD_BYTES)) ? f.path : ''
+        return !(await this.secret(adapter, f.path)) && isPlaceholder(await readHead(adapter.getFullPath(f.path), HEAD_BYTES)) ? f.path : ''
       } catch {
         return ''
       }
@@ -372,31 +418,42 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 
   async readNote(path: string): Promise<string | undefined> {
     const f = this.app.vault.getAbstractFileByPath(path)
-    return f instanceof TFile ? this.app.vault.cachedRead(f) : undefined
+    const adapter = this.adapter()
+    return f instanceof TFile && adapter !== undefined && !(await this.secret(adapter, path)) ? this.app.vault.cachedRead(f) : undefined
   }
 
   hasNote(path: string): boolean {
     return this.app.vault.getAbstractFileByPath(path) instanceof TFile
   }
 
+  // A file of this vault the owner can be shown: one Obsidian has, else one only on disk (it can leave code files and
+  // folders out, E17).
+  hasFile(path: string): boolean {
+    return this.hasNote(path) || (this.adapter() !== undefined && !path.split(/[\\/]/).includes('..') && isFile(this.abs(path)))
+  }
+
   async openNote(path: string): Promise<void> {
     const f = this.app.vault.getAbstractFileByPath(path)
+    const adapter = this.adapter()
     if (f instanceof TFile) await this.app.workspace.getLeaf(false).openFile(f)
+    else if (adapter !== undefined && this.hasFile(path)) showInFolder(adapter.getFullPath(path))
     else new Notice(`${path} is not in this vault.`)
   }
 
-  // The requests of this vault, read from their files: Home and the ribbon count need no lean-gate process for them.
+  // The requests of this vault, read from their files: Home and the ribbon count need no lean-gate process for them, and
+  // nothing here waits in Obsidian's queue.
   async requests(): Promise<RequestItem[]> {
     const adapter = this.adapter()
-    const dir = `${LEAN_DIR}/requests`
     // `lean-gate request approve` finds no requests in a vault inside a git repository.
-    if (adapter === undefined || this.inRepo() || !(await adapter.exists(dir))) return []
-    const paths = (await adapter.list(dir)).files.filter(f => f.endsWith('.md'))
-    const files = await mapLimit(paths, 8, async path => {
-      // Node's read, as `lean-gate request approve` reads the file: both hash the same text.
-      // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a request file of this vault, from Obsidian's own listing
-      const text = await readFile(adapter.getFullPath(path), 'utf8').catch(() => '')
-      return { name: path.slice(path.lastIndexOf('/') + 1), text, seen: createHash('sha256').update(text, 'utf8').digest('hex') }
+    if (adapter === undefined || this.inRepo()) return []
+    const dir = this.abs(`${LEAN_DIR}/requests`)
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the requests folder of this vault
+    const names = await readdir(dir).catch(() => [])
+    const files = await mapLimit(names.filter(name => name.endsWith('.md')), 8, async name => {
+      // Read as `lean-gate request approve` reads the file: both hash the same text.
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a request file of this vault
+      const text = await readFile(`${dir}/${name}`, 'utf8').catch(() => '')
+      return { name, text, seen: createHash('sha256').update(text, 'utf8').digest('hex') }
     })
     return requestItems(files)
   }
@@ -545,6 +602,9 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
 
   // The lean-gate pane, shown on a tab; `scroll` names the part to bring up.
   async showHome(tab: HomeTab, scroll = ''): Promise<void> {
+    const home = this.app.workspace.getLeavesOfType(HOME_VIEW)[0]
+    // A pane Obsidian has not built yet is built on this tab: the tab it was saved on would else be set after.
+    if (home?.isDeferred === true) await home.setViewState({ type: HOME_VIEW, state: { tab } })
     const leaf = await this.reveal(HOME_VIEW)
     await leaf.loadIfDeferred?.()
     if (!(leaf.view instanceof HomeView)) return

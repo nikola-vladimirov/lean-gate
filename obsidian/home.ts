@@ -2,7 +2,9 @@
 // their own, so a slow command never holds up the rest, and a change on disk redraws only what it touches without losing what is
 // being typed (home-ui.ts swap). The old panes' view types stay registered and open this one on their tab.
 /* eslint-disable security/detect-object-injection -- security-ok: keys are role, rule, level and settings names from fixed lists, or array indexes */
-import { ItemView, TFile, setIcon, type TAbstractFile, type ViewStateResult, type WorkspaceLeaf } from 'obsidian'
+import { ItemView, Notice, TFile, setIcon, type TAbstractFile, type ViewStateResult, type WorkspaceLeaf } from 'obsidian'
+import { CHAT_VIEW, ChatView, SESSIONS_VIEW } from './chat-view'
+import { tidyPanes, type PaneAt } from './home-model'
 import type { default as LeanGatePlugin } from './main'
 import { HOME_PARTS } from './home-home'
 import { HEALTH_PARTS } from './home-health'
@@ -25,6 +27,7 @@ export interface Part {
   watch?: (path: string) => boolean
   follows?: readonly ('open-note' | 'chats' | 'limits')[]
   wait?: number // how long a change waits before the redraw (400 ms)
+  loading?: string // what is said until the first draw is there
 }
 
 // What the tabs keep while the pane is open; a redraw reads it back.
@@ -173,9 +176,15 @@ export class HomeView extends ItemView {
       const box = this.panel.createDiv({ cls: 'lg-part', attr: { 'data-part': part.key } })
       if (part.title !== undefined) box.createEl('h3', { cls: 'lg-part-title', text: part.title })
       const body = box.createDiv({ cls: 'lg-part-body' })
-      body.createDiv({ cls: 'lg-muted', text: 'Loading' })
+      body.createDiv({ cls: 'lg-muted', text: part.loading ?? 'Loading' })
       this.bodies.set(part.key, body)
     }
+  }
+
+  // Draws one part again, ending when it is drawn.
+  again(key: string): Promise<void> {
+    const part = PARTS[this.tab].find(p => p.key === key)
+    return part === undefined ? Promise.resolve() : this.fill(part)
   }
 
   private async fill(part: Part): Promise<void> {
@@ -236,19 +245,24 @@ export class HomeView extends ItemView {
   }
 }
 
-// An old pane in a saved layout turns into the lean-gate pane on its tab; if that pane is already open, the old one closes.
-const OLD: readonly [type: string, tab: HomeTab][] = [
+// The panes of 4.1.0, one per screen, and the tab of the lean-gate pane each stands for.
+const OLD = new Map<string, HomeTab>([
   ['lean-gate-projects', 'projects'],
   ['lean-gate-now', 'home'],
   ['lean-gate-running', 'work'],
   ['lean-gate-inspector', 'work'],
   ['lean-gate-providers', 'work'],
   ['lean-gate-health', 'health'],
-]
+])
 
+// The old panes of a saved layout are closed for one Home and one chat (home-model.ts says which), as soon as the layout is
+// there. Panes of other plugins are never touched.
 export function registerOldViews(plugin: LeanGatePlugin): void {
-  let turning = false
-  for (const [type, tab] of OLD) {
+  let turn: Promise<void> = Promise.resolve()
+  const tidy = (): void => {
+    turn = turn.then(() => tidyLayout(plugin)).catch(error => void new Notice(`lean-gate could not tidy its old panes: ${plain(error)}`))
+  }
+  for (const type of OLD.keys()) {
     plugin.registerView(type, leaf => {
       // Obsidian calls getViewType inside ItemView's constructor, so the type comes from the closure, not a field.
       class OldPane extends ItemView {
@@ -259,20 +273,45 @@ export function registerOldViews(plugin: LeanGatePlugin): void {
           return 'lean-gate'
         }
         override async onOpen(): Promise<void> {
-          window.setTimeout(() => {
-            if (turning || this.app.workspace.getLeavesOfType(HOME_VIEW).length > 0) {
-              this.leaf.detach()
-              void plugin.showHome(tab)
-              return
-            }
-            turning = true
-            void this.leaf.setViewState({ type: HOME_VIEW, state: { tab }, active: false }).finally(() => {
-              turning = false
-            })
-          }, 0)
+          this.app.workspace.onLayoutReady(() => void window.setTimeout(tidy, 0))
         }
       }
       return new OldPane(leaf)
     })
+  }
+  // A pane not on screen is not built until it is shown, so it is looked for too.
+  plugin.app.workspace.onLayoutReady(tidy)
+}
+
+async function tidyLayout(plugin: LeanGatePlugin): Promise<void> {
+  const { workspace } = plugin.app
+  const leaves: WorkspaceLeaf[] = []
+  const panes: PaneAt[] = []
+  workspace.iterateAllLeaves(leaf => {
+    const { type, state, pinned } = leaf.getViewState()
+    // A chats list pane that is built moves itself (chat-view.ts).
+    const kind = OLD.has(type) ? 'old' : type === SESSIONS_VIEW && leaf.isDeferred ? 'list' : type === HOME_VIEW ? 'home' : type === CHAT_VIEW ? 'chat' : undefined
+    if (kind === undefined) return
+    const tab = OLD.get(type) ?? (state as { tab?: unknown } | undefined)?.tab
+    leaves.push(leaf)
+    const { view } = leaf
+    const inUse = view instanceof HomeView ? view.state.drafts.size > 0 : view instanceof ChatView && view.inUse()
+    panes.push({ kind, tab: typeof tab === 'string' ? tab : '', pinned: pinned === true, shown: view.containerEl.isShown(), inUse })
+  })
+  const plan = tidyPanes(panes)
+  if (plan === undefined) return
+  for (const [keep, view] of [
+    [plan.home, { type: HOME_VIEW, state: { tab: plan.home?.tab } }],
+    [plan.chat, { type: CHAT_VIEW }],
+  ] as const) {
+    const leaf = keep === undefined ? undefined : leaves.at(keep.at)
+    if (keep === undefined || leaf === undefined) continue
+    await leaf.setViewState({ ...view, active: false })
+    leaf.setPinned(keep.pinned)
+  }
+  for (const i of plan.close) leaves.at(i)?.detach()
+  for (const i of plan.show) {
+    const leaf = leaves.at(i)
+    if (leaf !== undefined) await workspace.revealLeaf(leaf)
   }
 }

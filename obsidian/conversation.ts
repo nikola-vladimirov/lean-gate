@@ -3,6 +3,7 @@
 // the plugin comes through ChatHost. Text from the agent, a tool or a note is untrusted: it is set as text, or parsed by parseMd() and
 // drawn with elements and text nodes only, never as HTML and never through Obsidian's Markdown renderer (whose code block processors
 // would run what the agent wrote).
+import { existsSync } from 'fs'
 import { FileSystemAdapter, MarkdownView, TFile, setIcon, type App } from 'obsidian'
 import { normalize as nativePath } from 'path'
 
@@ -18,6 +19,7 @@ import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, fi
 import { nextPreferred, prefKey } from './host-parts'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
+import { showInFolder } from './run'
 import { folderName, sessionTitle } from './sessions'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
@@ -258,7 +260,10 @@ export class Conversation implements ConversationApi {
 
   // Opening a changed file from a diff or a permission card.
   private readonly opener: Opener = {
-    label: path => (this.vaultPath(path) === undefined ? 'Show in folder' : 'Open file'),
+    label: path => {
+      const local = this.vaultPath(path)
+      return local === undefined || this.onDiskOnly(local) ? 'Show in folder' : 'Open file'
+    },
     open: path => this.run(() => this.openFile(path)),
   }
 
@@ -1380,9 +1385,16 @@ export class Conversation implements ConversationApi {
     return local.split('/').some(part => part.startsWith('.')) || !SHOWN.has(ext) ? undefined : local
   }
 
+  // A file Obsidian could open but does not have, though it is on disk: it can leave folders out (E17).
+  private onDiskOnly(local: string): boolean {
+    const adapter = this.app.vault.adapter
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a path inside the vault, only asked for
+    return this.app.vault.getAbstractFileByPath(local) === null && adapter instanceof FileSystemAdapter && existsSync(adapter.getFullPath(local))
+  }
+
   private async openFile(path: string): Promise<void> {
     const local = this.vaultPath(path)
-    if (local !== undefined) {
+    if (local !== undefined && !this.onDiskOnly(local)) {
       const file = this.app.vault.getAbstractFileByPath(local)
       if (!(file instanceof TFile)) throw new Error(`${local.slice(0, 200)} is not in the vault: not written yet, or moved or deleted.`)
       await this.app.workspace.getLeaf('tab').openFile(file)
@@ -1390,9 +1402,7 @@ export class Conversation implements ConversationApi {
     }
     // A share path (\\server\...) would contact that server just by being shown.
     if (/^[\\/]{2}/.test(path) || !/^(?:[A-Za-z]:[\\/]|\/)/.test(path)) throw new Error(`${path.slice(0, 200)} is not a path on this computer's disks.`)
-    const electron = (window as unknown as { require?: (id: string) => unknown }).require?.('electron') as { shell?: { showItemInFolder?: (p: string) => void } } | undefined
-    if (electron?.shell?.showItemInFolder === undefined) throw new Error('This version of Obsidian cannot show files outside the vault.')
-    electron.shell.showItemInFolder(nativePath(path))
+    showInFolder(nativePath(path))
   }
 
   // ---- The end of a turn

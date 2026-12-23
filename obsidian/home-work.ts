@@ -36,7 +36,8 @@ async function openJob(into: HTMLElement, view: HomeView): Promise<void> {
   if (file === null || job === undefined) return
   const dir = inFolder(job.project, `docs/jobs/${job.name}`)
   watched = `${dir}/`
-  const [text, check, scan] = await Promise.all([plugin.app.vault.cachedRead(file), plugin.readNote(`${dir}/check.md`), plugin.scan()])
+  const [text, check, scan] = await Promise.all([plugin.readNote(file.path), plugin.readNote(`${dir}/check.md`), plugin.scan()])
+  if (text === undefined) return
   const c = parseContract(text)
   const box = into.createDiv({ cls: 'lg-card' })
   box.createDiv({ cls: 'lg-strong', text: `This job: ${job.name}` })
@@ -61,7 +62,7 @@ async function openJob(into: HTMLElement, view: HomeView): Promise<void> {
     for (const input of c.inputs) {
       const li = item(items)
       const path = inFolder(job.project, input)
-      if (plugin.hasNote(path)) link(li, input, () => plugin.openNote(path), `read:${input}`)
+      if (plugin.hasFile(path)) link(li, plugin.hasNote(path) ? input : `${input} (show in folder)`, () => plugin.openNote(path), `read:${input}`)
       else li.createSpan({ text: /^<.*>$/.test(input) ? `${input} (not filled in yet)` : input })
     }
   }

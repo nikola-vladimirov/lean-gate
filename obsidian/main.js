@@ -384,7 +384,7 @@ function isExcluded(path, matchers) {
 function jobOf(path) {
   const parts = path.split("/");
   const name = parts.at(-2) ?? "";
-  if (parts.at(-1) !== "CONTEXT.md" || parts.at(-3) !== "jobs" || parts.at(-4) !== "docs" || !JOB_NAME.test(name)) return void 0;
+  if (isSecretPath(path) || parts.at(-1) !== "CONTEXT.md" || parts.at(-3) !== "jobs" || parts.at(-4) !== "docs" || !JOB_NAME.test(name)) return void 0;
   return { project: parts.slice(0, -4).join("/"), name };
 }
 function indexVault(paths, matchers) {
@@ -392,7 +392,7 @@ function indexVault(paths, matchers) {
   const jobs3 = /* @__PURE__ */ new Set();
   const boards = /* @__PURE__ */ new Set();
   for (const p of paths) {
-    if (isExcluded(p, matchers)) continue;
+    if (isExcluded(p, matchers) || isSecretPath(p)) continue;
     const parts = p.split("/");
     const file = parts.at(-1);
     const job = file === "CONTEXT.md" ? jobOf(p) : void 0;
@@ -419,14 +419,14 @@ function placeholderTitle(path, head) {
 }
 async function mapLimit(items, limit2, fn) {
   const queue2 = items.entries();
-  const done = [];
+  const done2 = [];
   const worker = async () => {
-    for (const [i, item2] of queue2) done.push([i, await fn(item2)]);
+    for (const [i, item2] of queue2) done2.push([i, await fn(item2)]);
   };
   await Promise.all(Array.from({ length: Math.min(limit2, items.length) }, worker));
-  return done.sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+  return done2.sort((a, b) => a[0] - b[0]).map(([, r]) => r);
 }
-var JOB_NAME, TOOL_NAME, MODEL_NAME, FINDING_ID2, VERDICTS, MIN_WHY, MAX_WHY, need, LIST_JOBS, LIST_HELPERS, LIST_MODELS, LIST_RUNS, LIST_HEALTH, DEFAULT_SETTINGS, slash, launchFor, WHERE_SETTING, desktopCopy, CAREFUL, carefulWord, STATUS, statusWord, KIND, kindWord, checkWord, inFolder, plural, SIGN_IN, MAX_COMMAND, PROJECT_DEPTH, byLower, PLACEHOLDER, clip2;
+var JOB_NAME, TOOL_NAME, MODEL_NAME, FINDING_ID2, VERDICTS, MIN_WHY, MAX_WHY, need, LIST_JOBS, LIST_HELPERS, LIST_MODELS, LIST_RUNS, LIST_HEALTH, DEFAULT_SETTINGS, slash, launchFor, WHERE_SETTING, desktopCopy, CAREFUL, carefulWord, STATUS, statusWord, KIND, kindWord, checkWord, inFolder, plural, SIGN_IN, MAX_COMMAND, PROJECT_DEPTH, byLower, isSecretPath, PLACEHOLDER, clip2;
 var init_lean = __esm({
   "lean.ts"() {
     "use strict";
@@ -484,6 +484,7 @@ var init_lean = __esm({
     MAX_COMMAND = 2e3;
     PROJECT_DEPTH = 2;
     byLower = (s) => [...s].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+    isSecretPath = (path) => path.split(/[\\/]/).slice(0, -1).some((part) => part.replace(/:.*$/s, "").replace(/[. ]+$/, "").toLowerCase() === "credentials");
     PLACEHOLDER = "<!-- needs-input -->";
     clip2 = (s, max) => s.length > max ? `${s.slice(0, max - 3)}...` : s;
   }
@@ -1293,7 +1294,7 @@ var init_chat_map = __esm({
 // run.ts
 function problemOf(error2, file, timeoutMs) {
   if (typeof error2.code === "number") return void 0;
-  if (error2.killed === true) return `It took longer than ${timeoutMs < 6e4 ? `${Math.round(timeoutMs / 1e3)} seconds` : `${Math.round(timeoutMs / 6e4)} minutes`} and was stopped.`;
+  if (error2.killed === true) return `It took longer than ${timeoutMs < 6e4 ? plural(Math.round(timeoutMs / 1e3), "second") : plural(Math.round(timeoutMs / 6e4), "minute")} and was stopped.`;
   if (error2.code === "ENOENT") return `${file} was not found.`;
   if (error2.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "It printed more than 1 MB, so it was stopped.";
   return `${file} could not be started (${error2.code ?? "error"}).`;
@@ -1310,9 +1311,14 @@ function run(launch2, cwd, timeoutMs) {
     }
   });
 }
-function shown2(r, max = 1500) {
+function shown(r, max = 1500) {
   const text3 = [r.out, r.err].map((s) => s.trim()).filter((s) => s !== "").join("\n");
   return clip2(r.problem ?? (text3 === "" ? r.ok ? "Done." : "It stopped without saying why." : text3), max);
+}
+function showInFolder(path) {
+  const electron = window.require?.("electron");
+  if (electron?.shell?.showItemInFolder === void 0) throw new Error("This version of Obsidian cannot show files outside the vault.");
+  electron.shell.showItemInFolder(path);
 }
 function isFile(path) {
   try {
@@ -1912,11 +1918,11 @@ var init_jsonrpc = __esm({
           this.receiveReader = reader;
           try {
             while (!this.abortController.signal.aborted) {
-              const { value: message, done } = await reader.read();
+              const { value: message, done: done2 } = await reader.read();
               if (this.abortController.signal.aborted) {
                 break;
               }
-              if (done) {
+              if (done2) {
                 break;
               }
               this.receiveUnvalidatedMessage(message);
@@ -2553,11 +2559,11 @@ function ndJsonStream(output, input2, options = {}) {
       inputReader = reader;
       try {
         while (true) {
-          const { value, done } = await reader.read();
+          const { value, done: done2 } = await reader.read();
           if (cancelled) {
             return;
           }
-          if (done) {
+          if (done2) {
             break;
           }
           if (!value) {
@@ -12382,7 +12388,8 @@ async function inside(root, file) {
   return { here, real: `${real}${here.slice(existing.length)}` };
 }
 async function readInside(root, p) {
-  const file = (await inside(root, p.path)).here;
+  const { here: file, real } = await inside(root, p.path);
+  if (isSecretPath(file) || isSecretPath(real)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in a Credentials folder, which lean-gate does not read.`);
   const info = await (0, import_promises6.stat)(file);
   if (!info.isFile() || info.size > MAX_FILE2) throw new RequestError(-32602, "That is not a file this chat can read (not a file, or over 5 MB).");
   const text3 = await (0, import_promises6.readFile)(file, "utf8");
@@ -12393,6 +12400,7 @@ async function readInside(root, p) {
 async function writeInside(root, p, noWrite) {
   if (p.content.length > MAX_FILE2) throw new RequestError(-32602, "The file is too large to write from here (over 5 MB).");
   const { here: file, real } = await inside(root, p.path);
+  if (isSecretPath(file) || isSecretPath(real)) throw new RequestError(-32602, `${p.path.slice(0, 120)} is in a Credentials folder, which lean-gate does not change.`);
   const hit = async (dirs) => {
     const barred = [...dirs, ...await Promise.all(dirs.map((d) => (0, import_promises6.realpath)(d).catch(() => d)))];
     return writeBlocked(file, barred, WIN) || writeBlocked(real, barred, WIN);
@@ -12413,13 +12421,13 @@ async function listSessions(agent, env, cwd, live, listing) {
     proc = startProcess(await launch(agent, env), env, runIn, client({ name: "lean-gate" }), noop);
     listing.add(proc);
     const peer = proc.conn.agent;
-    const init = await peer.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT }, within3(WAIT.init));
+    const init = await peer.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT }, within4(WAIT.init));
     if (!capsOf(init).list) return [];
     const mine = new Set([...live].filter((c) => c.agentId === agent.id && c.sessionId !== "").map((c) => c.sessionId));
     const rows = [];
     let cursor;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const reply = await peer.request(methods.agent.session.list, { cwd, cursor }, within3(WAIT.list));
+      const reply = await peer.request(methods.agent.session.list, { cwd, cursor }, within4(WAIT.list));
       rows.push(...rowsOf(agent.id, reply, mine));
       cursor = typeof reply.nextCursor === "string" && reply.nextCursor !== "" ? reply.nextCursor : void 0;
       if (cursor === void 0 || rows.length >= MAX_LISTED) break;
@@ -12447,7 +12455,7 @@ function createEngine() {
     }
   };
 }
-var import_child_process3, import_promises6, import_os4, import_path8, import_stream2, WIN, WAIT, MAX_STDERR, MAX_HELD, DROP_HELD, MAX_FILE2, MAX_PAGES, MAX_LISTED, CLOSE_GRACE_MS, CLIENT, SESSION_META, NO_CAPS2, CANCELLED, noop, within3, AcpChat;
+var import_child_process3, import_promises6, import_os4, import_path8, import_stream2, WIN, WAIT, MAX_STDERR, MAX_HELD, DROP_HELD, MAX_FILE2, MAX_PAGES, MAX_LISTED, CLOSE_GRACE_MS, CLIENT, SESSION_META, NO_CAPS2, CANCELLED, noop, within4, AcpChat;
 var init_chat = __esm({
   "chat.ts"() {
     "use strict";
@@ -12458,6 +12466,7 @@ var init_chat = __esm({
     import_stream2 = require("stream");
     init_acp2();
     init_chat_map();
+    init_lean();
     init_run();
     WIN = process.platform === "win32";
     WAIT = { init: 3e4, open: 9e4, replay: 6e5, quota: 8e3, list: 2e4, config: 3e4 };
@@ -12478,7 +12487,7 @@ var init_chat = __esm({
     NO_CAPS2 = { images: false, load: false, list: false, subagents: false, quota: false };
     CANCELLED = { outcome: { outcome: "cancelled" } };
     noop = () => void 0;
-    within3 = (ms) => ({ cancellationSignal: AbortSignal.timeout(ms), stopWaitingOnCancel: true });
+    within4 = (ms) => ({ cancellationSignal: AbortSignal.timeout(ms), stopWaitingOnCancel: true });
     AcpChat = class _AcpChat {
       constructor(o, live) {
         this.sessionId = "";
@@ -12527,7 +12536,7 @@ var init_chat = __esm({
         const plan = await launch(o.agent, o.env);
         this.proc = startProcess(plan, o.env, o.cwd, this.app(), (code) => this.onEnd(code));
         this.live.add(this);
-        const init = await this.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT }, within3(WAIT.init));
+        const init = await this.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: CLIENT }, within4(WAIT.init));
         if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error(`it speaks ACP version ${String(init.protocolVersion)}, and this plugin speaks ${PROTOCOL_VERSION}`);
         this.caps = capsOf(init);
         this.mcp = mcpOf(init, o.mcp);
@@ -12536,7 +12545,7 @@ var init_chat = __esm({
       }
       async fresh() {
         const setup2 = { cwd: this.o.cwd, mcpServers: this.mcp, _meta: SESSION_META };
-        const made = await this.agent.request(methods.agent.session.new, setup2, within3(WAIT.open));
+        const made = await this.agent.request(methods.agent.session.new, setup2, within4(WAIT.open));
         if (typeof made.sessionId !== "string" || made.sessionId === "") throw new Error("it did not give a session id");
         this.sessionId = made.sessionId;
         this.map.root = made.sessionId;
@@ -12553,7 +12562,7 @@ var init_chat = __esm({
         this.map.replay = true;
         try {
           const session = { sessionId: id, cwd: this.o.cwd, mcpServers: this.mcp, _meta: SESSION_META };
-          const reply = how === "load" ? await this.agent.request(methods.agent.session.load, session, within3(WAIT.replay)) : await this.agent.request(methods.agent.session.resume, session, within3(WAIT.open));
+          const reply = how === "load" ? await this.agent.request(methods.agent.session.load, session, within4(WAIT.replay)) : await this.agent.request(methods.agent.session.resume, session, within4(WAIT.open));
           this.emitModes(reply);
           this.emitSettings(reply);
         } finally {
@@ -12592,7 +12601,7 @@ var init_chat = __esm({
       async refreshLimits() {
         if (!this.caps.quota) return;
         try {
-          const status = await this.agent.request(methods.agent.quota.status, {}, within3(WAIT.quota));
+          const status = await this.agent.request(methods.agent.quota.status, {}, within4(WAIT.quota));
           this.emit({ kind: "limits", limits: limitsOf(status, Date.now()) });
         } catch {
         }
@@ -12727,7 +12736,7 @@ var init_chat = __esm({
         const change = changeOf(this.map, optionId, value);
         if ("problem" in change) throw new Error(change.problem);
         try {
-          const answer = change.route === "model" ? await this.agent.request("session/set_model", { sessionId: this.sessionId, modelId: value }, within3(WAIT.config)) : await this.agent.request(methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: optionId, value }, within3(WAIT.config));
+          const answer = change.route === "model" ? await this.agent.request("session/set_model", { sessionId: this.sessionId, modelId: value }, within4(WAIT.config)) : await this.agent.request(methods.agent.session.setConfigOption, { sessionId: this.sessionId, configId: optionId, value }, within4(WAIT.config));
           for (const e of changed(this.map, answer, optionId, value)) this.emit(e);
         } catch (error2) {
           throw new Error(errorText(error2), { cause: error2 });
@@ -12778,7 +12787,7 @@ __export(main_exports, {
 });
 module.exports = __toCommonJS(main_exports);
 var import_crypto3 = require("crypto");
-var import_fs6 = require("fs");
+var import_fs7 = require("fs");
 var import_promises7 = require("fs/promises");
 var import_obsidian15 = require("obsidian");
 var import_os5 = require("os");
@@ -13219,7 +13228,7 @@ function typeInto(refusal2, enter, o) {
   if (o.submit) enter(f, view);
   return {};
 }
-var sleep = (ms) => new Promise((done) => window.setTimeout(done, ms));
+var sleep = (ms) => new Promise((done2) => window.setTimeout(done2, ms));
 function limit(ms, work, why) {
   return new Promise((ok, no) => {
     const timer = window.setTimeout(() => no(new Error(why)), ms);
@@ -13895,11 +13904,11 @@ var LeanChat = class {
     const level = picked ?? (this.level !== "off" ? this.level : this.style.ponytail !== "off" ? this.style.ponytail : "full");
     const own2 = levelCommand(commands2);
     if (own2 !== void 0) {
-      const done = () => {
+      const done2 = () => {
         this.level = level;
         this.heard = level;
       };
-      return { ...part, text: `/${own2}${args === "" ? "" : ` ${args}`}`, command: true, lines: own2 === "ponytail" ? [] : [`sent as /${own2}`], done };
+      return { ...part, text: `/${own2}${args === "" ? "" : ` ${args}`}`, command: true, lines: own2 === "ponytail" ? [] : [`sent as /${own2}`], done: done2 };
     }
     this.level = level;
     const message = picked === void 0 ? args : rest;
@@ -13946,13 +13955,13 @@ var LeanChat = class {
       words4.push(grill.words);
       labels.push(grill.label);
     }
-    const done = () => {
+    const done2 = () => {
       if (told) this.heard = level;
       this.hasText || (this.hasText = textSent);
       this.opening = false;
       part.done();
     };
-    return { text: text3, command, words: words4, lines: [...labels.length === 0 ? [] : [sentLine(labels)], ...part.lines], done };
+    return { text: text3, command, words: words4, lines: [...labels.length === 0 ? [] : [sentLine(labels)], ...part.lines], done: done2 };
   }
 };
 
@@ -13960,10 +13969,10 @@ var LeanChat = class {
 var TICK_MS = 3e4;
 var KEEP = ".lg-list-toggle, .menu, .modal-container, .suggestion-container, .notice";
 var RenameModal = class extends import_obsidian.Modal {
-  constructor(app, current, done) {
+  constructor(app, current, done2) {
     super(app);
     this.current = current;
-    this.done = done;
+    this.done = done2;
     this.answered = false;
   }
   onOpen() {
@@ -14256,6 +14265,7 @@ function markOf(e) {
 }
 
 // conversation.ts
+var import_fs2 = require("fs");
 var import_obsidian3 = require("obsidian");
 var import_path2 = require("path");
 
@@ -14448,9 +14458,9 @@ var TaskList = class {
   }
   set(entries) {
     this.el.toggleClass("lgc-chat-off", entries.length === 0);
-    const done = entries.filter((x) => x.status === "completed").length;
+    const done2 = entries.filter((x) => x.status === "completed").length;
     const now = entries.find((x) => x.status === "in_progress");
-    this.head.setText(`Tasks: ${done} of ${entries.length} done${now === void 0 ? "" : `, now: ${now.text}`}`);
+    this.head.setText(`Tasks: ${done2} of ${entries.length} done${now === void 0 ? "" : `, now: ${now.text}`}`);
     this.list.empty();
     for (const entry of entries) {
       const item2 = this.list.createEl("li", { cls: `lgc-task is-${entry.status}` });
@@ -14547,10 +14557,10 @@ var MAX_OWN = 1e3;
 var PREF_KEYS = ["model", "thought_level", "speed"];
 var CONFIG_VALUE_CHARS = 200;
 var prefKey = (o) => o.category !== void 0 ? PREF_KEYS.find((k) => k === o.category) : PREF_KEYS.find((k) => k === o.id);
-function nextPreferred(options, done, wanted) {
+function nextPreferred(options, done2, wanted) {
   for (const o of options) {
-    if (done.has(o.id)) continue;
-    done.add(o.id);
+    if (done2.has(o.id)) continue;
+    done2.add(o.id);
     const key = prefKey(o);
     const value = key === void 0 ? void 0 : Object.entries(wanted).find(([k]) => k === key)?.[1];
     if (value !== void 0 && value !== o.current && o.values.some((v) => v.id === value)) return { id: o.id, value };
@@ -14558,8 +14568,8 @@ function nextPreferred(options, done, wanted) {
   return void 0;
 }
 var MAX_UNSENT = 500;
-function noteUnsent(unsent, id) {
-  if (id === "" || unsent.includes(id)) return;
+function noteUnsent(unsent, agentId, id) {
+  if (id === "" || agentId === "claude-code" || unsent.includes(id)) return;
   unsent.push(id);
   if (unsent.length > MAX_UNSENT) unsent.splice(0, unsent.length - MAX_UNSENT);
 }
@@ -14810,6 +14820,7 @@ var poolName = (pool) => pool === "api" ? "API key" : "account";
 
 // conversation.ts
 init_lean();
+init_run();
 var MAX_SIDE = 1568;
 var MAX_IMAGES2 = 6;
 var MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -14831,7 +14842,7 @@ function chip(parent, name) {
   box.createSpan({ cls: "lgc-chip-text", attr: { "aria-hidden": "true" } });
   return box.createEl("select", { attr: { "aria-label": name } });
 }
-function shown(sel) {
+function shown2(sel) {
   const words4 = sel.selectedOptions[0]?.text ?? "";
   sel.previousElementSibling?.setText(words4);
   sel.parentElement?.setAttribute("title", `${sel.getAttribute("aria-label") ?? ""}: ${words4}`);
@@ -14958,7 +14969,10 @@ var Conversation = class {
     this.cards = /* @__PURE__ */ new Map();
     // Opening a changed file from a diff or a permission card.
     this.opener = {
-      label: (path) => this.vaultPath(path) === void 0 ? "Show in folder" : "Open file",
+      label: (path) => {
+        const local = this.vaultPath(path);
+        return local === void 0 || this.onDiskOnly(local) ? "Show in folder" : "Open file";
+      },
       open: (path) => this.run(() => this.openFile(path))
     };
     this.app = app;
@@ -15103,7 +15117,7 @@ var Conversation = class {
   }
   // ---- Cards that wait for the owner
   wait(id, card3, cancelled = () => void 0) {
-    const done = () => {
+    const done2 = () => {
       this.waiting.delete(id);
       this.report();
       const next = this.list.querySelector(".lgc-card:not(.is-closed)");
@@ -15115,13 +15129,13 @@ var Conversation = class {
     };
     this.waiting.set(id, (said2) => {
       card3.close(said2);
-      done();
+      done2();
       cancelled();
     });
     this.lastActivity = Date.now();
     this.report();
     this.reveal(card3.el);
-    return done;
+    return done2;
   }
   // A card is in view when the owner follows the conversation: shown from its top (the list stops at its end by itself), so the first
   // question of a tall one is not scrolled past.
@@ -15222,7 +15236,7 @@ var Conversation = class {
     for (const a of agents) this.agentSel.createEl("option", { text: a.name, value: a.id });
     this.agentSel.value = this.agentId;
     this.agentSel.disabled = lock || agents.length === 0;
-    shown(this.agentSel);
+    shown2(this.agentSel);
     const pools = agent?.pools ?? [];
     this.poolEl.empty();
     this.poolEl.toggleClass("lgc-chat-off", pools.length < 2);
@@ -15270,7 +15284,7 @@ var Conversation = class {
     this.modeSel.parentElement?.toggleClass("lgc-chat-off", this.modes.length < 2);
     for (const m of this.modes) this.modeSel.createEl("option", { text: m, value: m });
     this.modeSel.value = this.mode;
-    shown(this.modeSel);
+    shown2(this.modeSel);
   }
   drawCost() {
     const usd = this.sessionId === "" ? 0 : this.host.sessionUsd(this.sessionId);
@@ -15315,7 +15329,7 @@ var Conversation = class {
       sel.value = o.current;
       sel.disabled = lock;
       sel.addEventListener("change", () => this.run(() => this.setConfig(o, sel.value)));
-      if (inRow) shown(sel);
+      if (inRow) shown2(sel);
     }
     this.configEl.replaceChildren(...Array.from(row2.childNodes));
     this.moreEl.replaceChildren(...Array.from(more.childNodes));
@@ -15345,10 +15359,10 @@ var Conversation = class {
   // first message waits for this (deliver).
   async applyPreferred(chat2) {
     const wanted = this.host.preferredConfig(this.agentId);
-    const done = /* @__PURE__ */ new Set();
+    const done2 = /* @__PURE__ */ new Set();
     for (; ; ) {
       if (this.chat !== chat2 || this.busy) return;
-      const next = nextPreferred(this.orderedConfig(), done, wanted);
+      const next = nextPreferred(this.orderedConfig(), done2, wanted);
       if (next === void 0) break;
       try {
         await chat2.setConfig(next.id, next.value);
@@ -15363,7 +15377,7 @@ var Conversation = class {
   // Waits a moment, once a session, for the agent's command list: whether it has lean-gate's commands decides what goes with a message.
   async knowCommands() {
     if (this.commandsKnown) return;
-    await Promise.race([this.commandsCame, new Promise((done) => window.setTimeout(done, COMMANDS_MS))]);
+    await Promise.race([this.commandsCame, new Promise((done2) => window.setTimeout(done2, COMMANDS_MS))]);
     this.commandsKnown = true;
   }
   // A level picked for this chat goes with the next message (LeanChat).
@@ -15781,9 +15795,9 @@ var Conversation = class {
     for (const n of en.tail) n.remove();
     const cut = finishedUpTo(en.raw, en.upTo);
     if (cut > en.upTo) {
-      const done = createDiv();
-      this.drawBlocks(done, parseMd(en.raw.slice(en.upTo, cut)));
-      en.el.append(...Array.from(done.childNodes));
+      const done2 = createDiv();
+      this.drawBlocks(done2, parseMd(en.raw.slice(en.upTo, cut)));
+      en.el.append(...Array.from(done2.childNodes));
       en.upTo = cut;
     }
     const tail = createDiv();
@@ -15936,25 +15950,25 @@ var Conversation = class {
   askPermission(e) {
     const chat2 = this.chat;
     if (chat2 === void 0) return;
-    let done = () => void 0;
+    let done2 = () => void 0;
     const draw = { markdown: (into, text3) => this.drawBlocks(into, parseMd(text3)), opener: this.opener };
     const card3 = askCard(this.turnBox(), e, draw, (optionId) => {
-      done();
+      done2();
       chat2.answer(e.id, optionId);
       this.input.focus();
     });
-    done = this.wait(e.id, card3);
+    done2 = this.wait(e.id, card3);
   }
   askQuestion(e) {
     const chat2 = this.chat;
     if (chat2 === void 0) return;
-    let done = () => void 0;
+    let done2 = () => void 0;
     const card3 = questionCard(this.turnBox(), e, `lgc-${this.key}-${e.id}`, (answers) => {
-      done();
+      done2();
       chat2.answerQuestion(e.id, answers);
       this.input.focus();
     });
-    done = this.wait(e.id, card3);
+    done2 = this.wait(e.id, card3);
   }
   // ---- Opening a changed file
   // The path inside the vault of a file Obsidian can open, also before it is written (a card can come before its file). Obsidian
@@ -15969,18 +15983,21 @@ var Conversation = class {
     const ext = /\.([^./]+)$/.exec(local)?.[1]?.toLowerCase() ?? "";
     return local.split("/").some((part) => part.startsWith(".")) || !SHOWN.has(ext) ? void 0 : local;
   }
+  // A file Obsidian could open but does not have, though it is on disk: it can leave folders out (E17).
+  onDiskOnly(local) {
+    const adapter = this.app.vault.adapter;
+    return this.app.vault.getAbstractFileByPath(local) === null && adapter instanceof import_obsidian3.FileSystemAdapter && (0, import_fs2.existsSync)(adapter.getFullPath(local));
+  }
   async openFile(path) {
     const local = this.vaultPath(path);
-    if (local !== void 0) {
+    if (local !== void 0 && !this.onDiskOnly(local)) {
       const file = this.app.vault.getAbstractFileByPath(local);
       if (!(file instanceof import_obsidian3.TFile)) throw new Error(`${local.slice(0, 200)} is not in the vault: not written yet, or moved or deleted.`);
       await this.app.workspace.getLeaf("tab").openFile(file);
       return;
     }
     if (/^[\\/]{2}/.test(path) || !/^(?:[A-Za-z]:[\\/]|\/)/.test(path)) throw new Error(`${path.slice(0, 200)} is not a path on this computer's disks.`);
-    const electron = window.require?.("electron");
-    if (electron?.shell?.showItemInFolder === void 0) throw new Error("This version of Obsidian cannot show files outside the vault.");
-    electron.shell.showItemInFolder((0, import_path2.normalize)(path));
+    showInFolder((0, import_path2.normalize)(path));
   }
   // ---- The end of a turn
   cost(e) {
@@ -16097,7 +16114,7 @@ var Conversation = class {
     try {
       const chat2 = await this.ensure();
       if (chat2 === void 0) return false;
-      await Promise.race([this.applying, new Promise((done) => window.setTimeout(done, APPLY_MS))]);
+      await Promise.race([this.applying, new Promise((done2) => window.setTimeout(done2, APPLY_MS))]);
       const api = this.pool === "api" ? this.host.apiAllowed(this.agentId) : { ok: true, why: void 0 };
       if (!api.ok) throw new Error(api.why ?? "API turns are not allowed right now.");
       if (m.images.length > 0 && !chat2.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`);
@@ -16670,6 +16687,11 @@ var ChatView = class extends import_obsidian4.ItemView {
     return this.host.stopping() || types !== void 0 && !Object.hasOwn(types, CHAT_VIEW);
   }
   // ---- What the plugin calls
+  // Whether closing the pane would lose something: a chat with messages, words typed or a picture not sent yet.
+  inUse() {
+    const typed = Array.from(this.contentEl.querySelectorAll("textarea")).some((t) => t.value.trim() !== "");
+    return typed || this.contentEl.querySelector(".lgc-chat-thumb-x") !== null || this.chats.list().some((i) => i.state !== "new");
+  }
   // A session open already is shown; else the untouched chat on screen is used, or a new one is made. A failure is told in the chat.
   async openChat(o) {
     await this.ready;
@@ -16827,9 +16849,6 @@ var SessionsRedirect = class extends import_obsidian4.ItemView {
 
 // home.ts
 var import_obsidian14 = require("obsidian");
-
-// home-home.ts
-var import_obsidian7 = require("obsidian");
 
 // home-model.ts
 init_lean();
@@ -17783,6 +17802,42 @@ function requestItems(files2) {
     return [{ ...r, title: clip2(r.title, 300) || r.id, why: clip2(r.why, 4e3), from: clip2(r.from, 500), answer: clip2(r.answer, 6e3), seen }];
   }).sort((a, b) => b.asked.localeCompare(a.asked) || b.id.localeCompare(a.id)).slice(0, MAX_REQUESTS);
 }
+function tidyPanes(panes) {
+  const of = (kind) => panes.flatMap((p, i) => p.kind === kind ? [i] : []);
+  const at = (i) => i === void 0 ? void 0 : panes.at(i);
+  const old = of("old");
+  const lists = of("list");
+  if (old.length === 0 && lists.length === 0) return void 0;
+  const plan = { close: [], show: [] };
+  const [first] = old;
+  const homes = of("home");
+  const used = homes.find((i) => at(i)?.inUse === true);
+  const free = (list3) => list3.filter((i) => at(i)?.inUse !== true);
+  if (first !== void 0 && used !== void 0) {
+    plan.close.push(...old, ...free(homes));
+    if (old.some((i) => at(i)?.shown === true)) plan.show.push(used);
+  } else if (first !== void 0) {
+    const seen = [...old, ...homes].find((i) => at(i)?.shown === true);
+    plan.home = { at: first, tab: at(seen)?.tab || at(homes[0])?.tab || "home", pinned: at(first)?.pinned === true };
+    plan.close.push(...old.slice(1), ...homes);
+    if (seen !== void 0) plan.show.push(first);
+  }
+  const chats2 = of("chat");
+  const chat2 = chats2.find((i) => at(i)?.inUse === true) ?? chats2.find((i) => at(i)?.pinned === true) ?? chats2[0];
+  if (chat2 !== void 0) plan.close.push(...free(chats2).filter((i) => i !== chat2), ...lists);
+  else if (lists[0] !== void 0) {
+    plan.chat = { at: lists[0], pinned: at(lists[0])?.pinned === true };
+    plan.close.push(...lists.slice(1));
+  }
+  const front = chat2 ?? lists[0];
+  if (front !== void 0 && lists.some((i) => at(i)?.shown === true)) plan.show.push(front);
+  return plan;
+}
+function mayBeMarked(cache) {
+  if (cache === null) return true;
+  const first = cache.sections?.[0];
+  return first !== void 0 && first.position.start.line === 0 && ["html", "comment", "code"].includes(first.type);
+}
 var commandLine = (run2) => run2.map((a) => /^[A-Za-z0-9_@%+=:,./\\~^-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`).join(" ");
 function ago(iso, now) {
   const t = Date.parse(iso);
@@ -17803,6 +17858,9 @@ function declineArgs(id, why) {
   const words4 = oneLine(why);
   return ["request", "decline", id, ...words4 === "" ? [] : ["--why", words4]];
 }
+
+// home-home.ts
+var import_obsidian7 = require("obsidian");
 
 // home-ui.ts
 var import_obsidian5 = require("obsidian");
@@ -17839,7 +17897,7 @@ var item = (parent) => parent.createEl("li", { cls: "lg-item" });
 var actions = (parent) => parent.createDiv({ cls: "lg-actions" });
 function commandError(parent, what, r, key) {
   errorLine(parent, `${what} ${r.problem ?? "lean-gate did not answer with it. Is lean-gate up to date?"}`);
-  if (r.problem === void 0) section(parent, key, "What it printed", false).createEl("pre", { cls: "lg-code", text: shown2(r), attr: { tabindex: 0 } });
+  if (r.problem === void 0) section(parent, key, "What it printed", false).createEl("pre", { cls: "lg-code", text: shown(r), attr: { tabindex: 0 } });
 }
 async function copy(text3) {
   try {
@@ -17970,10 +18028,10 @@ function swap(target, fresh) {
   }
 }
 var WhyModal = class extends import_obsidian5.Modal {
-  constructor(app, question, done) {
+  constructor(app, question, done2) {
     super(app);
     this.question = question;
-    this.done = done;
+    this.done = done2;
     this.answered = false;
   }
   onOpen() {
@@ -18007,10 +18065,10 @@ var WhyModal = class extends import_obsidian5.Modal {
 };
 var askWhy = (app, question) => new Promise((resolve3) => new WhyModal(app, question, resolve3).open());
 var FixModal = class extends import_obsidian5.Modal {
-  constructor(app, finding, done) {
+  constructor(app, finding, done2) {
     super(app);
     this.finding = finding;
-    this.done = done;
+    this.done = done2;
     this.answered = false;
   }
   onOpen() {
@@ -18067,7 +18125,8 @@ async function openJob(into, view) {
   if (file === null || job === void 0) return;
   const dir = inFolder(job.project, `docs/jobs/${job.name}`);
   watched = `${dir}/`;
-  const [text3, check2, scan] = await Promise.all([plugin.app.vault.cachedRead(file), plugin.readNote(`${dir}/check.md`), plugin.scan()]);
+  const [text3, check2, scan] = await Promise.all([plugin.readNote(file.path), plugin.readNote(`${dir}/check.md`), plugin.scan()]);
+  if (text3 === void 0) return;
   const c = parseContract(text3);
   const box = into.createDiv({ cls: "lg-card" });
   box.createDiv({ cls: "lg-strong", text: `This job: ${job.name}` });
@@ -18090,7 +18149,7 @@ async function openJob(into, view) {
     for (const input2 of c.inputs) {
       const li = item(items);
       const path = inFolder(job.project, input2);
-      if (plugin.hasNote(path)) link(li, input2, () => plugin.openNote(path), `read:${input2}`);
+      if (plugin.hasFile(path)) link(li, plugin.hasNote(path) ? input2 : `${input2} (show in folder)`, () => plugin.openNote(path), `read:${input2}`);
       else li.createSpan({ text: /^<.*>$/.test(input2) ? `${input2} (not filled in yet)` : input2 });
     }
   }
@@ -18144,10 +18203,10 @@ async function jobs(into, view) {
     const items = list2(into);
     for (const row2 of rows) jobRow(view, item(items), row2);
   }
-  const done = found.items.filter((i) => !GROUPS.some(([s]) => s.includes(i.row.status)));
-  if (done.length > 0) {
-    const items = list2(section(into, "done-jobs", `Done (${done.length})`, false));
-    for (const row2 of done) jobRow(view, item(items), row2);
+  const done2 = found.items.filter((i) => !GROUPS.some(([s]) => s.includes(i.row.status)));
+  if (done2.length > 0) {
+    const items = list2(section(into, "done-jobs", `Done (${done2.length})`, false));
+    for (const row2 of done2) jobRow(view, item(items), row2);
   }
   if (found.problems.length > 0) {
     into.createEl("h4", { text: "Could not look at" });
@@ -18178,7 +18237,7 @@ async function helpers(into, view) {
   if (problem !== void 0) return;
   const { helpers: found, result } = await plugin.helpers();
   if (found.length === 0) {
-    if (result.ok) muted(into, shown2(result));
+    if (result.ok) muted(into, shown(result));
     else commandError(into, "The helpers could not be read:", result, "helpers-error");
     return;
   }
@@ -18223,7 +18282,7 @@ init_run();
 
 // settings-io.ts
 var import_obsidian6 = require("obsidian");
-var import_fs2 = require("fs");
+var import_fs3 = require("fs");
 var import_promises3 = require("fs/promises");
 var import_os = require("os");
 var import_path3 = require("path");
@@ -18279,6 +18338,9 @@ function parseProjects(text3, vault) {
   }
   return [...out.values()];
 }
+
+// settings-io.ts
+init_lean();
 
 // ../core/prose.ts
 var SYMBOLS = [
@@ -18648,7 +18710,12 @@ function siteHost(text3) {
 // settings-io.ts
 var claudeDir = () => norm2(process.env.CLAUDE_CONFIG_DIR || (0, import_path3.join)((0, import_os.homedir)(), ".claude"));
 async function readText(app, path) {
-  return await app.vault.adapter.exists(path) ? app.vault.adapter.read(path) : void 0;
+  const { adapter } = app.vault;
+  if (!(adapter instanceof import_obsidian6.FileSystemAdapter)) return await adapter.exists(path) ? adapter.read(path) : void 0;
+  return (0, import_promises3.readFile)(adapter.getFullPath(path), "utf8").catch((error2) => {
+    if (error2.code === "ENOENT") return void 0;
+    throw error2;
+  });
 }
 async function writeText(app, path, edit) {
   const file = app.vault.getAbstractFileByPath(path);
@@ -18687,7 +18754,7 @@ async function load(plugin) {
     values: readValues2({ json, files: files2, good: goodFor(lastGood, vault) }),
     hasSettings: texts.some((t) => t !== void 0),
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: looks for a .git above the vault
-    inRepo: vault !== "" && inRepo(vault, (p) => (0, import_fs2.existsSync)(p)),
+    inRepo: vault !== "" && inRepo(vault, (p) => (0, import_fs3.existsSync)(p)),
     rules,
     projects: projects2
   };
@@ -18696,12 +18763,12 @@ function workStyleNow(vaultPath) {
   const vault = norm2(vaultPath ?? "");
   const read2 = (file) => {
     try {
-      return (0, import_fs2.readFileSync)(file, "utf8");
+      return (0, import_fs3.readFileSync)(file, "utf8");
     } catch {
       return void 0;
     }
   };
-  const general2 = vault === "" || inRepo(vault, (p) => (0, import_fs2.existsSync)(p)) ? void 0 : read2(`${vault}/${LEAN_DIR}/general.md`);
+  const general2 = vault === "" || inRepo(vault, (p) => (0, import_fs3.existsSync)(p)) ? void 0 : read2(`${vault}/${LEAN_DIR}/general.md`);
   const json = jsonOf(read2(`${claudeDir()}/lean-gate.json`));
   const good = goodFor(jsonOf(read2(`${claudeDir()}/lean-gate/lean-good.json`)), vault);
   return workStyle(readValues2({ json, files: { "general.md": general2 }, good }).effective);
@@ -18749,7 +18816,7 @@ async function projectsOf(plugin, text3) {
 }
 var remoteOf = (dir) => findRemote(
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: git's own files of a registered project
-  (p) => (0, import_promises3.readFile)(p, "utf8").catch(() => void 0),
+  (p) => isSecretPath(p) ? Promise.resolve(void 0) : (0, import_promises3.readFile)(p, "utf8").catch(() => void 0),
   dir
 );
 
@@ -18777,12 +18844,12 @@ async function requests(into, view) {
   const projects2 = await projectsOf(plugin);
   const now = Date.now();
   const open3 = all.filter((r) => r.status === "waiting" || r.status === "running");
-  const done = all.filter((r) => !open3.includes(r));
-  const recent = done.filter((r) => now - Date.parse(r.answered) < FRESH_MS);
+  const done2 = all.filter((r) => !open3.includes(r));
+  const recent = done2.filter((r) => now - Date.parse(r.answered) < FRESH_MS);
   if (open3.length === 0) muted(into, "Nothing is waiting for your answer.");
   const cards = list2(into);
   for (const r of [...open3, ...recent]) card2(item(cards), r, view, projectName(r.from, projects2), now);
-  const older = done.filter((r) => !recent.includes(r)).slice(0, OLDER);
+  const older = done2.filter((r) => !recent.includes(r)).slice(0, OLDER);
   if (older.length > 0) {
     const items = list2(section(into, "answered", `Answered earlier (${older.length})`, false));
     for (const r of older) card2(item(items), r, view, projectName(r.from, projects2), now);
@@ -18813,7 +18880,7 @@ function decide(li, r, view) {
     async () => {
       await plugin.once(`request:${r.id}`, "This request", async () => {
         const answer = await plugin.cli(approveArgs(r), "", RUN_MS);
-        new import_obsidian7.Notice(shown2(answer), 12e3);
+        new import_obsidian7.Notice(shown(answer), 12e3);
       });
     },
     { key: `approve:${r.id}`, primary: true, about: r.title }
@@ -18841,7 +18908,7 @@ function decide(li, r, view) {
     async () => {
       await plugin.once(`request:${r.id}`, "This request", async () => {
         const answer = await plugin.cli(declineArgs(r.id, why.value), "");
-        new import_obsidian7.Notice(answer.ok ? `Declined: ${r.title}` : shown2(answer), 8e3);
+        new import_obsidian7.Notice(answer.ok ? `Declined: ${r.title}` : shown(answer), 8e3);
         state.declining = "";
       });
     },
@@ -18954,6 +19021,7 @@ var HOME_PARTS = [
 // home-health.ts
 init_lean();
 init_run();
+var CHECKING = "Checking your Claude folder with lean-gate health. It can take a while.";
 function fixResult(view, parent, last) {
   const { command, headline, how } = last.shown;
   const box = parent.createDiv({ cls: "lg-card", attr: { role: how === "done" || how === "yours" ? "status" : "alert" } });
@@ -18986,7 +19054,17 @@ async function health(into, view) {
   if (plugin.fixed !== void 0) fixResult(view, into, plugin.fixed);
   const { report, result } = await plugin.health();
   if (report === void 0) {
-    muted(into, result.ok ? `lean-gate answered, but not in a form this plugin reads. Is lean-gate up to date? ${clip2(oneLine(shown2(result)), 200)}` : shown2(result));
+    muted(into, result.ok ? `lean-gate answered, but not in a form this plugin reads. Is lean-gate up to date? ${clip2(oneLine(shown(result)), 200)}` : shown(result));
+    const said2 = muted(into, "");
+    button(
+      actions(into),
+      "Try again",
+      async () => {
+        said2.setText(CHECKING);
+        await view.again("health");
+      },
+      { key: "health:again", primary: true }
+    );
     return;
   }
   if (report.findings.length === 0 && report.skipped === 0) muted(into, "Nothing to fix.");
@@ -19003,7 +19081,7 @@ async function health(into, view) {
   }
   if (report.skipped > 0) muted(into, `${plural(report.skipped, "finding")} left out: lean-gate described ${report.skipped === 1 ? "it" : "them"} in a way this plugin does not read. In a terminal: lean-gate health.`);
 }
-var HEALTH_PARTS = [{ key: "health", draw: health }];
+var HEALTH_PARTS = [{ key: "health", draw: health, loading: CHECKING }];
 
 // home-projects.ts
 var import_path4 = require("path");
@@ -19022,7 +19100,7 @@ function noteOf(vault, project, cell, usual) {
 function noteLink(row2, view, vault, label, path, key) {
   const inside2 = path.toLowerCase().startsWith(`${vault.toLowerCase()}/`);
   const rel = path.slice(vault.length + 1);
-  if (inside2 && view.plugin.hasNote(rel)) link(row2, label, () => view.plugin.openNote(rel), key);
+  if (inside2 && view.plugin.hasFile(rel)) link(row2, view.plugin.hasNote(rel) ? label : `${label} (show in folder)`, () => view.plugin.openNote(rel), key);
   else muted(row2, `${label}: ${inside2 ? `${rel} (not found)` : `${path} (outside this vault)`}`);
 }
 function carefulLines(values, project, remote) {
@@ -19089,7 +19167,7 @@ var import_obsidian13 = require("obsidian");
 
 // host.ts
 var import_obsidian8 = require("obsidian");
-var import_fs3 = require("fs");
+var import_fs4 = require("fs");
 var import_os2 = require("os");
 var import_path5 = require("path");
 
@@ -19206,25 +19284,25 @@ var LIST_WAIT_MS = 2e4;
 var RECORDS_KEEP_MS = 6e4;
 function isDir(path) {
   try {
-    return (0, import_fs3.statSync)(path, { throwIfNoEntry: false })?.isDirectory() === true;
+    return (0, import_fs4.statSync)(path, { throwIfNoEntry: false })?.isDirectory() === true;
   } catch {
     return false;
   }
 }
 var defaultClaudeExe = () => (0, import_path5.normalize)(claudeProgram(process.env, process.platform, (0, import_os2.homedir)(), isFile));
-var within = (ms, work, fallback) => new Promise((done) => {
-  const timer = window.setTimeout(() => done(fallback), ms);
+var within = (ms, work, fallback) => new Promise((done2) => {
+  const timer = window.setTimeout(() => done2(fallback), ms);
   const settle3 = (value) => {
     window.clearTimeout(timer);
-    done(value);
+    done2(value);
   };
   void work.then(settle3, () => settle3(fallback));
 });
 var AskModal = class extends import_obsidian8.Modal {
-  constructor(app, spec, done) {
+  constructor(app, spec, done2) {
     super(app);
     this.spec = spec;
-    this.done = done;
+    this.done = done2;
     this.answered = false;
   }
   onOpen() {
@@ -19264,7 +19342,7 @@ var AskModal = class extends import_obsidian8.Modal {
     if (!this.answered) this.done(void 0);
   }
 };
-var ask = (app, spec) => new Promise((done) => new AskModal(app, spec, done).open());
+var ask = (app, spec) => new Promise((done2) => new AskModal(app, spec, done2).open());
 var Host = class {
   constructor(b) {
     this.b = b;
@@ -19445,7 +19523,7 @@ var Host = class {
     const side = own2 === void 0 ? void 0 : this.sides.get(own2);
     if (side !== void 0 && side.agentId === agent.id) await this.sameRights(chat2, side.mode);
     if (o.resume === void 0) {
-      noteUnsent(this.d.unsent, chat2.sessionId);
+      noteUnsent(this.d.unsent, agent.id, chat2.sessionId);
       this.b.persist();
     }
     if (o.pool === "api") this.rememberApi(chat2.sessionId);
@@ -19512,7 +19590,7 @@ var Host = class {
   }
   // ---- Side sessions: chats a chat starts, behind the one on screen
   // What was asked, checked: the asking chat is open, the folder is real, and there is room for one more.
-  asked(from, o, within4) {
+  asked(from, o, within5) {
     const { title, prompt, cwd } = sideRequest(o);
     const chats2 = this.conversationsOf(from);
     const asker = chats2?.get(from);
@@ -19521,8 +19599,8 @@ var Host = class {
     let folder = base;
     if (cwd !== void 0) {
       if (!(0, import_path5.isAbsolute)(cwd) || !isDir(cwd)) throw new Error(`${cwd} is not a folder on this computer. Give its full path.`);
-      folder = import_fs3.realpathSync.native(cwd);
-      if (within4 && !withinFolder(import_fs3.realpathSync.native(base), folder, process.platform === "win32")) {
+      folder = import_fs4.realpathSync.native(cwd);
+      if (within5 && !withinFolder(import_fs4.realpathSync.native(base), folder, process.platform === "win32")) {
         throw new Error(`start_session only starts in ${base} or a folder below it. Use propose_session for another folder.`);
       }
     }
@@ -19869,7 +19947,7 @@ var Host = class {
 init_run();
 
 // settings-chat.ts
-var import_fs4 = require("fs");
+var import_fs5 = require("fs");
 var import_obsidian10 = require("obsidian");
 init_run();
 
@@ -19942,6 +20020,221 @@ function whole2(text3, min) {
 var watchSettings = (path) => path.startsWith("_lean/") && !path.startsWith("_lean/requests") || path === "RULES.md" || path === "PROJECTS.md";
 var settingsPart = (key, title, draw, watch = watchSettings) => ({ key, title, draw, watch });
 
+// skip.ts
+var SKIP_FOLDERS = ["node_modules", "vendor"];
+var KEPT = /\.(md|canvas|base|pdf|png|jpe?g|gif|bmp|svg|webp|avif|mp3|wav|m4a|ogg|flac|3gp|webm|mp4|mkv|mov|ogv)$/i;
+var SYNC_WAIT_MS = 5e3;
+var FORGET_WAIT_MS = 1e4;
+var FEW = 1e3;
+var SYNC_FIRST = 'lean-gate leaves code files out of Obsidian, and Sync would take them as deleted. Turn "Load notes only" off in lean-gate, reload Obsidian, then connect Sync.';
+var folderNames = (list3) => [...new Set(list3.flatMap((n) => typeof n === "string" ? [n.trim()] : []).filter((n) => n !== "" && n.length <= 100 && !/[\\/]/.test(n)))].slice(0, 50);
+function readSkip(data) {
+  const o = typeof data === "object" && data !== null ? data : {};
+  return { skipCode: o.skipCode === true, skipFolders: folderNames(Array.isArray(o.skipFolders) ? o.skipFolders : SKIP_FOLDERS) };
+}
+var NO_SKIP = { state: "off", used: readSkip(void 0), late: false, left: 0, ready: Promise.resolve(), stop: () => void 0 };
+var REMOVALS = ["trashSystem", "trashLocal", "rmdir"];
+var canList = (a) => [...REMOVALS, "reconcileFileInternal", "reconcileInternalFile", "getFullPath", "getFullRealPath"].every((name) => typeof a[name] === "function") && typeof a.fsPromises?.stat === "function" && typeof a.fsPromises.readdir === "function" && typeof a.files === "object";
+function hook(target, name, around) {
+  const o = target;
+  const key = /* @__PURE__ */ Symbol.for(`lean-gate.hook.${name}`);
+  let slot = o[key];
+  if (slot === void 0) {
+    const made = {
+      original: o[name],
+      own: Object.hasOwn(o, name),
+      ours: function(...args) {
+        const next = (...a) => made.original.apply(this, a);
+        return made.around === void 0 ? next(...args) : made.around(next, args, this);
+      }
+    };
+    o[key] = slot = made;
+  }
+  if (o[name] === slot.original) o[name] = slot.ours;
+  slot.around = around;
+  const mine = slot;
+  return () => {
+    if (mine.around !== around) return;
+    mine.around = void 0;
+    if (o[name] !== mine.ours) return;
+    if (mine.own) o[name] = mine.original;
+    else delete o[name];
+    delete o[key];
+  };
+}
+function byName(path, folders) {
+  const parts = path.toLowerCase().split("/");
+  const name = parts.pop() ?? "";
+  if (parts.some((p) => folders.has(p))) return true;
+  return KEPT.test(name) ? false : void 0;
+}
+async function leftOut(a, real, path, folders, written) {
+  if (Object.hasOwn(a.files, path) || [...written].some((w) => w === path || w.startsWith(`${path}/`))) return false;
+  const known = byName(path, folders);
+  if (known !== void 0) return known;
+  const at = await a.fsPromises.stat(a.getFullRealPath(real));
+  return !at.isDirectory() || folders.has(path.slice(path.lastIndexOf("/") + 1).toLowerCase());
+}
+async function unseen(a, folder, most) {
+  const out = [];
+  const folders = [folder];
+  for (let at = folders.pop(); at !== void 0 && out.length < most; at = folders.pop()) {
+    const inside2 = await a.fsPromises.readdir(a.getFullPath(at), { withFileTypes: true }).catch((error2) => ["ENOENT", "ENOTDIR"].includes(String(error2.code)) ? [] : void 0);
+    if (inside2 === void 0) out.push(at);
+    for (const e of inside2 ?? []) {
+      const path = `${at}/${e.name.replace(/[\u00a0\u202f]/g, " ").normalize("NFC")}`;
+      if (e.name.startsWith(".")) continue;
+      if (e.isDirectory()) folders.push(path);
+      else if (!Object.hasOwn(a.files, path)) out.push(path);
+    }
+  }
+  return out.slice(0, most);
+}
+var done = (r) => new Promise((ok, no) => {
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error ?? new Error("IndexedDB failed"));
+});
+async function syncConnected(appId, idb) {
+  const name = `${appId}-sync`;
+  if (!(await idb.databases()).some((d) => d.name === name)) return false;
+  const db = await done(idb.open(name));
+  try {
+    if (!db.objectStoreNames.contains("data")) return false;
+    const data = await done(db.transaction("data").objectStore("data").get("data"));
+    return Boolean(data?.vaultId);
+  } finally {
+    db.close();
+  }
+}
+async function forgetLeftOut(appId, idb, leftOutFile, few = FEW) {
+  const name = `${appId}-cache`;
+  if (!(await idb.databases()).some((d) => d.name === name)) return;
+  const db = await done(idb.open(name));
+  db.onversionchange = () => db.close();
+  const store = (mode) => db.transaction("file", mode).objectStore("file");
+  const keys = db.objectStoreNames.contains("file") ? await done(store().getAllKeys()) : [];
+  const gone = keys.filter((key) => leftOutFile(String(key)));
+  if (gone.length > few) {
+    db.close();
+    await done(idb.deleteDatabase(name));
+    return;
+  }
+  if (gone.length > 0) {
+    const writing = store("readwrite");
+    for (const key of gone) writing.delete(key);
+  }
+  db.close();
+}
+var within2 = (p, ms, late) => new Promise((ok) => {
+  const timer = setTimeout(() => ok(late), ms);
+  void p.then((value) => {
+    clearTimeout(timer);
+    ok(value);
+  });
+});
+var MOST_UNSEEN = 1e3;
+function startSkip(app, used, connected, notice, sure, forget = () => Promise.resolve(), wait = SYNC_WAIT_MS) {
+  const adapter = app.vault.adapter;
+  const skip = { ...NO_SKIP, used, late: app.workspace.layoutReady };
+  if (!used.skipCode) return skip;
+  const sync = app.internalPlugins?.getPluginById?.("sync")?.instance;
+  if (!canList(adapter) || typeof sync?.setup !== "function") {
+    skip.state = "unsupported";
+    return skip;
+  }
+  skip.state = "on";
+  const asked = connected().then(
+    (yes) => yes ? "sync" : "on",
+    () => "unknown"
+  );
+  const allowed = within2(asked, wait, "unknown").then((state) => (skip.state = state) === "on");
+  const folders = new Set(used.skipFolders.map((f) => f.toLowerCase()));
+  const cleared = allowed.then((on) => on && !skip.late ? forget((path) => byName(path, folders) !== false) : void 0);
+  skip.ready = within2(cleared.catch(() => void 0), FORGET_WAIT_MS, void 0);
+  const written = /* @__PURE__ */ new Set();
+  const seen = /* @__PURE__ */ new Set();
+  const { vault } = app;
+  const stops = [
+    // A free name is free on disk too: Obsidian writes over nothing, but an attachment named as a left-out file would be lost
+    // without a word.
+    ...typeof vault.getAvailablePath !== "function" ? [] : [
+      hook(vault, "getAvailablePath", (next, [name, extension]) => {
+        let path = String(next(name, extension));
+        for (let n = 1; skip.state === "on" && n < 1e3 && adapter.fs?.existsSync(adapter.getFullPath(path)) === true; n++) path = String(next(`${String(name)} ${n}`, extension));
+        return path;
+      })
+    ],
+    // A folder can look empty, or hold only a note, and still have code in it: Obsidian's own question does not say so.
+    ...REMOVALS.map(
+      (name) => hook(adapter, name, async (next, args) => {
+        const [folder, recursive2] = args;
+        const forGood = name === "rmdir";
+        if (skip.state === "on" && !(forGood && recursive2 !== true)) {
+          const files2 = await unseen(adapter, folder, MOST_UNSEEN);
+          if (files2.length > 0 && !await sure({ folder, files: files2, forGood })) throw new Error(`${folder} was not deleted.`);
+        }
+        return next(...args);
+      })
+    ),
+    hook(adapter, "reconcileInternalFile", async (next, args) => {
+      const path = String(args[0]);
+      written.add(path);
+      try {
+        return await next(...args);
+      } finally {
+        written.delete(path);
+      }
+    }),
+    hook(adapter, "reconcileFileInternal", async (next, args, self) => {
+      const [real, path] = args;
+      try {
+        if (await allowed && await leftOut(self, real, path, folders, written)) {
+          skip.left = seen.add(path).size;
+          return;
+        }
+      } catch {
+      }
+      return next(...args);
+    }),
+    // Connected while files are left out, Sync would take them as deleted: it waits for a start that loads everything.
+    hook(sync, "setup", (next, args) => {
+      if (skip.state !== "on") return next(...args);
+      notice(SYNC_FIRST);
+      return Promise.reject(new Error(SYNC_FIRST));
+    })
+  ];
+  skip.stop = () => {
+    for (const stop of stops) stop();
+  };
+  return skip;
+}
+function bootSkip(app, dir, read2, notice, sure) {
+  const base = app.vault.adapter.getBasePath?.();
+  let used = readSkip(void 0);
+  if (base !== void 0 && dir !== void 0) {
+    try {
+      used = readSkip(JSON.parse(read2(`${base}/${dir}/data.json`)));
+    } catch {
+    }
+  }
+  const { appId } = app;
+  const connected = () => typeof appId === "string" ? syncConnected(appId, indexedDB) : Promise.reject(new Error("no app id"));
+  const forget = (leftOutFile) => typeof appId === "string" ? forgetLeftOut(appId, indexedDB, leftOutFile) : Promise.resolve();
+  return startSkip(app, used, connected, notice, sure, forget);
+}
+function skipSays(skip, now) {
+  const changed2 = now.skipCode !== skip.used.skipCode || now.skipCode && now.skipFolders.join("/") !== skip.used.skipFolders.join("/");
+  if (changed2 || skip.late && skip.state === "on") return { text: "Takes effect at the next start.", reload: true };
+  const said2 = {
+    off: "",
+    on: `${skip.left} files and folders have been left out since this start.`,
+    sync: "Obsidian Sync has a remote vault connected, so everything is loaded: a file left out would look deleted to it.",
+    unknown: "Obsidian Sync could not be asked, so everything is loaded.",
+    unsupported: "This does not work with this version of Obsidian, so everything is loaded."
+  };
+  return { text: said2[skip.state], reload: false };
+}
+
 // settings-chat.ts
 var imported = "";
 var keyed = (c, key) => {
@@ -19953,7 +20246,7 @@ var versions = /* @__PURE__ */ new Map();
 async function claudeUsed(given2, cwd) {
   const path = given2 === "" ? defaultClaudeExe() : given2;
   if (!isFile(path)) return `No claude.exe at ${path}, so the chat adapter runs its own Claude Code.`;
-  const key = `${path} ${(0, import_fs4.statSync)(path).mtimeMs}`;
+  const key = `${path} ${(0, import_fs5.statSync)(path).mtimeMs}`;
   let version2 = versions.get(key);
   if (version2 === void 0) {
     const r = await run({ file: path, args: ["--version"] }, cwd, 15e3);
@@ -20024,6 +20317,42 @@ function chat(into, view) {
   );
   if (imported !== "") agents.createDiv({ cls: "lg-muted", text: imported, attr: { role: "status" } });
   for (const agent of s.chatAgents) agentRows(agents, view, agent);
+  obsidianRows(into, view);
+}
+function obsidianRows(into, view) {
+  const { plugin } = view;
+  const s = plugin.skipSettings;
+  const redraw = () => view.refresh("chat", 0);
+  new import_obsidian10.Setting(into).setName("Obsidian").setHeading();
+  row(into, "Load notes only", "Obsidian does not load code and program files, only notes, canvases, bases, pictures, PDF, sound and video. The files stay on disk and agents still see them. Leave it off if a sync plugin works in this vault.").addToggle((toggle2) => {
+    toggle2.toggleEl.dataset.key = "obsidian:skip";
+    toggle2.toggleEl.setAttribute("aria-label", "Load notes only");
+    toggle2.setValue(s.skipCode).onChange((on) => {
+      s.skipCode = on;
+      plugin.persist();
+      redraw();
+    });
+  });
+  row(into, "Folders not entered", "While only notes are loaded, folders of these names are left out too. Separate the names with commas.").addText((text3) => {
+    keyed(text3, "obsidian:folders").setValue(s.skipFolders.join(", ")).onChange((value) => {
+      s.skipFolders = folderNames(value.split(","));
+      plugin.persist();
+    });
+    text3.inputEl.addEventListener("change", redraw);
+  });
+  const said2 = skipSays(plugin.skip, s);
+  if (said2.text === "") return;
+  muted(into, said2.text);
+  if (!said2.reload) return;
+  button(
+    actions(into),
+    "Reload Obsidian",
+    async () => {
+      await plugin.flush();
+      plugin.app.commands.executeCommandById("app:reload");
+    },
+    { key: "obsidian:reload" }
+  );
 }
 function agentRows(into, view, a) {
   const { plugin } = view;
@@ -20103,7 +20432,7 @@ function agentRows(into, view, a) {
     })
   );
 }
-var CHAT_SETTINGS_PART = { key: "chat", title: "Chat", draw: chat };
+var CHAT_SETTINGS_PART = { key: "chat", title: "Chat and Obsidian", draw: chat };
 
 // settings-files.ts
 var import_obsidian11 = require("obsidian");
@@ -20625,7 +20954,7 @@ async function checkAgain(view) {
   redraw();
   const result = await view.plugin.cli(["scan"], "", SCAN_MS);
   checking = false;
-  if (!result.ok) new import_obsidian12.Notice(shown2(result), 12e3);
+  if (!result.ok) new import_obsidian12.Notice(shown(result), 12e3);
   redraw();
 }
 async function who(into, view) {
@@ -20786,20 +21115,20 @@ async function setup(into, view) {
   const args = ["move-to-vault", "--path", plugin.abs("")];
   const dry = await plugin.cli(args, "", MOVE_MS);
   if (dry.ok && /^nothing to move/m.test(dry.out)) {
-    muted(into, shown2(dry));
+    muted(into, shown(dry));
     return;
   }
   const way = dry.ok && dry.out.includes("starts settings in this vault") ? START : MOVE;
   muted(into, way.intro);
-  into.createEl("pre", { cls: "lg-code", text: shown2(dry, Infinity), attr: { tabindex: 0, "data-key": "move:dry", "aria-label": "What it would do" } });
+  into.createEl("pre", { cls: "lg-code", text: shown(dry, Infinity), attr: { tabindex: 0, "data-key": "move:dry", "aria-label": "What it would do" } });
   if (!dry.ok) return;
   button(
     actions(into),
     way.button,
     async () => {
       if (await ask(view.app, way.ask) === void 0) return;
-      const done = await plugin.cli([...args, "--apply"], "", MOVE_MS);
-      new import_obsidian13.Notice(done.ok ? done.out.trim().split("\n").at(-1) || "Done." : done.problem ?? (done.err.trim() || shown2(done)), 15e3);
+      const done2 = await plugin.cli([...args, "--apply"], "", MOVE_MS);
+      new import_obsidian13.Notice(done2.ok ? done2.out.trim().split("\n").at(-1) || "Done." : done2.problem ?? (done2.err.trim() || shown(done2)), 15e3);
       view.redraw();
     },
     { key: "move:apply", primary: true }
@@ -20941,9 +21270,14 @@ var HomeView = class extends import_obsidian14.ItemView {
       const box = this.panel.createDiv({ cls: "lg-part", attr: { "data-part": part.key } });
       if (part.title !== void 0) box.createEl("h3", { cls: "lg-part-title", text: part.title });
       const body = box.createDiv({ cls: "lg-part-body" });
-      body.createDiv({ cls: "lg-muted", text: "Loading" });
+      body.createDiv({ cls: "lg-muted", text: part.loading ?? "Loading" });
       this.bodies.set(part.key, body);
     }
+  }
+  // Draws one part again, ending when it is drawn.
+  again(key) {
+    const part = PARTS[this.tab].find((p) => p.key === key);
+    return part === void 0 ? Promise.resolve() : this.fill(part);
   }
   async fill(part) {
     const tab = this.tab;
@@ -20996,17 +21330,20 @@ var HomeView = class extends import_obsidian14.ItemView {
     this.tabs.get(TAB_IDS.at(next % TAB_IDS.length) ?? "home")?.focus();
   }
 };
-var OLD = [
+var OLD = /* @__PURE__ */ new Map([
   ["lean-gate-projects", "projects"],
   ["lean-gate-now", "home"],
   ["lean-gate-running", "work"],
   ["lean-gate-inspector", "work"],
   ["lean-gate-providers", "work"],
   ["lean-gate-health", "health"]
-];
+]);
 function registerOldViews(plugin) {
-  let turning = false;
-  for (const [type, tab] of OLD) {
+  let turn = Promise.resolve();
+  const tidy = () => {
+    turn = turn.then(() => tidyLayout(plugin)).catch((error2) => void new import_obsidian14.Notice(`lean-gate could not tidy its old panes: ${plain3(error2)}`));
+  };
+  for (const type of OLD.keys()) {
     plugin.registerView(type, (leaf) => {
       class OldPane extends import_obsidian14.ItemView {
         getViewType() {
@@ -21016,21 +21353,43 @@ function registerOldViews(plugin) {
           return "lean-gate";
         }
         async onOpen() {
-          window.setTimeout(() => {
-            if (turning || this.app.workspace.getLeavesOfType(HOME_VIEW).length > 0) {
-              this.leaf.detach();
-              void plugin.showHome(tab);
-              return;
-            }
-            turning = true;
-            void this.leaf.setViewState({ type: HOME_VIEW, state: { tab }, active: false }).finally(() => {
-              turning = false;
-            });
-          }, 0);
+          this.app.workspace.onLayoutReady(() => void window.setTimeout(tidy, 0));
         }
       }
       return new OldPane(leaf);
     });
+  }
+  plugin.app.workspace.onLayoutReady(tidy);
+}
+async function tidyLayout(plugin) {
+  const { workspace } = plugin.app;
+  const leaves = [];
+  const panes = [];
+  workspace.iterateAllLeaves((leaf) => {
+    const { type, state, pinned } = leaf.getViewState();
+    const kind = OLD.has(type) ? "old" : type === SESSIONS_VIEW && leaf.isDeferred ? "list" : type === HOME_VIEW ? "home" : type === CHAT_VIEW ? "chat" : void 0;
+    if (kind === void 0) return;
+    const tab = OLD.get(type) ?? state?.tab;
+    leaves.push(leaf);
+    const { view } = leaf;
+    const inUse = view instanceof HomeView ? view.state.drafts.size > 0 : view instanceof ChatView && view.inUse();
+    panes.push({ kind, tab: typeof tab === "string" ? tab : "", pinned: pinned === true, shown: view.containerEl.isShown(), inUse });
+  });
+  const plan = tidyPanes(panes);
+  if (plan === void 0) return;
+  for (const [keep, view] of [
+    [plan.home, { type: HOME_VIEW, state: { tab: plan.home?.tab } }],
+    [plan.chat, { type: CHAT_VIEW }]
+  ]) {
+    const leaf = keep === void 0 ? void 0 : leaves.at(keep.at);
+    if (keep === void 0 || leaf === void 0) continue;
+    await leaf.setViewState({ ...view, active: false });
+    leaf.setPinned(keep.pinned);
+  }
+  for (const i of plan.close) leaves.at(i)?.detach();
+  for (const i of plan.show) {
+    const leaf = leaves.at(i);
+    if (leaf !== void 0) await workspace.revealLeaf(leaf);
   }
 }
 
@@ -21112,7 +21471,7 @@ function vaultSiteIo(app, inRepo2) {
 // terminal.ts
 var import_child_process2 = require("child_process");
 var import_crypto = require("crypto");
-var import_fs5 = require("fs");
+var import_fs6 = require("fs");
 var import_promises4 = require("fs/promises");
 var import_os3 = require("os");
 var import_path6 = require("path");
@@ -21146,7 +21505,7 @@ function shellLaunch(platform, command, o = {}) {
     `printf '$ %s\\n' ${q(command)}`,
     command
   ].join("\n");
-  return { executable: (0, import_fs5.existsSync)("/bin/bash") ? "/bin/bash" : "/bin/sh", args: ["-c", script] };
+  return { executable: (0, import_fs6.existsSync)("/bin/bash") ? "/bin/bash" : "/bin/sh", args: ["-c", script] };
 }
 function plain4(text3) {
   const codes = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-_]/g;
@@ -21164,7 +21523,7 @@ function screenText(buffer) {
   return lines2.join("\n").replace(/\n+$/, "");
 }
 var said = (error2) => error2 instanceof Error ? error2.message : "unknown error";
-var sleep2 = (ms) => new Promise((done) => window.setTimeout(done, ms));
+var sleep2 = (ms) => new Promise((done2) => window.setTimeout(done2, ms));
 function createTerminalTools(app) {
   const runs2 = /* @__PURE__ */ new Map();
   let count2 = 0;
@@ -21322,7 +21681,7 @@ function checkArgs(schema2, given2) {
   for (const name of schema2.required) if (!Object.hasOwn(args, name)) throw new Error(`"${name}" is needed.`);
   return args;
 }
-var within2 = (root, path) => {
+var within3 = (root, path) => {
   const r = (0, import_path7.relative)(root, path);
   return r !== ".." && !r.startsWith(`..${import_path7.sep}`) && !(0, import_path7.isAbsolute)(r);
 };
@@ -21332,7 +21691,7 @@ async function folderFor(given2, chatCwd, vault) {
   if (real === void 0 || !(await (0, import_promises5.stat)(real)).isDirectory()) throw new Error(`There is no folder ${dir}.`);
   for (const root of [chatCwd, vault]) {
     const at = root === void 0 ? void 0 : await (0, import_promises5.realpath)(root).catch(() => void 0);
-    if (at !== void 0 && within2(at, real)) return dir;
+    if (at !== void 0 && within3(at, real)) return dir;
   }
   throw new Error("The folder must be inside the chat's folder or the vault.");
 }
@@ -21474,10 +21833,10 @@ function toolsOf(deps, alive) {
       async run(c, a, gone) {
         if (a.ref === void 0 && (a.x === void 0 || a.y === void 0)) throw new Error("Give the number of an element (ref), or x and y from a screenshot.");
         const host = await here(c, gone);
-        const done = await deps.browser.click(c.key, a, host);
+        const done2 = await deps.browser.click(c.key, a, host);
         const now = (await deps.browser.state(c.key))?.url ?? "";
         const where = hostOf(now) === host ? ` The page is at ${now}.` : ` The page is now on ${hostOf(now)}; if that site is not allowed yet, the next browser action asks the owner.`;
-        return text2(`Clicked.${where}${done.newTab ? " The page opened another tab; this chat keeps its own, so use browser_open for that address." : ""}`);
+        return text2(`Clicked.${where}${done2.newTab ? " The page opened another tab; this chat keeps its own, so use browser_open for that address." : ""}`);
       }
     },
     {
@@ -21607,7 +21966,7 @@ function createToolServer(deps) {
     }
   }
   function answer(c, id, params, req, res) {
-    let done = false;
+    let done2 = false;
     let beat;
     const stream = String(req.headers.accept ?? "").includes("text/event-stream");
     const later = stream ? setTimeout(() => {
@@ -21616,8 +21975,8 @@ function createToolServer(deps) {
       beat = setInterval(() => res.write(": waiting\n\n"), BEAT_MS);
     }, STREAM_AFTER_MS) : void 0;
     const finish = (message) => {
-      if (done) return;
-      done = true;
+      if (done2) return;
+      done2 = true;
       clearTimeout(later);
       clearInterval(beat);
       c.pending.delete(end);
@@ -21699,8 +22058,8 @@ data: ${JSON.stringify(message)}
     listening = void 0;
     const up = await open3?.catch(() => void 0);
     if (up === void 0) return;
-    await new Promise((done) => {
-      up.server.close(() => done());
+    await new Promise((done2) => {
+      up.server.close(() => done2());
       up.server.closeAllConnections();
     });
   }
@@ -21771,6 +22130,9 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   constructor() {
     super(...arguments);
     this.options = { ...DEFAULT_SETTINGS };
+    // Obsidian loads notes only (E17): what data.json says now, and what this start did with it.
+    this.skipSettings = readSkip(void 0);
+    this.skip = NO_SKIP;
     // The helper picked on the Work tab for the next run; empty is the usual order.
     this.model = "";
     // The chat: its settings and its saved data share data.json with the two paths above. The host reads them from here at every use, and
@@ -21788,7 +22150,10 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     this.chatPaneCount = 0;
   }
   async onload() {
+    this.skip = bootSkip(this.app, this.manifest.dir, (path) => (0, import_fs7.readFileSync)(path, "utf8"), (text3) => void new import_obsidian15.Notice(text3, 15e3), (o) => this.sureOf(o));
+    this.register(() => this.stopSkip());
     const saved = await this.loadData();
+    this.skipSettings = readSkip(saved);
     this.options = readSettings(saved);
     const chat2 = readChat(saved, APP_RECORDS_DEFAULT);
     this.chatSettings = chat2.settings;
@@ -21815,6 +22180,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     } catch (error2) {
       new import_obsidian15.Notice(`The lean-gate chat could not start: ${error2 instanceof Error ? error2.message : "something went wrong."}`);
     }
+    await this.skip.ready;
   }
   // The chat's two panes, its commands and menus, and the wait before the open note's path is said to an idle chat.
   startChat() {
@@ -21872,7 +22238,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
       const path = workspace.getActiveFile()?.path;
       if (path === this.seen) return;
       this.seen = path;
-      this.chatHost.noteOpened(path);
+      this.chatHost.noteOpened(path !== void 0 && isSecretPath(path) ? void 0 : path);
     };
     this.registerEvent(workspace.on("file-open", follow));
     this.registerEvent(workspace.on("active-leaf-change", follow));
@@ -21915,7 +22281,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   flush() {
     window.clearTimeout(this.saving);
     this.saving = void 0;
-    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent })).catch(() => {
+    this.writes = this.writes.then(() => this.saveData({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent })).catch(() => {
       new import_obsidian15.Notice("lean-gate could not save its settings.");
     });
     return this.writes;
@@ -21945,7 +22311,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   }
   // Whether the vault lies inside a git repository: lean-gate does not read its _lean/ then, so nothing here may act on it either.
   inRepo() {
-    return inRepo(slash(this.vaultPath() ?? ""), (p) => (0, import_fs6.existsSync)(p));
+    return inRepo(slash(this.vaultPath() ?? ""), (p) => (0, import_fs7.existsSync)(p));
   }
   // A folder of the vault as a full path ('' is the vault itself).
   abs(project) {
@@ -21968,9 +22334,30 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     return run(launchFor(w.where, args), this.abs(project), timeoutMs);
   }
   // ---- What the vault holds
+  // Asked before a folder is deleted that holds files Obsidian does not show (E17).
+  async sureOf({ folder, files: files2, forGood }) {
+    const count2 = files2.length < MOST_UNSEEN ? plural(files2.length, "file") : `${MOST_UNSEEN} files or more`;
+    const named = files2.slice(0, 8).map((f) => f.slice(folder.length + 1) || "this folder cannot be read");
+    const lines2 = [
+      'lean-gate leaves code files out of Obsidian ("Load notes only"), so the folder can look empty.',
+      files2.length > named.length ? `${named.join(", ")} and more.` : `${named.join(", ")}.`,
+      forGood ? "They are deleted for good." : "They go to the trash with the folder."
+    ];
+    return await ask(this.app, { title: `${folder} holds ${count2} Obsidian does not show. Delete them too?`, lines: lines2, yes: "Delete everything in it" }) !== void 0;
+  }
+  // Switched off while files are left out: Obsidian goes on not knowing them until it lists the vault again. An update loads the
+  // plugin again at once, and says nothing.
+  stopSkip() {
+    this.skip.stop();
+    if (this.skip.state !== "on") return;
+    window.setTimeout(() => {
+      if (this.app.plugins?.plugins?.[this.manifest.id] !== void 0) return;
+      new import_obsidian15.Notice("Obsidian still does not know the code files lean-gate left out. Reload Obsidian before you delete a folder or connect Sync.", 0);
+    }, 3e3);
+  }
   async excludedFiles() {
     try {
-      const raw = JSON.parse(await this.app.vault.adapter.read(`${this.app.vault.configDir}/app.json`));
+      const raw = JSON.parse(await (0, import_promises7.readFile)(`${this.abs(this.app.vault.configDir)}/app.json`, "utf8"));
       const list3 = typeof raw === "object" && raw !== null ? raw.userIgnoreFilters : void 0;
       return Array.isArray(list3) ? list3.filter((x) => typeof x === "string") : [];
     } catch {
@@ -21980,17 +22367,23 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   async index() {
     return indexVault(this.app.vault.getMarkdownFiles().map((f) => f.path), filterMatchers(await this.excludedFiles()));
   }
-  // The notes whose first line says the owner still has to fill them in (D45). Only the first bytes of each note are read: 64 to
-  // see the mark, and 2 KB more of each note that has it, for its title.
+  // Whether a file is in a Credentials folder, by its own path or where a link leads.
+  async secret(adapter, path) {
+    const full2 = adapter.getFullPath(path);
+    return isSecretPath(path) || isSecretPath(await (0, import_promises7.realpath)(full2).catch(() => full2));
+  }
+  // The notes whose first line says the owner still has to fill them in (D45). Only notes that may hold the mark are opened
+  // (the metadata cache knows), and only their first bytes: 64 to see it, 2 KB more of each note that has it, for its title.
   async placeholders() {
     const adapter = this.adapter();
     if (adapter === void 0) return { items: [], scanned: 0, capped: false };
     const matchers = filterMatchers(await this.excludedFiles());
-    const all = this.app.vault.getMarkdownFiles().filter((f) => !isExcluded(f.path, matchers) && !f.path.split("/").includes("_templates"));
+    const all = this.app.vault.getMarkdownFiles().filter((f) => !isExcluded(f.path, matchers) && !isSecretPath(f.path) && !f.path.split("/").includes("_templates"));
     const files2 = all.slice(0, MAX_SCAN);
-    const found = await mapLimit(files2, 32, async (f) => {
+    const marked = files2.filter((f) => mayBeMarked(this.app.metadataCache.getFileCache(f)));
+    const found = await mapLimit(marked, 32, async (f) => {
       try {
-        return isPlaceholder(await readHead(adapter.getFullPath(f.path), HEAD_BYTES)) ? f.path : "";
+        return !await this.secret(adapter, f.path) && isPlaceholder(await readHead(adapter.getFullPath(f.path), HEAD_BYTES)) ? f.path : "";
       } catch {
         return "";
       }
@@ -22006,25 +22399,34 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   }
   async readNote(path) {
     const f = this.app.vault.getAbstractFileByPath(path);
-    return f instanceof import_obsidian15.TFile ? this.app.vault.cachedRead(f) : void 0;
+    const adapter = this.adapter();
+    return f instanceof import_obsidian15.TFile && adapter !== void 0 && !await this.secret(adapter, path) ? this.app.vault.cachedRead(f) : void 0;
   }
   hasNote(path) {
     return this.app.vault.getAbstractFileByPath(path) instanceof import_obsidian15.TFile;
   }
+  // A file of this vault the owner can be shown: one Obsidian has, else one only on disk (it can leave code files and
+  // folders out, E17).
+  hasFile(path) {
+    return this.hasNote(path) || this.adapter() !== void 0 && !path.split(/[\\/]/).includes("..") && isFile(this.abs(path));
+  }
   async openNote(path) {
     const f = this.app.vault.getAbstractFileByPath(path);
+    const adapter = this.adapter();
     if (f instanceof import_obsidian15.TFile) await this.app.workspace.getLeaf(false).openFile(f);
+    else if (adapter !== void 0 && this.hasFile(path)) showInFolder(adapter.getFullPath(path));
     else new import_obsidian15.Notice(`${path} is not in this vault.`);
   }
-  // The requests of this vault, read from their files: Home and the ribbon count need no lean-gate process for them.
+  // The requests of this vault, read from their files: Home and the ribbon count need no lean-gate process for them, and
+  // nothing here waits in Obsidian's queue.
   async requests() {
     const adapter = this.adapter();
-    const dir = `${LEAN_DIR}/requests`;
-    if (adapter === void 0 || this.inRepo() || !await adapter.exists(dir)) return [];
-    const paths = (await adapter.list(dir)).files.filter((f) => f.endsWith(".md"));
-    const files2 = await mapLimit(paths, 8, async (path) => {
-      const text3 = await (0, import_promises7.readFile)(adapter.getFullPath(path), "utf8").catch(() => "");
-      return { name: path.slice(path.lastIndexOf("/") + 1), text: text3, seen: (0, import_crypto3.createHash)("sha256").update(text3, "utf8").digest("hex") };
+    if (adapter === void 0 || this.inRepo()) return [];
+    const dir = this.abs(`${LEAN_DIR}/requests`);
+    const names = await (0, import_promises7.readdir)(dir).catch(() => []);
+    const files2 = await mapLimit(names.filter((name) => name.endsWith(".md")), 8, async (name) => {
+      const text3 = await (0, import_promises7.readFile)(`${dir}/${name}`, "utf8").catch(() => "");
+      return { name, text: text3, seen: (0, import_crypto3.createHash)("sha256").update(text3, "utf8").digest("hex") };
     });
     return requestItems(files2);
   }
@@ -22039,7 +22441,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     const problems = [];
     for (const { project, r } of lists) {
       if (r.ok) items.push(...parseJobList(r.out).map((row2) => ({ project, row: row2 })));
-      else problems.push(`${project === "" ? "this vault" : project}: ${clip2(oneLine(shown2(r)), 200)}`);
+      else problems.push(`${project === "" ? "this vault" : project}: ${clip2(oneLine(shown(r)), 200)}`);
     }
     return { items, problems };
   }
@@ -22108,7 +22510,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     }
     await this.once(`judge:${inFolder(project, name)}`, name, async () => {
       const r = await this.cli(verdictArgs(name, word2, why), project);
-      new import_obsidian15.Notice(shown2(r), 8e3);
+      new import_obsidian15.Notice(shown(r), 8e3);
     });
   }
   async runJob(project, name) {
@@ -22116,7 +22518,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
       const args = runArgs(name, this.model);
       new import_obsidian15.Notice(`Running ${name} with ${this.model === "" ? "the usual order of helpers" : this.model}. This can take a few minutes.`);
       const r = await this.cli(args, project, RUN_MS2);
-      new import_obsidian15.Notice(shown2(r), 12e3);
+      new import_obsidian15.Notice(shown(r), 12e3);
     });
   }
   // The Fix button of the Health tab. A window says what the Fix will do and that a backup is made first; on yes `health fix <id>` runs
@@ -22131,7 +22533,7 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
     await this.once(FIX_KEY, "A Fix", async () => {
       this.fixed = void 0;
       const r = await this.cli(healthFixArgs(finding.id), "", RUN_MS2);
-      this.fixed = { title: finding.title, shown: fixShown(r), text: shown2(r) };
+      this.fixed = { title: finding.title, shown: fixShown(r), text: shown(r) };
     });
   }
   // The command "Run this job": the job whose CONTEXT.md is open.
@@ -22154,6 +22556,8 @@ var LeanGatePlugin = class extends import_obsidian15.Plugin {
   }
   // The lean-gate pane, shown on a tab; `scroll` names the part to bring up.
   async showHome(tab, scroll = "") {
+    const home = this.app.workspace.getLeavesOfType(HOME_VIEW)[0];
+    if (home?.isDeferred === true) await home.setViewState({ type: HOME_VIEW, state: { tab } });
     const leaf = await this.reveal(HOME_VIEW);
     await leaf.loadIfDeferred?.();
     if (!(leaf.view instanceof HomeView)) return;
@@ -22248,7 +22652,7 @@ var LeanGateSettings = class extends import_obsidian15.PluginSettingTab {
           return;
         }
         const { helpers: helpers2, result } = await this.plugin.helpers();
-        answer.setText(helpers2.length > 0 ? `lean-gate answered: it knows ${helpers2.length} helpers.` : shown2(result));
+        answer.setText(helpers2.length > 0 ? `lean-gate answered: it knows ${helpers2.length} helpers.` : shown(result));
       })
     );
     containerEl.createEl("p", { cls: "lg-muted", text: "lean-gate keeps no key and no password in the vault. Where a helper needs one, the Work tab names the environment variable or the sign-in command." });

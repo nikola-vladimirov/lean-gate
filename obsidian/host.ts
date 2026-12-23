@@ -368,7 +368,7 @@ export class Host implements PaneHost {
     if (side !== undefined && side.agentId === agent.id) await this.sameRights(chat, side.mode)
     // A new session is unsent until its first turn begins (track); one picked from the list was sent to before.
     if (o.resume === undefined) {
-      noteUnsent(this.d.unsent, chat.sessionId)
+      noteUnsent(this.d.unsent, agent.id, chat.sessionId)
       this.b.persist()
     }
     if (o.pool === 'api') this.rememberApi(chat.sessionId)

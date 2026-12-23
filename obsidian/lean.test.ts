@@ -21,6 +21,7 @@ import {
   isLocalUrl,
   isModelId,
   isPlaceholder,
+  isSecretPath,
   jobOf,
   kindWord,
   launchFor,
@@ -376,4 +377,11 @@ test('P7: a Fix that could not run, was stopped or ended with another code is st
   }
   expect(fixShown({ code: 127, out: '' })).toEqual({ how: 'stopped', headline: 'The Fix stopped with exit code 127. It says:' })
   expect(fixShown({ code: 4, out: OWNER_OUT }).command).toBeUndefined()
+})
+
+test('5.0: nothing in a folder named Credentials is taken up, whatever its case or depth', () => {
+  for (const p of ['Credentials/a.md', 'a/CREDENTIALS/b.md', 'x\\credentials\\c.md', 'E:/v/Credentials/sub/d.md', 'a/Credentials./b.md', 'a/credentials . /b.md', 'a/Credentials::$INDEX_ALLOCATION/b.md']) expect(isSecretPath(p)).toBe(true)
+  for (const p of ['Credentials.md', 'a/Credentials', 'my-credentials/b.md', 'a/b.md']) expect(isSecretPath(p)).toBe(false)
+  expect(jobOf('p/Credentials/docs/jobs/one/CONTEXT.md')).toBeUndefined()
+  expect(indexVault(['Credentials/AGENTS.md', 'Credentials/x/docs/BOARD.md', 'a/AGENTS.md'], [])).toEqual({ projects: ['a'], jobProjects: [], boardProjects: [] })
 })

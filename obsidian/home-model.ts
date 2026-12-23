@@ -24,6 +24,68 @@ export function requestItems(files: readonly { name: string; text: string; seen:
     .slice(0, MAX_REQUESTS)
 }
 
+// A pane of ours in a saved layout: an old one (a screen of 4.1.0 each), the old chats list, a Home, a chat.
+export interface PaneAt {
+  kind: 'old' | 'list' | 'home' | 'chat'
+  // The tab an old pane stands for, or a Home was saved on; '' for none.
+  tab: string
+  pinned: boolean
+  shown: boolean
+  // A chat that runs or holds a message not sent, or a Home with text not saved: it is never closed.
+  inUse?: boolean
+}
+export interface Tidying {
+  // The first old pane turns into the one Home, pinned as it was, unless a Home is in use.
+  home?: { at: number; tab: string; pinned: boolean }
+  // The old chats list turns into the chat, when there is no chat.
+  chat?: { at: number; pinned: boolean }
+  close: number[]
+  // The kept panes that take the front: what they replace was on screen.
+  show: number[]
+}
+
+// What is closed and kept after an upgrade: one Home in the place of the first old pane, and one chat. Nothing when no old
+// pane is there, so a layout of this version is never touched. Panes of other plugins are not passed in.
+export function tidyPanes(panes: readonly PaneAt[]): Tidying | undefined {
+  const of = (kind: PaneAt['kind']): number[] => panes.flatMap((p, i) => (p.kind === kind ? [i] : []))
+  const at = (i: number | undefined): PaneAt | undefined => (i === undefined ? undefined : panes.at(i))
+  const old = of('old')
+  const lists = of('list')
+  if (old.length === 0 && lists.length === 0) return undefined
+  const plan: Tidying = { close: [], show: [] }
+  const [first] = old
+  const homes = of('home')
+  const used = homes.find(i => at(i)?.inUse === true)
+  const free = (list: number[]): number[] => list.filter(i => at(i)?.inUse !== true)
+  if (first !== undefined && used !== undefined) {
+    plan.close.push(...old, ...free(homes))
+    if (old.some(i => at(i)?.shown === true)) plan.show.push(used)
+  } else if (first !== undefined) {
+    const seen = [...old, ...homes].find(i => at(i)?.shown === true)
+    plan.home = { at: first, tab: at(seen)?.tab || at(homes[0])?.tab || 'home', pinned: at(first)?.pinned === true }
+    plan.close.push(...old.slice(1), ...homes)
+    if (seen !== undefined) plan.show.push(first)
+  }
+  const chats = of('chat')
+  const chat = chats.find(i => at(i)?.inUse === true) ?? chats.find(i => at(i)?.pinned === true) ?? chats[0]
+  if (chat !== undefined) plan.close.push(...free(chats).filter(i => i !== chat), ...lists)
+  else if (lists[0] !== undefined) {
+    plan.chat = { at: lists[0], pinned: at(lists[0])?.pinned === true }
+    plan.close.push(...lists.slice(1))
+  }
+  const front = chat ?? lists[0]
+  if (front !== undefined && lists.some(i => at(i)?.shown === true)) plan.show.push(front)
+  return plan
+}
+
+// Whether a note may start with the placeholder mark, by what Obsidian's cache knows of it: the mark is a comment (html), so
+// only notes that start with one are opened. A note the cache does not know yet is opened too.
+export function mayBeMarked(cache: { sections?: readonly { type: string; position: { start: { line: number } } }[] } | null): boolean {
+  if (cache === null) return true
+  const first = cache.sections?.[0]
+  return first !== undefined && first.position.start.line === 0 && ['html', 'comment', 'code'].includes(first.type)
+}
+
 // What a run list reads like in a terminal. Only for the screen: the command itself is run as a list, never as a line.
 export const commandLine = (run: readonly string[]): string =>
   run.map(a => (/^[A-Za-z0-9_@%+=:,./\\~^-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)).join(' ')

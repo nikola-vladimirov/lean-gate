@@ -20,6 +20,7 @@ Added:
 - "API, paid" beside Send whenever a paid key is in use.
 - `lean-gate project list`, `lean-gate request`, `lean-gate settings check`, `lean-gate selftest files`.
 - A vault without settings can start them with one button.
+- "Load notes only" (Settings, Chat and Obsidian; off by default): Obsidian starts faster because it leaves code files, `node_modules` and `vendor` out. The files stay on disk, and deleting a folder that holds some asks first.
 
 Fixed:
 - lean-gate leaves folders named Credentials alone: scans, maps, audits, checks, ICM tools and delegated runs skip them, a check that skips one says so, and a command given a path inside one is refused. Only the commit secret check still reads what a commit adds there, so a key cannot pass.
