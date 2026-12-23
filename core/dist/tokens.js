@@ -81,7 +81,7 @@ export function median(ns) {
     const m = Math.floor(s.length / 2);
     return s.length % 2 === 1 ? s[m] : Math.round(((s[m - 1] ?? 0) + (s[m] ?? 0)) / 2);
 }
-// The status line the panel shows: the fresh-chat size against its target, and what delegation kept out of Claude.
+// `lean-gate tokens --line`: the fresh-chat size against its target, and what delegation kept out of Claude.
 export function statusLine(fresh, total, days, newest) {
     const last = newest === undefined || newest === fresh ? '' : `, newest ${newest}`;
     const start = fresh === undefined ? 'fresh chat not measured yet' : `fresh chat about ${fresh} tokens${last} (target ${FRESH_TARGET})`;

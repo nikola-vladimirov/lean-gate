@@ -1,23 +1,25 @@
-// The glue of the chat panes: it starts a chat (daily cap, API key, environment), keeps the cost ledger, the answer cache and the sessions
-// of this plugin in the plugin's data, and answers what the two panes ask of ChatHost. The rules are in agents.ts, ledger.ts,
-// answer-cache.ts, handoff.ts, sessions.ts, note-context.ts and host-parts.ts; this file joins them to Obsidian, the vault and the disk.
+// The glue of the chats: it starts a chat (daily cap, API key, environment, the `obsidian` tools), keeps the cost ledger, the answer cache
+// and the sessions of this plugin in the plugin's data, runs side sessions, and answers what the pane and its chats ask of ChatHost. The
+// rules are in agents.ts, ledger.ts, answer-cache.ts, handoff.ts, sessions.ts, note-context.ts and host-parts.ts; this file joins them to
+// Obsidian, the vault and the disk.
 import { Modal, Notice, TFile, type App, type WorkspaceLeaf } from 'obsidian'
-import { statSync } from 'fs'
+import { realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join, normalize, resolve } from 'path'
 import { envFor, importAgentClient } from './agents'
 import { cacheKey, getAnswer, putAnswer } from './answer-cache'
 import { readAppRecords } from './app-records'
-import type { Chat, ChatAgent, ChatEvent, ChatHost, Engine, Limits, Pool, SessionRow, Turn } from './chat-types'
-import { CHAT_VIEW, ChatView } from './chat-view'
-import { safeUrl } from './chat-view-parts'
+import type { Chat, ChatAgent, ChatEvent, ChatInfo, ConfirmSpec, ConversationApi, Conversations, Engine, Limits, McpServerSpec, OpenOptions, Pool, SessionRow, SideSessions, ToolServer, Turn, WorkStyle } from './chat-types'
+import { CHAT_VIEW, ChatView, type HeldChats, type PaneHost } from './chat-view'
+import { poolFor, safeUrl } from './chat-view-parts'
 import { handoffText } from './handoff'
-import { ANSWER_CHARS, capOf, configOf, gated, importedAs, keyId, MAX_ASKED, MAX_OWN, mergeImported, noteSent, noteUnsent, poolName, QUESTION_CHARS, withConfig, type ChatData, type ChatSettings } from './host-parts'
-import { inFolder, onPath, oneLine } from './lean'
+import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX_ASKED, MAX_OWN, MAX_SIDE_CHATS, mergeImported, noted, noteSent, noteUnsent, poolName, QUESTION_CHARS, sideRequest, withConfig, withinFolder, type ChatData, type ChatSettings } from './host-parts'
+import { claudeProgram, inFolder, oneLine } from './lean'
 import { addCost, capReached, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
 import { mergeSessions, type AppRecord } from './sessions'
+import { workStyleNow } from './settings-io'
 
 const HANDOFF_CHARS = 6000
 const TITLE_CHARS = 200
@@ -40,11 +42,8 @@ function isDir(path: string): boolean {
   }
 }
 
-// Where the native claude.exe is, when the settings do not say: on the PATH, else where its installer puts it.
-export const defaultClaudeExe = (): string => {
-  const name = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  return normalize(onPath(name, process.env, process.platform, isFile) ?? join(homedir(), '.local', 'bin', name))
-}
+// Where the native claude.exe is, when the settings do not say (never the desktop app's copy).
+export const defaultClaudeExe = (): string => normalize(claudeProgram(process.env, process.platform, homedir(), isFile))
 
 // The work's answer, or the fallback when it fails or takes longer than `ms`.
 const within = <T>(ms: number, work: Promise<T>, fallback: T): Promise<T> =>
@@ -137,9 +136,43 @@ interface Secrets {
   setSecret(id: string, secret: string): void
 }
 
-export class Host implements ChatHost {
-  // Chats started here and not ended yet, the newest last.
-  private readonly chats: Chat[] = []
+// A chat started by another chat (a side session): the mode it runs in is the asker's at the time it asked.
+interface Side {
+  parent: string // the key of the chat that asked
+  title: string
+  agentId: string // the asker's chat agent, which it starts with
+  mode: string // '' when the chat agent has no modes
+  why?: string // why it did not start
+  ran: boolean // its first turn has ended
+}
+
+// A side session asked for and checked, not started yet.
+interface Asked {
+  asker: ConversationApi
+  title: string
+  prompt: string
+  cwd: string
+}
+
+type SideAsk = { title: string; prompt: string; cwd?: string }
+
+export class Host implements PaneHost {
+  // What the tool server gets for side sessions (E12). A member of its own, as its `start` is not ChatHost's.
+  readonly sideSessions: SideSessions = {
+    propose: (from, o) => this.propose(from, o),
+    start: async (from, o) => ({ key: await this.startSide(from, this.asked(from, o, true)) }),
+    list: from => this.conversationsOf(from)?.list().filter(i => i.key === from || i.parent === from) ?? [],
+    read: (from, key) => this.read(from, key),
+  }
+
+  // Chats started here and not ended yet, each with the conversation that runs it and the mode it is in.
+  private readonly live = new Map<Chat, { key?: string; mode: string }>()
+  private readonly panes: ChatView[] = [] // the open chat panes, the newest last
+  private readonly sides = new Map<string, Side>() // side sessions by their conversation key
+  private readonly notes = new Map<string, string[]>() // lines that wait for a chat's next prompt, by conversation key
+  private readonly held = new Set<HeldChats>() // the chats of a closed pane, while the owner decides
+  private tools: ToolServer | undefined
+  private ending = false
   private readonly limitListeners = new Set<(l: Limits) => void>()
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
@@ -172,10 +205,8 @@ export class Host implements ChatHost {
     return on.find(a => a.id === this.s.defaultAgent)?.id ?? on[0]?.id ?? this.s.defaultAgent
   }
 
-  private defaultPoolOf(agent: ChatAgent | undefined): Pool {
-    const want = this.s.defaultPool
-    if (agent === undefined || agent.pools.includes(want)) return want
-    return agent.pools[0] ?? 'account'
+  defaultPool(): Pool {
+    return this.s.defaultPool
   }
 
   // What the owner picked in a chat for this agent (the model, the effort, the speed), as the value's id under the setting's category (or
@@ -273,7 +304,18 @@ export class Host implements ChatHost {
 
   // ---- Starting a chat
 
-  async start(o: { agentId: string; pool: Pool; cwd: string; resume?: string }): Promise<Chat> {
+  async start(o: { agentId: string; pool: Pool; cwd: string; resume?: string; key?: string }): Promise<Chat> {
+    try {
+      return await this.startChat(o)
+    } catch (error) {
+      // A side session that cannot start tells the chat that asked why.
+      const side = o.key === undefined ? undefined : this.sides.get(o.key)
+      if (side !== undefined) side.why = error instanceof Error ? error.message : 'Something went wrong.'
+      throw error
+    }
+  }
+
+  private async startChat(o: { agentId: string; pool: Pool; cwd: string; resume?: string; key?: string }): Promise<Chat> {
     const agent = this.find(o.agentId)
     if (agent === undefined) throw new Error('That chat agent is not in the lean-gate settings.')
     if (!agent.enabled) throw new Error(`${agent.name} is switched off. Switch it on in the lean-gate settings.`)
@@ -291,21 +333,40 @@ export class Host implements ChatHost {
     }
     const env = envFor(process.env, agent, o.pool, key, this.exe(), process.platform, this.s.chatAgents)
     const vault = this.b.vaultPath()
-    const raw = await this.b.chatEngine.start({
+    const mcp = o.key === undefined ? undefined : await this.toolsFor(o.key, o.cwd)
+    const starting = this.b.chatEngine.start({
       agent,
       pool: o.pool,
       env,
       cwd: o.cwd,
       resume: o.resume,
-      // The config folder holds every plugin; this plugin's own folder is named too, so its short 8.3 name is refused as well.
-      noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir), join(vault, this.b.app.vault.configDir, 'plugins', 'lean-gate')],
+      // The config folder holds every plugin; this plugin's own folder is named too, so its short 8.3 name is refused as well. _lean holds
+      // the owner's settings, job requests and allowed sites (browser.md); the vault's PROJECTS.md and RULES.md stay writable.
+      noWrite: vault === undefined ? [] : [join(vault, this.b.app.vault.configDir), join(vault, this.b.app.vault.configDir, 'plugins', 'lean-gate'), join(vault, '_lean')],
+      ...(mcp === undefined ? {} : { mcp: [mcp] }),
+    })
+    // The tools go with the program that was given them: a switch that fails leaves the chat that goes on with its own.
+    const toolsGone = (): void => {
+      if (o.key !== undefined && mcp !== undefined) this.tools?.release(o.key, mcp)
+    }
+    const raw = await starting.catch((error: unknown) => {
+      toolsGone()
+      throw error
+    })
+    raw.on(e => {
+      if (e.kind === 'exit') toolsGone()
     })
     // Every turn of an API chat passes the cap, whoever sends it: the pane, the note timer or a fallback.
-    const chat = o.pool === 'api' ? gated(raw, () => this.mustAllowApi(agent.id)) : raw
-    this.track(chat, agent, o.pool)
+    const capped = o.pool === 'api' ? gated(raw, () => this.mustAllowApi(agent.id)) : raw
+    const own = o.key
+    const chat = own === undefined ? capped : noted(capped, () => this.takeNotes(own), lines => this.notes.set(own, [...lines, ...(this.notes.get(own) ?? [])]))
+    this.track(chat, agent, o.pool, own)
+    const side = own === undefined ? undefined : this.sides.get(own)
+    // Only with the agent it started with: a switch to another agent is the owner's own doing, and its modes are others.
+    if (side !== undefined && side.agentId === agent.id) await this.sameRights(chat, side.mode)
     // A new session is unsent until its first turn begins (track); one picked from the list was sent to before.
     if (o.resume === undefined) {
-      noteUnsent(this.d.unsent, chat.sessionId)
+      noteUnsent(this.d.unsent, agent.id, chat.sessionId)
       this.b.persist()
     }
     if (o.pool === 'api') this.rememberApi(chat.sessionId)
@@ -313,24 +374,127 @@ export class Host implements ChatHost {
   }
 
   // The host listens first (the engine hands what it held back to every listener): cost goes to the ledger, limits to the shared
-  // limits (only an Account chat's: they are the plan's limits), and a chat whose program ended is no longer live.
-  private track(chat: Chat, agent: ChatAgent, pool: Pool): void {
-    this.chats.push(chat)
+  // limits (only an Account chat's: they are the plan's limits), the mode is kept, a side session's first turn is told to the chat that
+  // asked, and a chat whose program ended is no longer live.
+  private track(chat: Chat, agent: ChatAgent, pool: Pool, key: string | undefined): void {
+    const state = { key, mode: '' }
+    this.live.set(chat, state)
     chat.on(e => {
       if (e.kind === 'cost') this.record(chat.sessionId, agent.id, pool, e)
       else if (e.kind === 'limits' && pool === 'account') this.setLimits(e.limits, agent.id)
-      else if (e.kind === 'exit') this.drop(chat)
+      else if (e.kind === 'mode') state.mode = e.mode
+      else if (e.kind === 'exit') this.live.delete(chat)
       else if (e.kind === 'busy' && e.busy && noteSent(this.d.unsent, chat.sessionId)) this.b.persist()
+      else if (e.kind === 'busy' && !e.busy && key !== undefined) this.turnEnded(key)
     })
   }
 
-  private drop(chat: Chat): void {
-    const at = this.chats.indexOf(chat)
-    if (at >= 0) this.chats.splice(at, 1)
+  // The newest chat a conversation runs.
+  private chatOf(key: string): [Chat, { key?: string; mode: string }] | undefined {
+    return Array.from(this.live).reverse().find(([, state]) => state.key === key)
   }
 
-  private active(): Chat | undefined {
-    return this.chats.at(-1)
+  // A side session never gets more rights than the chat that asked (E12): it runs in the asker's mode, or it does not start.
+  private async sameRights(chat: Chat, mode: string): Promise<void> {
+    if (mode === '') return
+    try {
+      await chat.setMode(mode)
+    } catch (error) {
+      chat.close()
+      this.live.delete(chat)
+      throw error
+    }
+  }
+
+  // The lines that wait for this chat's next prompt, taken.
+  private takeNotes(key: string): string[] {
+    const lines = this.notes.get(key) ?? []
+    this.notes.delete(key)
+    return lines
+  }
+
+  // A side session's first turn has ended: the chat that asked hears of it with its next prompt.
+  private turnEnded(key: string): void {
+    const side = this.sides.get(key)
+    if (side === undefined || side.ran) return
+    side.ran = true
+    this.notes.set(side.parent, [...(this.notes.get(side.parent) ?? []), endedNote(side.title, key)])
+  }
+
+  // ---- The `obsidian` tools of a chat (E12)
+
+  // main.ts hands the tool server over once it has made it.
+  useTools(server: ToolServer): void {
+    this.tools = server
+  }
+
+  // None while there is no server, or when it cannot take the chat (it says so itself).
+  async toolsFor(key: string, cwd: string): Promise<McpServerSpec | undefined> {
+    return await this.tools?.register(key, cwd).catch(() => undefined)
+  }
+
+  releaseTools(key: string): void {
+    this.tools?.release(key)
+  }
+
+  // A yes or no card in the chat `key` (the tool server asks about a new site). No open chat, or no answer: undefined.
+  async confirmIn(key: string, spec: ConfirmSpec): Promise<boolean | undefined> {
+    return await this.conversationsOf(key)?.get(key)?.confirm(spec)
+  }
+
+  // ---- Side sessions: chats a chat starts, behind the one on screen
+
+  // What was asked, checked: the asking chat is open, the folder is real, and there is room for one more.
+  private asked(from: string, o: SideAsk, within: boolean): Asked {
+    const { title, prompt, cwd } = sideRequest(o)
+    const chats = this.conversationsOf(from)
+    const asker = chats?.get(from)
+    if (chats === undefined || asker === undefined) throw new Error('This chat is not open any more.')
+    const base = asker.info().cwd
+    let folder = base
+    if (cwd !== undefined) {
+      if (!isAbsolute(cwd) || !isDir(cwd)) throw new Error(`${cwd} is not a folder on this computer. Give its full path.`)
+      folder = realpathSync.native(cwd)
+      // Without a card a side session stays in the asker's folder or below it: real paths, so a link cannot lead out.
+      if (within && !withinFolder(realpathSync.native(base), folder, process.platform === 'win32')) {
+        throw new Error(`start_session only starts in ${base} or a folder below it. Use propose_session for another folder.`)
+      }
+    }
+    this.mustHaveRoom(chats)
+    return { asker, title, prompt, cwd: folder }
+  }
+
+  // Asked again when the side session starts: several cards can wait for their yes at once.
+  private mustHaveRoom(chats: Conversations): void {
+    if (chats.list().filter(i => i.parent !== undefined && i.state !== 'ended').length >= MAX_SIDE_CHATS) {
+      throw new Error(`${MAX_SIDE_CHATS} side sessions are open already. Close one before starting another.`)
+    }
+  }
+
+  private async propose(from: string, o: SideAsk): Promise<{ accepted: boolean; key?: string }> {
+    const asked = this.asked(from, o, false)
+    const yes = await asked.asker.confirm({ title: `Start a side session: ${asked.title}`, lines: [`Folder: ${asked.cwd}`, asked.prompt], yes: 'Start it' })
+    if (!yes) return { accepted: false }
+    return { accepted: true, key: await this.startSide(from, asked) }
+  }
+
+  // Behind the chat on screen, with the asker's agent and pool. An API session asks about the key once, as every new one does.
+  private async startSide(from: string, o: Asked): Promise<string> {
+    const chats = this.conversationsOf(from)
+    if (chats === undefined) throw new Error('This chat is not open any more.')
+    this.mustHaveRoom(chats)
+    const { agentId, pool } = o.asker.info()
+    const chat = await chats.open({ agentId, pool, cwd: o.cwd, title: o.title, prompt: o.prompt, parent: from }, false)
+    if (chat.info().sessionId === undefined) throw new Error(`The side session did not start. ${this.sides.get(chat.key)?.why ?? 'Its chat says why.'}`)
+    return chat.key
+  }
+
+  // A chat reads itself and the sessions it started, nothing else.
+  private read(from: string, key: string): { info: ChatInfo; lastAnswer: string } | undefined {
+    const chat = this.conversationsOf(from)?.get(key)
+    const info = chat?.info()
+    if (chat === undefined || info === undefined || (info.key !== from && info.parent !== from)) return undefined
+    return { info, lastAnswer: chat.lastAnswer() }
   }
 
   // ---- Cost
@@ -372,6 +536,11 @@ export class Host implements ChatHost {
   }
 
   // ---- The answer cache: a note of this vault only, keyed by its saved time when the question was asked, so an edit makes it a miss
+
+  // The owner's ponytail and grill settings, read fresh as a chat starts.
+  workStyle(): WorkStyle {
+    return workStyleNow(this.b.vaultPath())
+  }
 
   noteMtime(notePath: string): number | undefined {
     const file = this.b.app.vault.getAbstractFileByPath(notePath)
@@ -521,10 +690,14 @@ export class Host implements ChatHost {
     return rows
   }
 
+  savedTitle(sessionId: string): string | undefined {
+    return this.d.ownSessions.find(s => s.id === sessionId)?.title
+  }
+
   async sessions(): Promise<SessionRow[]> {
     const [lists, app] = await Promise.all([Promise.all(this.agents().map(a => this.listFor(a).catch((): SessionRow[] => []))), this.appRecords()])
     const on = new Set(this.agents().map(a => a.id))
-    const live = new Set(this.chats.map(c => c.sessionId))
+    const live = new Set(Array.from(this.live.keys(), c => c.sessionId))
     // A session of a chat agent that is switched off cannot be resumed, so it is not listed.
     // A session started here and never sent to is not listed, though an agent (OpenCode) keeps it in its own list.
     const unsent = new Set(this.d.unsent)
@@ -532,18 +705,88 @@ export class Host implements ChatHost {
     return mergeSessions(listed, app, this.d.ownSessions, live, Date.now()).filter(r => on.has(r.agent))
   }
 
-  // ---- Panes
+  // ---- Panes and the chats in them
 
-  // Shows the chat pane (a new one in the right sidebar when there is none) and starts a chat in it.
-  async openChat(o: { agentId?: string; pool?: Pool; cwd?: string; resume?: string }): Promise<void> {
-    const view = await this.pane()
-    const agentId = o.agentId ?? this.defaultAgentId()
-    await view.startWith({
-      agentId,
-      pool: o.pool ?? this.defaultPoolOf(this.find(agentId)),
-      ...(o.cwd !== undefined && o.cwd !== '' ? { cwd: o.cwd } : {}),
-      ...(o.resume !== undefined ? { resume: o.resume } : {}),
+  addPane(pane: ChatView): void {
+    this.panes.push(pane)
+    pane.report()
+  }
+
+  removePane(pane: ChatView): void {
+    const at = this.panes.indexOf(pane)
+    if (at >= 0) this.panes.splice(at, 1)
+    const next = this.newestPane()
+    if (next === undefined) this.timer.setReady(false)
+    else next.report()
+  }
+
+  newestPane(): ChatView | undefined {
+    return this.panes.at(-1)
+  }
+
+  async showOpen(sessionId: string): Promise<boolean> {
+    for (const pane of this.panes) {
+      const open = pane.chats.list().find(i => i.sessionId === sessionId)
+      if (open === undefined) continue
+      await this.b.app.workspace.revealLeaf(pane.leaf)
+      pane.chats.show(open.key)
+      return true
+    }
+    return false
+  }
+
+  // The chats of the newest pane, undefined until a chat pane is open.
+  conversations(): Conversations | undefined {
+    return this.panes.at(-1)?.chats
+  }
+
+  private conversationsOf(key: string): Conversations | undefined {
+    return this.panes.find(p => p.chats.get(key) !== undefined)?.chats
+  }
+
+  // Before a chat of `o` starts: a side session takes the asker's chat agent and mode.
+  opening(key: string, o: OpenOptions): void {
+    if (o.parent === undefined) return
+    this.sides.set(key, { parent: o.parent, title: o.title ?? 'Side session', agentId: o.agentId ?? '', mode: this.chatOf(o.parent)?.[1].mode ?? '', ran: false })
+  }
+
+  // A chat was closed. Its program takes a moment to end, so its session stops counting as live here and now.
+  closed(key: string): void {
+    for (const [chat, state] of this.live) if (state.key === key) this.live.delete(chat)
+    this.sides.delete(key)
+    this.notes.delete(key)
+  }
+
+  stopping(): boolean {
+    return this.ending
+  }
+
+  // The pane was closed while chats worked: they go on until the owner says. Anything but a yes brings the pane back with them.
+  async keepRunning(held: HeldChats, working: number): Promise<void> {
+    this.held.add(held)
+    const end = await this.confirm({
+      title: working === 1 ? 'End the chat that is working?' : `End ${working} working chats?`,
+      lines: ['You closed the chat pane. Cancel opens it again with the chats still running.'],
+      yes: working === 1 ? 'End it' : 'End them',
     })
+    if (!this.held.delete(held)) return
+    if (end) held.end()
+    else await (await this.pane()).adopt(held)
+  }
+
+  // The chat agent and pool a chat opens with when none is named.
+  filled(o: OpenOptions): OpenOptions {
+    const agentId = o.agentId ?? this.defaultAgentId()
+    return { ...o, agentId, pool: o.pool ?? poolFor(this.find(agentId), this.defaultPool()), cwd: o.cwd || undefined }
+  }
+
+  // Shows the chat pane (a new one in the right sidebar when there is none) and opens a chat in it.
+  async openChat(o: OpenOptions): Promise<void> {
+    await (await this.pane()).openChat(this.filled(o))
+  }
+
+  async showList(): Promise<void> {
+    await (await this.pane()).showList()
   }
 
   // The chat pane, shown, and ready to be used.
@@ -565,7 +808,7 @@ export class Host implements ChatHost {
     this.timer.setDelay(seconds * 1000)
   }
 
-  // The pane says when a chat is open and waiting for the owner, which is when the note timer may speak.
+  // The pane says when the chat on screen is open and waiting for the owner, which is when the note timer may speak.
   setChatReady(ready: boolean): void {
     this.timer.setReady(ready)
   }
@@ -575,9 +818,10 @@ export class Host implements ChatHost {
     this.timer.asked(path)
   }
 
-  // The timer's message: the note's place on disk, to the newest chat, with a reminder that keeps the answer short.
+  // The timer's message: the note's place on disk, to the chat on screen, with a reminder that keeps the answer short.
   private noteContext(path: string): void {
-    const chat = this.active()
+    const key = this.panes.at(-1)?.shownKey()
+    const chat = key === undefined ? undefined : this.chatOf(key)?.[0]
     if (chat !== undefined) void chat.send(`Open note: ${this.absolute(path)} (context only, no reply needed)`).catch(() => undefined)
   }
 
@@ -610,8 +854,12 @@ export class Host implements ChatHost {
   }
 
   dispose(): void {
+    this.ending = true
     this.timer.dispose()
     this.limitListeners.clear()
-    this.chats.length = 0
+    for (const held of this.held) held.end()
+    this.held.clear()
+    this.live.clear()
+    void this.tools?.stop().catch(() => undefined)
   }
 }

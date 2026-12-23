@@ -19,6 +19,9 @@ test('pickSynced keeps only the synced keys, sorted', () => {
 
   expect(Object.keys(picked)).toEqual(['max_agents', 'modes', 'routing'])
   expect(SYNCED_KEYS).toContain('demo_pattern')
+  // E15: ponytail moved out of helpers, which was synced, so it and grilling still travel.
+  expect(SYNCED_KEYS).toContain('ponytail')
+  expect(SYNCED_KEYS).toContain('grill')
   expect(SYNCED_KEYS).not.toContain('opencode_go')
 })
 

@@ -1,13 +1,13 @@
 // 4.0 P2 gate, run by the selftest: the text lean-gate shows (the gate's messages, turn-end notes, toasts, the prompt block and
-// session-start lines) uses the plain words, not the old ones. Command names (`lean-gate mode ...`), file names and the retired
-// panel are not text. Tracker cards are the tracker's own word and stay. Prints each hit; exit 1 when there is one.
+// session-start lines) uses the plain words, not the old ones. Command names (`lean-gate mode ...`) and file names are not text.
+// Tracker cards are the tracker's own word and stay. Prints each hit; exit 1 when there is one.
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OLD = /\b(modes?|runners?|tiers?|providers?|routing|delegate chain|verdicts?|packs?|trials?|allowlist|register(s|ed)? (this|a) folder)\b|\bset to (warn|block)\b/i
-const FILES = ['hooks/gate.ts', 'hooks/register.tsx', 'scripts/session-start.sh', 'scripts/session-end.sh', 'scripts/context-check.sh', 'scripts/guard-hint.sh', 'scripts/pending-note.sh', 'scripts/context-check.mjs', 'scripts/guard-hint.mjs', 'scripts/pending-note.mjs', 'scripts/gate-on.mjs', 'scripts/session-start.mjs']
+const FILES = ['core/stops.ts', 'hooks/gate.ts', 'hooks/register.tsx','scripts/session-start.sh', 'scripts/session-end.sh', 'scripts/context-check.sh', 'scripts/guard-hint.sh', 'scripts/pending-note.sh', 'scripts/context-check.mjs', 'scripts/guard-hint.mjs', 'scripts/pending-note.mjs', 'scripts/gate-on.mjs', 'scripts/session-start.mjs']
 
 // The line with every `${...}` taken out, braces counted, so the quotes inside an expression never start a string.
 function noExpressions(line) {
@@ -26,10 +26,8 @@ function noExpressions(line) {
 }
 
 export function shown(file, text) {
-  const cut = text.indexOf('// retired UI (4.0 D43)')
-  const body = cut >= 0 ? text.slice(0, cut) : text
   const out = []
-  for (const line of body.split('\n')) {
+  for (const line of text.split('\n')) {
     if (/^\s*(\/\/|#|\*)/.test(line)) continue
     for (const m of noExpressions(line).matchAll(/(['"`])((?:\\.|(?!\1).){12,})\1/g)) {
       // Code between two strings (`') c.routing[k] = '`) is not text.

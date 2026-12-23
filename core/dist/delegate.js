@@ -138,7 +138,7 @@ export function setProblem(key, value, goOn) {
                 return undefined;
             if (value.startsWith('opencode-go/')) {
                 if (!goOn)
-                    return 'delegate set: OpenCode Go is off (turn it on in the panel, Workflow and limits)';
+                    return 'delegate set: OpenCode Go is off: the owner sets opencode_go in _lean/who-does-what.md, or file it with lean-gate request add';
                 if (OPENCODE_MODEL.test(value))
                     return undefined;
             }

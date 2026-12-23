@@ -7,7 +7,10 @@ import {
   briefPlace,
   canRun,
   chain,
+  claudeAnswer,
+  claudeLine,
   compareVersions,
+  familyModels,
   denied,
   emptyMachine,
   minVersion,
@@ -111,6 +114,21 @@ test('propose picks the best qualifying model for each kind', () => {
     model('opencode-go/glm-5.3'),
     model('pay/model', 'pay'),
   ], SKILLS)).toEqual({ read: undefined, code: undefined, review: undefined })
+})
+
+test('E16: the models Claude Code lists, its errors, an old answer without a list, and the saved record', () => {
+  const answer = (subtype: string, response: object, extra: object = {}) => `{"type":"system"}\n${JSON.stringify({ type: 'control_response', response: { subtype, request_id: 'q', response, ...extra } })}\n`
+  const listed = claudeAnswer(answer('success', { claude_code_version: '9.1.0', models: [{ value: 'default', displayName: 'Default' }, { value: 'opus', displayName: 'Opus 9\n', description: 'big' }, { value: 'claude-opus-8', displayName: 'Opus 8' }, { value: 'x y' }] }), 'q')
+  expect(listed).toEqual({ version: '9.1.0', models: [{ id: 'claude/opus', name: 'Opus 9', description: 'big' }, { id: 'claude/claude-opus-8', name: 'Opus 8', description: '' }], problem: '' })
+  expect(claudeLine({ ...listed!, path: '/c' })).toBe('claude: Claude Code 9.1.0 lists opus (Opus 9) and 1 more')
+  expect(claudeAnswer(answer('error', {}, { error: 'not signed in' }), 'q')).toEqual({ version: '', models: familyModels(), problem: 'Claude Code answered with an error: not signed in' })
+  const old = claudeAnswer(answer('success', { commands: [] }), 'q')
+  expect(old).toMatchObject({ models: familyModels(), problem: 'this Claude Code lists no models' })
+  expect(claudeLine({ ...old!, path: '/c' })).toBe('claude: this Claude Code lists no models; the family words haiku, sonnet, opus')
+  for (const no of ['', 'not json\n', answer('success', {}).replace('"q"', '"other"')]) expect(claudeAnswer(no, 'q')).toBe(undefined)
+  const machine = parseMachine(JSON.stringify({ claude: { path: '/c', version: '9', models: [{ id: 'claude/opus', name: 'Opus 9' }, { name: 'no id' }], problem: '' } }))
+  expect(machine.claude).toEqual({ version: '9', path: '/c', models: [{ id: 'claude/opus', name: 'Opus 9', description: '' }], problem: '' })
+  expect(parseMachine('{}').claude).toBe(undefined)
 })
 
 test('parseMachine rejects malformed input and keeps only valid fields', () => {
@@ -319,12 +337,16 @@ test('denied and briefFiles enforce sandbox file selection', () => {
     '.htpasswd',
     '.docker/config.json',
     '.mcp.json',
+    // a Credentials folder, any case and depth
+    'Credentials/notes.md',
+    'a/CREDENTIALS/b.php',
+    'x\\credentials. \\c.txt',
   ]
   for (const path of deniedPaths) {
     expect(denied(path)).toBe(true)
   }
 
-  for (const path of ['docs/PLAN.md', 'src/env.ts', 'README.md', './docs/a.md', 'C:/p/docs/a.md', '.github/workflows/ci.yml', 'docs/v1.2.md']) {
+  for (const path of ['docs/PLAN.md', 'src/env.ts', 'README.md', './docs/a.md', 'C:/p/docs/a.md', '.github/workflows/ci.yml', 'docs/v1.2.md', 'my-credentials/a.md']) {
     expect(denied(path)).toBe(false)
   }
 

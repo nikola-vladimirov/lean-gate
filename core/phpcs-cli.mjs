@@ -1,5 +1,5 @@
 // 4.0 P8: `lean-gate phpcs [status|fix] [files]`, ported from bin/lib/phpcs.sh. PHP_CodeSniffer with the standard from
-// .lean-gate.json here, then ~/.claude/lean-gate.json (default WordPress), on the files given or the PHP files changed since
+// .lean-gate.json here, then the owner's (`_lean/`, else lean-gate.json; default WordPress), on the files given or the PHP files changed since
 // the last tag plus untracked ones. On Windows Composer's phpcs is a PHP script (and a .bat around it) that cannot start
 // without a shell, so it runs as `php <script>`; a shell is never used. Exit code: phpcs's own (bash gave xargs' 123).
 import { Buffer } from 'node:buffer'
@@ -7,6 +7,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { homedir } from 'node:os'
 import { spawnSync } from 'node:child_process'
+import { claudeDir, credentialsFolderOf, notChecked } from './shell-helpers.mjs'
+import { globalWithLean } from './vault-cli.mjs'
 
 const INSTALL = 'composer require --dev wp-coding-standards/wpcs dealerdirect/phpcodesniffer-composer-installer'
 const cwd = process.cwd()
@@ -82,18 +84,16 @@ export function launcher(name, pathEnv) {
   return php !== undefined && isFile(script) ? { command: php, args: [script] } : undefined
 }
 
+// The project's own standard, else the owner's (`_lean/`, else lean-gate.json), else WordPress.
 export function standard() {
-  for (const file of [join(cwd, '.lean-gate.json'), join(homedir(), '.claude', 'lean-gate.json')]) {
-    let text
+  const named = file => {
     try {
-      text = readFileSync(file, 'utf8')
+      return /"phpcs_standard"\s*:\s*"([A-Za-z-]*)"/.exec(readFileSync(file, 'utf8').replace(/\n/g, ''))?.[1]
     } catch {
-      continue
+      return undefined
     }
-    const m = /"phpcs_standard"\s*:\s*"([A-Za-z-]*)"/.exec(text.replace(/\n/g, ''))
-    if (m?.[1]) return m[1]
   }
-  return 'WordPress'
+  return named(join(cwd, '.lean-gate.json')) || globalWithLean({ phpcs_standard: named(`${claudeDir()}/lean-gate.json`) }, cwd).phpcs_standard || 'WordPress'
 }
 
 function changedFiles(pathEnv) {
@@ -129,7 +129,11 @@ export async function runPhpcs(args) {
     console.error(`lean-gate: ${action === 'fix' ? 'phpcs fix: phpcbf is not installed' : 'phpcs: not installed'} (lean-gate phpcs status)`)
     process.exit(1)
   }
-  const files = rest.length > 0 ? rest : changedFiles(pathEnv)
+  const found = rest.length > 0 ? rest : changedFiles(pathEnv)
+  const held = found.map(f => credentialsFolderOf(f))
+  const left = notChecked(held)
+  if (left !== '') console.log(left)
+  const files = found.filter((_, i) => held[i] === undefined)
   if (files.length === 0) {
     console.log('phpcs: no PHP files to check')
     return

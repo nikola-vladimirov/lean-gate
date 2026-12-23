@@ -181,7 +181,7 @@ export function adapterReport(f: AdapterFacts): AdapterReport {
     const imp: FileState | 'not needed' = a.file === 'AGENTS.md' ? 'not needed' : repo === undefined ? 'no repo' : hasImport(text)
     const instructions = block === 'yes' && (imp === 'yes' || imp === 'not needed')
     const parts = [instructions ? 'instructions' : '', hooks === 'installed' ? 'git hooks' : ''].filter(Boolean)
-    const level = path === undefined ? 'not on PATH' : a.id === 'claude' ? `full: plugin hooks and panel${hooks === 'installed' ? ', git hooks' : ''}` : parts.length > 0 ? parts.join(' + ') : 'none yet'
+    const level = path === undefined ? 'not on PATH' : a.id === 'claude' ? `full: plugin hooks${hooks === 'installed' ? ', git hooks' : ''}` : parts.length > 0 ? parts.join(' + ') : 'none yet'
     return { id: a.id, name: a.name, command: a.command, found: path !== undefined, ...(path === undefined ? {} : { path }), block, import: imp, ...(a.file === 'AGENTS.md' ? {} : { importFile: a.file }), hooks, level, note: a.note }
   })
   const gaps: string[] = []

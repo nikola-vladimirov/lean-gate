@@ -37,14 +37,13 @@ export const GATE_HINTS = [
     [/ponytail/i, 'ponytail-active'],
     [/wordpress skills|wp-\* skills/i, 'wp-skills-for-wp-code'],
     [/(only|just) (the )?code changed|edited files only|changed since the last release/i, 'review-edited-files-only'],
-    [/review.{0,40}(release|tag)|(release|tag).{0,40}review/i, 'release-needs-review'],
     [/secret/i, 'no-secrets-outward'],
     [/pay-per-token|paid zen|free models/i, 'free-opencode-only'],
     [/\bphpcs\b/i, 'phpcs-before-done'],
     [/state file/i, 'state-file-fresh'],
     [/tests? before/i, 'tests-before-done'],
 ];
-// A bullet as a rule line: its gate tag (no level, so the panel's level still applies and nothing changes on migration).
+// A bullet as a rule line: its gate tag (no level, so the level the settings give still applies and nothing changes on migration).
 export function ruleLine(bullet) {
     const hit = GATE_HINTS.find(([re, id]) => re.test(bullet) && RULES.includes(id));
     return hit ? `- ${bullet} [gate: ${hit[1]}]` : `- ${bullet}`;

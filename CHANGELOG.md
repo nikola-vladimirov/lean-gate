@@ -1,9 +1,35 @@
 # Changelog
 
-## Unreleased
+## 5.0.0 (2026-12-23)
+
+Obsidian is now the place to see and steer lean-gate. The window inside Claude is gone; the gate, the hooks and the commands stay.
+
+Changed, please read:
+- The lean-gate window, its button and the "Reviewed" check are removed. What the owner decides is asked for as a request, answered in Obsidian or with `lean-gate request approve|decline`.
+- Settings live in the vault as notes: `_lean/careful.md`, `who-does-what.md`, `guardrails.md`, `general.md` and `browser.md`; rules in `RULES.md`, projects in `PROJECTS.md`. The old files still work until `lean-gate move-to-vault --apply`. It shows every change first, makes a backup and has `--undo`.
+- Only the ten hard stops stop Claude by default; every other rule reminds. The owner's own level always wins, over rule packs and `RULES.md` too. On a new install the hard stops really stop; before, they only warned.
+- Reading settings files is free. Writing them, the requests and the installed Obsidian plugin is the owner's, by any tool or shell command. What this cannot stop is listed in the manual.
+- Ponytail and grilling are lean-gate's own: new texts, one hook, no copy of another project. `/ponytail-gain` and `/ponytail-help` are gone.
 
 Added:
-- `lean-gate project list`: the registered projects as JSON (read-only). The Obsidian Projects pane uses it to list every registered project inside the vault, not only the folders with an `AGENTS.md`.
+- One Home pane in Obsidian with Home, Projects, Work, Settings and Health. Home shows requests with Approve and Decline, chats that wait, running jobs and the plan's limits.
+- Many chats side by side with a searchable list; question cards, permission cards with the file change, the task list and the steps of agents inside a chat; two panes and chats in their own window.
+- Tools for a chat in Obsidian: read, click and type on web pages the owner allows, run a command in the terminal after a yes every time, start and read other chats.
+- `/ponytail`, `/ponytail-review`, `/ponytail-audit` and `/grill` in every chat, whichever agent runs. Settings `ponytail.level`, `grill.when` and `grill.docs`.
+- Claude's models are asked for, not written down: `lean-gate scan` asks the installed Claude Code. Settings shows what each name stands for now, and the chat's model menu says which Claude Code it comes from.
+- "API, paid" beside Send whenever a paid key is in use.
+- `lean-gate project list`, `lean-gate request`, `lean-gate settings check`, `lean-gate selftest files`.
+- A vault without settings can start them with one button.
+- "Load notes only" (Settings, Chat and Obsidian; off by default): Obsidian starts faster because it leaves code files, `node_modules` and `vendor` out. The files stay on disk, and deleting a folder that holds some asks first.
+
+Fixed:
+- lean-gate leaves folders named Credentials alone: scans, maps, audits, checks, ICM tools and delegated runs skip them, a check that skips one says so, and a command given a path inside one is refused. Only the commit secret check still reads what a commit adds there, so a key cannot pass.
+- `health` answers in seconds on a large Claude folder: it reads several files at once and stops reading after 6 s, saying "at least" (a Fix still reads everything).
+- A release no longer passes an audit that could not run.
+- Settings kept in `_lean` counted for the gate but not for some commands and hooks (session reminders, OpenCode Go, the PHPCS standard, the review choice).
+- A mistake in a settings note no longer switches anything off: the last good values stay, and the file, line and reason are shown.
+- Home no longer waits for a command to list the requests.
+- A chat in Obsidian follows "Pay with" however it is opened, and never moves to the other pool when there is no key or the question about paying is cancelled. Before, a chat pane opened by itself used the account, and a message after a failed API start could too.
 
 ## 4.1.0 (2026-12-19)
 

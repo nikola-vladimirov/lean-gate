@@ -6,18 +6,22 @@ import {
   capsOf,
   changeOf,
   changed,
+  claudeCodeOf,
   configOf,
+  contentOf,
   errorText,
   insideRoot,
   launchFor,
   limitRefusal,
   limitsOf,
   mapUpdate,
+  mcpOf,
   modesOf,
   newState,
   normalize,
   parseShim,
   promptOf,
+  questionOf,
   resumeHow,
   rowsOf,
   settingsOf,
@@ -33,9 +37,10 @@ import {
   type MapState,
 } from './chat-map'
 import type { ChatEvent } from './chat-types'
+import { samples } from './probe/ask-samples'
 
-// The shapes below follow what claude-agent-acp 0.118.1 sends (read from its code) and what the protocol library types; the probe
-// card replaces them with captured lines.
+// The shapes below follow what claude-agent-acp 0.118.1 sends (read from its code) and what the protocol library types; the 5.0 cards'
+// tests use messages captured from it (probe/ask-samples.ts).
 const note = (sessionId: string, update: Record<string, unknown>) => ({ sessionId, update })
 const say = (text: string, extra: Record<string, unknown> = {}) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...extra })
 const fresh = (): MapState => {
@@ -334,7 +339,7 @@ test('S1: chunks of one message share an id, a given message id wins, and though
   // Nothing to show, or something this pane does not show.
   expect(mapUpdate(s, note('root', say('')))).toEqual([])
   expect(mapUpdate(s, note('root', { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: 'AAAA', mimeType: 'image/png' } }))).toEqual([])
-  expect(mapUpdate(s, note('root', { sessionUpdate: 'plan', entries: [] }))).toEqual([])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'plan_update', entries: [] }))).toEqual([])
   expect(mapUpdate(s, note('root', { sessionUpdate: 'something_new' }))).toEqual([])
   expect(mapUpdate(s, { sessionId: 'root' })).toEqual([])
   expect(mapUpdate(s, 'junk')).toEqual([])
@@ -366,9 +371,16 @@ test('S1: a tool call and its updates are one row that keeps its title; text and
   expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed' }))).toEqual([
     { kind: 'tool', id: 't1', title: 'Read src/a.ts', status: 'failed', detail: 'line one', toolKind: 'read' },
   ])
-  // An edit shows the path and the changed lines.
-  const edit = { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit a.ts', status: 'in_progress', content: [{ type: 'diff', path: '/p/a.ts', oldText: 'a\nb', newText: 'a\nc' }] }
-  expect(mapUpdate(s, note('root', edit))).toEqual([{ kind: 'tool', id: 't2', title: 'Edit a.ts', status: 'in_progress', detail: '/p/a.ts\n- a\n- b\n+ a\n+ c' }])
+  // An edit carries its files for the diff view; a new file has nothing before, and a later update without a diff keeps them.
+  const edit = { sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Edit a.ts', status: 'in_progress', content: [{ type: 'diff', path: '/p/a.ts', oldText: 'a\nb', newText: 'a\nc' }, { type: 'diff', path: '/p/new.ts', oldText: null, newText: 'x' }, { type: 'diff' }] }
+  const changes = [{ path: '/p/a.ts', before: 'a\nb', after: 'a\nc' }, { path: '/p/new.ts', after: 'x' }]
+  expect(mapUpdate(s, note('root', edit))).toEqual([{ kind: 'tool', id: 't2', title: 'Edit a.ts', status: 'in_progress', changes }])
+  expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '```console\nok\n```' } }] }))).toEqual([
+    { kind: 'tool', id: 't2', title: 'Edit a.ts', status: 'completed', detail: 'ok', changes },
+  ])
+  // A file too big to compare is cut just past the diff's limit, so the diff says it is too big.
+  const huge = mapUpdate(s, note('root', { sessionUpdate: 'tool_call', toolCallId: 't3', content: [{ type: 'diff', path: '/p/big', newText: 'y'.repeat(600_000) }] }))[0]
+  expect(huge?.kind === 'tool' ? huge.changes?.[0]?.after.length : -1).toBe(500_001)
   // An update of a call that was never announced still shows; a call without an id does not.
   expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call_update', toolCallId: 't9', status: 'completed' }))).toEqual([{ kind: 'tool', id: 't9', title: 'Tool', status: 'completed' }])
   expect(mapUpdate(s, note('root', { sessionUpdate: 'tool_call', title: 'no id' }))).toEqual([])
@@ -683,6 +695,97 @@ test('S1: a permission request becomes a question with the options the agent gav
     options: [{ id: 'allow', name: 'Allow once', kind: 'allow_once' }, { id: 'no', name: 'Reject', kind: 'reject_once' }],
   })
   expect(askOf({})).toEqual({ title: 'Permission needed', options: [] })
+  // A command the title does not show in full is given with what it says about itself; a call with only input shows the input.
+  const long = `echo ${'a'.repeat(400)}`
+  expect(askOf({ toolCall: { toolCallId: 't2', title: long, kind: 'execute', rawInput: { command: long }, content: [{ type: 'content', content: { type: 'text', text: 'Say it' } }] } }).detail).toBe(`${long}\n\nSay it`)
+  // however long it is: its end is never left out
+  const script = `cat > a.txt <<X\n${'b'.repeat(9000)}\nX\nrm -r c`
+  expect(askOf({ toolCall: { title: 'Write a.txt', kind: 'execute', rawInput: { command: script } } }).detail).toBe(script)
+  expect(askOf({ toolCall: { title: 'obsidian - open', rawInput: { url: 'https://example.test/' } } }).detail).toBe('{\n  "url": "https://example.test/"\n}')
+})
+
+// ---- The real adapter's messages (probe/ask.mjs): questions, the edit permission, subagents, commands and the task list
+
+test('5.0 F4: the captured question form becomes a card, and its answers go back as the adapter took them', () => {
+  const asked = questionOf(samples.elicitation)
+  if (asked === undefined) throw new Error('not a form')
+  expect(asked.message).toBe('Please answer the following questions.')
+  expect(asked.fields.map(f => [f.key, f.title, f.description, f.type, f.required, f.other, f.options.map(o => o.value)])).toEqual([
+    ['question_0', 'Color', 'Which color?', 'choice', false, true, ['Red', 'Blue']],
+    ['question_1', 'Extras', 'Which extras?', 'choices', false, true, ['Tagline', 'Border']],
+  ])
+  expect(contentOf(asked, { question_0: 'Blue', question_1: ['Tagline', 'Border', 'a short slogan'] })).toEqual(samples.answer.content)
+  // One's own answer instead of an option goes into the companion field.
+  expect(contentOf(asked, { question_0: 'green' })).toEqual({ question_0_custom: 'green' })
+})
+
+test('5.0 F4: other forms keep what can be drawn; a URL form and a broken one are refused', () => {
+  const form = {
+    mode: 'form',
+    message: 'Set up',
+    requestedSchema: {
+      type: 'object',
+      required: ['name'],
+      // A key named `__proto__` (a computed name makes it a field, as JSON would) is left out.
+      properties: { name: { type: 'string' }, ok: { type: 'boolean', title: 'Use it?' }, port: { type: 'integer' }, kind: { type: 'string', enum: ['a', 'b'] }, odd: { type: 'object' }, ['__proto__']: { type: 'string' } },
+    },
+  }
+  const asked = questionOf(form)
+  if (asked === undefined) throw new Error('not a form')
+  expect(asked.fields.map(f => [f.key, f.title, f.type, f.required, f.other])).toEqual([
+    ['name', 'name', 'text', true, false],
+    ['ok', 'Use it?', 'yesno', false, false],
+    ['port', 'port', 'text', false, false],
+    ['kind', 'kind', 'choice', false, false],
+  ])
+  expect(contentOf(asked, { name: 'x', ok: false, port: '8080', kind: 'b', extra: 'no' })).toEqual({ name: 'x', ok: false, port: 8080, kind: 'b' })
+  expect(contentOf(asked, { port: 'not a number', kind: 'c' })).toEqual({})
+  expect(questionOf({ mode: 'url', url: 'https://example.test/' })).toBe(undefined)
+  expect(questionOf({})).toBe(undefined)
+})
+
+test('5.0 F4: the captured edit, subagent and command become rows, a diff and an ask that shows it', () => {
+  const s = newState()
+  s.root = 'session-1'
+  const events = samples.updates.flatMap(u => mapUpdate(s, u))
+  const tools = events.flatMap(e => (e.kind === 'tool' ? [e] : []))
+  const edit = tools.filter(e => e.id === 'call-2').at(-1)
+  expect(edit?.title).toBe('Edit note.txt')
+  expect(edit?.changes).toEqual([{ path: 'C:\\work\\demo\\note.txt', before: 'hello world\nsecond line', after: 'goodbye world\nsecond line' }])
+  const bash = tools.filter(e => e.title === 'echo done').at(-1)
+  expect([bash?.toolKind, bash?.status, bash?.detail]).toEqual(['execute', 'completed', 'done'])
+  // The subagent has one card (then moved under its call) that ends done, its prompt and its answer as its own text.
+  expect(events.flatMap(e => (e.kind === 'child' ? [[e.id, e.parentTool, e.state]] : []))).toEqual([
+    ['subagent-1', undefined, 'running'],
+    ['subagent-1', expect.any(String), 'running'],
+    ['subagent-1', expect.any(String), 'done'],
+  ])
+  expect(events.flatMap(e => (e.kind === 'text' && e.child !== undefined ? [e.role] : []))).toEqual(['user', 'agent'])
+  // A permission request after the call was announced shows the diff it carries.
+  const ask = askOf(samples.permission, s)
+  expect([ask.title, ask.toolKind, ask.detail, ask.changes, ask.options.map(o => o.kind)]).toEqual([
+    'Edit note.txt',
+    'edit',
+    undefined,
+    [{ path: 'C:\\work\\demo\\note.txt', before: 'hello', after: 'goodbye' }],
+    ['allow_once', 'reject_once'],
+  ])
+})
+
+test('5.0 F4: each plan update is the whole task list; a subagent keeps its own', () => {
+  const s = newState()
+  s.root = 'session-2'
+  const plans = samples.plan.flatMap(u => mapUpdate(s, u))
+  expect(plans.at(-1)).toEqual({ kind: 'plan', entries: [{ text: 'Read', status: 'completed' }, { text: 'Report', status: 'pending' }] })
+  expect(mapUpdate(s, note('kid9', { sessionUpdate: 'plan', entries: [{ content: 'Mine', status: 'pending' }] })).some(e => e.kind === 'plan')).toBe(false)
+  expect(mapUpdate(s, note('session-2', { sessionUpdate: 'plan', entries: [{ content: '', status: 'x' }, { content: 'a', status: 'odd' }, 7] }))).toEqual([{ kind: 'plan', entries: [{ text: 'a', status: 'pending' }] }])
+})
+
+test('5.0 E9: tool servers go only to an agent that takes HTTP ones, with their headers as a list', () => {
+  const spec = [{ name: 'obsidian', url: 'http://127.0.0.1:4000/mcp', headers: { Authorization: 'Bearer t' } }]
+  expect(mcpOf({ agentCapabilities: { mcpCapabilities: { http: true } } }, spec)).toEqual([{ type: 'http', name: 'obsidian', url: 'http://127.0.0.1:4000/mcp', headers: [{ name: 'Authorization', value: 'Bearer t' }] }])
+  expect(mcpOf({ agentCapabilities: {} }, spec)).toEqual([])
+  expect(mcpOf({ agentCapabilities: { mcpCapabilities: { http: true } } }, undefined)).toEqual([])
 })
 
 const problemOf = (r: { problem: string } | { blocks: unknown[] }): string => ('problem' in r ? r.problem : '')
@@ -890,6 +993,9 @@ test('S1: an agent may not write in a .obsidian folder or under a folder it is b
   expect(writeBlocked('E:/Vault/.obsidian./plugins/x/data.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/.obsidian . /a', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/.config../a', [vaultConfig], true)).toBe(true)
+  // and the folder's own data stream, which also makes a folder that is not there yet
+  expect(writeBlocked('E:/Vault/.obsidian::$INDEX_ALLOCATION/a.json', [], true)).toBe(true)
+  expect(writeBlocked('E:/Vault/_lean:$I30:$INDEX_ALLOCATION/browser.md', ['E:/Vault/_lean'], true)).toBe(true)
   expect(writeBlocked('E:/Vault/OBSIDI~1/a.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/obsidi~12/a.json', [], true)).toBe(true)
   expect(writeBlocked('E:/Vault/notes/a~b.md', [], true)).toBe(false)
@@ -913,4 +1019,16 @@ test('S1: elsewhere a program is started by its name or full path, still without
   expect(await launchFor(' /usr/bin/agent ', [], host)).toEqual({ file: '/usr/bin/agent', args: [] })
   expect(problemText(await launchFor('./agent', [], host)).includes('relative path')).toBe(true)
   expect(problemText(await launchFor('a"b', [], host)).includes('no usable command')).toBe(true)
+})
+
+test('agent version: taken from the start-of-session message only, and only when it looks like one', () => {
+  const init = (v: unknown, subtype = 'init', type = 'system'): unknown => ({ sessionId: 's', message: { type, subtype, claude_code_version: v, cwd: 'x' } })
+  expect(claudeCodeOf(init('2.1.301'))).toBe('2.1.301')
+  expect(claudeCodeOf(init('2.2.0-beta.1'))).toBe('2.2.0-beta.1')
+  expect(claudeCodeOf(init('2.1.301', 'status'))).toBeUndefined()
+  expect(claudeCodeOf(init('2.1.301', 'init', 'assistant'))).toBeUndefined()
+  expect(claudeCodeOf(init('<img src=x>'))).toBeUndefined()
+  expect(claudeCodeOf(init(2))).toBeUndefined()
+  expect(claudeCodeOf(init(''))).toBeUndefined()
+  expect(claudeCodeOf(undefined)).toBeUndefined()
 })

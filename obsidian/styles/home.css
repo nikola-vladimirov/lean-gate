@@ -1,0 +1,410 @@
+/* The pane with tabs (view type lean-gate-home). Classes start with lg-. Colours are Obsidian's own variables, so light and dark
+   themes both work. The question windows of the pane use a few of these classes too. */
+
+.workspace-leaf-content .view-content.lg-home {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.lg-bar {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 4px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.lg-tabs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0;
+  min-width: 0;
+}
+
+.lg-home .lg-tab {
+  height: auto;
+  padding: 4px 5px;
+  font-size: var(--font-ui-smaller);
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.lg-home .lg-tab {
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+}
+
+.lg-home .lg-tab:hover {
+  color: var(--text-normal);
+}
+
+.lg-home .lg-tab.is-on {
+  border-bottom-color: var(--interactive-accent);
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+}
+
+.lg-home .lg-refresh {
+  flex: none;
+  margin-bottom: 2px;
+}
+
+.lg-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px 32px;
+}
+
+.lg-part + .lg-part {
+  margin-top: 18px;
+}
+
+.lg-part.lg-empty {
+  display: none;
+}
+
+.lg-home .lg-part-title {
+  margin: 0 0 6px;
+  font-size: var(--font-ui-medium);
+}
+
+.lg-home h4 {
+  margin: 16px 0 4px;
+  font-size: var(--font-ui-small);
+}
+
+.lg-muted {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lg-strong {
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.lg-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.lg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.lg-items {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+
+.lg-item {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+  overflow-wrap: anywhere;
+}
+
+.lg-item:last-child {
+  border-bottom: 0;
+}
+
+.lg-item.lg-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.lg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/* A name that opens something: a button that reads as a link, with the focus ring kept. */
+.lg-home .lg-link {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--link-color);
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.lg-home .lg-link:hover {
+  color: var(--link-color-hover);
+  text-decoration: underline;
+}
+
+.lg-home button:focus-visible,
+.lg-home input:focus-visible,
+.lg-home select:focus-visible,
+.lg-home textarea:focus-visible,
+.lg-home summary:focus-visible,
+.lg-home pre:focus-visible,
+.lg-home .checkbox-container:focus-visible,
+.lg-home .lg-panel:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.lg-chip {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.lg-chip.is-warn {
+  border-color: var(--text-warning);
+  color: var(--text-warning);
+}
+
+.lg-chip.is-bad {
+  border-color: var(--text-error);
+  color: var(--text-error);
+}
+
+.lg-chip.is-good {
+  border-color: var(--text-success);
+  color: var(--text-success);
+}
+
+/* What waits, on the Home tab and on the ribbon icon. */
+.lg-count,
+.lg-ribbon-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: var(--font-ui-smaller);
+  line-height: 16px;
+  text-align: center;
+}
+
+.lg-count {
+  display: inline-block;
+  margin-left: 3px;
+}
+
+.lg-ribbon {
+  position: relative;
+}
+
+.lg-ribbon-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  pointer-events: none;
+}
+
+.lg-why {
+  margin-top: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lg-code {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 16em;
+  margin: 6px 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary-alt);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lg-area {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0;
+  resize: vertical;
+}
+
+.lg-code-area {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-card {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+
+.lg-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 4px 0;
+}
+
+.lg-facts dt {
+  color: var(--text-muted);
+}
+
+.lg-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lg-section {
+  margin: 4px 0;
+}
+
+.lg-section > summary {
+  padding: 4px 0;
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.lg-section-body {
+  padding-left: 6px;
+}
+
+.lg-home .lg-search {
+  width: 100%;
+  margin: 8px 0;
+}
+
+/* Settings rows: in a narrow sidebar the control goes under its words. */
+.lg-home .setting-item {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.lg-home .setting-item-info {
+  flex: 1 1 14em;
+  min-width: 0;
+  margin-right: 0;
+}
+
+.lg-home .setting-item-control {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.lg-home .setting-item-control input,
+.lg-home .setting-item-control select {
+  max-width: 100%;
+}
+
+/* Paths and commands are long: their fields take the room there is. */
+.lg-home .setting-item-control input[type='text'] {
+  width: 22em;
+}
+
+/* The five kinds of work read the same at every width: the name, then on the line under who, how hard and how many, each at
+   one width for all five. */
+.lg-home .lg-role .setting-item-control {
+  flex-basis: 100%;
+}
+
+/* In rem, so the list and the empty place of a helper outside Claude are as wide whatever their own text size. */
+.lg-home .lg-role .setting-item-control .lg-who {
+  width: 11.5rem;
+}
+
+.lg-home .lg-role .setting-item-control .lg-effort {
+  width: 8.5rem;
+}
+
+.lg-home .lg-rule .setting-item-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+}
+
+/* A command and its Copy button on one line, with room between; it wraps only when it is wider than the pane. */
+.lg-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 2px;
+}
+
+.lg-command code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.lg-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-home .lg-cap input {
+  width: 5em;
+}
+
+.lg-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lg-add input {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+
+.lg-add .lg-actions {
+  margin-top: 0;
+}
+
+.lg-add .lg-error,
+.lg-home .setting-item > .lg-failed {
+  flex-basis: 100%;
+}
+
+.lg-form {
+  margin-top: 6px;
+}

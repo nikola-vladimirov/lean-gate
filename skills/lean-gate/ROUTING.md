@@ -4,7 +4,7 @@ Before any task starts, decide two things and write them in one line in the repl
 
 ## 1. Model routing
 
-The gate (the panel settings) outranks this table. Its Model routing (read, code, complex, review, plan: model, effort, agent cap) and its rules are the routing; the table below only fills what the gate does not set.
+The gate (its settings) outranks this table. Its choices (read, code, complex, review, plan: model, effort, agent cap) and its rules are the routing; the table below only fills what the gate does not set.
 
 | Job | Route |
 |---|---|

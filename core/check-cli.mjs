@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { boardAppend, cardFiles, Refusal } from './board-cmd.mjs'
 import { findExecutable, isFile, launcher, searchPath, standard } from './phpcs-cli.mjs'
+import { credentialsFolderOf, notChecked } from './shell-helpers.mjs'
 
 const ID = /^[A-Za-z0-9._-]+$/
 
@@ -60,10 +61,14 @@ const sniffedThree = out => {
 export async function checkGate(id, given, tools = realTools()) {
   if (id === '') throw new Refusal('check gate: give the card id')
   if (!ID.test(id)) throw new Refusal('check gate: card id is letters, digits, . _ - (like T3)')
-  // The card's list is tab-separated; a path with a space stays one path.
-  const files = given.length > 0 ? given : cardFiles(id).split('\t').filter(f => f !== '')
+  // The card's list is tab-separated; a path with a space stays one path. A file in a Credentials folder is not opened.
+  const listed = given.length > 0 ? given : cardFiles(id).split('\t').filter(f => f !== '')
+  const held = listed.map(f => credentialsFolderOf(f))
+  const left = notChecked(held)
+  if (left !== '') console.log(left)
+  const files = listed.filter((_, i) => held[i] === undefined)
   if (files.length === 0) {
-    console.log(`gate ${id}: no files recorded (board files ${id} <paths>), nothing checked`)
+    console.log(`gate ${id}: ${listed.length > 0 ? '' : `no files recorded (board files ${id} <paths>), `}nothing checked`)
     return 0
   }
   let msgs = ''

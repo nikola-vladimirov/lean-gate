@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { PRESETS } from './agents'
 import type { Chat, ChatAgent } from './chat-types'
-import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, MAX_UNSENT, capOf, configOf, configWords, gated, keyId, mergeImported, nextPreferred, noteSent, noteUnsent, poolName, prefKey, readChat, readLimits, withCap, withConfig, withoutConfig } from './host-parts'
+import { ANSWER_CHARS, CONFIG_VALUE_CHARS, KEY_CHARS, MAX_AGENTS, MAX_OWN, MAX_UNSENT, capOf, configOf, configWords, endedNote, gated, keyId, mergeImported, nextPreferred, noted, noteSent, noteUnsent, poolName, prefKey, readChat, readLimits, sideRequest, withCap, withConfig, withinFolder, withoutConfig } from './host-parts'
 
 const NOTHING = readChat(undefined, 'D:/records')
 const two = (n: number): string => String(n).padStart(2, '0')
@@ -373,17 +373,76 @@ test('host: every turn of a gated chat passes the check first, and a refused tur
 
 test('unsent sessions: kept once, newest MAX_UNSENT, dropped at their first turn, read back from data.json', () => {
   const u: string[] = []
-  noteUnsent(u, 's1')
-  noteUnsent(u, 's1')
-  noteUnsent(u, '')
+  noteUnsent(u, 'opencode', 's1')
+  noteUnsent(u, 'opencode', 's1')
+  noteUnsent(u, 'opencode', '')
+  noteUnsent(u, 'claude-code', 'c1')
   expect(u).toEqual(['s1'])
   expect(noteSent(u, 's2')).toBe(false)
   expect(noteSent(u, 's1')).toBe(true)
   expect(u).toEqual([])
-  for (let i = 0; i < MAX_UNSENT + 3; i++) noteUnsent(u, `s${i}`)
+  for (let i = 0; i < MAX_UNSENT + 3; i++) noteUnsent(u, 'opencode', `s${i}`)
   expect(u.length).toBe(MAX_UNSENT)
   expect(u[0]).toBe('s3')
   expect(readChat({ unsent: ['a', '', 'b'] }, 'x').data.unsent).toEqual(['a', 'b'])
   expect(readChat({ unsent: 'junk' }, 'x').data.unsent).toEqual([])
   expect(readChat({ unsent: ['a', 5] }, 'x').data.unsent).toEqual([])
+})
+
+test('host: what a chat was not told goes in front of its next prompt, and stays when the send is refused', async () => {
+  const sent: string[] = []
+  let fail = false
+  const inner: Chat = {
+    sessionId: 's1',
+    caps: { images: true, load: true, list: false, subagents: false, quota: false },
+    send: async text => {
+      if (fail) throw new Error('A turn is already running. Stop it first.')
+      sent.push(text)
+    },
+    answer: () => undefined,
+    answerQuestion: () => undefined,
+    setMode: async () => undefined,
+    setConfig: async () => undefined,
+    refreshQuota: async () => undefined,
+    stop: async () => undefined,
+    close: () => undefined,
+    on: () => () => undefined,
+  }
+  let waiting = ['note one', 'note two']
+  const chat = noted(inner, () => waiting.splice(0), lines => { waiting = [...lines, ...waiting] })
+  fail = true
+  let refused = ''
+  await chat.send('hello').catch((e: unknown) => { refused = e instanceof Error ? e.message : '' })
+  expect(refused).toBe('A turn is already running. Stop it first.')
+  expect(waiting).toEqual(['note one', 'note two'])
+  fail = false
+  await chat.send('hello')
+  await chat.send('again')
+  expect(sent).toEqual(['note one\nnote two\n\nhello', 'again'])
+})
+
+test('host: a side session needs a title and a prompt, and its title is one short line', () => {
+  expect(sideRequest({ title: ' Fix\n the tests ', prompt: 'do it' })).toEqual({ title: 'Fix the tests', prompt: 'do it' })
+  expect(sideRequest({ title: 't', prompt: 'p', cwd: '  ' })).toEqual({ title: 't', prompt: 'p' })
+  expect(sideRequest({ title: 't', prompt: 'p', cwd: 'E:/x' })).toEqual({ title: 't', prompt: 'p', cwd: 'E:/x' })
+  for (const bad of [{ prompt: 'p' }, { title: ' ', prompt: 'p' }, { title: 't', prompt: ' ' }, { title: 't', prompt: 5 }, { title: 't', prompt: 'x'.repeat(50_001) }, { title: 't', prompt: 'p', cwd: 7 }]) {
+    let refused = false
+    try {
+      sideRequest(bad)
+    } catch {
+      refused = true
+    }
+    expect(refused).toBe(true)
+  }
+  expect(endedNote('Fix the tests', 'k2')).toBe('The side session "Fix the tests" ended its first turn. read_session with key k2 gives its answer.')
+})
+
+test('host: a side folder is the asking chat\'s folder or below it, never beside it', () => {
+  expect(withinFolder('E:\\work\\app', 'E:\\work\\app', true)).toBe(true)
+  expect(withinFolder('E:\\work\\app', 'e:/work/app/sub/', true)).toBe(true)
+  expect(withinFolder('E:\\work\\app', 'E:\\work\\app2', true)).toBe(false)
+  expect(withinFolder('E:\\work\\app', 'E:\\work', true)).toBe(false)
+  expect(withinFolder('C:\\', 'C:\\Users', true)).toBe(true)
+  expect(withinFolder('/', '/tmp', false)).toBe(true)
+  expect(withinFolder('/a/B', '/a/b/c', false)).toBe(false)
 })

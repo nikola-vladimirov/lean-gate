@@ -2,6 +2,7 @@
 // and the web page's request guards. Files, terminal and sockets live in settings-cli.mjs.
 /* eslint-disable security/detect-object-injection -- keys come from the field table or the DYNAMIC pattern, never raw input */
 
+import { GRILL_WHEN, PONYTAIL_LEVELS, workStyle } from './leanfile.js'
 import { MODE_NAME, modeNames } from './modes.js'
 import { REVIEW_MODES } from './release.js'
 import { DEFAULT_LEVELS, LEVELS, RULES } from './rules.js'
@@ -29,7 +30,7 @@ const GO_MODEL = /^opencode-go\/[\w.-]{1,60}$/
 
 // Only keys with a simple type are here; the rest of the manual's keys have a CLI command or are hand-edited.
 export const FIELDS: Field[] = [
-  field('mode', 'mode', 'Master level', 'warn', oneOf(LEVELS)),
+  field('mode', 'mode', 'Master level', 'block', oneOf(LEVELS)),
   field('mode-presets', 'default_mode', 'Default mode', '', {
     kind: 'text', what: 'a mode name, or empty for none', empty: 'unset',
     ok: (text, json) => MODE_NAME.test(text) && (json === undefined || modeNames(json.modes).includes(text)),
@@ -44,9 +45,9 @@ export const FIELDS: Field[] = [
   flag('helpers', 'helpers.context_nudge', 'Context nudge', true),
   flag('helpers', 'helpers.guard_hints', 'Guard hints', true),
   flag('helpers', 'helpers.session_drafts', 'Session drafts', true),
-  flag('ponytail', 'helpers.ponytail', 'Ponytail', true),
-  flag('settings', 'panel', 'Claude app pill and panel (retired in 4.0)', false),
-  field('settings', 'panel_start', 'How the panel opens', 'closed', oneOf(['details', 'compact', 'closed'])),
+  field('ponytail', 'ponytail.level', 'Ponytail: how short to build', 'full', oneOf(PONYTAIL_LEVELS)),
+  field('grill', 'grill.when', 'Grilling: when to ask first', 'fuzzy', oneOf(GRILL_WHEN)),
+  flag('grill', 'grill.docs', 'Grilling: answers into the plan and glossary', true),
   field('settings', 'scope', 'Folders the session rules judge', 'projects', oneOf(['projects', 'everywhere'])),
   flag('settings', 'quiet', 'Warnings without a pop-up', false),
   flag('memory', 'auto_memory', 'Claude records project memory by itself', false),
@@ -58,16 +59,14 @@ export const FIELDS: Field[] = [
 export const LINES: Record<string, string> = {
   context: 'the meter counts against context_limit (Work tab)',
   advanced: 'the --advanced flag here, the switch on the web page',
-  hide: 'Claude Code panel only',
   'state-age': 'lean-gate setup status',
   tests: 'lean-gate checks fast',
-  'review-due': 'lean-gate release review-plan',
   'setup-needed': 'lean-gate setup status',
   'next-action': 'lean-gate setup status',
   migration: 'lean-gate migrate',
   'mode-presets': 'lean-gate mode list (use, edit, reset)',
   delegation: 'lean-gate mode scope',
-  models: 'lean-gate scan status',
+  models: 'lean-gate scan status (lean-gate scan asks the installed tools)',
   routing: 'lean-gate mode edit <name> <role>=<model:effort>',
   settings: 'lean-gate sync status',
   registry: 'lean-gate setup status',
@@ -76,13 +75,11 @@ export const LINES: Record<string, string> = {
   board: 'lean-gate board',
   tracker: 'lean-gate setup --tracker <preset>',
   'review-scope': 'lean-gate review-scope',
-  'walk-test': 'Claude Code panel only (the Walk test button)',
   'memory-import': 'lean-gate memory inbox',
   'rule-levels': 'lean-gate rules show; add one with lean-gate settings set rules.<id> <off|warn|block>',
   'rule-layers': 'lean-gate rules build',
   stats: 'lean-gate stats 7',
   violations: 'lean-gate stats 7',
-  'rule-builder': 'lean-gate rules show (rules are built in the Claude Code panel)',
   'custom-rules': 'lean-gate rules show',
   packs: 'lean-gate pack',
   wordpress: 'lean-gate audit perf',
@@ -166,6 +163,8 @@ const allowedOf = (f: Field): string =>
   f.kind === 'enum' ? f.values.join('|') : f.kind === 'bool' ? 'true|false' : f.kind === 'int' ? `${f.min}..${f.max}` : f.what
 
 function rawOf(json: Json, key: string): unknown {
+  // 5.0 E15: an old helpers.ponytail false reads as the level off until the level is set (migration rewrites it).
+  if (key === 'ponytail.level' && obj(json.ponytail).level === undefined && obj(json.helpers).ponytail === false) return 'off'
   const dot = key.indexOf('.')
   if (dot === -1) return has(json, key) ? json[key] : undefined
   const inner = obj(json[key.slice(0, dot)])
@@ -195,6 +194,35 @@ export function lookup(json: Json, key: string): Row | undefined {
   const f = fieldFor(key, json)
   return f === undefined ? undefined : row(f, json)
 }
+
+// ---- Ponytail (5.0 E15): the level of a session. scripts/ponytail.mjs writes it per session; the gate reads the same.
+
+// The level a session starts with: ponytail.level (workStyle), unless the project's .lean-gate.json turns ponytail off (or on).
+export function ponytailLevel(owner: Json, project: Json = {}): string {
+  const level: string = workStyle(owner).ponytail
+  if (project.ponytail === false) return 'off'
+  return project.ponytail === true && level === 'off' ? 'full' : level
+}
+
+// The session's state file: `full` (from the setting at its start) or `pick:lite` (picked there).
+export function ponytailState(text: string | undefined): { level: string; picked: boolean } | undefined {
+  const m = /^(pick:)?(off|lite|full|ultra)\s*$/.exec(text ?? '')
+  return m === null ? undefined : { level: String(m[2]), picked: m[1] !== undefined }
+}
+
+// The level a prompt picks: `/ponytail <level>` (or `/lean-gate:ponytail`), a bare one (on again when off), "stop ponytail"
+// or "normal mode" as the whole prompt; undefined when it picks nothing.
+export function ponytailPick(prompt: string, now: string, start: string): string | undefined {
+  const said = prompt.trim().toLowerCase().replace(/[.!?\s]+$/, '')
+  if (said === 'stop ponytail' || said === 'normal mode') return 'off'
+  const m = /^\/(?:lean-gate:)?ponytail(?:\s+(\S+))?(?:\s|$)/.exec(said)
+  if (m === null) return undefined
+  if (m[1] === undefined) return now !== 'off' ? undefined : start !== 'off' ? start : 'full'
+  return (PONYTAIL_LEVELS as readonly string[]).includes(m[1]) ? m[1] : undefined
+}
+
+// The separate ponytail plugin switched on in Claude's settings.json: lean-gate's own ponytail then stays quiet.
+export const ponytailPlugin = (settingsJson: string | undefined): boolean => /"ponytail@[a-z-]*"\s*:\s*true/.test(settingsJson ?? '')
 
 export type ViewItem = { id: string; label: string; advanced: boolean; rows: Row[]; line: string }
 export type ViewTab = { id: string; title: string; items: ViewItem[] }

@@ -7,7 +7,8 @@ import * as Walk from './dist/relwalk.js'
 import { parseLayer } from './dist/rules.js'
 import { findProgram } from './delegate-cli.mjs'
 import { findExecutable, searchPath } from './phpcs-cli.mjs'
-import { appendLines, byteCompare, dataDir, die, findBash, git, pluginRoot } from './shell-helpers.mjs'
+import { appendLines, byteCompare, credentialsFolderOf, dataDir, die, findBash, git, notChecked, pluginRoot, projectRegistry } from './shell-helpers.mjs'
+import { globalWithLean } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -89,7 +90,9 @@ function releaseContext(rootOption) {
   const custom = commands !== null && typeof commands === 'object' && !Array.isArray(commands)
     ? Object.keys(commands)
     : []
-  const reviewMode = Rel.isReviewMode(global.review_mode) ? global.review_mode : 'main+second'
+  // release_commands stays in lean-gate.json; review_mode is read `_lean/` first.
+  const { review_mode: mode } = globalWithLean(global, root)
+  const reviewMode = Rel.isReviewMode(mode) ? mode : 'main+second'
   const agents = read(join(root, 'AGENTS.md')) ?? ''
   return { root, claudeDir, custom, reviewMode, agents }
 }
@@ -202,27 +205,17 @@ function releaseRequires(context, targetName) {
     console.log('requires: none')
     return
   }
-  let registry = []
-  try {
-    const parsed = JSON.parse(read(join(context.claudeDir, 'lean-projects.json')) ?? '[]')
-    if (Array.isArray(parsed)) registry = parsed
-  } catch {
-    registry = []
-  }
+  const registry = projectRegistry(context.root).projects
   let bad = false
   for (const requirement of target.requires) {
     const wanted = requirement.project.toLowerCase()
-    const entry = registry.find(item => {
-      if (item === null || typeof item !== 'object') return false
-      const aliases = Array.isArray(item.aliases) ? item.aliases : []
-      return [item.name, ...aliases].some(name => typeof name === 'string' && name.toLowerCase() === wanted)
-    })
+    const entry = registry.find(item => [item.name, ...item.aliases].some(name => name.toLowerCase() === wanted))
     if (entry === undefined) {
-      console.log(`unknown ${requirement.project}: not in ~/.claude/lean-projects.json`)
+      console.log(`unknown ${requirement.project}: not a registered project (PROJECTS.md or ~/.claude/lean-projects.json)`)
       bad = true
       continue
     }
-    const folder = slash(typeof entry.path === 'string' ? entry.path : '')
+    const folder = slash(entry.path)
     let have = versionsIn(folder)[0]?.version
     if (have === undefined) {
       try {
@@ -494,6 +487,15 @@ function changedSince(version, root) {
     .sort(byteCompare)
 }
 
+// The files a check or a review may open: none in a folder named Credentials. The folders left out are named, so their code is
+// not taken as checked.
+function openable(files, root) {
+  const held = files.map(name => credentialsFolderOf(name, root))
+  const left = notChecked(held)
+  if (left !== '') console.log(left)
+  return files.filter((_, i) => held[i] === undefined)
+}
+
 // The GitHub CLI. LEAN_GH names another program, as LEAN_CLAUDE does for `start`: the environment is the person's, never a repo's.
 const ghProgram = () => process.env.LEAN_GH || 'gh'
 
@@ -530,10 +532,13 @@ function auditOutput(kind, files) {
     let end = start
     let size = 0
     while (end < files.length && (end === start || size + files[end].length + 1 <= 24000)) size += files[end++].length + 1
-    text += viaCliMerged(['audit', kind, ...files.slice(start, end)]).text
+    const part = viaCliMerged(['audit', kind, ...files.slice(start, end)]).text
+    // Without its closing count the audit did not run: no findings then is not a pass.
+    if (!/^(SECURITY AUDIT|SCAN): /m.test(part)) return { text: `${text}${part}`.trimEnd(), ran: false }
+    text += part
     start = end
   }
-  return text.replace(/\n+$/, '')
+  return { text: text.replace(/\n+$/, ''), ran: true }
 }
 
 // Runs one step; non-zero stops the walk.
@@ -567,7 +572,7 @@ async function releaseStep(step, version, target, ack, root, claudeDir) {
   if (step === 'review') {
     const head = Walk.firstLine(viaCli(['review-scope'], true, true).stdout)
     if (head !== '') process.stdout.write(head)
-    const changed = changedSince(version, root)
+    const changed = openable(changedSince(version, root), root)
     console.log(`Changed since ${lastTag(version, root)}: ${changed.length} file(s)`)
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-gate-review-'))
     try {
@@ -593,13 +598,17 @@ async function releaseStep(step, version, target, ack, root, claudeDir) {
       console.log(`${step}: skipped, no matching pack (D48: this scan is the wordpress pack's)`)
       return 0
     }
-    const files = changedSince(version, root).filter(name => /\.(php|js)$/.test(name))
+    const files = openable(changedSince(version, root).filter(name => /\.(php|js)$/.test(name)), root)
     if (files.length === 0) {
       console.log(`${step}: no PHP or JS changed since the last tag`)
       return 0
     }
-    const out = auditOutput(step.slice('audit-'.length), files)
+    const { text: out, ran } = auditOutput(step.slice('audit-'.length), files)
     process.stdout.write(Walk.lastLines(out, 30))
+    if (!ran && ack !== step) {
+      console.log(`${step}: the audit did not run (see above): settle that, or rerun with --ack ${step} to go on without it`)
+      return 1
+    }
     const count = Walk.findingCount(out)
     if (count > 0 && ack !== step) {
       console.log(`${step}: ${count} finding(s): record each in the findings file (fixed with its failing test, or skipped with a reason), then rerun with --ack ${step}`)
@@ -871,7 +880,7 @@ export async function runChecks(args) {
     ? parseLayer(agents, 'repo:AGENTS.md', 'repo').packs
     : commaList(options.packs)
   const names = parsed.positional.length > 0 ? parsed.positional : changedFiles(root)
-  const files = normalizedFiles(root, names)
+  const files = openable(normalizedFiles(root, names), root)
   const runs = Rel.checksFor(files, depth, packs)
   if (files.length === 0 || runs.length === 0) {
     console.log('checks: nothing to check')

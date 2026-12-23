@@ -103,6 +103,8 @@ test('P7: memory folders, the owner files, sign-in files and names a list file c
   expect(archiveSkip('x/_lean/careful.md')).toBe('owner')
   expect(archiveSkip('x/MACHINE.JSON')).toBe('owner')
   expect(archiveSkip('x/.credentials.json')).toBe('sign-in')
+  expect(archiveSkip('.claude.old/Credentials/a.txt')).toBe('sign-in')
+  expect(archiveSkip('x/my-credentials/a.txt')).toBeUndefined()
   expect(archiveSkip('-rf')).toBe('name')
   expect(archiveSkip('@other.tar')).toBe('name')
   expect(archiveSkip('p/\u0431.txt')).toBe('name')
@@ -112,7 +114,7 @@ test('P7: memory folders, the owner files, sign-in files and names a list file c
 })
 
 test('P7: the owner-only list is the gate\'s: by name anywhere, and anything under _lean', () => {
-  for (const p of ['C:/h/.claude/lean-gate.json', 'lean-projects.json', 'a/machine.json', 'x/setup-done', 'migrated-3.0', 'E:/ws/_lean/health.md', 'a\\_LEAN\\b', 'lean-gate.json.', 'lean-gate.json::$DATA']) expect(isOwnerFile(p)).toBe(true)
+  for (const p of ['C:/h/.claude/lean-gate.json', 'lean-projects.json', 'a/lean-good.json', 'a/machine.json', 'x/setup-done', 'migrated-3.0', 'E:/ws/_lean/health.md', 'a\\_LEAN\\b', 'lean-gate.json.', 'lean-gate.json::$DATA']) expect(isOwnerFile(p)).toBe(true)
   for (const p of ['C:/h/.claude/settings.json', 'lean-gate.json.bak-2026', 'x/lean-lean/a.md', 'machine.json.txt']) expect(isOwnerFile(p)).toBe(false)
 })
 
@@ -286,6 +288,19 @@ test('P7: Health on the 2026-12-16 home finds every issue that was fixed by hand
   expect(by['skills-everywhere']?.title).toContain('WordPress: 2, Bricks: 1')
   expect(by['old-plugin-versions']?.lines.join(' ')).toContain('Left in place: 2 files')
   expect(by['old-claude-copy']?.title).toContain('.claude.old-20261214-1151')
+})
+
+test('P7: a size that was not read in time says "at least", and nothing counted yet is never shown as nothing', () => {
+  const part = { ...SUMMARY, partial: true }
+  const none = { files: 0, bytes: 0, groups: 0, examples: [], left: 0, partial: true }
+  const got = findings({ ...CLEAN, storage: { 'old-transcripts': part, 'old-snapshots': none, 'old-claude-copy': { ...none, examples: ['.claude.old-x'] } } })
+  expect(got.map(f => f.title)).toEqual([
+    'Old chat logs: at least 12 files (3 MB) not touched for 30 days',
+    'Old undo snapshots: not read in full in the time Health has',
+    'A copy of the Claude folder (.claude.old-x): not read in full in the time Health has',
+  ])
+  expect(got.every(f => f.lines.join(' ').includes('Not all of it was read in time.'))).toBe(true)
+  expect(findings({ ...CLEAN, storage: { 'old-snapshots': { ...none, partial: false } } })).toEqual([])
 })
 
 test('P7: every Fix that Health runs leaves a backup place and never writes an owner-only file; the owner\'s are printed', () => {

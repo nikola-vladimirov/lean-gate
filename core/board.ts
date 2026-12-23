@@ -6,7 +6,6 @@ import { joinPath } from './modes.js'
 import { parents } from './rules.js'
 
 export type BoardLine = { at: string; who: string; verb: string; id: string; text: string }
-export const VERBS = ['add', 'move', 'note', 'run', 'verdict'] as const
 export const VERDICTS = ['accepted', 'fixed', 'redone'] as const
 export type Verdict = (typeof VERDICTS)[number]
 export const isVerdict = (v: unknown): v is Verdict => typeof v === 'string' && (VERDICTS as readonly string[]).includes(v)

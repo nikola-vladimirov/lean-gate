@@ -17,6 +17,7 @@ import * as B from './dist/board.js'
 import * as D from './dist/delegate.js'
 import { boardAppend, boardFile, Refusal } from './board-cmd.mjs'
 import { byteCompare, claudeDir, createIfMissing, dataDir, editFile, git, homeDir, isFile, pluginRoot, readText, slash, tok } from './shell-helpers.mjs'
+import { globalWithLean } from './vault-cli.mjs'
 
 const CLI = `${pluginRoot}/core/cli.mjs`
 const SECOND = 1000
@@ -61,23 +62,25 @@ function loadCfg(cwd, io) {
   return { text, refused, get: key => D.cfgGet(text, key) }
 }
 
-// The global config (~/.claude/lean-gate.json, or under CLAUDE_CONFIG_DIR): the only place that says which program runs, whether it
-// may act unasked and whether OpenCode is let in, so a repo's project file cannot. A file that is not a JSON object reads as empty.
-function readGlobal() {
+// The owner's config: `_lean/` first, then ~/.claude/lean-gate.json (or under CLAUDE_CONFIG_DIR). The only place that says which
+// program runs, whether it may act unasked (both only in lean-gate.json) and whether OpenCode is let in, so a repo's project file
+// cannot. A file that is not a JSON object reads as empty.
+function readGlobal(cwd = process.cwd()) {
   const text = readText(`${claudeDir()}/lean-gate.json`)
-  if (text === undefined) return {}
+  let global = {}
   try {
-    return D.asConfig(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text))
+    if (text !== undefined) global = D.asConfig(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text))
   } catch {
-    return {}
+    // broken: read as empty
   }
+  return globalWithLean(global, cwd)
 }
 
 export const machineFile = () => `${claudeDir()}/lean-gate/machine.json`
-export const goModel = () => D.goModel(readGlobal())
+export const goModel = cwd => D.goModel(readGlobal(cwd))
 export const runnerAuto = () => D.runnerAutoOf(readGlobal())
 export const opencodeUnconfined = () => D.opencodeUnconfinedOf(readGlobal())
-export const tierModel = (tier, cwd = process.cwd()) => D.tierModel(tier, loadCfg(cwd, silentIo(cwd)).get('opencode_model'), goModel())
+export const tierModel = (tier, cwd = process.cwd()) => D.tierModel(tier, loadCfg(cwd, silentIo(cwd)).get('opencode_model'), goModel(cwd))
 
 const silentIo = cwd => ({ ...consoleIo(cwd), err: () => {} })
 
@@ -508,17 +511,18 @@ async function run(args, io) {
     // A tier is the gate's routing speaking: it uses OpenCode whatever this project chose.
     let chain
     let models
+    const go = goModel(io.cwd)
     if (third === '') {
       chain = chainOf(cfg, io)
-      models = [D.tierModel('', cfg.get('opencode_model'), goModel())]
+      models = [D.tierModel('', cfg.get('opencode_model'), go)]
     } else if (third === 'free') {
       chain = ['opencode']
-      models = [D.tierModel('free', cfg.get('opencode_model'), goModel())]
+      models = [D.tierModel('free', cfg.get('opencode_model'), go)]
     } else {
-      if (goModel() === '') die('delegate run: OpenCode Go is off (turn it on in the panel, Workflow and limits, or use free)')
+      if (go === '') die('delegate run: OpenCode Go is off: use free, or file it with lean-gate request add (the owner sets opencode_go in _lean/who-does-what.md)')
       // Go has 5-hour, weekly and monthly limits: a failed Go run tries the free model before handing the work back.
       chain = ['opencode']
-      models = [goModel(), D.tierModel('free', cfg.get('opencode_model'), goModel())]
+      models = [go, D.tierModel('free', cfg.get('opencode_model'), go)]
     }
     // A model of that tier for this run only, tried first (D58 picks one per kind of work); the tier's models stay the fallback.
     if (fourth !== '') {
@@ -601,7 +605,7 @@ function config(io) {
   const source = delegate !== '' ? `delegate=${delegate}` : runner !== '' ? `runner=${runner}` : 'no choice'
   io.out(`delegation: ${onOf(cfg) ? 'on' : 'off'} (from ${source})`)
   for (const kind of ['read', 'code', 'review']) if (cfg.get(`prefer.${kind}`) !== '') io.out(`prefer.${kind}: ${preferIds(cfg, kind, silentIo(io.cwd)).join(',')}`)
-  io.out(`OpenCode Go: ${goModel() || 'off'} (global; the panel's Workflow and limits switches it)`)
+  io.out(`OpenCode Go: ${goModel(io.cwd) || 'off'} (the owner's choice: opencode_go in _lean/who-does-what.md or lean-gate.json)`)
   return 0
 }
 
@@ -609,7 +613,7 @@ function set(args, io) {
   if (args.length !== 2) die('delegate set: give <key> <value>')
   const [key = '', value = ''] = args
   // the global file is read only for the one key that depends on it, as the shell read it
-  const problem = D.setProblem(key, value, key === 'opencode_model' && goModel() !== '')
+  const problem = D.setProblem(key, value, key === 'opencode_model' && goModel(io.cwd) !== '')
   if (problem !== undefined) die(problem)
   const file = join(io.cwd, D.DELEGATE_CFG)
   try {

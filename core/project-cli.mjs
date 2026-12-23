@@ -1,4 +1,6 @@
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: the files of the folder the command was run on, the settings and the registry */
 import * as fs from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { Buffer } from 'node:buffer'
@@ -11,9 +13,11 @@ import * as G from './dist/stages.js'
 import { hookRefs } from './dist/health.js'
 import { findRemote, modeNames } from './dist/modes.js'
 import { isPlaceholder, placeholderTitle } from './dist/placeholders.js'
+import * as R from './dist/projectsmd.js'
 import { PACK_NAME } from './dist/rules.js'
 import { twoReadCheck } from './dist/tworead.js'
-import { globalWithLean, leanShadow, sharedFor } from './vault-cli.mjs'
+import { projectRegistry } from './shell-helpers.mjs'
+import { globalWithLean, sharedFor, writeSettings } from './vault-cli.mjs'
 import { templateLine } from './templates-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
@@ -52,6 +56,7 @@ const USAGE = [
   'lean-gate project answer <id> <answer> [--path <folder>]',
   'lean-gate project links [--path <folder>] [--apply]',
   'lean-gate project list',
+  'lean-gate project unregister [--path <folder>] [--yes]',
 ]
 function usage(message) {
   if (message !== undefined) console.error(message)
@@ -102,12 +107,16 @@ async function gather(dir, paths) {
   for (const name of names.filter(n => /\.php$/i.test(n) && n !== 'wp-config.php').slice(0, 40)) {
     if (stat(join(dir, name))?.isFile()) files[name] = head(join(dir, name))
   }
+  // 5.0 E6: with a vault the registry is PROJECTS.md and the json entries with no row. A broken lean-projects.json is passed as it
+  // is, so setup names it.
+  const reg = projectRegistry(dir)
   return {
     dir,
     names,
     files,
     remote: await findRemote(read, dir),
-    registry: read(paths.registry),
+    registry: reg.vault === undefined || P.registryList(reg.raw) === undefined ? reg.raw : JSON.stringify(reg.projects),
+    ...(reg.vault === undefined ? {} : { vault: reg.vault }),
     // 4.0 P1: detection sees the settings as lean-gate reads them, `_lean/` first.
     global: globalWithLean(global, dir),
     rawGlobal: global,
@@ -135,6 +144,41 @@ function writeFile(file, text, backups) {
 
 const quote = s => (/^[\w@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, '\\$1')}"`)
 
+// PROJECTS.md with the folder registered: its retired row is active again, else a new row; the name stays as an alias.
+function addedRow(text, vault, dir, name) {
+  const there = R.projectRows(text, vault).some(r => r.path.toLowerCase() === dir.toLowerCase())
+  const next = there ? R.setStatus(text, vault, dir, 'active') : R.addProjectRow(text, { name, folder: R.folderCell(dir, vault), status: 'active' })
+  return R.addAliases(next, vault, dir, [name])
+}
+
+// 5.0 E6: takes a folder out of the registry: its row in PROJECTS.md is marked retired and its lean-projects.json entry goes (the
+// file backed up). Nothing is removed from the vault. Without --yes only the plan is shown.
+function unregister(dir, yes) {
+  const paths = claudePaths()
+  const reg = projectRegistry(dir)
+  const same = p => p.replace(/\\/g, '/').replace(/(.)\/+$/, '$1').toLowerCase() === dir.toLowerCase()
+  const list = P.registryList(reg.raw)
+  if (list === undefined) return fail('unregister: lean-projects.json is not a JSON list; fix it by hand first')
+  const left = list.filter(o => typeof o?.path !== 'string' || !same(o.path))
+  const row = reg.vault !== undefined && R.parseProjects(reg.text ?? '', reg.vault).some(p => same(p.path))
+  if (!row && left.length === list.length) {
+    console.log(`${dir} is not registered: nothing to change`)
+    return
+  }
+  console.log(yes ? 'lean-gate project unregister' : 'lean-gate project unregister (dry run: nothing is written)')
+  console.log(`folder: ${dir}`)
+  if (row) console.log(`will: set the Status of its row in ${reg.vault}/PROJECTS.md to retired`)
+  if (left.length !== list.length) console.log(`will: take its entry out of ${paths.registry} (a backup is kept)`)
+  if (!yes) {
+    console.log(`command: lean-gate project unregister --path ${quote(dir)} --yes`)
+    console.log(`unregistering is the owner's: run the command in a terminal, or file it with: lean-gate request add ${quote(`Unregister ${dir.split('/').pop()}`)} -- lean-gate project unregister --path ${quote(dir)} --yes`)
+    return
+  }
+  if (row) writeFile(`${reg.vault}/PROJECTS.md`, R.setStatus(reg.text, reg.vault, dir, `retired ${today()}`), paths.backups)
+  if (left.length !== list.length) writeFile(paths.registry, `${JSON.stringify(left, null, 2)}\n`, paths.backups)
+  console.log('unregistered')
+}
+
 // ---- 4.0 P6 (D45 to D50): what a project holds for lean-gate. The rules are pure, in core/projectfiles.ts.
 
 const lstat = file => {
@@ -157,16 +201,16 @@ function readPlain(file, max = 200000) {
   return st?.isFile() && st.size <= max ? fs.readFileSync(file, 'utf8') : undefined
 }
 // The first bytes of a file as text (a cut multi-byte letter at the end does not matter: only the first lines are read).
-function firstBytes(file, count) {
-  let fd
+async function firstBytes(file, count) {
+  let handle
   try {
-    fd = fs.openSync(file, 'r')
+    handle = await fsp.open(file, 'r')
     const buf = Buffer.alloc(count)
-    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, count, 0))
+    return buf.toString('utf8', 0, (await handle.read(buf, 0, count, 0)).bytesRead)
   } catch {
     return undefined
   } finally {
-    if (fd !== undefined) fs.closeSync(fd)
+    await handle?.close()
   }
 }
 // Text from a file or a setting, one line, no control characters: it goes to a terminal.
@@ -180,18 +224,21 @@ const entriesOf = root => dir => {
 }
 
 // D45: the Markdown files whose first line is <!-- needs-input -->: what still waits for the owner. At most 2000 files and 6 folders
-// deep, shallow files first; node_modules, .git, vendor, _lean and _templates are not read; a link is never followed. shortcut: only
-// the first 2 KB of a file are read, so a title below that falls back to the file name; read more when that happens in real notes.
-const SCAN_SKIP = new Set(['node_modules', '.git', 'vendor', '_lean', '_templates'])
+// deep, shallow files first; node_modules, .git, vendor, _lean, _templates and Credentials (lean-gate never opens a file there) are
+// not read; a link is never followed. shortcut: only the first 2 KB of a file are read, so a title below that falls back to the file
+// name; read more when that happens in real notes.
+const SCAN_SKIP = new Set(['node_modules', '.git', 'vendor', '_lean', '_templates', 'credentials'])
 const SCAN_FILES = 2000
 const SCAN_DEPTH = 6
 const SHOWN = 200
-function placeholdersIn(dir) {
+async function placeholdersIn(dir) {
   const walk = F.walkBounded(entriesOf(dir), { maxFiles: SCAN_FILES, maxDepth: SCAN_DEPTH, skipDir: n => SCAN_SKIP.has(n.toLowerCase()) })
+  const notes = walk.files.filter(f => /\.md$/i.test(f))
   const found = []
-  for (const rel of walk.files.filter(f => /\.md$/i.test(f))) {
-    const text = firstBytes(`${dir}/${rel}`, 2048)
-    if (text !== undefined && isPlaceholder(text)) found.push({ rel, title: placeholderTitle(rel, text) })
+  // 16 files at once: on a disk that has not read them lately this is several times faster than one by one.
+  for (let i = 0; i < notes.length; i += 16) {
+    const texts = await Promise.all(notes.slice(i, i + 16).map(async rel => ({ rel, text: await firstBytes(`${dir}/${rel}`, 2048) })))
+    for (const { rel, text } of texts) if (text !== undefined && isPlaceholder(text)) found.push({ rel, title: placeholderTitle(rel, text) })
   }
   return { found, walk }
 }
@@ -316,7 +363,7 @@ function skillsLine(s) {
   return `skills: the ${s.set} set: ${{ missing: 'not linked here (lean-gate project links)', linked: 'linked', 'other-link': '.claude/skills links somewhere else', folder: '.claude/skills is a real folder', file: '.claude/skills is a file' }[s.state]}`
 }
 
-function cardLines(dir, paths, facts, detection) {
+async function cardLines(dir, paths, facts, detection) {
   const out = [`type: ${detection.type}${detection.evidence.type ? ` (${detection.evidence.type})` : ''}`]
   const tpl = templateLine(dir, facts.files['AGENTS.md'])
   if (tpl !== undefined) out.push(tpl)
@@ -330,7 +377,7 @@ function cardLines(dir, paths, facts, detection) {
     const items = F.parseQuestions(q)
     out.push(`setup questions: ${items.filter(i => !i.done).length} open, ${items.filter(i => i.done).length} answered (${F.QUESTIONS})`)
   }
-  out.push(...waitingLines(placeholdersIn(dir)))
+  out.push(...waitingLines(await placeholdersIn(dir)))
   return out
 }
 
@@ -447,30 +494,35 @@ async function setup(dir, opts) {
     console.log('nothing to change: this folder is set up')
     return
   }
-  // A mode row for a folder whose modes live in `_lean/careful.md` goes there, by the owner's hand; nothing is half written.
-  // The plan is built on the merged view: only the keys it changes go onto the file as it is.
-  const changed = plan.global === undefined ? [] : Object.keys(plan.global).filter(k => JSON.stringify(plan.global[k]) !== JSON.stringify(facts.global[k]))
-  if (plan.global !== undefined) plan.global = { ...facts.rawGlobal, ...Object.fromEntries(changed.map(k => [k, plan.global[k]])) }
-  const shadow = plan.global === undefined ? undefined : leanShadow(dir, facts.rawGlobal, plan.global)
-  if (shadow !== undefined) {
-    console.error(`lean-gate project setup: ${shadow}`)
-    process.exitCode = 1
-    return
-  }
   if (!opts.yes) {
     const chosen = packs ?? P.detect(facts).packs
     const args = ['--path', quote(dir), '--mode', plan.mode, '--packs', chosen.length > 0 ? chosen.join(',') : 'none', ...(opts.name === undefined ? [] : ['--name', quote(opts.name)])]
     console.log(`command: lean-gate project setup ${args.join(' ')} --yes`)
-    console.log("registration is the owner's: run it yourself or press Register in the panel")
+    const title = quote(`Register ${(opts.name ?? P.detect(facts).name).trim()}`)
+    console.log(`registration is the owner's: run the command in a terminal, or file it with: lean-gate request add ${title} -- lean-gate project setup ${args.join(' ')} --yes`)
     return
   }
+  const wrote = (file, backup) => console.log(`wrote ${file}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)
+  // The settings first: a mode row for modes that live in `_lean/careful.md` goes there, and a broken file stops the setup with
+  // nothing written.
   if (plan.global !== undefined) {
-    const backup = writeFile(paths.globalFile, `${JSON.stringify(plan.global, null, 2)}\n`, paths.backups)
-    console.log(`wrote ${paths.globalFile}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)
+    let done
+    try {
+      done = writeSettings(dir, facts.rawGlobal, facts.global, plan.global)
+    } catch (error) {
+      console.error(`lean-gate project setup: ${error.message}`)
+      process.exitCode = 1
+      return
+    }
+    for (const file of done.files) console.log(`wrote ${file}`)
+    if (JSON.stringify(done.json) !== JSON.stringify(facts.rawGlobal)) wrote(paths.globalFile, writeFile(paths.globalFile, `${JSON.stringify(done.json, null, 2)}\n`, paths.backups))
   }
   if (plan.registry !== undefined) {
-    const backup = writeFile(paths.registry, `${JSON.stringify(plan.registry, null, 2)}\n`, paths.backups)
-    console.log(`wrote ${paths.registry}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)
+    if (facts.vault === undefined) wrote(paths.registry, writeFile(paths.registry, `${JSON.stringify(plan.registry, null, 2)}\n`, paths.backups))
+    else {
+      const file = `${facts.vault}/PROJECTS.md`
+      wrote(file, writeFile(file, addedRow(read(file) ?? '', facts.vault, dir, (opts.name ?? P.detect(facts).name).trim()), paths.backups))
+    }
   }
   if (plan.agents !== undefined) {
     writeFile(join(dir, 'AGENTS.md'), plan.agents)
@@ -499,6 +551,7 @@ const OPTIONS = {
   answer: { path: { type: 'string' } },
   links: { path: { type: 'string' }, apply: { type: 'boolean' } },
   list: {},
+  unregister: { path: { type: 'string' }, yes: { type: 'boolean' } },
 }
 
 export async function runProject(args = []) {
@@ -513,13 +566,15 @@ export async function runProject(args = []) {
   }
   // Read-only: the registered projects as JSON, one { name, path } each, for the Obsidian Projects pane.
   if (command === 'list') {
-    const raw = read(claudePaths().registry)
-    if (P.registryList(raw) === undefined) return fail('list: lean-projects.json is not a JSON list; fix it by hand first')
-    console.log(JSON.stringify(P.registryEntries(raw)))
+    const reg = projectRegistry()
+    if (P.registryList(reg.raw) === undefined) return fail('list: lean-projects.json is not a JSON list; fix it by hand first')
+    console.log(JSON.stringify(reg.projects.map(p => ({ name: p.name, path: p.path }))))
     return
   }
   const opts = parsed.values
   const dir = slash(path.resolve(opts.path ?? process.cwd())).replace(/(.)\/+$/, '$1')
+  // Before the folder check: a folder that is gone can still be taken out of the registry.
+  if (command === 'unregister') return unregister(dir, opts.yes === true)
   if (!stat(dir)?.isDirectory()) {
     console.error(`lean-gate project: ${dir} is not a folder`)
     process.exitCode = 1
@@ -533,7 +588,7 @@ export async function runProject(args = []) {
   const detection = P.detect(facts)
   try {
     if (command === 'status') {
-      for (const line of [...P.statusLines(detection), ...cardLines(dir, paths, facts, detection)]) console.log(line)
+      for (const line of [...P.statusLines(detection), ...(await cardLines(dir, paths, facts, detection))]) console.log(line)
       return
     }
     if (command === 'links') return links(dir, paths, detection, opts.apply === true)

@@ -19,6 +19,7 @@ import * as F from './dist/projectfiles.js'
 import * as T from './dist/templates.js'
 import * as V from './dist/vault.js'
 import { findVault } from './vault-cli.mjs'
+import { isCredentials } from './shell-helpers.mjs'
 
 const USAGE = [
   'lean-gate template list [--path <folder>]',
@@ -156,7 +157,10 @@ function loadTemplate(dir, type) {
 // Every file of a template as bytes, by relative path. Links are named and left out; TEMPLATE.md, lean-gate's own manifest and any
 // _lean/ folder are not part of a project. Or why the template cannot be used.
 function readTree(dir) {
-  const walk = F.walkBounded(listOf(dir), { maxFiles: MAX_FILES, maxDepth: MAX_DEPTH, skipDir: n => n === '.git' || n === 'node_modules' || n.toLowerCase() === '_lean' })
+  const held = []
+  // Named by the caller: a project without the template's folder must not look complete.
+  const isHeld = n => isCredentials(n) && held.push(n) > 0
+  const walk = F.walkBounded(listOf(dir), { maxFiles: MAX_FILES, maxDepth: MAX_DEPTH, skipDir: n => n === '.git' || n === 'node_modules' || n.toLowerCase() === '_lean' || isHeld(n) })
   if (walk.truncated) return { problem: `it has more than ${MAX_FILES} files` }
   if (walk.deeper) return { problem: `it has folders more than ${MAX_DEPTH} levels deep` }
   const rels = walk.files.filter(rel => rel !== 'TEMPLATE.md' && rel !== F.MANIFEST)
@@ -173,7 +177,7 @@ function readTree(dir) {
     files.set(rel, got.buf)
   }
   if (!files.has('AGENTS.md')) return { problem: 'it has no AGENTS.md to start from' }
-  return { files, links: walk.others }
+  return { files, links: walk.others, held }
 }
 
 // ---- Files inside a project
@@ -293,6 +297,7 @@ function runNew(args) {
   console.log(`created ${dest} from the ${type} template ${meta.version} (${tree.files.size} files; ${found.where})`)
   console.log(`AGENTS.md now says template: ${type}@${meta.version}, which is how a later lean-gate template upgrade finds this template`)
   if (tree.links.length > 0) console.log(`not copied (a link is never followed): ${tree.links.slice(0, 5).join(', ')}`)
+  if (tree.held.length > 0) console.log('not copied: the folder of the template named credentials, which lean-gate does not open')
   if (insideGit(dest)) console.log(`note: ${dest} is inside a git repository, so the project's AGENTS.md and setup/ folder become part of it; lean-gate keeps its files next to a code repo, not in it`)
   console.log(`next: lean-gate project status --path ${quote(dest)} lists what is waiting on you; lean-gate project check --path ${quote(dest)} checks where a helper starts`)
 }

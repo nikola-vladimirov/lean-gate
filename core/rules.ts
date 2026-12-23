@@ -16,7 +16,6 @@ export const RULES = [
   'agent-needs-model-effort',
   'no-haiku-coding',
   'free-opencode-only',
-  'release-needs-review',
   'state-file-fresh',
   'tests-before-done',
   'delegate-more',
@@ -56,6 +55,9 @@ export const RULES = [
 ] as const
 export type Rule = (typeof RULES)[number]
 
+// Rules that are gone: an old name in a config or a rule file is ignored without a word.
+export const RETIRED_RULES = ['release-needs-review']
+
 // The level each built-in rule has before any config file or rule layer speaks (the mode levels' defaults).
 export const DEFAULT_LEVELS: Record<string, Level> = {
   'no-em-dashes': 'warn',
@@ -67,7 +69,6 @@ export const DEFAULT_LEVELS: Record<string, Level> = {
   'agent-needs-model-effort': 'block',
   'no-haiku-coding': 'block',
   'free-opencode-only': 'block',
-  'release-needs-review': 'block',
   'state-file-fresh': 'warn',
   'tests-before-done': 'warn',
   'delegate-more': 'warn',
@@ -119,7 +120,7 @@ export function tightenOnly(base: Record<string, Level>, wanted: Record<string, 
 
 // ---- Rule files (layers and packs)
 
-// hard: the plugin's own hard rules; global: ~/.claude/lean-gate/rules/*.md; group: a RULES.md in a parent folder;
+// hard: the plugin's own hard rules; global: the vault's RULES.md (and ~/.claude/lean-gate/rules/*.md until migrated); group: a RULES.md in a parent folder;
 // pack: a pack the project lists; repo: the project's AGENTS.md lines above the generated block.
 export type LayerKind = 'hard' | 'global' | 'group' | 'pack' | 'repo'
 // `phrase`: the line is a banned phrase (D59) for that language (`any` when none is given), not a rule to follow.
@@ -177,6 +178,25 @@ export function parseLayer(text: string, name: string, kind: LayerKind): Layer {
   return { name, kind, shareable: SHAREABLE.test(text), rules, packs }
 }
 
+// E6: the vault's RULES.md, split at its headings. Lines under `## For <type>` count only for a project of that type
+// (agentsType); the part ends at the next `#` or `##` heading outside a fence. Everything else is common.
+export function ruleSections(text: string): { common: string; types: Record<string, string> } {
+  const common: string[] = []
+  const types: Record<string, string[]> = {}
+  let into = common
+  let fenced = false
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
+    const heading = fenced ? null : /^#{1,2}\s+(.+)$/.exec(line)
+    if (heading !== null) {
+      const type = /^For\s+([a-z][a-z0-9-]{0,40})\s*#*\s*$/i.exec(heading[1] ?? '')?.[1]?.toLowerCase()
+      into = type === undefined ? common : (types[type] ??= [])
+    }
+    into.push(line)
+  }
+  return { common: common.join('\n'), types: Object.fromEntries(Object.entries(types).map(([k, v]) => [k, v.join('\n')])) }
+}
+
 // ---- Precedence (D17, D62)
 
 export type Ignored = { gate: string; layer: string; level: Level; why: string }
@@ -186,18 +206,22 @@ export type Resolved = { levels: Record<string, Level>; hardFloor: Record<string
 // repo). A repo's `[hard]` counts as a plain raise, so a cloned repo cannot pin a rule the owner could not lower.
 const trustedHard = (k: LayerKind) => k !== 'repo'
 
-// One order for every source, highest first: hard rules, global, group folders, packs, repo additions, mode levels (D62).
-// `base` is the mode levels (the panel and the config files). Packs and the repo may only raise; group folders (outer to inner,
-// so the more specific one wins, D17) and then the global layer may also lower; a hard rule is a floor nothing lowers.
-// `layers` come in any order; gate ids that `known` rejects are listed, never applied.
-export function resolveLevels(base: Record<string, Level>, layers: Layer[], known: (id: string) => boolean): Resolved {
+// One order for every source, highest first: hard rules, the owner's own levels, global, group folders, packs, repo additions,
+// mode levels (D62). `base` is the mode levels (the settings files). Packs and the repo may only raise; group folders (outer to
+// inner, so the more specific one wins, D17) and then the global layer may also lower; `own` (the owner's levels in `_lean/` and
+// lean-gate.json) wins over every layer, so Stop me or off there counts whatever a pack says, and only what the project's
+// .lean-gate.json raised (`raised`) still holds; a hard rule is a floor nothing lowers. `layers` come in any order; gate ids
+// that `known` rejects are listed, never applied.
+export function resolveLevels(base: Record<string, Level>, layers: Layer[], known: (id: string) => boolean, own: Record<string, unknown> = {}, raised: Record<string, unknown> = {}): Resolved {
   const levels: Record<string, Level> = { ...base }
   const hardFloor: Record<string, Level> = {}
   const ignored: Ignored[] = []
   const unknown: { gate: string; layer: string }[] = []
   const tagged = (kinds: LayerKind[]) => layers.filter(l => kinds.includes(l.kind)).flatMap(l => l.rules.filter(r => r.gate !== undefined).map(r => ({ r, l })))
   for (const { r, l } of tagged(['hard', 'global', 'group', 'pack', 'repo'])) {
-    if (!known(r.gate as string)) unknown.push({ gate: r.gate as string, layer: l.name })
+    if (!known(r.gate as string)) {
+      if (!RETIRED_RULES.includes(r.gate as string)) unknown.push({ gate: r.gate as string, layer: l.name })
+    }
     else if ((r.hard || l.kind === 'hard') && trustedHard(l.kind)) hardFloor[r.gate as string] = maxLevel(hardFloor[r.gate as string] ?? 'off', r.level ?? 'block')
   }
   const apply = (kinds: LayerKind[], mayLower: boolean) => {
@@ -212,6 +236,7 @@ export function resolveLevels(base: Record<string, Level>, layers: Layer[], know
   apply(['pack'], false)
   apply(['group'], true)
   apply(['global'], true)
+  for (const [g, v] of Object.entries(own)) if (g in levels && isLevel(v)) levels[g] = maxLevel(v, isLevel(raised[g]) ? raised[g] : 'off')
   for (const [g, floor] of Object.entries(hardFloor)) {
     if (rank(levels[g]) < rank(floor)) {
       for (const l of layers) for (const r of l.rules) if (r.gate === g && r.level !== undefined && rank(r.level) < rank(floor)) ignored.push({ gate: g, layer: l.name, level: r.level, why: 'a hard rule cannot be lowered' })
@@ -248,6 +273,8 @@ export async function loadLayers(io: RuleIO, w: Where): Promise<{ layers: Layer[
   }
   await add(`${slash(w.pluginRoot)}/rules/hard.md`, 'hard', 'hard')
   const agents = await io.read(`${project}/AGENTS.md`)
+  // E6: <vault>/RULES.md is the global layer. The older homes below are read too until the migration has moved them into it.
+  const vaultRules = w.vault === undefined ? undefined : `${slash(w.vault)}/RULES.md`
   // D33: `_lean/rules/global.md`, then `_lean/rules/<type>.md` for the project's type, replace ~/.claude/lean-gate/rules/ when
   // the vault has a global.md; otherwise the old folder is read as before (D3).
   const leanRules = w.vault === undefined ? undefined : `${slash(w.vault)}/${LEAN_DIR}/rules`
@@ -263,8 +290,17 @@ export async function loadLayers(io: RuleIO, w: Where): Promise<{ layers: Layer[
   for (let i = all.length - 1; i >= 0 && top === undefined; i--) if ((await io.list(all[i] as string)).includes('.git')) top = all[i]
   for (const p of parents(project)) {
     const inRepo = top !== undefined && (p === top || p.startsWith(`${top}/`))
-    await add(`${p}/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/RULES.md`, inRepo ? 'repo' : 'group')
+    if (`${p}/RULES.md` !== vaultRules) await add(`${p}/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/RULES.md`, inRepo ? 'repo' : 'group')
     await add(`${p}/docs/RULES.md`, `${inRepo ? 'repo' : 'group'}:${p}/docs/RULES.md`, inRepo ? 'repo' : 'group')
+  }
+  // The vault's RULES.md, last of the global layers, so it wins over what is not migrated yet.
+  const vaultText = vaultRules === undefined ? undefined : await io.read(vaultRules)
+  if (vaultText !== undefined) {
+    const { common, types } = ruleSections(vaultText)
+    const type = agentsType(agents)
+    const shareable = SHAREABLE.test(vaultText)
+    layers.push({ ...parseLayer(common, 'RULES.md', 'global'), shareable })
+    if (type !== undefined && types[type] !== undefined) layers.push({ ...parseLayer(types[type], `RULES.md: For ${type}`, 'global'), shareable })
   }
   const repo = agents === undefined ? undefined : parseLayer(agents, 'repo:AGENTS.md', 'repo')
   const missingPacks: string[] = []
@@ -371,20 +407,34 @@ export function addedLines(diff: string): AddedLine[] {
   const out: AddedLine[] = []
   let file = ''
   let n = 0
+  // The lines of the current hunk still to come: inside one, a line that starts with +++ is an added line, not a file name (a
+  // message about it must never show it).
+  let olds = 0
+  let news = 0
   for (const raw of diff.replace(/\r/g, '').split('\n')) {
-    if (raw.startsWith('+++ ')) {
-      const p = raw.slice(4).trim()
-      file = p === '/dev/null' ? '' : p.replace(/^b\//, '')
-      continue
+    if (olds <= 0 && news <= 0) {
+      if (raw.startsWith('+++ ')) {
+        const p = raw.slice(4).trim()
+        file = p === '/dev/null' ? '' : p.replace(/^b\//, '')
+        continue
+      }
+      const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw)
+      if (h) {
+        olds = Number(h[1] ?? 1)
+        n = Number(h[2])
+        news = Number(h[3] ?? 1)
+        continue
+      }
     }
-    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw)
-    if (h) {
-      n = Number(h[1])
-      continue
+    if (raw.startsWith('+')) {
+      if (file !== '') out.push({ file, line: n++, text: raw.slice(1) })
+      news--
+    } else if (raw.startsWith('-')) olds--
+    else if (raw.startsWith(' ')) {
+      n++
+      olds--
+      news--
     }
-    if (file === '' || raw.startsWith('--- ')) continue
-    if (raw.startsWith('+')) out.push({ file, line: n++, text: raw.slice(1) })
-    else if (raw.startsWith(' ')) n++
   }
   return out
 }

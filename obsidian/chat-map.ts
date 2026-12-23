@@ -2,7 +2,8 @@
 // its quota and cost reports become bars and prices, how a limit refusal is told from other errors, how a program is started on
 // Windows, and which files an agent may touch. Everything here comes from another program, so each value is narrowed before it is
 // used and a shape that does not fit is skipped, never guessed at. No obsidian and no node imports, so `claude plugin test .` runs it.
-import type { Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, Limit, Limits, Option, SessionRow, Tokens } from './chat-types'
+import type { Answers, Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, FileChange, Limit, Limits, McpServerSpec, Option, PlanEntry, QuestionField, SessionRow, Tokens } from './chat-types'
+import { MAX_CHANGE_CHARS } from './diff'
 
 type Rec = Record<string, unknown>
 const isObj = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -18,7 +19,11 @@ const micro = (usd: number): number => Math.round(usd * 1e6) / 1e6
 
 const MAX_TRACKED = 2000
 const MAX_DETAIL = 4000
-const DIFF_LINES = 20
+const MAX_CHANGES = 20
+const MAX_PLAN = 100
+const MAX_FIELDS = 20
+const MAX_FIELD_OPTIONS = 50
+const MAX_VALUE = 2000
 const MAX_COMMANDS = 500
 const MAX_OPTIONS = 12
 const MAX_ROWS = 500
@@ -62,7 +67,7 @@ export interface MapState {
   // The text message being streamed: chunks that name no message continue it until something else happens.
   open: string
   openId: string
-  tools: Map<string, { title: string; status: string; detail?: string; toolKind?: string }>
+  tools: Map<string, { title: string; status: string; detail?: string; toolKind?: string; changes?: FileChange[] }>
   kids: Map<string, { name: string; state: string; parentTool?: string }>
   modes: string[]
   // The settings the session offers now (model, effort, ...), as the pane was last told.
@@ -120,31 +125,39 @@ function chunk(s: MapState, u: Rec, role: 'agent' | 'user' | 'thought', child: s
   return [{ kind: 'text', id: s.openId, ...(child === undefined ? {} : { child }), role, text }]
 }
 
-const marked = (mark: string, text: string): string =>
-  text
-    .split('\n')
-    .slice(0, DIFF_LINES)
-    .map(l => `${mark} ${l}`)
-    .join('\n')
-
-function diffText(d: Rec): string {
-  const before = str(d.oldText) ?? ''
-  return [str(d.path) ?? '', ...(before === '' ? [] : [marked('-', before)]), marked('+', str(d.newText) ?? '')].join('\n')
+// A command's output comes fenced as Markdown (claude-agent-acp); it is shown as it is, without the fence.
+function unfenced(s: string): string {
+  const t = s.trimEnd()
+  const first = t.indexOf('\n')
+  return t.startsWith('```') && t.endsWith('```') && first > 0 && first < t.length - 3 ? t.slice(first + 1, -3).replace(/\n$/, '') : s
 }
 
-// What a tool call shows when it is opened: the text it produced and the edits it made.
+// What a tool call shows when it is opened: the text it produced. Its edits are shown as diffs (changesOf).
 function toolDetail(u: Rec): string | undefined {
   const parts: string[] = []
   for (const item of list(u.content)) {
     const c = rec(item)
-    if (c.type === 'content') {
-      const t = textOf(c.content)
-      if (t !== '') parts.push(t)
-    } else if (c.type === 'diff') {
-      parts.push(diffText(c))
-    }
+    const t = c.type === 'content' ? textOf(c.content) : ''
+    if (t !== '') parts.push(unfenced(t))
   }
   return parts.length === 0 ? undefined : clip(parts.join('\n'), MAX_DETAIL)
+}
+
+// A file too big to compare is cut just past the limit, so the diff says it is too big and the page never holds all of it.
+const capped = (s: string): string => (s.length > MAX_CHANGE_CHARS ? s.slice(0, MAX_CHANGE_CHARS + 1) : s)
+
+// The files a tool call edits, from its content's diffs. Undefined when there are none, so an update without them keeps the ones before.
+function changesOf(content: unknown): FileChange[] | undefined {
+  const out: FileChange[] = []
+  for (const item of list(content)) {
+    const c = rec(item)
+    const path = c.type === 'diff' ? str(c.path) : undefined
+    if (path === undefined || path === '') continue
+    const before = str(c.oldText)
+    out.push({ path, ...(before === undefined ? {} : { before: capped(before) }), after: capped(str(c.newText) ?? '') })
+    if (out.length === MAX_CHANGES) break
+  }
+  return out.length === 0 ? undefined : out
 }
 
 const childEvent = (id: string, k: { name: string; state: string; parentTool?: string }): ChatEvent => ({
@@ -172,9 +185,19 @@ function tool(s: MapState, u: Rec, child: string | undefined): ChatEvent[] {
   const status = str(u.status) ?? before?.status ?? 'pending'
   const detail = toolDetail(u) ?? before?.detail
   const toolKind = str(u.kind) ?? before?.toolKind
-  remember(s.tools, id, { title, status, detail, toolKind })
+  const changes = changesOf(u.content) ?? before?.changes
+  remember(s.tools, id, { title, status, detail, toolKind, changes })
   const events: ChatEvent[] = [
-    { kind: 'tool', id, ...(child === undefined ? {} : { child }), title, status, ...(detail === undefined ? {} : { detail }), ...(toolKind === undefined ? {} : { toolKind }) },
+    {
+      kind: 'tool',
+      id,
+      ...(child === undefined ? {} : { child }),
+      title,
+      status,
+      ...(detail === undefined ? {} : { detail }),
+      ...(toolKind === undefined ? {} : { toolKind }),
+      ...(changes === undefined ? {} : { changes }),
+    },
   ]
   // A call that works on a subagent's session names it: the card goes under that call.
   for (const item of list(u.content)) {
@@ -221,6 +244,17 @@ function sessionMessage(s: MapState, sid: string, u: Rec): ChatEvent[] {
     return [{ kind: 'text', id: `${sid}:msg:${mid ?? ++s.seq}`, child: sid, role: to === sid ? 'user' : 'agent', text }]
   }
   return to !== undefined && to !== sid && mid !== undefined ? adopt(s, to, mid) : []
+}
+
+// The whole task list, as a plan update gives it.
+function planOf(u: Rec): PlanEntry[] {
+  return list(u.entries)
+    .slice(0, MAX_PLAN)
+    .flatMap((item): PlanEntry[] => {
+      const e = rec(item)
+      const text = clip(plain(str(e.content) ?? ''), 300)
+      return text === '' ? [] : [{ text, status: e.status === 'in_progress' || e.status === 'completed' ? e.status : 'pending' }]
+    })
 }
 
 function commands(u: Rec): ChatEvent[] {
@@ -393,6 +427,9 @@ function byKind(s: MapState, kind: string | undefined, u: Rec, sid: string, chil
     case 'tool_call':
     case 'tool_call_update':
       return tool(s, u, child)
+    case 'plan':
+      // A subagent's checklist is its own, not the chat's task list.
+      return child === undefined ? [{ kind: 'plan', entries: planOf(u) }] : []
     case 'available_commands_update':
       return commands(u)
     case 'current_mode_update': {
@@ -542,16 +579,135 @@ export function limitsOf(payload: unknown, now: number): Limits {
 
 // ---- Asking and answering
 
-// A permission request as a question: its title and the options the agent gave, kept as they came.
-export function askOf(params: unknown): { title: string; options: Option[] } {
+// What a permission request asks for in full: a command as written (with what it says about itself) when the title does not show all of
+// it, else what the call says (a description, a plan to approve), else the input of a call that shows nothing else.
+function askDetail(call: Rec, title: string, said: string | undefined, hasChanges: boolean): string | undefined {
+  const input = rec(call.rawInput)
+  const command = str(input.command)
+  // Never cut: the owner says yes to all of it.
+  if (command !== undefined && command !== title) return said === undefined ? command : `${command}\n\n${said}`
+  if (said !== undefined || command !== undefined || hasChanges || Object.keys(input).length === 0) return said
+  return clip(JSON.stringify(input, null, 2), MAX_DETAIL)
+}
+
+// Claude Code's version, from the start-of-session message the adapter forwards when asked (`_claude/sdkMessage`): the only part taken.
+export function claudeCodeOf(params: unknown): string | undefined {
+  const message = rec(rec(params).message)
+  if (message.type !== 'system' || message.subtype !== 'init') return undefined
+  const version = str(message.claude_code_version)
+  return version !== undefined && /^[0-9][0-9A-Za-z.+-]{0,39}$/.test(version) ? version : undefined
+}
+
+// A permission request as a question: its title, the options the agent gave (kept as they came) and what is asked, from the request and
+// from what the call said before (an agent announces a call before it asks about it).
+export function askOf(params: unknown, s?: MapState): { title: string; options: Option[]; detail?: string; toolKind?: string; changes?: FileChange[] } {
   const p = rec(params)
   const options: Option[] = []
   for (const item of list(p.options).slice(0, MAX_OPTIONS)) {
     const o = rec(item)
     const id = str(o.optionId)
-    if (id !== undefined && id !== '') options.push({ id, name: clip(plain(str(o.name) ?? id), 120), kind: str(o.kind) ?? 'allow_once' })
+    // An "always allow" choice names what it allows from now on, so it is kept long (the buttons wrap).
+    if (id !== undefined && id !== '') options.push({ id, name: clip(plain(str(o.name) ?? id), 400), kind: str(o.kind) ?? 'allow_once' })
   }
-  return { title: clip(plain(str(rec(p.toolCall).title) ?? 'Permission needed'), 300), options }
+  const call = rec(p.toolCall)
+  const known = s?.tools.get(str(call.toolCallId) ?? '')
+  const title = clip(plain(str(call.title) ?? known?.title ?? 'Permission needed'), 300)
+  const toolKind = str(call.kind) ?? known?.toolKind
+  const changes = changesOf(call.content) ?? known?.changes
+  const detail = askDetail(call, title, toolDetail(call) ?? known?.detail, changes !== undefined)
+  return { title, options, ...(detail === undefined ? {} : { detail }), ...(toolKind === undefined ? {} : { toolKind }), ...(changes === undefined ? {} : { changes }) }
+}
+
+// ---- Questions: an ACP form (claude-agent-acp's AskUserQuestion, and the forms of MCP servers)
+
+export interface Asked {
+  message: string
+  fields: QuestionField[]
+  numbers: string[] // the fields whose answer goes back as a number
+}
+
+// The options of a choice: `oneOf` or `anyOf` entries with a const, or a plain `enum`.
+function optionsOf(schema: Rec): QuestionField['options'] {
+  const titled = list(schema.oneOf).length > 0 ? list(schema.oneOf) : list(schema.anyOf)
+  return (titled.length > 0 ? titled : list(schema.enum).map(v => ({ const: v }))).slice(0, MAX_FIELD_OPTIONS).flatMap(item => {
+    const o = rec(item)
+    const value = str(o.const)
+    if (value === undefined || value === '' || value.length > MAX_VALUE) return []
+    const description = plain(str(o.description) ?? '')
+    return [{ value, label: clip(plain(str(o.title) ?? value), 200), ...(description === '' ? {} : { description: clip(description, 500) }) }]
+  })
+}
+
+// A form elicitation as a question card. Undefined for anything else (a URL one is not offered).
+export function questionOf(params: unknown): Asked | undefined {
+  const p = rec(params)
+  if (p.mode !== 'form') return undefined
+  const schema = rec(p.requestedSchema)
+  const properties = new Map(Object.entries(rec(schema.properties)).filter(([k]) => k !== '__proto__').slice(0, MAX_FIELDS * 2))
+  const required = new Set(list(schema.required).flatMap(x => str(x) ?? []))
+  // `<key>_custom` is the free text companion of the choice <key> (claude-agent-acp): an "Other" box of that field, not a question.
+  const companion = (key: string): boolean => {
+    const base = key.endsWith('_custom') ? rec(properties.get(key.slice(0, -'_custom'.length))) : {}
+    return optionsOf(rec(base.items ?? base)).length > 0 && rec(properties.get(key)).type === 'string'
+  }
+  const fields: QuestionField[] = []
+  const numbers: string[] = []
+  for (const [key, raw] of properties) {
+    if (fields.length === MAX_FIELDS) break
+    if (companion(key)) continue
+    const f = rec(raw)
+    const type = str(f.type)
+    const numeric = type === 'number' || type === 'integer'
+    const options = type === 'array' ? optionsOf(rec(f.items)) : type === 'string' ? optionsOf(f) : []
+    const kind: QuestionField['type'] | undefined =
+      type === 'boolean' ? 'yesno' : type === 'array' ? (options.length > 0 ? 'choices' : undefined) : type === 'string' ? (options.length > 0 ? 'choice' : 'text') : numeric ? 'text' : undefined
+    if (kind === undefined) continue
+    if (numeric) numbers.push(key)
+    const title = str(f.title)
+    const description = str(f.description)
+    fields.push({
+      key,
+      title: clip(plain(title ?? description ?? key), 200),
+      ...(title === undefined || description === undefined ? {} : { description: clip(plain(description), 500) }),
+      type: kind,
+      options,
+      required: required.has(key),
+      other: (kind === 'choice' || kind === 'choices') && companion(`${key}_custom`),
+    })
+  }
+  return { message: clip(str(p.message) ?? 'The agent asks a question.', 2000), fields, numbers }
+}
+
+// The answers as the form wants them back: one's own words under a choice go into its `_custom` field, a number goes as a number.
+export function contentOf(asked: Asked, answers: Answers): Record<string, string | number | boolean | string[]> {
+  const given = new Map(Object.entries(answers))
+  const out: [string, string | number | boolean | string[]][] = []
+  for (const f of asked.fields) {
+    const v = given.get(f.key)
+    if (v === undefined) continue
+    const all = Array.isArray(v) ? v : [String(v)]
+    if (f.type === 'yesno') out.push([f.key, v === true])
+    else if (f.type === 'text') {
+      const text = all.join(', ')
+      if (!asked.numbers.includes(f.key)) out.push([f.key, text])
+      else if (Number.isFinite(Number(text))) out.push([f.key, Number(text)])
+    } else {
+      const known = new Set(f.options.map(o => o.value))
+      const picked = all.filter(x => known.has(x))
+      const typed = all.filter(x => x !== '' && !known.has(x))
+      if (f.type === 'choices' && picked.length > 0) out.push([f.key, picked])
+      if (f.type === 'choice' && picked[0] !== undefined) out.push([f.key, picked[0]])
+      if (f.other && typed.length > 0) out.push([`${f.key}_custom`, typed.join(', ')])
+    }
+  }
+  return Object.fromEntries(out)
+}
+
+// ---- The tool servers of one chat, as `session/new` and `session/load` take them: HTTP ones, for an agent that takes those.
+
+export function mcpOf(init: unknown, servers: readonly McpServerSpec[] | undefined): { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] }[] {
+  if (rec(rec(rec(init).agentCapabilities).mcpCapabilities).http !== true) return []
+  return (servers ?? []).map(s => ({ type: 'http', name: s.name, url: s.url, headers: Object.entries(s.headers).map(([name, value]) => ({ name, value })) }))
 }
 
 export type Block = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -639,11 +795,12 @@ const shortOf = (part: string, head: string): boolean => {
   return stem.startsWith(head) && stem.length - head.length <= 4
 }
 
-// A path as Windows reads it, part by part: without case, and without the dots and spaces it drops from the end of a name.
+// A path as Windows reads it, part by part: without case, without the dots and spaces it drops from the end of a name, and without the
+// stream after a colon (_lean::$INDEX_ALLOCATION is the folder _lean).
 const folded = (p: string): string[] =>
   slash(p)
     .split('/')
-    .map(part => part.replace(/[. ]+$/, '').toLowerCase())
+    .map(part => part.replace(/:.*$/s, '').replace(/[. ]+$/, '').toLowerCase())
     .filter(part => part !== '')
 
 // A write the agent asks for that must be refused although it is under the chat's folder: anything in a `.obsidian` folder, or under one

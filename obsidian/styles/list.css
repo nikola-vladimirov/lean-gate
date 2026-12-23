@@ -1,0 +1,284 @@
+/* The chat pane: its title bar, the open chats on top of each other, and the chat list that slides over them. Classes start with lg- (the
+   limit bars are lgc- and live in base.css); colours and sizes are Obsidian's own variables, so light and dark themes both work. */
+
+.view-content.lg-chat-pane {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.lg-chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+/* The margin keeps the count, which sticks out of the button, off the title. */
+.lg-chat-bar .lg-list-toggle {
+  position: relative;
+  margin-right: 4px;
+}
+
+/* How many chats wait for the owner; the button's label says it in words. */
+.lg-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: var(--font-ui-smaller);
+  line-height: 16px;
+  text-align: center;
+}
+
+.lg-badge:empty {
+  display: none;
+}
+
+.lg-chat-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+}
+
+.lg-chat-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  isolation: isolate;
+}
+
+/* Every open chat keeps its size while it is behind another one, so it keeps drawing and keeps its place. */
+.lg-chat-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lg-chat-slot > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.lg-chat-slot.is-off {
+  visibility: hidden;
+}
+
+/* A card that asks (a side session) shows its text as it will be sent, line breaks and all. */
+.lg-chat-pane .lgc-confirm .lgc-card-line {
+  white-space: pre-wrap;
+}
+
+/* ---- The list */
+
+.lg-list {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: min(calc(100% - 36px), 380px);
+  background: var(--background-primary);
+  border-right: 1px solid var(--background-modifier-border);
+  box-shadow: var(--shadow-s);
+  transform: translateX(-102%);
+  visibility: hidden;
+  /* Hidden only once it has slid out; shown at once, or the search field could not take the cursor. */
+  transition: transform 0.15s ease, visibility 0s linear 0.15s;
+}
+
+.lg-list.is-open {
+  transform: none;
+  visibility: visible;
+  transition: transform 0.15s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-list,
+  .lg-list.is-open {
+    transition: none;
+  }
+}
+
+.lg-list-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.lg-list-head h4 {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.lg-list input.lg-list-search {
+  margin: 0 8px 6px;
+}
+
+.lg-list-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+}
+
+.lg-list-note:empty {
+  display: none;
+}
+
+.lg-list-note {
+  padding: 2px 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-list-note.is-error {
+  color: var(--text-error);
+}
+
+.lg-list-project {
+  margin: 10px 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-list-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lg-list-sides {
+  margin-left: 8px;
+  padding-left: 6px;
+  border-left: 2px solid var(--background-modifier-border);
+}
+
+.lg-row-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.lg-list button.lg-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  height: auto;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  box-shadow: none;
+  text-align: left;
+}
+
+.lg-list button.lg-row-main:hover,
+.lg-list button.lg-row-main[aria-current='true'] {
+  background: var(--background-modifier-hover);
+}
+
+.lg-list button.lg-row-main[aria-current='true'] {
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+
+.lg-row-title {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lg-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-mark.is-needs,
+.lg-mark.is-working,
+.lg-mark.is-ended {
+  padding: 0 6px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: var(--radius-s);
+}
+
+.lg-mark.is-needs {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.lg-mark.is-working {
+  color: var(--text-accent);
+}
+
+.lg-mark.is-ended {
+  border-color: var(--background-modifier-border);
+}
+
+.lg-list-archived {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Today's spend and the plan's limits stay at the foot, whatever the list shows. */
+.lg-list-foot {
+  padding: 0 8px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.lg-list-foot > div:not(:empty) {
+  padding: 6px 0;
+}
+
+.lg-list-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-list-today {
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lg-list button:focus-visible,
+.lg-list input:focus-visible,
+.lg-chat-bar button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.lg-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}

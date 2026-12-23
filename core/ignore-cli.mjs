@@ -4,17 +4,21 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { clearTimeout, setTimeout } from 'node:timers'
 import { BIG, bigLine, countable, FIXED, hiddenRepoLine, missing } from './dist/ignore.js'
-import { appendLines, byteCompare, die, findFiles, isDir, printLines, readText, registeredProjects, slash } from './shell-helpers.mjs'
+import { appendLines, byteCompare, die, findFiles, isCredentials, isDir, printLines, readText, registeredProjects, slash } from './shell-helpers.mjs'
 
 // How many files ripgrep would search in a folder, counted up to limit and then stopped (a 250,000 file folder costs no more
 // than a small one). undefined when there is no ripgrep, and the caller counts with find_files instead.
 function countWithRg(cwd, limit) {
   return new Promise(done => {
-    const child = spawn('rg', ['--files'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true, timeout: 120000 })
+    const child = spawn('rg', ['--files'], { cwd, stdio: ['ignore', 'pipe', 'ignore'], shell: false, windowsHide: true })
+    // Not spawn's own timeout: that timer outlives a program that never started, and keeps the command waiting for it.
+    const timer = setTimeout(() => child.kill(), 120000)
     let count = 0
     let finished = false
     const finish = value => {
+      clearTimeout(timer)
       if (!finished) done(value)
       finished = true
     }
@@ -50,7 +54,7 @@ export async function runIgnore(args) {
     .filter(name => !name.startsWith('.') && isDir(`${dir}/${name}`))
     .sort(byteCompare)
   const wanted = []
-  for (const kid of countable(kids, dir, registeredProjects())) {
+  for (const kid of countable(kids.filter(name => !isCredentials(name)), dir, registeredProjects())) {
     if ((await fileCount(`${dir}/${kid}`, BIG + 1)) > BIG) wanted.push(bigLine(kid))
   }
   for (const kid of kids) if (hiddenRepo(dir, kid)) wanted.push(hiddenRepoLine(kid))

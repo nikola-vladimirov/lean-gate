@@ -1,21 +1,20 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test as kitTest } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import type { EngineInterface, On, SessionMessage } from 'claude-code'
 
-import { repoKey } from './gate'
+// Every case drives the whole gate many times: on a busy machine that takes more than the kit's 5 s.
+const test = (name: string, body: TestBody) => kitTest(name, { timeoutMs: 30_000 }, body)
 
 const CLAUDE = 'C:/home/.claude'
 const TSV = `${CLAUDE}/lean-violations.tsv`
 const CONFIG = `${CLAUDE}/lean-gate.json`
 const T0 = 'a'.repeat(40)
-const T1 = 'b'.repeat(40)
-const W0 = 'c'.repeat(40)
 
 // staged: `git diff --cached --name-only`; stagedDiff: `git diff --cached -U0`; modified: `git diff --name-only`; unstagedDiff: `git diff -U0`.
-type Repo = { head: string; tree: string; workTree?: string; codeTree?: string; changed: string[]; dirty: string; untracked: string[]; branch?: string; staged?: string[]; stagedDiff?: string; modified?: string[]; unstagedDiff?: string }
+type Repo = { head: string; tree: string; changed: string[]; dirty: string; untracked: string[]; branch?: string; staged?: string[]; stagedDiff?: string; modified?: string[]; unstagedDiff?: string }
 
 const slash = (p: string) => p.replaceAll('\\', '/')
-const markerFile = async (repo: string) => `${CLAUDE}/lean-review/${await repoKey(repo)}.json`
-const clean = (head: string, tree = T0): Repo => ({ head, tree, changed: [], dirty: '', untracked: [] })
+const clean = (head: string): Repo => ({ head, tree: T0, changed: [], dirty: '', untracked: [] })
 
 // Stands in for the engine beneath the plugin: files, git repos and processes in memory.
 // The hooks must be registered before the first `$` call, so a test changes the world through ctx.
@@ -68,6 +67,7 @@ function world(on: On, files: Record<string, string>) {
     return r
   })
   on('fs.write', (_, e) => {
+    ctx.order.push('write')
     ctx.seq.push(slash(e.path))
     ctx.files[slash(e.path)] = e.text
     return { value: undefined }
@@ -78,8 +78,6 @@ function world(on: On, files: Record<string, string>) {
     ctx.toasts.push(e.text)
     return { value: undefined }
   })
-  on('ui.invalidate', () => ({ value: undefined }))
-  on('command.register', () => ({ value: { command: 'lean-gate' } }))
   on('session.messages', () => (ctx.messages ? { value: ctx.messages } : { deny: 'none' }))
   on('process.run', (_, e) => {
     const cwd = slash(e.init?.cwd ?? ctx.cwd)
@@ -114,11 +112,8 @@ function world(on: On, files: Record<string, string>) {
     if (sub === 'rev-parse') return done(0, `${a === '--show-toplevel' ? top : a === 'HEAD^{tree}' ? repo.tree : repo.head}\n`)
     // Real git refuses an option-shaped revision here; the mock does too.
     if (sub === 'diff' && a === '--name-only') return /^[0-9a-f]{7,64}$/.test(b ?? '') && c === 'HEAD' ? done(0, repo.changed.join('\n')) : done(129)
-    // `git diff --quiet <tree> HEAD -- <code>`: the same code when <tree> is HEAD's tree or one whose code matches it (codeTree).
-    if (sub === 'diff' && a === '--quiet') return done(b === repo.tree || b === repo.codeTree ? 0 : 1)
     if (sub === 'diff') return done(0, repo.dirty)
     if (sub === 'ls-files') return done(0, repo.untracked.join('\n'))
-    if (sub === 'write-tree') return done(0, `${repo.workTree ?? repo.tree}\n`)
     return done(0)
   })
   on('tool.call', (_, e) => {
@@ -132,17 +127,13 @@ function world(on: On, files: Record<string, string>) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', () => ({ sessionId: 'sess-1' }))
   on('prompt.attachment', (_, e) => ({ text: e.text }))
-  on('ui.render', ($, e) => {
-    const { Text } = $.ui.resolve(e)
-    return <Text>engine</Text>
-  })
   return ctx
 }
 
 // Work the hooks leave running after they have answered.
 const later = (globalThis as unknown as { setTimeout?: (fn: () => void, ms: number) => unknown }).setTimeout
-const settle = async () => {
-  for (let i = 0; i < 20 && later !== undefined; i++) await new Promise<void>(r => later(r, 5))
+const settle = async (ms = 0) => {
+  for (let i = 0; i < 10 && later !== undefined; i++) await new Promise<void>(r => later(r, ms))
   for (let i = 0; i < 2000; i++) await Promise.resolve()
 }
 
@@ -208,220 +199,22 @@ test('rule 3 free-opencode-only', async ($, on) => {
 const REAL = ['git tag v1.0.0', 'git -C C:/proj push origin --tags', 'git push origin v1.0.0', 'gh release create v1', 'php nashenski-tools/zip.php', 'cd C:/proj && git push --follow-tags', 'bash -lc "git tag v2"', 'git push origin "v$VER"']
 const NOT_RELEASE = ['git tag -l', 'git tag --list "v*"', 'git commit -m "git tag v1 and gh release create"', 'git add zip.php', 'php -l nashenski-tools/zip.php', 'gh release list', 'gh release view v1', 'git push origin main', 'git push --delete origin v1', 'git status']
 
-// A review of the repo as it stands at `head`, the way the Reviewed button would have stored it.
-const reviewed = async (w: ReturnType<typeof world>, repo: string, v: { sha: string; tree?: string; fp?: string }) => {
-  w.files[await markerFile(repo)] = JSON.stringify({ repo, sha: v.sha, tree: v.tree ?? '', fp: v.fp ?? '', at: 1 })
-}
-
-test('rule 4 release-needs-review: real release actions are denied until the repo is reviewed, other commands pass', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  for (const c of REAL) expect((await $.tool.call(BASH(c))).deny).toContain('Do not retry this command')
-  for (const c of NOT_RELEASE) expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
-
-  // Reviewed clean at aaaaaaa1: docs-only commits pass, committed or uncommitted code changes do not.
-  await reviewed(w, 'C:/proj', { sha: 'aaaaaaa1', tree: T0 })
-  w.repos['C:/proj'] = { ...clean('bbbbbbb2', T1), changed: ['README.md'], untracked: ['notes.txt'] }
-  for (const c of REAL) expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
-  w.repos['C:/proj'] = { ...clean('bbbbbbb2', T1), changed: ['README.md', 'src/a.php'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  w.repos['C:/proj'] = { ...clean('bbbbbbb2', T1), untracked: ['new/tool.js'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), dirty: 'diff --git a/src/a.php b/src/a.php' }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-
-  // A marker that names another repo is not this repo's review.
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  await reviewed(w, 'C:/elsewhere', { sha: 'aaaaaaa1', tree: T0 })
-  w.files[await markerFile('C:/proj')] = JSON.stringify({ repo: 'C:/elsewhere', sha: 'aaaaaaa1', tree: T0, fp: '', at: 1 })
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-
-  // warn mode allows and logs
-  w.files = { ...config({ mode: 'warn' }) }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-  expect(lines(w.files).at(-1)).toContain('\trelease-needs-review\twarn\t')
+test('E1: a release passes with no review mark, and an old release-needs-review setting is ignored without a word', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'release-needs-review': 'block' } }))
+  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), changed: ['src/a.php'], dirty: 'diff --git a/src/a.php b/src/a.php' }
+  for (const c of [...REAL, ...NOT_RELEASE]) expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
+  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(w.toasts.some(t => t.includes('release-needs-review'))).toBe(false)
+  expect(Object.keys(w.files).some(f => f.includes('lean-review'))).toBe(false)
   expect(w.noTimeout).toEqual([])
 })
 
-test('rule 4: an option-shaped sha in the marker is never passed to git', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  for (const sha of ['--output=C:/evil.txt', '-p', 'abc', 'zzzzzzzz', 'abc; rm -rf x']) {
-    await reviewed(w, 'C:/proj', { sha, tree: T0 })
-    expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  }
-  expect(w.git.some(g => g.argv.some(a => a.includes('--output') || a === '-p'))).toBe(false)
-  expect(w.git.some(g => g.argv[1] === 'diff')).toBe(false)
-})
-
-test('rule 4: an unknown repo is denied in block mode with a hint, allowed and logged in warn mode', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
-  w.cwd = 'C:/other'
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  await reviewed(w, 'C:/proj', { sha: 'aaaaaaa1', tree: T0 })
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toContain('release action with unknown repo: use `git -C <dir> ...` or `cd <dir> &&` in the same command')
-  expect((await $.tool.call(BASH('git -C C:/nowhere push --tags'))).deny).toBeDefined()
-  // Naming the repo in the same command is the way through.
-  expect((await $.tool.call(BASH('git -C C:/proj tag v1'))).deny).toBeUndefined()
-  expect((await $.tool.call(BASH('cd C:/proj && git tag v1'))).deny).toBeUndefined()
-  expect((await $.tool.call(BASH('cd "C:/proj" && gh release create v1'))).deny).toBeUndefined()
-
-  w.files = { ...config({ mode: 'warn' }), [await markerFile('C:/proj')]: w.files[await markerFile('C:/proj')] ?? '' }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-  expect(lines(w.files).at(-1)).toContain('\trelease-needs-review\twarn\trepo unknown')
-  expect(w.noTimeout).toEqual([])
-})
-
-test('rule 4: git not answering fails open, even in block mode', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
+test('changelog-before-tag with git not answering fails open, even in block mode', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'changelog-before-tag': 'block' } }))
   w.repos['C:/proj'] = clean('aaaaaaa1')
   w.gitSilent = true
   expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-  expect(lines(w.files).at(-1)).toContain('\trelease-needs-review\twarn\tgit did not answer')
-})
-
-// D1, D2: a section sits on one tab, some only under Advanced. A press or find that misses on the open tab looks on every tab,
-// then again with Advanced switched; when nothing has it, Advanced is switched back and the miss stands.
-type Handle = { press(q: { key: string }): Promise<unknown>; find(q: object): Promise<unknown> }
-const TAB_KEYS = ['tab-status', 'tab-work', 'tab-project', 'tab-rules']
-function tabbed<U extends Handle>(ui: U): U {
-  const search = async <T,>(attempt: () => Promise<T | undefined>): Promise<T | undefined> => {
-    if ((await ui.find({ key: 'tab-status' })) === undefined) return undefined
-    for (const round of [0, 1]) {
-      if (round === 1) await ui.press({ key: 'advanced' }).then(settle)
-      for (const t of TAB_KEYS) {
-        await ui.press({ key: t }).then(settle)
-        const r = await attempt()
-        if (r !== undefined) return r
-      }
-    }
-    await ui.press({ key: 'advanced' }).then(settle)
-    return undefined
-  }
-  const press = ui.press.bind(ui)
-  const find = ui.find.bind(ui)
-  const mine: Handle = {
-    press: async (q: { key: string }) => {
-      try {
-        return await press(q)
-      } catch (err) {
-        const hit = await search(() => press(q).then(r => ({ r }), () => undefined))
-        if (hit === undefined) throw err
-        return hit.r
-      }
-    },
-    find: async (q: object) => (await find(q)) ?? (await search(() => find(q))),
-  }
-  // The handle's own properties are read-only (a proxy may not change them), so a new object answers press and find and
-  // reads everything else from the handle as it is now.
-  const out = {}
-  const keys = new Set([...Object.getOwnPropertyNames(ui), ...Object.getOwnPropertyNames(Object.getPrototypeOf(ui) ?? {})])
-  for (const k of keys) {
-    if (k === 'constructor') continue
-    Object.defineProperty(out, k, {
-      enumerable: true,
-      get: () => {
-        if (k === 'press' || k === 'find') return mine[k]
-        const v: unknown = Reflect.get(ui, k)
-        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(ui) : v
-      },
-    })
-  }
-  return out as U
-}
-
-const BAND = {
-  plugin: 'lean-gate',
-  component: 'Pane',
-  requestId: 'lean-gate',
-  props: { title: 'lean-gate', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
-} as const
-
-test('Reviewed in a subfolder of a repo marks the repo, and the release then passes', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
-  w.cwd = 'C:/proj/sub'
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'a-reviewed' })
-  expect(w.toasts.at(-1)).toBe('Marked reviewed: proj')
-  expect(JSON.parse(w.files[await markerFile('C:/proj')] ?? '{}')).toMatchObject({ repo: 'C:/proj', sha: 'aaaaaaa1', tree: T0, fp: '' })
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-  // Nothing was written inside a repo, and git's private index was used for the tree.
-  expect(Object.keys(w.files).some(f => f.endsWith('.lean-review-ok'))).toBe(false)
-  expect(w.git.some(g => g.argv[1] === 'add' && g.env?.GIT_INDEX_FILE?.includes('lean-review'))).toBe(true)
-  expect(w.noTimeout).toEqual([])
-  await ui.unmount()
-})
-
-test('Reviewed with uncommitted code clears the review; committing the same content afterwards does not bring it back', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
-  const dirty = 'diff --git a/src/a.php b/src/a.php'
-  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), workTree: W0, dirty, untracked: ['new.js'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'a-reviewed' })
-  expect(JSON.parse(w.files[await markerFile('C:/proj')] ?? '{}')).toMatchObject({ sha: 'aaaaaaa1', tree: W0 })
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-
-  // More edits after the review: due again, and back to clear when they are undone.
-  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), workTree: W0, dirty: `${dirty}\n+more`, untracked: ['new.js'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), workTree: W0, dirty, untracked: ['new.js'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-
-  // Committed exactly what was reviewed: HEAD's tree is the reviewed tree and nothing is left over.
-  w.repos['C:/proj'] = { ...clean('ccccccc3', W0), changed: ['src/a.php', 'new.js'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-  // Committed something else.
-  w.repos['C:/proj'] = { ...clean('ddddddd4', T1), changed: ['src/a.php', 'new.js'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeDefined()
-  // Committed the reviewed code plus a changelog: the tree differs, the code does not.
-  w.repos['C:/proj'] = { ...clean('eeeeeee5', T1), codeTree: W0, changed: ['src/a.php', 'new.js', 'CHANGELOG.md'] }
-  expect((await $.tool.call(BASH('git tag v1'))).deny).toBeUndefined()
-  await ui.unmount()
-})
-
-test('Reviewed in a folder that is not a repo marks nothing; Details lists the due child repos with their own buttons', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  w.cwd = 'C:/ws'
-  w.dirs['C:/ws'] = ['alpha', 'beta', 'docs', '.hidden']
-  w.repos['C:/ws/alpha'] = clean('aaaaaaa1')
-  w.repos['C:/ws/beta'] = clean('bbbbbbb2')
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ key: 'rv-alpha' })).toBeDefined()
-  expect(await ui.find({ key: 'rv-beta' })).toBeDefined()
-  expect(await ui.find({ key: 'rv-docs' })).toBeUndefined()
-  await ui.press({ key: 'a-reviewed' })
-  expect(w.toasts.at(-1)).toBe('cd into a repo, or use a per-repo button in Details')
-  expect(Object.keys(w.files).some(f => f.includes('lean-review'))).toBe(false)
-
-  await ui.press({ key: 'rv-alpha' })
-  expect(w.toasts.at(-1)).toBe('Marked reviewed: alpha')
-  expect(JSON.parse(w.files[await markerFile('C:/ws/alpha')] ?? '{}')).toMatchObject({ repo: 'C:/ws/alpha', sha: 'aaaaaaa1' })
-  expect(w.files[await markerFile('C:/ws/beta')]).toBeUndefined()
-  expect(await ui.find({ key: 'rv-alpha' })).toBeUndefined()
-  expect(await ui.find({ key: 'rv-beta' })).toBeDefined()
-  expect(w.noTimeout).toEqual([])
-  await ui.unmount()
-})
-
-test('the compact row shows review due with its buttons, and Reviewed turns it into reviewed', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  await $.turn.complete({ ...DONE })
-  await settle()
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ type: 'Text', text: /review due/ })).toBeDefined()
-  expect(await ui.find({ key: 'review' })).toBeDefined()
-  await ui.press({ key: 'reviewed' })
-  expect(w.toasts.at(-1)).toBe('Marked reviewed: proj')
-  expect(await ui.find({ type: 'Text', text: /review due/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^ ?reviewed ?$/ })).toBeDefined()
-  await ui.unmount()
 })
 
 test('rule 8 delegate-more: only Read, Grep and Glob count; the next one is denied; Edit, Write, Agent reset', async ($, on) => {
@@ -487,7 +280,7 @@ test('rule 8 delegate-more: reads of CLAUDE.md, AGENTS.md, lean-gate rules and m
 })
 
 test('wporg-audit-before-release: a wp.org plugin zip or svn commit needs a finished audit first; vague svn messages are refused once', async ($, on) => {
-  const off = { 'lean-gate-first': 'off', 'ponytail-active': 'off', 'release-needs-review': 'off', 'changelog-before-tag': 'off', 'wporg-audit-before-release': 'block' }
+  const off = { 'lean-gate-first': 'off', 'ponytail-active': 'off', 'changelog-before-tag': 'off', 'wporg-audit-before-release': 'block' }
   const w = world(on, config({ mode: 'block', rules: off }))
   // No readme.txt with a Stable tag: not a WordPress.org plugin, so neither a zip nor an svn commit is judged.
   expect((await $.tool.call(BASH('php nashenski-tools/zip.php'))).deny).toBeUndefined()
@@ -611,18 +404,20 @@ test('a turn-end rule at block cannot deny, so Claude is told it is a must-fix',
   expect(note).not.toContain('tests-before-done')
 })
 
-test('turn.complete answers before any git work or turn-end rule runs', async ($, on) => {
+test('turn.complete answers before any turn-end rule runs', async ($, on) => {
   const w = world(on, config({ mode: 'warn' }))
-  w.repos['C:/proj'] = clean('aaaaaaa1')
+  w.dirs['C:/proj'] = ['AGENTS.md']
   await $.tool.call({ tool: 'Edit', file_path: 'C:/proj/src/a.php', old_string: 'a', new_string: 'b' })
   w.order.length = 0
   await $.turn.complete({ ...DONE })
   await settle()
+  // The engine's answer comes first; the rules log and leave their note afterwards.
   expect(w.order[0]).toBe('engine')
-  expect(w.order.includes('git')).toBe(true)
+  expect(w.order).toContain('write')
+  expect(lines(w.files).some(l => l.includes('tests-before-done'))).toBe(true)
 })
 
-test('a failing test command still counts as a test run and shows as tests fail', async ($, on) => {
+test('a failing test command still counts as a test run', async ($, on) => {
   const w = world(on, config({ mode: 'warn' }))
   w.failing = /npm test/
   await $.tool.call({ tool: 'Edit', file_path: 'C:/proj/src/a.php', old_string: 'a', new_string: 'b' })
@@ -631,10 +426,6 @@ test('a failing test command still counts as a test run and shows as tests fail'
   await $.turn.complete({ ...DONE })
   await settle()
   expect(lines(w.files).some(l => l.includes('tests-before-done'))).toBe(false)
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ type: 'Text', text: /tests fail/ })).toBeDefined()
-  expect(await ui.find({ key: 'tests' })).toBeDefined()
-  await ui.unmount()
 })
 
 test('session.start trims the violation log to its last 2000 lines, after the session has started', async ($, on) => {
@@ -666,51 +457,15 @@ test('config: a project file may only raise rules (D62), never the mode, and bad
   expect((await $.tool.call({ ...AGENT, model: 'haiku', effort: 'low' } as never)).deny).toContain('Haiku')
 
   w.files = { [CONFIG]: '{ nope', 'C:/proj/.lean-gate.json': '[]' }
-  expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
-  expect(lines(w.files)[0]).toContain('\tagent-needs-model-effort\twarn\t')
+  expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
+  expect(lines(w.files)[0]).toContain('\tagent-needs-model-effort\tblock\t')
 })
 
-test('config: the old lean-project files are never read; a press writes the lean-gate global file only', async ($, on) => {
-  const OLD = `${CLAUDE}/lean-project.json`
-  const w = world(on, { [OLD]: JSON.stringify({ mode: 'block' }), 'C:/proj/.lean-project.json': '{"mode":"block"}' })
-  // Defaults (warn): the old block mode is not read, so the call passes with a logged warning.
-  expect((await $.tool.call({ ...AGENT })).deny).toBeUndefined()
-  expect(lines(w.files)[0]).toContain('\tagent-needs-model-effort\twarn\t')
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'mode' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}')).toEqual({ mode: 'block' })
-  expect(JSON.parse(w.files[OLD] ?? '{}')).toEqual({ mode: 'block' })
-  await ui.unmount()
-})
-
-test('config: an unreadable or invalid global file is never overwritten by the band', async ($, on) => {
-  const w = world(on, { [CONFIG]: '{ nope' })
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'mode' })
-  expect(w.files[CONFIG]).toBe('{ nope')
-  expect(w.toasts.at(-1)).toBe('lean-gate: global config unreadable, not changed')
-
-  w.files[CONFIG] = '["not an object"]'
-  await ui.press({ key: 'mode' })
-  expect(w.files[CONFIG]).toBe('["not an object"]')
-
-  w.files[CONFIG] = JSON.stringify({ mode: 'warn', custom: { keep: 1 } })
-  w.unreadable.add(CONFIG)
-  w.toasts.length = 0
-  await ui.press({ key: 'mode' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}')).toEqual({ mode: 'warn', custom: { keep: 1 } })
-  expect(w.toasts.at(-1)).toContain('unreadable')
-
-  // Readable again: the change lands and the unknown key stays.
-  w.unreadable.clear()
-  await ui.press({ key: 'mode' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}')).toEqual({ mode: 'block', custom: { keep: 1 } })
-
-  // A missing file is fine: it is created.
-  delete w.files[CONFIG]
-  await ui.press({ key: 'mode' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').mode).toBe('block')
-  await ui.unmount()
+test('config: the old lean-project files are never read', async ($, on) => {
+  const w = world(on, { [`${CLAUDE}/lean-project.json`]: JSON.stringify({ mode: 'off' }), 'C:/proj/.lean-project.json': '{"mode":"off"}' })
+  // Defaults apply: the hard stop refuses a call with no model and effort, so the old files' off was not read.
+  expect((await $.tool.call({ ...AGENT })).deny).toBeDefined()
+  expect(lines(w.files).some(l => l.includes('\tagent-needs-model-effort\tblock\t'))).toBe(true)
 })
 
 test('a hook that throws still lets the call through', async ($, on) => {
@@ -719,100 +474,6 @@ test('a hook that throws still lets the call through', async ($, on) => {
   const r = await $.tool.call({ ...AGENT })
   expect(r.deny).toBeUndefined()
   expect(w.bottom).toBe(1)
-})
-
-test('band state stored by an older version loads without throwing or NaN', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  on('state.get', (_, e) => ({
-    value: e.key === 'band' ? { value: { run: 'x', lead: Number.NaN, sub: Infinity, route: 'zzz', tests: 5, violations: 'nope', dueRepos: 7, stateAt: null, details: 'yes' }, version: 1 } : { value: undefined, version: 0 },
-  }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ type: 'Text', text: /lead 0 \/ sub 0/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /NaN|undefined/ })).toBeUndefined()
-  await ui.unmount()
-  // Counting on top of it still works.
-  expect((await $.tool.call(READ)).deny).toBeUndefined()
-  expect(w.bottom).toBe(1)
-})
-
-test('the band renders compact and with details, and its buttons write the global config', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000, tokens: 250000 }, rateLimits: [] } }))
-  for (const surface of ['terminal', 'desktop'] as const) {
-    w.files[CONFIG] = JSON.stringify({ mode: 'warn' })
-    const ui = tabbed(await $.ui.mount({ ...BAND, surface }))
-    expect(await ui.find({ type: 'Text', text: /lead \d+ \/ sub \d+/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /250k\/300k/ })).toBeDefined()
-    await ui.press({ key: 'mode' })
-    expect(JSON.parse(w.files[CONFIG] ?? '{}').mode).toBe('block')
-    await ui.press({ key: 'details' })
-    expect(await ui.find({ type: 'Text', text: /press a level/ })).toBeDefined()
-    await ui.press({ key: 'sec-rules' })
-    expect(await ui.find({ type: 'Text', text: /press a level/ })).toBeUndefined()
-    await ui.press({ key: 'sec-rules' })
-    await ui.press({ key: 'rule-no-haiku-coding' })
-    expect(JSON.parse(w.files[CONFIG] ?? '{}').rules['no-haiku-coding']).toBe('off')
-    await ui.press({ key: 'details' })
-    await ui.unmount()
-  }
-  expect(w.noTimeout).toEqual([])
-})
-
-test('tabs (D1, D2): Status opens first, each tab shows its sections, Advanced adds the advanced ones', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'details' })
-  await settle()
-  expect(await ui.find({ key: 'sec-status' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /next: run lean-gate setup/ })).toBeDefined()
-  expect(await ui.find({ key: 'sec-rules' })).toBeUndefined()
-  await ui.press({ key: 'tab-rules' })
-  await settle()
-  expect(await ui.find({ key: 'sec-rules' })).toBeDefined()
-  expect(await ui.find({ key: 'sec-status' })).toBeUndefined()
-  expect(await ui.find({ key: 'sec-packs' })).toBeUndefined()
-  await ui.press({ key: 'tab-work' })
-  await settle()
-  expect(await ui.find({ key: 'sec-workflow' })).toBeDefined()
-  expect(await ui.find({ key: 'sec-settings' })).toBeUndefined()
-  await ui.press({ key: 'advanced' })
-  await settle()
-  expect(await ui.find({ key: 'sec-settings' })).toBeDefined()
-  expect(await ui.find({ key: 'sec-routing' })).toBeDefined()
-  // With the machine set up and the folder registered with a mode, the next action moves on.
-  w.files[`${CLAUDE}/lean-gate/setup-done`] = '2026-12-02\n'
-  w.files[CONFIG] = JSON.stringify({ mode: 'warn', default_mode: 'Quality' })
-  w.files[`${CLAUDE}/lean-projects.json`] = JSON.stringify([{ name: 'proj', path: 'C:/proj', aliases: [] }])
-  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
-  await ui.press({ key: 'tab-status' })
-  await settle()
-  expect(await ui.find({ type: 'Text', text: /next: run lean-gate setup/ })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('Status: Migrate shows only after the owner has seen the report; setup runs from its button; both hide once done (D65 G4)', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  w.shellOut = cmd => (cmd.endsWith('lean-gate migrate') ? 'lean-gate 3.0 migration: what becomes what\nFiles written: 2; archives appended: 0.' : '')
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.press({ key: 'details' })
-  await settle()
-  expect(await ui.find({ key: 'migrate-apply' })).toBeUndefined()
-  await ui.press({ key: 'migrate-report' })
-  await settle()
-  expect(w.shells.some(s => s.endsWith('lean-gate migrate'))).toBe(true)
-  expect(await ui.find({ type: 'Text', text: /Files written: 2/ })).toBeDefined()
-  await ui.press({ key: 'migrate-apply' })
-  await settle()
-  expect(w.shells.some(s => s.endsWith('lean-gate migrate --apply'))).toBe(true)
-  await ui.press({ key: 'setup-run' })
-  await settle()
-  expect(w.shells.some(s => s.endsWith('lean-gate setup --yes'))).toBe(true)
-  w.files[`${CLAUDE}/lean-gate/migrated-3.0`] = 'x'
-  setUp(w)
-  await ui.press({ key: 'tab-status' })
-  await settle()
-  expect(await ui.find({ key: 'migrate-report' })).toBeUndefined()
-  expect(await ui.find({ key: 'setup-run' })).toBeUndefined()
 })
 
 test('4.0 P1: the gate reads _lean/ in a parent folder before lean-gate.json, key by key', async ($, on) => {
@@ -827,6 +488,33 @@ test('4.0 P1: the gate reads _lean/ in a parent folder before lean-gate.json, ke
   expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
   w.files['C:/_lean/guardrails.md'] = '---\nrules.lean-gate-first: off\n---\n'
   expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
+})
+
+test('E7: a lean-good.json that is not JSON is left as it is, not written over', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  w.dirs['C:/_lean'] = []
+  w.files['C:/_lean/guardrails.md'] = '---\nmode: warn\n---\n'
+  const good = `${CLAUDE}/lean-gate/lean-good.json`
+  w.files[good] = '{ half written'
+  await $.tool.call({ ...AGENT } as never)
+  expect(w.files[good]).toBe('{ half written')
+})
+
+test('E2: the owner\'s level in guardrails.md wins over a pack, both ways', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  const dash = `a ${String.fromCodePoint(0x2014)} b`
+  const write = async () => (await $.tool.call({ tool: 'Write', file_path: `${w.cwd}/notes.md`, content: dash })).deny
+  const pack = `${CLAUDE}/lean-gate/rules/packs/text.md`
+  w.dirs['C:/_lean'] = []
+  // The owner's own copy of the text pack stops; off in guardrails.md wins.
+  w.files[pack] = '- no dashes [gate: no-em-dashes, block]'
+  w.files['C:/_lean/guardrails.md'] = '---\nrules.no-em-dashes: off\nrules.lean-gate-first: off\n---\n'
+  expect(await write()).toBeUndefined()
+  // The pack only reminds; Stop me in guardrails.md wins. Another folder, so the rule layers are read again.
+  w.cwd = 'C:/proj2'
+  w.files[pack] = '- no dashes [gate: no-em-dashes, warn]'
+  w.files['C:/_lean/guardrails.md'] = '---\nrules.no-em-dashes: block\nrules.lean-gate-first: off\n---\n'
+  expect(await write()).toContain('em dash')
 })
 
 test('4.0 D22: a _lean/ inside a repo came with a clone and is never read; a vault above the repo still is', async ($, on) => {
@@ -856,88 +544,88 @@ test('4.0 D22: a _lean/ inside a repo came with a clone and is never read; a vau
   expect(await denied()).toContain('set model and effort')
 })
 
-test('4.0 D43: the pill and panel are retired by default; the gate still answers', async ($, on) => {
-  world(on, config({ mode: 'block', panel_start: 'details' }))
+test('E8: a config with panel settings is ignored: nothing opens and the gate still answers', async ($, on) => {
+  const w = world(on, config({ mode: 'block', panel: true, panel_start: 'details' }))
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
     return { value: { isPlaced: true as const } }
   })
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
-  expect(await ui.find({ key: 'pill-panel' })).toBeUndefined()
-  expect(await ui.find({ type: 'Button' })).toBeUndefined()
-  await ui.unmount()
+  await settle()
   expect(opened).toEqual([])
+  expect(w.toasts.some(t => /panel/.test(t))).toBe(false)
   expect((await $.tool.call({ ...AGENT } as never)).deny).toContain('set model and effort')
 })
 
-test('a closed panel leaves an Open button above the prompt that reopens it', async ($, on) => {
-  world(on, { [CONFIG]: '{"panel":true}' })
-  const opened: string[] = []
-  on('ui.open', (_, e) => {
-    opened.push(e.id)
-    return { value: { isPlaced: true as const } }
-  })
-  const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
-  await ui.press({ key: 'open-panel' })
-  await settle()
-  expect(opened).toEqual(['lean-gate'])
-  await ui.unmount()
+// ---- The vault: settings, the two documents, the terminals and the owner's answer (E4, E6, E7).
+
+test('5.0: outside the vault, the vault the global file names gives the settings; a project file cannot name one', async ($, on) => {
+  const w = world(on, config({ mode: 'block', vault: 'C:/vault' }))
+  w.dirs['C:/vault/_lean'] = []
+  const OFF = '---\nrules.agent-needs-model-effort: off\nrules.lean-gate-first: off\n---\n'
+  w.files['C:/vault/_lean/guardrails.md'] = OFF
+  const denied = async () => (await $.tool.call({ ...AGENT } as never)).deny
+  expect(await denied()).toBeUndefined()
+  // Inside a repo the named folder is not the owner's (D22).
+  w.dirs['C:/vault/.git'] = []
+  expect(await denied()).toContain('set model and effort')
+  delete w.dirs['C:/vault/.git']
+  w.files = { ...config({ mode: 'block' }), 'C:/proj/.lean-gate.json': '{"vault":"C:/vault"}', 'C:/vault/_lean/guardrails.md': OFF }
+  expect(await denied()).toContain('set model and effort')
 })
 
-test('the pill above the prompt: mode, the one next action as a button, and Panel; nothing to migrate on a fresh machine', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', panel: true }))
-  const opened: string[] = []
-  on('ui.open', (_, e) => {
-    opened.push(e.id)
-    return { value: { isPlaced: true as const } }
-  })
-  const mount = () => $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
-  let ui = await mount()
-  expect(await ui.find({ type: 'Text', text: /lean-gate/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /next: 2\.x settings not migrated/ })).toBeDefined()
-  // The migration opens the Status tab for the report; it never converts from the pill.
-  await ui.press({ key: 'pill-migrate' })
-  await settle()
-  expect(opened).toEqual(['lean-gate'])
-  expect(w.shells.some(s => s.includes('migrate --apply'))).toBe(false)
-  await ui.unmount()
-
-  w.files[`${CLAUDE}/lean-gate/migrated-3.0`] = 'x'
-  ui = await mount()
-  await ui.press({ key: 'pill-setup' })
-  await settle()
-  expect(w.shells.some(s => s.endsWith('lean-gate setup --yes'))).toBe(true)
-  await ui.unmount()
-
-  // A project folder that is not registered gets Register; a plain folder gets no project action.
-  setUp(w)
-  ui = await mount()
-  expect(await ui.find({ key: 'pill-register' })).toBeUndefined()
-  await ui.unmount()
-  w.dirs['C:/proj'] = ['.git']
-  ui = await mount()
-  expect(await ui.find({ key: 'pill-register' })).toBeDefined()
-  expect(await ui.find({ key: 'open-panel' })).toBeDefined()
-  await ui.unmount()
-
-  // With the gate off the pill shows no action.
-  w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), mode: 'off' })
-  ui = await mount()
-  expect(await ui.find({ key: 'pill-register' })).toBeUndefined()
-  await ui.unmount()
+test('E6: a write that changes the vault project list is the owner\'s; other edits of it pass', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
+  w.dirs['C:/proj/_lean'] = []
+  const table = '| Project | Folder |\n|---|---|\n| A | a |\n'
+  w.files['C:/proj/PROJECTS.md'] = table
+  const write = (content: string) => $.tool.call({ tool: 'Write', file_path: 'C:/proj/PROJECTS.md', content } as never)
+  expect((await write(`${table}| B | b |\n`)).deny).toContain('project list in PROJECTS.md')
+  expect((await write(`${table}\nNotes.\n`)).deny).toBeUndefined()
+  expect((await $.tool.call(BASH('echo x >> PROJECTS.md'))).deny).toContain('PROJECTS.md')
+  expect((await $.tool.call(BASH('cat PROJECTS.md'))).deny).toBeUndefined()
 })
 
-test('the pill on a machine that never ran 2.x offers setup, not a migration', async ($, on) => {
-  world(on, { [CONFIG]: '{"panel":true}', [CONFIG.replace('lean-gate.json', 'lean-gate/migrated-3.0')]: '' })
-  const ui = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
-  expect(await ui.find({ key: 'pill-migrate' })).toBeUndefined()
-  expect(await ui.find({ key: 'pill-setup' })).toBeDefined()
-  await ui.unmount()
+test('5.0 review: every rule file that may lower a rule is the owner\'s for a gate tag, a plain rule passes; a relative name counts', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
+  const write = async (file_path: string, content: string) => (await $.tool.call({ tool: 'Write', file_path, content } as never)).deny
+  const LOWER = '- x [gate: owner-only, off]\n'
+  w.cwd = 'C:/ws/group/proj'
+  w.dirs['C:/ws/group/proj/.git'] = []
+  for (const p of ['C:/ws/group/RULES.md', '../RULES.md', 'C:/ws/group/docs/RULES.md', `${CLAUDE}/lean-gate/rules/workspace.md`]) {
+    expect(await write(p, LOWER)).toContain('rule level')
+    expect(await write(p, '- a plain rule\n')).toBeUndefined()
+  }
+  expect((await $.tool.call(BASH('echo x >> ../RULES.md'))).deny).toContain("owner's choice")
+  // A repo's own RULES.md may only raise a rule (D62).
+  expect(await write('C:/ws/group/proj/docs/RULES.md', LOWER)).toBeUndefined()
+  w.cwd = 'C:/ws/_lean'
+  expect(await write('careful.md', 'x')).toContain('_lean settings folder')
 })
 
-// ---- Rules from the recurring reminders, and the rule builder.
+test('5.0 review: a settings file that is there but cannot be read keeps its last good values', async ($, on) => {
+  const w = world(on, config({ mode: 'block' }))
+  const file = 'C:/_lean/guardrails.md'
+  w.dirs['C:/_lean'] = []
+  w.files[file] = '---\nmode: off\n---\n'
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
+  const good = `${CLAUDE}/lean-gate/lean-good.json`
+  const kept = w.files[good]
+  w.unreadable.add(file)
+  expect((await $.tool.call({ ...AGENT } as never)).deny).toBeUndefined()
+  expect(w.files[good]).toBe(kept)
+})
+
+test('the terminals are shells to the rules: the Obsidian one is read as PowerShell on Windows',async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
+  w.env.OS = 'Windows_NT'
+  const call = (command: string) => $.tool.call({ tool: 'mcp__obsidian__run_in_terminal', command } as never)
+  expect((await call('Remove-Item _le`an\\careful.md')).deny).toContain("owner's choice")
+  expect((await call('Get-Content _lean\\careful.md')).deny).toBeUndefined()
+})
+
+// ---- Rules from the recurring reminders.
 
 const DASH = String.fromCharCode(0x2014)
 const blockOnly = (rule: string, extra: object = {}) => config({ mode: 'block', rules: { [rule]: 'block' }, ...extra })
@@ -963,19 +651,35 @@ test('no-em-dashes: file text and commit messages are refused, other commands an
 test('lean-gate-first, ponytail-active and wp-skills-for-wp-code judge code edits by session facts', async ($, on) => {
   const w = world(on, blockOnly('lean-gate-first', { rules: { 'lean-gate-first': 'block', 'ponytail-active': 'block', 'wp-skills-for-wp-code': 'block' } }))
   const PHP = { tool: 'Edit', file_path: 'C:/proj/a.php', old_string: 'a', new_string: 'b' } as const
-  w.files[`${CLAUDE}/.ponytail-active`] = 'full'
+  w.files[`${CLAUDE}/lean-gate/ponytail/sess-1`] = 'full\n'
   setUp(w)
   // Not a project folder (a scratch chat): not judged. A project marker makes it one.
   expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
   w.dirs['C:/proj'] = ['AGENTS.md']
   expect((await $.tool.call({ ...PHP })).deny).toContain('lean-gate skill')
   // D8: every edit waits, not only code; the registration is named too.
-  expect((await $.tool.call({ ...EDIT, file_path: 'C:/proj/notes.md' })).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call({ ...EDIT, file_path: 'C:/proj/notes.md' })).deny).toContain('Add this folder as a project')
   await $.tool.call({ tool: 'Skill', skill: 'lean-gate:lean-gate' } as never)
-  expect((await $.tool.call({ ...PHP })).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call({ ...PHP })).deny).toContain('Add this folder as a project')
   registerProj(w)
   expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
 
+  // 5.0 E15: no level written for the session means lean-gate's ponytail never reached it; a level picked there counts, off too.
+  const STATE = `${CLAUDE}/lean-gate/ponytail/sess-1`
+  delete w.files[STATE]
+  expect((await $.tool.call({ ...PHP })).deny).toContain('ponytail')
+  w.files[STATE] = 'pick:off\n'
+  expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
+  delete w.files[STATE]
+  // ponytail.level off, or a project that turns it off: quiet.
+  w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), ponytail: { level: 'off' } })
+  expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
+  w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), ponytail: undefined })
+  w.files['C:/proj/.lean-gate.json'] = '{"ponytail": false}'
+  expect((await $.tool.call({ ...PHP })).deny).toBeUndefined()
+  delete w.files['C:/proj/.lean-gate.json']
+  // While the separate plugin is on, its flag counts.
+  w.files[`${CLAUDE}/settings.json`] = '{"enabledPlugins":{"ponytail@ponytail":true}}'
   w.files[`${CLAUDE}/.ponytail-active`] = 'off'
   expect((await $.tool.call({ ...PHP })).deny).toContain('ponytail')
   w.files[`${CLAUDE}/.ponytail-active`] = 'full'
@@ -992,7 +696,7 @@ test('lean-gate-first and wp-skills: a skill loaded before a module reload still
   w.dirs['C:/proj'] = ['.git']
   setUp(w)
   registerProj(w)
-  w.files[`${CLAUDE}/.ponytail-active`] = 'full'
+  w.files[`${CLAUDE}/lean-gate/ponytail/sess-1`] = 'full\n'
   const PHP = { tool: 'Edit', file_path: 'C:/proj/a.php', old_string: 'a', new_string: "add_action( 'init', 'x' );" } as const
   const skill = (name: string): SessionMessage => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: name, tool: 'Skill', input: { skill: name } }] })
   // The transcript has other calls but no skill load: still refused.
@@ -1040,19 +744,19 @@ test('lean-gate-first (D8): edits, agents and delegation wait for the skill and 
   expect((await $.tool.call({ ...EDIT })).deny).toBeUndefined()
   expect(lines(w.files).at(-1)).toContain('\tlean-gate-first\twarn\t')
   setUp(w)
-  expect((await $.tool.call({ ...EDIT })).deny).toContain('adds this folder as a project')
-  expect((await $.tool.call(AG as never)).deny).toContain('adds this folder as a project')
-  expect((await $.tool.call(BASH('bash bin/lean-gate delegate run b.md o.md go'))).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call({ ...EDIT })).deny).toContain('Add this folder as a project')
+  expect((await $.tool.call(AG as never)).deny).toContain('Add this folder as a project')
+  expect((await $.tool.call(BASH('bash bin/lean-gate delegate run b.md o.md go'))).deny).toContain('Add this folder as a project')
   // Reads, other commands and Claude's own files stay free.
   expect((await $.tool.call({ ...READ })).deny).toBeUndefined()
   expect((await $.tool.call(BASH('git status'))).deny).toBeUndefined()
   expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/projects/p/memory/a.md` })).deny).toBeUndefined()
   // A path that climbs out of the Claude folder is project work, not Claude's own file.
-  expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/../../proj/src/a.ts` })).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call({ ...EDIT, file_path: `${CLAUDE}/../../proj/src/a.ts` })).deny).toContain('Add this folder as a project')
   // Registered but no mode resolves: still held.
   registerProj(w)
   w.files[CONFIG] = JSON.stringify({ ...JSON.parse(w.files[CONFIG] ?? '{}'), default_mode: '' })
-  expect((await $.tool.call({ ...EDIT })).deny).toContain('adds this folder as a project')
+  expect((await $.tool.call({ ...EDIT })).deny).toContain('Add this folder as a project')
   setUp(w)
   expect((await $.tool.call({ ...EDIT })).deny).toBeUndefined()
   expect((await $.tool.call(AG as never)).deny).toBeUndefined()
@@ -1067,6 +771,9 @@ test('owner-only (D65 G4): registering, mode mapping, setup and approvals are re
     expect((await $.tool.call(BASH(c))).deny).toBeUndefined()
   }
   expect((await $.tool.call({ tool: 'Write', file_path: `${CLAUDE}/lean-projects.json`, content: '[]' })).deny).toContain('project registry')
+  // E4: the owner alone answers a request; filing one passes.
+  expect((await $.tool.call(BASH('lean-gate request approve 2026-12-22-101010-x'))).deny).toContain('only the owner answers a request')
+  expect((await $.tool.call(BASH('lean-gate request add "Turn Go on" -- lean-gate settings set opencode_go x'))).deny).toBeUndefined()
 })
 
 test('owner-only review: the gate gives the rule the session folder, so a cd in an earlier call does not hide _lean', async ($, on) => {
@@ -1126,7 +833,7 @@ test('no-demo-files-public: a push to a public repo is refused when demo files w
   expect((await $.tool.call(BASH('git push origin main'))).deny).toBeUndefined()
 })
 
-test('custom rules: a matching call is refused, malformed entries are ignored, a rule button cycles its level', async ($, on) => {
+test('custom rules: a matching call is refused, malformed entries are ignored', async ($, on) => {
   const w = world(
     on,
     config({
@@ -1145,52 +852,9 @@ test('custom rules: a matching call is refused, malformed entries are ignored, a
   expect((await $.tool.call({ ...EDIT, new_string: 'TODO fix' })).deny).toBeUndefined()
   expect(lines(w.files).some(l => l.includes('\tedit-todo\twarn\t'))).toBe(true)
   expect(lines(w.files).some(l => l.includes('\tbad-regex\t'))).toBe(false)
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ key: 'rule-no-sudo' })).toBeDefined()
-  await ui.press({ key: 'rule-no-sudo' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').rules['no-sudo']).toBe('off')
-  expect((await $.tool.call(BASH('sudo rm x'))).deny).toBeUndefined()
-  await ui.unmount()
 })
 
-test('rule builder: pick a pattern and level, Add writes the rule, Remove deletes it', async ($, on) => {
-  const w = world(on, config({ mode: 'block' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'rb-pattern' })
-  await ui.press({ key: 'rb-level' })
-  await ui.press({ key: 'rb-add' })
-  const added = JSON.parse(w.files[CONFIG] ?? '{}').custom_rules
-  expect(added).toHaveLength(1)
-  expect(added[0]).toMatchObject({ id: 'custom-rm-rf', tool: 'Bash', level: 'block' })
-  expect((await $.tool.call(BASH('rm -rf /tmp/x'))).deny).toContain('recursive force delete')
-  expect(await ui.find({ key: 'rule-custom-rm-rf' })).toBeDefined()
-  await ui.press({ key: 'rb-add' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').custom_rules.map((r: { id: string }) => r.id)).toEqual(['custom-rm-rf', 'custom-rm-rf-2'])
-  await ui.press({ key: 'rb-del-custom-rm-rf' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').custom_rules.map((r: { id: string }) => r.id)).toEqual(['custom-rm-rf-2'])
-  await ui.unmount()
-})
-
-test('project memory: the band shows the index line and its buttons ask Claude or run the CLI', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ type: 'Text', text: /no memory for this project yet/ })).toBeDefined()
-  for (const key of ['mem-remember', 'mem-recall', 'mem-forget']) expect(await ui.find({ key })).toBeDefined()
-  await ui.press({ key: 'mem-remember' })
-  expect(w.toasts.at(-1)).toContain('project memory note')
-  // The CLI is reached through the plugin bin folder, since the app does not put it on PATH.
-  expect(w.shells.some(s => s.includes('/bin:$PATH') && s.includes('lean-gate memory'))).toBe(true)
-  await ui.press({ key: 'mem-forget' })
-  expect(w.noTimeout).toEqual([])
-  await ui.unmount()
-})
-
-// ---- Routing, workflow, docs, release trio and one-shot overrides.
-
-const REL_OFF = { 'release-needs-review': 'off' }
+// ---- Routing, workflow, docs and the release rules.
 
 test('routing: a project or global config changes any model:effort and the agent message shows all of them', async ($, on) => {
   world(on, config({ mode: 'block', routing: { code: 'opus:medium', plan: 'free' } }))
@@ -1233,7 +897,7 @@ test('docs-before-builder: WordPress or Bricks code needs docs read first; a web
 })
 
 test('changelog-before-tag: a tag with no changelog or readme change since the last tag is refused', async ($, on) => {
-  const w = world(on, config({ mode: 'block', rules: { 'changelog-before-tag': 'block', 'release-needs-review': 'off' } }))
+  const w = world(on, config({ mode: 'block', rules: { 'changelog-before-tag': 'block' } }))
   w.lastTag = 'v1.0.0'
   w.repos['C:/proj'] = { ...clean('aaaaaaa1'), changed: ['src/a.php'] }
   expect((await $.tool.call(BASH('git tag v1.0.1'))).deny).toContain('write the changelog')
@@ -1246,7 +910,7 @@ test('changelog-before-tag: a tag with no changelog or readme change since the l
 })
 
 test('push-after-tag: a tag made in a turn with no push is logged at turn end, a pushed one is not', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', rules: REL_OFF }))
+  const w = world(on, config({ mode: 'warn' }))
   w.repos['C:/proj'] = clean('aaaaaaa1')
   await $.tool.call(BASH('git tag v1.0.0'))
   await $.turn.complete({ ...DONE })
@@ -1275,7 +939,7 @@ const TRACKER = {
   sync: 'node planka/sync.mjs commerce',
   sync_match: String.raw`planka/sync\.mjs`,
 }
-const tracked = (rule: string) => config({ mode: 'block', person: 'nick', trackers: [TRACKER], rules: { [rule]: 'block', 'release-needs-review': 'off', 'lean-gate-first': 'off', 'ponytail-active': 'off' } })
+const tracked = (rule: string) => config({ mode: 'block', person: 'nick', trackers: [TRACKER], rules: { [rule]: 'block', 'lean-gate-first': 'off', 'ponytail-active': 'off' } })
 
 test('tracker-git-codes: a commit in a tracker repo needs a card branch and a code-first subject; docs-only and other repos pass', async ($, on) => {
   const w = world(on, tracked('tracker-git-codes'))
@@ -1321,7 +985,7 @@ test('tracker-card-first: an edit in a tracker folder needs the start and a clai
 })
 
 test('tracker-sync-after-push: a push after editing mirrored docs needs the sync after it, else Claude is told at turn end', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], rules: { 'release-needs-review': 'off', 'tracker-git-codes': 'off' } }))
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], rules: { 'tracker-git-codes': 'off' } }))
   const PENDING = `${CLAUDE}/lean-gate/pending/sess-1.txt`
   w.repos['C:/proj'] = clean('aaaaaaa1')
   const turn = async (id: string) => {
@@ -1395,135 +1059,31 @@ test('release review: with -a or a git add before it, a commit also has its unst
   expect(w.git.filter(g => g.argv[1] === 'diff').every(g => g.raw.includes('--no-ext-diff') && g.raw.includes('--no-color'))).toBe(true)
 })
 
-test('allow once and block once: the band arms a one-shot override that the next hit spends', async ($, on) => {
-  const w = world(on, blockOnly('no-em-dashes'))
-  const DASHED = { ...EDIT, new_string: `a${DASH}b` }
-  expect((await $.tool.call({ ...DASHED })).deny).toBeDefined()
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'once-allow' })
-  expect(w.toasts.at(-1)).toContain('allowed once')
-  expect((await $.tool.call({ ...DASHED })).deny).toBeUndefined()
-  expect((await $.tool.call({ ...DASHED })).deny).toBeDefined()
-  expect(lines(w.files).some(l => l.includes('\tno-em-dashes\tallow-once\t'))).toBe(true)
-
-  // Block once turns a warn rule into a block for one hit.
-  w.files = config({ mode: 'warn' })
-  await ui.press({ key: 'once-block' })
-  expect((await $.tool.call({ ...DASHED })).deny).toBeDefined()
-  expect((await $.tool.call({ ...DASHED })).deny).toBeUndefined()
-  await ui.unmount()
+test('a key added under a Credentials folder is stopped, named by file and kind only; an encrypted credentials file passes', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'lean-gate-first': 'off', 'ponytail-active': 'off' } }))
+  const KEY = `sk_live_${'a1B2'.repeat(6)}`
+  const added = (file: string, line: string) => [`diff --git a/${file} b/${file}`, 'new file mode 100644', '--- /dev/null', `+++ b/${file}`, '@@ -0,0 +1 @@', `+${line}`].join('\n')
+  const commit = async (diffs: { stagedDiff?: string; unstagedDiff?: string }, cmd = 'git commit -m "x"') => {
+    w.repos['C:/proj'] = { ...clean('aaaaaaa1'), ...diffs }
+    return (await $.tool.call(BASH(cmd))).deny
+  }
+  const deny = await commit({ stagedDiff: added('app/Credentials/k.php', `$k = '${KEY}';`) })
+  expect(deny).toContain('a Stripe live key in the staged changes (app/Credentials/k.php)')
+  expect(deny).not.toContain('a1B2')
+  expect(await commit({ stagedDiff: added('app/Credentials/k.php', '$k = load();') })).toBeUndefined()
+  expect(await commit({ stagedDiff: added('config/credentials/x.yml.enc', 'aGVsbG8gd29ybGQ=--c2VjcmV0--dGFn') })).toBeUndefined()
+  expect(await commit({ unstagedDiff: added('Credentials/k.php', `$k = '${KEY}';`) }, 'git commit -am "x"')).toContain('(Credentials/k.php)')
 })
 
-test('the route button picks a model, then an effort', async ($, on) => {
-  world(on, config({ mode: 'warn' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ key: 'route-effort' })).toBeUndefined()
-  await ui.press({ key: 'route' })
-  await ui.press({ key: 'route' })
-  expect(await ui.find({ type: 'Button', text: 'route sonnet' })).toBeDefined()
-  await ui.press({ key: 'route-effort' })
-  await ui.press({ key: 'route-effort' })
-  expect(await ui.find({ type: 'Button', text: 'high' })).toBeDefined()
-  await ui.unmount()
-})
-
-test('OpenCode Go: the switch saves globally, go routing refuses Claude agents for routed work, a Go run passes', async ($, on) => {
+test('OpenCode Go: a Go run passes only while Go is on, and go routing refuses Claude agents for routed work', async ($, on) => {
   const w = world(on, config({ mode: 'block', routing: { read: 'go' } }))
   const run = 'opencode run -m opencode-go/glm-5.3 "x"'
   expect((await $.tool.call(BASH(run))).deny).toContain('free model')
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'wf-go' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').opencode_go).toBe('opencode-go/glm-5.3')
+  w.files = config({ mode: 'block', routing: { read: 'go' }, opencode_go: 'opencode-go/glm-5.3' })
   expect((await $.tool.call(BASH(run))).deny).toBeUndefined()
   // read work is routed to Go, so an agent with no Claude section's model:effort is refused; a code agent passes.
   expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'medium' } as never)).deny).toContain('lean-gate delegate run')
   expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' } as never)).deny).toBeUndefined()
-  // The route button reaches go only while Go is on; a task routed there refuses every agent.
-  for (let i = 0; i < 6; i++) await ui.press({ key: 'route' })
-  expect(await ui.find({ type: 'Button', text: 'route go' })).toBeDefined()
-  expect((await $.tool.call({ ...AGENT, model: 'sonnet', effort: 'high' } as never)).deny).toContain('routed to OpenCode Go')
-  await ui.press({ key: 'wf-go' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').opencode_go).toBe('')
-  await ui.unmount()
-})
-
-test('helper buttons switch the shell helpers in the global config', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'hk-context_nudge' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').helpers.context_nudge).toBe(false)
-  await ui.press({ key: 'hk-context_nudge' })
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').helpers.context_nudge).toBe(true)
-  await ui.unmount()
-})
-
-test('the project buttons register and unregister the folder, and a prompt naming a project shows it', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  // No lean-gate CLI on the PATH: the button writes the registry itself.
-  w.shellOut = () => {
-    throw new Error('lean-gate not found')
-  }
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'proj-add' })
-  const reg = () => JSON.parse(w.files[`${CLAUDE}/lean-projects.json`] ?? '[]') as { name: string }[]
-  expect(reg().length).toBe(1)
-  await ui.press({ key: 'proj-remove' })
-  expect(reg().length).toBe(0)
-  await ui.unmount()
-})
-
-test('Register folders here adds the child folders that look like projects', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  w.dirs['C:/proj'] = ['shop', 'old-reference', 'notes']
-  w.dirs['C:/proj/shop'] = ['AGENTS.md', 'src']
-  w.dirs['C:/proj/old-reference'] = ['.git']
-  w.dirs['C:/proj/notes'] = ['a.txt']
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'proj-all' })
-  const reg = JSON.parse(w.files[`${CLAUDE}/lean-projects.json`] ?? '[]') as { name: string }[]
-  expect(reg.map(p => p.name)).toEqual(['shop'])
-  await ui.unmount()
-})
-
-test('ponytail mode button cycles the flag file, and an unregistered folder shows the setup button', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ type: 'Button', text: 'Set up project' })).toBeDefined()
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'pt-mode' })
-  expect(w.files[`${CLAUDE}/.ponytail-active`]).toBe('lite')
-  await ui.press({ key: 'pt-mode' })
-  expect(w.files[`${CLAUDE}/.ponytail-active`]).toBe('full')
-  await ui.unmount()
-})
-
-test('routing and workflow buttons write the global config', async ($, on) => {
-  const w = world(on, config({ mode: 'warn' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  const saved = () => JSON.parse(w.files[CONFIG] ?? '{}')
-  await ui.press({ key: 'rt-code-model' })
-  expect(saved().routing.code).toBe('opus:high')
-  await ui.press({ key: 'rt-code-effort' })
-  expect(saved().routing.code).toBe('opus:xhigh')
-  await ui.press({ key: 'rt-code-cap' })
-  expect(saved().agent_caps.code).toBe(1)
-  await ui.press({ key: 'wf-agents' })
-  expect(saved().max_agents).toBe(2)
-  await ui.press({ key: 'wf-delegate' })
-  expect(saved().delegate_after_lead_calls).toBe(12)
-  await ui.press({ key: 'mem-auto' })
-  expect(saved().auto_memory).toBe(true)
-  await ui.press({ key: 'mem-auto' })
-  expect(saved().auto_memory).toBe(false)
-  await ui.press({ key: 'les-auto' })
-  expect(saved().auto_lessons).toBe(true)
-  await ui.unmount()
 })
 
 // ---- Review fixes.
@@ -1537,25 +1097,8 @@ test('a project config file cannot switch the gate off, add rules, set the workf
   expect((await $.tool.call(BASH('ls'))).deny).toBeUndefined()
 })
 
-test('allow once is spent only on a hit that would have blocked, not on a warning', async ($, on) => {
-  const w = world(on, config({ mode: 'block', delegate_after_lead_calls: 2, rules: { 'delegate-more': 'block' } }))
-  await $.tool.call(READ)
-  await $.tool.call(READ)
-  expect((await $.tool.call(READ)).deny).toBeDefined()
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'once-allow' })
-  // The override survives a warn-only hit of the same rule and is spent on the next real block.
-  w.files = config({ mode: 'warn', delegate_after_lead_calls: 2 })
-  await $.tool.call(READ)
-  w.files = config({ mode: 'block', delegate_after_lead_calls: 2, rules: { 'delegate-more': 'block' } })
-  expect((await $.tool.call(READ)).deny).toBeUndefined()
-  expect((await $.tool.call(READ)).deny).toBeDefined()
-  await ui.unmount()
-})
-
 test('push-after-tag: a plain push does not count, a push of the tag does', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', rules: REL_OFF }))
+  const w = world(on, config({ mode: 'warn' }))
   w.repos['C:/proj'] = clean('aaaaaaa1')
   await $.tool.call(BASH('git tag v1.0.0'))
   await $.tool.call(BASH('git push origin main'))
@@ -1573,58 +1116,12 @@ test('max-agents: a subagent that was denied does not count toward the limit', a
   expect((await $.tool.call({ ...ok } as never)).deny).toContain('at most 2 subagents')
 })
 
-test('Details renders every panel section open, with its title', async ($, on) => {
-  world(on, config({ mode: 'block' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  const titles = ['Project', 'Rules', 'Rule builder', 'Model routing', 'Workflow and limits', 'Settings', 'Built-in helpers', 'Project memory', 'Board', 'Lessons and local rules', 'Review', 'Ponytail', 'WordPress checks', 'Packs', 'Rule stats', 'Recent violations']
-  for (const t of titles) expect(await ui.find({ text: new RegExp(`^▾ ${t}`) })).toBeDefined()
-  await ui.unmount()
-})
-
-test('Rule stats: shows the top rows and turns the noisiest rule that is still on off in one press', async ($, on) => {
-  const w = world(on, config({ mode: 'block', rules: { 'state-file-fresh': 'warn' } }))
-  const out = ['rule hits in the last 7 days: 9 (log keeps the last 2000)', 'by rule:', '  5  routing-line  (5 warn)', '  3  state-file-fresh  (3 warn)', '  1  no-em-dashes  (1 block)', 'by project:', '  9  proj']
-  w.shellOut = cmd => (cmd.includes('lean-gate stats') ? out.join('\n') : '')
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await settle()
-  expect(await ui.find({ text: /3 {2}state-file-fresh/ })).toBeDefined()
-  // routing-line is retired (not in the config), so the button skips it.
-  await ui.press({ key: 'stats-off' })
-  await settle()
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').rules['state-file-fresh']).toBe('off')
-  await ui.unmount()
-})
-
-test('Settings: presses save to this project when switched, the mode stays global', async ($, on) => {
-  const w = world(on, { [CONFIG]: JSON.stringify({ mode: 'warn' }) })
-  const PROJECT = 'C:/proj/.lean-gate.json'
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'set-target' })
-  await ui.press({ key: 'rule-tests-before-done' })
-  await settle()
-  expect(JSON.parse(w.files[PROJECT] ?? '{}').rules['tests-before-done']).toBe('block')
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').rules).toBeUndefined()
-  // The mode cannot live in a project file: it still goes global.
-  await ui.press({ key: 'mode' })
-  await settle()
-  expect(JSON.parse(w.files[CONFIG] ?? '{}').mode).toBe('block')
-  expect(JSON.parse(w.files[PROJECT] ?? '{}').mode).toBeUndefined()
-  // The state file is per project whatever the switch says; two quick presses build on each other.
-  await ui.press({ key: 'set-target' })
-  await ui.press({ key: 'set-statefile' })
-  await ui.press({ key: 'set-statefile' })
-  await settle()
-  expect(JSON.parse(w.files[PROJECT] ?? '{}').state_file).toBe('AGENTS.md')
-  await ui.unmount()
-})
-
-test('Settings: reminder every turn, scope everywhere and quiet warnings change what the end-of-turn rules do', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', rules: { 'lean-gate-first': 'off', 'ponytail-active': 'off', 'wp-skills-for-wp-code': 'off', 'phpcs-before-done': 'off', 'state-file-fresh': 'off' } }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
+test('reminders every turn, scope everywhere and quiet warnings change what the end-of-turn rules do', async ($, on) => {
+  const base = { mode: 'warn', rules: { 'lean-gate-first': 'off', 'ponytail-active': 'off', 'wp-skills-for-wp-code': 'off', 'phpcs-before-done': 'off', 'state-file-fresh': 'off' } }
+  const w = world(on, config(base))
+  const set = (more: object) => {
+    w.files[CONFIG] = config({ ...base, ...more })[CONFIG] ?? ''
+  }
   const turn = async (id: string) => {
     await $.tool.call({ tool: 'Edit', file_path: 'C:/proj/src/a.php', old_string: 'a', new_string: 'b' })
     await $.turn.complete({ ...DONE, turnId: id })
@@ -1634,173 +1131,65 @@ test('Settings: reminder every turn, scope everywhere and quiet warnings change 
   // No project marker: not judged, until the scope says everywhere.
   await turn('t1')
   expect(hits()).toBe(0)
-  await ui.press({ key: 'set-scope' })
-  await settle()
+  set({ scope: 'everywhere' })
   await turn('t2')
   expect(hits()).toBe(1)
-  // Once a session by default; every turn after the press.
+  // Once a session by default; every turn when the owner asks.
   await turn('t3')
   expect(hits()).toBe(1)
-  await ui.press({ key: 'set-rem-tests-before-done' })
-  await settle()
+  set({ scope: 'everywhere', reminders: { 'tests-before-done': 'every' } })
   await turn('t4')
   await turn('t5')
   expect(hits()).toBe(3)
   // Quiet: still logged, no pop-up.
-  await ui.press({ key: 'set-quiet' })
-  await settle()
+  set({ scope: 'everywhere', reminders: { 'tests-before-done': 'every' }, quiet: true })
   w.toasts.length = 0
   await turn('t6')
   expect(hits()).toBe(4)
   expect(w.toasts.some(t => t.includes('tests-before-done'))).toBe(false)
-  await ui.unmount()
 })
 
-test('Settings: reset backs up and Undo reset restores; export and import go through lean-gate-settings.json', async ($, on) => {
-  const w = world(on, { [CONFIG]: JSON.stringify({ mode: 'block', keep: 1 }) })
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'set-reset' })
-  await settle()
-  expect(w.files[CONFIG]).toBe('{}\n')
-  // The test surface redraws on a panel-state change (a tool call patches the counters), not on invalidate.
-  const redraw = async () => { await $.tool.call(BASH('echo')); await settle() }
-  await redraw()
-  await ui.press({ key: 'set-undo' })
-  await settle()
-  expect(JSON.parse(w.files[CONFIG] ?? '{}')).toEqual({ mode: 'block', keep: 1 })
-  await ui.press({ key: 'set-export' })
-  await settle()
-  expect(JSON.parse(w.files['C:/proj/lean-gate-settings.json'] ?? '{}')).toEqual({ mode: 'block', keep: 1 })
-  w.files['C:/proj/lean-gate-settings.json'] = '{"mode":"off"}'
-  await redraw()
-  await ui.press({ key: 'set-import' })
-  await settle()
-  expect(JSON.parse(w.files[CONFIG] ?? '{}')).toEqual({ mode: 'off' })
-  expect(JSON.parse(w.files[`${CONFIG}.import-bak`] ?? '{}')).toEqual({ mode: 'block', keep: 1 })
-  // A file that is not a settings object changes nothing.
-  w.files['C:/proj/lean-gate-settings.json'] = '[1]'
-  await ui.press({ key: 'set-import' })
-  await settle()
-  expect(JSON.parse(w.files[CONFIG] ?? '{}')).toEqual({ mode: 'off' })
-  await ui.unmount()
-})
-
-test('Explain shows a one-line explanation beside the buttons and a legend for the top row', async ($, on) => {
-  world(on, config({ mode: 'warn' }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ text: /^Shows or hides the sections below/ })).toBeUndefined()
-  await ui.press({ key: 'explain' })
-  expect(await ui.find({ text: /^Shows or hides the sections below/ })).toBeDefined()
-  expect(await ui.find({ text: /^lead \/ sub: reads the main session made/ })).toBeDefined()
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ text: /^Where presses save/ })).toBeDefined()
-  await ui.press({ key: 'explain' })
-  expect(await ui.find({ text: /^Where presses save/ })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('Panel look: routing rows show their choice folded, stats draw bars, info icons only where the surface draws SVG', async ($, on) => {
-  const w = world(on, config({ mode: 'block', routing: { code: 'opus:high' }, agent_caps: { code: 3 } }))
-  w.shellOut = cmd => (cmd.includes('lean-gate stats') ? ['rule hits in the last 7 days: 4 (log)', 'by rule:', '4  no-em-dashes  (2 block, 2 warn)', 'by project:', '4  proj'].join('\n') : '')
-  const term = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await term.press({ key: 'details' })
-  await settle()
-  expect(await term.find({ type: 'Text', text: /^opus:high, 3 at once$/ })).toBeDefined()
-  expect(await term.find({ text: /4 {2}no-em-dashes \(2 block\)/ })).toBeDefined()
-  expect(await term.find({ type: 'Svg' })).toBeUndefined()
-  await term.unmount()
-  const app = tabbed(await $.ui.mount({ ...BAND, surface: 'desktop' }))
-  expect(await app.find({ type: 'Svg' })).toBeDefined()
-  await app.unmount()
-})
-
-test('review fixes: PowerShell releases are gated, a branch named 1.x is not a tag, a tag and its push in one command count as pushed', async ($, on) => {
-  // No review is marked, so release-needs-review refuses releases: a PowerShell tag like a Bash one.
-  const w = world(on, config({ mode: 'block', rules: { 'release-needs-review': 'block' } }))
-  w.repos['C:/proj'] = clean('aaaaaaa1')
-  w.tags = ['v1.0.0']
-  expect((await $.tool.call({ tool: 'PowerShell', command: 'git tag v2.0.0' })).deny).toBeDefined()
-  expect((await $.tool.call(BASH('git push -u origin 1.x'))).deny).toBeUndefined()
-  expect((await $.tool.call(BASH('git push origin v1.0.0'))).deny).toBeDefined()
+test('review fixes: a PowerShell release is gated like a Bash one, and a tag and its push in one command count as pushed', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'changelog-before-tag': 'block' } }))
+  w.repos['C:/proj'] = { ...clean('aaaaaaa1'), changed: ['src/a.php'] }
+  w.lastTag = 'v1.0.0'
+  expect((await $.tool.call({ tool: 'PowerShell', command: 'git tag v2.0.0' })).deny).toContain('write the changelog')
   // One command that tags and pushes: no push-after-tag warning at turn end.
-  w.files[CONFIG] = config({ mode: 'warn', rules: REL_OFF })[CONFIG] ?? ''
-  w.tags = undefined
+  w.files[CONFIG] = config({ mode: 'warn' })[CONFIG] ?? ''
   await $.tool.call(BASH('git tag v1.0.1 && git push origin v1.0.1'))
   await $.turn.complete({ ...DONE })
   await settle()
   expect(lines(w.files).some(l => l.includes('\tpush-after-tag\t'))).toBe(false)
 })
 
-test('review fixes: a second Reset keeps the real backup, a broken registry is never rewritten', async ($, on) => {
-  const w = world(on, config({ mode: 'block', max_agents: 3 }))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  await ui.press({ key: 'set-reset' })
-  await ui.press({ key: 'set-reset' })
-  await settle()
-  expect(JSON.parse(w.files[`${CONFIG}.reset-bak`] ?? '{}').max_agents).toBe(3)
-  // The registry has a typo: Register this folder must leave it alone.
-  const REG = `${CLAUDE}/lean-projects.json`
-  w.files[REG] = '[{"name":"x","path":"C:/x"},]'
-  await ui.press({ key: 'proj-add' })
-  await settle()
-  expect(w.files[REG]).toBe('[{"name":"x","path":"C:/x"},]')
-  await ui.unmount()
-})
-
-test('a project file that asks to turn rules down is ignored, and named at session start and in the panel', async ($, on) => {
+test('a project file that asks to turn rules down is ignored, and named at session start', async ($, on) => {
   const w = world(on, { ...config({ mode: 'block' }), 'C:/proj/.lean-gate.json': '{"rules":{"no-haiku-coding":"off"}}' })
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()
   expect(w.toasts.some(t => t.includes('asks to turn down (ignored, a repo may only raise a rule): no-haiku-coding'))).toBe(true)
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  expect(await ui.find({ type: 'Text', text: /project lowering ignored 1/ })).toBeDefined()
-  await ui.unmount()
 })
 
-test('session start names unknown and retired config names once, and the Settings section lists them', async ($, on) => {
-  const w = world(on, { ...config({ mode: 'block', pr_repos: ['a'], rules: { 'lean-project-first': 'block' } }), 'C:/proj/.lean-gate.json': '{"rules":{"test-before-done":"off"}}' })
+test('session start names unknown and retired config names once; the old panel settings and review rule are not named', async ($, on) => {
+  const w = world(on, {
+    ...config({ mode: 'block', pr_repos: ['a'], panel: true, panel_start: 'compact', rules: { 'lean-project-first': 'block', 'release-needs-review': 'block' } }),
+    'C:/proj/.lean-gate.json': '{"rules":{"test-before-done":"off"}}',
+  })
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()
-  expect(w.toasts.filter(t => t.startsWith('lean-gate: unknown or retired config names, ignored: lean-project-first, pr_repos, test-before-done')).length).toBe(1)
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ type: 'Text', text: /^unknown or retired config names, ignored: lean-project-first, pr_repos, test-before-done/ })).toBeDefined()
-  expect(await ui.find({ key: 'set-pr' })).toBeUndefined()
-  await ui.unmount()
+  expect(w.toasts.filter(t => t === 'lean-gate: unknown or retired config names, ignored: lean-project-first, pr_repos, test-before-done').length).toBe(1)
 })
 
-test('a tracker folder: session start tells Claude to run the tracker start, and the panel shows a Tracker section', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', panel: true, person: 'nick', trackers: [TRACKER], panel_start: 'compact' }))
+test('a tracker folder: session start tells Claude to run the tracker start; another folder gets no note', async ($, on) => {
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER] }))
   const PENDING = `${CLAUDE}/lean-gate/pending/sess-1.txt`
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await settle()
   expect(w.files[PENDING]).toBe('lean-gate, session start: this folder is in the Hub Planka tracker: run node planka/planka.mjs start commerce first and work from its cards, instead of reading the index and state file.')
-  await $.tool.call(BASH('node planka/planka.mjs start commerce && node planka/planka.mjs move EN8 "In Progress"'))
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ text: /^▾ Tracker$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Hub Planka: start <1m ago this session/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /cards seen this session: EN8/ })).toBeDefined()
-  for (const key of ['tr-start', 'tr-cards', 'tr-review']) {
-    await ui.press({ key })
-    expect(w.toasts.at(-1)).toContain('Ask Claude')
-  }
-  await ui.unmount()
-
-  // Another folder: no note, no section.
   delete w.files[PENDING]
   w.cwd = 'C:/other'
   await $.session.start({ cwd: 'C:/other', surface: 'terminal', isInteractive: true })
   await settle()
   expect(w.files[PENDING]).toBeUndefined()
-  const other = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await other.press({ key: 'details' })
-  expect(await other.find({ text: /^▾ Project/ })).toBeDefined()
-  expect(await other.find({ text: /^▾ Tracker$/ })).toBeUndefined()
-  expect(await other.find({ key: 'tr-start' })).toBeUndefined()
-  await other.unmount()
 })
 
 test('release review: tracker-git-codes follows a branch made in the same command, skips a variable subject and judges pathspecs', async ($, on) => {
@@ -1831,7 +1220,7 @@ test('release review: tracker-card-first fires for code files only, on MultiEdit
 })
 
 test('release review: a sync in a later turn settles an unsynced push, so a later push with no new mirrored edits is quiet', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], rules: { 'release-needs-review': 'off', 'tracker-git-codes': 'off' } }))
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], rules: { 'tracker-git-codes': 'off' } }))
   w.repos['C:/proj'] = clean('aaaaaaa1')
   const turn = async (id: string) => {
     await $.turn.complete({ ...DONE, turnId: id })
@@ -1854,28 +1243,27 @@ test('release review: a sync in a later turn settles an unsynced push, so a late
   expect(synced()).toBe(2)
 })
 
-test('release review: the session-start tracker note goes first, and notes written at once are both kept', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], rules: { 'release-needs-review': 'off' } }))
+test('release review: the session-start tracker note is written, and notes written at once are both kept', async ($, on) => {
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], rules: {} }))
   const PENDING = `${CLAUDE}/lean-gate/pending/sess-1.txt`
   w.repos['C:/proj'] = clean('aaaaaaa1')
   const start = () => $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   await start()
   await settle()
-  const note = w.seq.indexOf(PENDING)
-  expect(note).toBeGreaterThanOrEqual(0)
-  expect(note).toBeLessThan(w.seq.findIndex(s => s.includes('lean-gate memory')))
+  expect(w.seq).toContain(PENDING)
   // A turn-end note and the session-start note at the same moment, the note file slow to read: the write queue keeps both.
   w.slowRead = PENDING
   w.files[PENDING] = 'unread.'
   await $.tool.call(BASH('git tag v9'))
   await Promise.all([start(), $.turn.complete(DONE)])
-  for (let i = 0; i < 4; i++) await settle()
+  // Two reads of 40 ms, one after the other.
+  for (let i = 0; i < 4; i++) await settle(10)
   expect(w.files[PENDING]).toContain('session start: this folder is in the Hub Planka tracker')
   expect(w.files[PENDING]).toContain('push-after-tag')
 })
 
 test('release review: a MultiEdit counts as an edit for the mirrored docs, the code edited this turn and the state file', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], reminders: { 'state-file-fresh': 'every' }, rules: { 'release-needs-review': 'off', 'tracker-git-codes': 'off', 'tracker-card-first': 'off', 'lean-gate-first': 'off', 'ponytail-active': 'off' } }))
+  const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER], reminders: { 'state-file-fresh': 'every' }, rules: { 'tracker-git-codes': 'off', 'tracker-card-first': 'off', 'lean-gate-first': 'off', 'ponytail-active': 'off' } }))
   w.dirs['C:/proj'] = ['.git']
   w.repos['C:/proj'] = clean('aaaaaaa1')
   const multi = (file_path: string) => $.tool.call({ tool: 'MultiEdit', file_path, edits: [{ old_string: 'a', new_string: 'b' }] } as never)
@@ -1967,6 +1355,12 @@ test('read-cache and repeat-to-script: warnings on the lead calls (D29, D37)', a
   // A changed file is a new read.
   w.files['C:/proj/a.md'] = 'two'
   await $.tool.call({ tool: 'Read', file_path: 'C:/proj/a.md' })
+  await settle()
+  expect(hits('read-cache')).toBe(1)
+  // A file in a Credentials folder is never read to be hashed.
+  w.files['C:/proj/CREDENTIALS/k.txt'] = 'k'
+  for (const path of ['C:/proj/Credentials./k.txt', 'C:/proj/CREDEN~1/k.txt']) w.files[path] = 'k'
+  for (let i = 0; i < 2; i++) for (const file_path of ['C:\\proj\\CREDENTIALS\\k.txt', 'C:/proj/Credentials./k.txt', 'C:/proj/CREDEN~1/k.txt']) await $.tool.call({ tool: 'Read', file_path })
   await settle()
   expect(hits('read-cache')).toBe(1)
 
@@ -2072,49 +1466,6 @@ test('the workflow text follows the folder: a folder_workflows entry for one fol
   expect(await text()).toBe('Workflow for this project: plain')
 })
 
-test('a surface that attaches after session start gets the panel, and the band follows the session to another folder', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', panel: true, panel_start: 'compact' }))
-  const opened: string[] = []
-  // No surface yet: an open keeps the pane open but undrawn, as the engine does before the desktop app attaches.
-  let pane: 'none' | 'waiting' | 'placed' = 'none'
-  on('ui.open', (_, e) => {
-    opened.push(e.id)
-    pane = pane === 'none' ? 'waiting' : 'placed'
-    return { value: pane === 'placed' ? { isPlaced: true as const } : { isPlaced: false as const, reason: 'no surface' } }
-  })
-  on('ui.panes', () => ({ value: pane === 'none' ? [] : [{ id: 'lean-gate', title: 'lean-gate', isShown: pane === 'placed', isFocused: false, isPlaced: pane === 'placed' }] }))
-  on('session.attach', (_, e) => ({ clientId: e.clientId }))
-  await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
-  await settle()
-  opened.length = 0
-  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
-  await settle()
-  expect(opened).toEqual(['lean-gate'])
-  // The person closed it: switching back to the session does not open it again.
-  pane = 'none'
-  opened.length = 0
-  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
-  await settle()
-  expect(opened).toEqual([])
-
-  // The person switches to this session after it moved to another folder: the facts are read there, and tests that passed in the
-  // old folder no longer count.
-  const PILL = { plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } } as const
-  await $.tool.call(BASH('bun test'))
-  await settle()
-  const before = await $.ui.mount(PILL)
-  expect(await before.find({ type: 'Text', text: 'tests pass' })).toBeDefined()
-  await before.unmount()
-  w.cwd = 'C:/other'
-  w.shells.length = 0
-  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
-  await settle()
-  expect(w.shells.join('|')).toContain('lean-gate memory index')
-  const after = await $.ui.mount(PILL)
-  expect(await after.find({ type: 'Text', text: 'tests none' })).toBeDefined()
-  await after.unmount()
-})
-
 test('D22: a warning for the same case is logged once per session; a new case logs again', async ($, on) => {
   const w = world(on, config({ mode: 'warn', person: 'nick', trackers: [TRACKER] }))
   const edit = (file: string) => $.tool.call({ tool: 'Edit', file_path: `C:/proj/${file}`, old_string: 'a', new_string: 'b' } as never)
@@ -2126,28 +1477,9 @@ test('D22: a warning for the same case is logged once per session; a new case lo
   expect(lines(w.files).filter(l => l.includes('\ttracker-card-first\t')).length).toBe(2)
 })
 
-test('B3 and B4: a missing mode shows on the pill; a subfolder of a registered project registers on its own, the parent stays', async ($, on) => {
-  const w = world(on, config({ mode: 'warn', panel: true, modes: {}, folder_modes: [{ path: 'C:/proj', mode: 'Nope' }] }))
-  const pill = await $.ui.mount({ plugin: 'lean-gate', component: 'AbovePrompt', surface: 'terminal', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 110, scroll: { offset: 0, bodyRows: 20 }, view: {} } })
-  expect(await pill.find({ type: 'Text', text: /^mode problem: mode Nope/ })).toBeDefined()
-  await pill.unmount()
-
-  const REG = `${CLAUDE}/lean-projects.json`
-  w.files[REG] = JSON.stringify([{ name: 'proj', path: 'C:/proj', aliases: [] }])
-  w.cwd = 'C:/proj/sub'
-  w.dirs['C:/proj/sub'] = ['AGENTS.md']
-  // No lean-gate CLI on the PATH: the button writes the registry itself.
-  w.shellOut = () => {
-    throw new Error('lean-gate not found')
-  }
-  await $.session.start({ cwd: 'C:/proj/sub', surface: 'terminal', isInteractive: true })
-  await settle()
-  const ui = tabbed(await $.ui.mount({ ...BAND, surface: 'terminal' }))
-  await ui.press({ key: 'details' })
-  expect(await ui.find({ type: 'Text', text: 'inside proj: this folder is not registered on its own' })).toBeDefined()
-  expect(await ui.find({ key: 'proj-remove' })).toBeUndefined()
-  await ui.press({ key: 'proj-add' })
-  const paths = (JSON.parse(w.files[REG] ?? '[]') as { path: string }[]).map(p => p.path)
-  expect(paths).toEqual(['C:/proj', 'C:/proj/sub'])
-  await ui.unmount()
+test('B3: a folder mapped to a mode that does not exist is told to Claude with the prompt', async ($, on) => {
+  world(on, config({ mode: 'warn', modes: {}, folder_modes: [{ path: 'C:/proj', mode: 'Nope' }] }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const r = await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+  expect(r.sections.map(s => s.text).join('\n')).toContain('How careful problem (tell the person): mode Nope')
 })

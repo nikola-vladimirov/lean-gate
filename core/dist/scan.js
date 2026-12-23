@@ -46,6 +46,52 @@ export function propose(models, rows, demoted = {}) {
 }
 // Demoted ids keep their order among themselves, after every other id.
 export const lastDemoted = (ids, demoted) => [...ids.filter(id => !demoted.includes(id)), ...ids.filter(id => demoted.includes(id))];
+export const CLAUDE_FAMILIES = ['haiku', 'sonnet', 'opus'];
+export const familyModels = () => CLAUDE_FAMILIES.map(f => ({ id: `claude/${f}`, name: '', description: '' }));
+// eslint-disable-next-line no-control-regex -- the control characters are what this removes
+const plain = (v, max) => (typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, max) : '');
+const rec = (v) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {});
+// The words `claude --model` takes, from a list of {value, displayName, description}; 'default' only names one of the others.
+export function claudeModelList(list) {
+    const out = [];
+    for (const x of Array.isArray(list) ? list.map(rec) : []) {
+        const value = typeof x.value === 'string' && /^[\w.[\]-]{1,60}$/.test(x.value) && x.value !== 'default' ? x.value : undefined;
+        if (value !== undefined && !out.some(m => m.id === `claude/${value}`))
+            out.push({ id: `claude/${value}`, name: plain(x.displayName, 60), description: plain(x.description, 200) });
+    }
+    return out;
+}
+// Claude Code's answer to the initialize request `request`, from its stream-json output; undefined while no line holds it.
+export function claudeAnswer(output, request) {
+    for (const line of output.split('\n')) {
+        let message;
+        try {
+            message = rec(JSON.parse(line));
+        }
+        catch {
+            continue;
+        }
+        const response = rec(message.response);
+        if (message.type !== 'control_response' || response.request_id !== request)
+            continue;
+        if (response.subtype !== 'success')
+            return { version: '', models: familyModels(), problem: `Claude Code answered with an error: ${plain(response.error, 200) || 'no reason'}` };
+        const answer = rec(response.response);
+        const version = plain(answer.claude_code_version, 30);
+        const models = claudeModelList(answer.models);
+        return models.length > 0 ? { version, models, problem: '' } : { version, models: familyModels(), problem: 'this Claude Code lists no models' };
+    }
+    return undefined;
+}
+// The scan report's line.
+export function claudeLine(c) {
+    if (c.problem !== '')
+        return `claude: ${c.problem}; the family words ${CLAUDE_FAMILIES.join(', ')}`;
+    const families = c.models.filter(m => /^claude\/[a-z]+$/.test(m.id));
+    const named = families.map(m => `${m.id.slice(7)}${m.name === '' ? '' : ` (${m.name})`}`).join(', ');
+    const older = c.models.length - families.length;
+    return `claude: Claude Code ${c.version || '(version unknown)'} lists ${named}${older > 0 ? ` and ${older} more` : ''}`;
+}
 export const emptyMachine = () => ({ scanned: '', signature: '', found: [], models: [], proposal: { read: undefined, code: undefined, review: undefined }, approved: [], prefer: { read: undefined, code: undefined, review: undefined }, trials: {}, confirmedTools: [], demoted: { read: [], code: [], review: [] } });
 // The machine file as read from disk; anything malformed reads as empty, so a broken file approves nothing.
 export function parseMachine(text) {
@@ -96,6 +142,11 @@ export function parseMachine(text) {
     const dm = (o.demoted ?? {});
     for (const k of KINDS)
         m.demoted[k] = strs(dm[k]);
+    const c = rec(o.claude);
+    if (typeof c.path === 'string') {
+        const models = (Array.isArray(c.models) ? c.models.map(rec) : []).flatMap(x => (typeof x.id === 'string' ? [{ id: x.id, name: String(x.name ?? ''), description: String(x.description ?? '') }] : []));
+        m.claude = { version: String(c.version ?? ''), path: c.path, models, problem: String(c.problem ?? '') };
+    }
     return m;
 }
 // D57 and D5: a model runs only when the scan found it, it is not pay-per-token, the owner approved it and it passed its trial.
@@ -192,6 +243,8 @@ const DENY = [
     /\.(pem|key|p12|pfx|kdbx|keystore|jks)$/i,
     /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i,
     /(^|\/)(credentials|secrets?)(\.[a-z]+)?$/i,
+    // Anything in a folder named Credentials: the owner's secrets.
+    /(^|\/)credentials\//i,
     /(^|\/)\.(git-credentials|npmrc|pypirc|netrc)$/i,
     /(^|\/)auth\.json$/i,
     /(^|\/)lean-gate\.json$/i,

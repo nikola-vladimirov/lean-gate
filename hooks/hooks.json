@@ -16,8 +16,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.mjs\" ponytail ponytail/hooks/ponytail-activate.js",
-            "timeout": 15
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ponytail.mjs\" start",
+            "timeout": 5
           }
         ]
       }
@@ -68,8 +68,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.mjs\" ponytail ponytail/hooks/ponytail-mode-tracker.js",
-            "timeout": 15
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ponytail.mjs\" prompt",
+            "timeout": 5
           }
         ]
       }
@@ -79,8 +79,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/run-vendor.mjs\" ponytail ponytail/hooks/ponytail-subagent.js",
-            "timeout": 15
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/ponytail.mjs\" agent",
+            "timeout": 5
           }
         ]
       }

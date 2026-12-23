@@ -7,7 +7,9 @@ import {
   LIST_HEALTH,
   carefulWord,
   checkWord,
+  claudeProgram,
   describeHelper,
+  desktopCopy,
   filterMatchers,
   findBash,
   fixPlan,
@@ -19,6 +21,7 @@ import {
   isLocalUrl,
   isModelId,
   isPlaceholder,
+  isSecretPath,
   jobOf,
   kindWord,
   launchFor,
@@ -27,9 +30,7 @@ import {
   oneLine,
   placeholderTitle,
   plural,
-  vaultProjects,
   probeFor,
-  projectStatusArgs,
   readSettings,
   resolveWhere,
   runArgs,
@@ -64,12 +65,6 @@ test('P5: a run takes a helper id in tool/model form, or none', () => {
     expect(isModelId(bad)).toBe(false)
   }
   expect(() => runArgs('--version', 'ollama/x')).toThrow('not a job folder name')
-})
-
-test('P5: the project status command gets a full folder path after --path, never a relative one', () => {
-  expect(projectStatusArgs('E:/Claude Sessions TEST/arthdecor')).toEqual(['project', 'status', '--path', 'E:/Claude Sessions TEST/arthdecor'])
-  expect(projectStatusArgs('/home/me/p')).toEqual(['project', 'status', '--path', '/home/me/p'])
-  for (const bad of ['--path', 'arthdecor', '..\\x', '']) expect(() => projectStatusArgs(bad)).toThrow('not a full folder path')
 })
 
 test('P5: oneLine keeps a reason on one line without control characters', () => {
@@ -141,6 +136,16 @@ test('P5: onPath finds a program the way the system does, adding .exe and the li
   expect(onPath('claude', { PATH: '/usr/bin:/home/me/bin' }, 'linux', isFile)).toBe('/home/me/bin/claude')
   expect(onPath('codex', { PATH: '/usr/bin:/home/me/bin' }, 'linux', isFile)).toBeUndefined()
   expect(onPath('claude', {}, 'linux', isFile)).toBeUndefined()
+})
+
+test('5.0 E16: the claude program is never the desktop app\'s copy, whose folder changes with every update', () => {
+  const app = 'C:/Users/me/AppData/Roaming/Claude/claude-code/2.1.347'
+  const files = [`${app}/claude.exe`, 'C:/tools/claude.exe']
+  const isFile = (p: string): boolean => files.includes(p)
+  expect(claudeProgram({ PATH: `${app.replaceAll('/', '\\')};C:\\tools` }, 'win32', 'C:\\Users\\me', isFile)).toBe('C:/tools/claude.exe')
+  expect(claudeProgram({ PATH: app }, 'win32', 'C:\\Users\\me', isFile)).toBe('C:/Users/me/.local/bin/claude.exe')
+  expect(desktopCopy('C:\\Users\\me\\AppData\\Local\\Claude-Data\\claude_x\\claude-code\\2.1\\claude.exe')).toBe(true)
+  expect(desktopCopy('C:/Users/me/.local/bin/claude.exe')).toBe(false)
 })
 
 test('P5: plain words: how careful, the state of a job and the kind of work; an unknown word keeps its own text', () => {
@@ -242,25 +247,6 @@ test('P5: one pass over the vault finds the projects, the projects with jobs and
     boardProjects: ['arthdecor'],
   })
   expect(indexVault([], [])).toEqual({ projects: [], jobProjects: [], boardProjects: [] })
-})
-
-test('project list: the registered folders inside the vault, as the vault spells them; the vault, outside and missing folders left out', () => {
-  const out = JSON.stringify([
-    { name: 'lean-project', path: 'E:/Claude Sessions/lean-project' },
-    { name: 'pro', path: 'e:\\claude sessions\\Nashenski\\nashenski-pro\\' },
-    { name: 'vault', path: 'E:/Claude Sessions' },
-    { name: 'wt', path: 'E:/Claude Worktrees/lean-project/x' },
-    { name: 'near', path: 'E:/Claude Sessions2/x' },
-    { name: 'gone', path: 'E:/Claude Sessions/gone' },
-    { name: 'arth', path: 'E:/Claude Sessions/arthdecor' },
-    'junk', { name: 'no path' },
-  ])
-  const folders = ['', 'lean-project', 'Nashenski', 'Nashenski/nashenski-pro', 'arthdecor', 'x']
-  expect(vaultProjects(out, 'E:\\Claude Sessions', folders)).toEqual(['arthdecor', 'lean-project', 'Nashenski/nashenski-pro'])
-  expect(vaultProjects('[]', 'E:/v', folders)).toEqual([])
-  // An older lean-gate prints usage, not JSON: the caller falls back to the AGENTS.md scan.
-  expect(vaultProjects('lean-gate project detect [--json]', 'E:/v', folders)).toBe(undefined)
-  expect(vaultProjects('{"path":"E:/v/a"}', 'E:/v', ['a'])).toBe(undefined)
 })
 
 test('D45: a note is a placeholder only when its first line is the needs-input mark; the plugin and core/placeholders.ts agree', () => {
@@ -391,4 +377,11 @@ test('P7: a Fix that could not run, was stopped or ended with another code is st
   }
   expect(fixShown({ code: 127, out: '' })).toEqual({ how: 'stopped', headline: 'The Fix stopped with exit code 127. It says:' })
   expect(fixShown({ code: 4, out: OWNER_OUT }).command).toBeUndefined()
+})
+
+test('5.0: nothing in a folder named Credentials is taken up, whatever its case or depth', () => {
+  for (const p of ['Credentials/a.md', 'a/CREDENTIALS/b.md', 'x\\credentials\\c.md', 'E:/v/Credentials/sub/d.md', 'a/Credentials./b.md', 'a/credentials . /b.md', 'a/Credentials::$INDEX_ALLOCATION/b.md']) expect(isSecretPath(p)).toBe(true)
+  for (const p of ['Credentials.md', 'a/Credentials', 'my-credentials/b.md', 'a/b.md']) expect(isSecretPath(p)).toBe(false)
+  expect(jobOf('p/Credentials/docs/jobs/one/CONTEXT.md')).toBeUndefined()
+  expect(indexVault(['Credentials/AGENTS.md', 'Credentials/x/docs/BOARD.md', 'a/AGENTS.md'], [])).toEqual({ projects: ['a'], jobProjects: [], boardProjects: [] })
 })

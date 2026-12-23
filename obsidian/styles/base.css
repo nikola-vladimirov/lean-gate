@@ -1,0 +1,84 @@
+/* Rules the chat and its windows share (classes start with lean-gate- or lgc-). Colours and sizes come from Obsidian's own
+   variables, so light and dark themes both work. */
+
+/* The line for messages: it is read out when it changes, and an error is red and also says so in words. */
+.lean-gate-note {
+  min-height: 1.4em;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-note.is-error {
+  color: var(--text-error);
+}
+
+.lean-gate-muted {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lean-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lean-gate-why {
+  width: 100%;
+  margin: 4px 0;
+}
+
+/* The 5-hour and 7-day limit bars. The chat list and the Home tab draw the same markup. */
+.lgc-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.lgc-limit {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.lgc-limit-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-limit-pct,
+.lgc-limit-reset {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-limit-bar {
+  height: 6px;
+  margin: 2px 0;
+  border-radius: 3px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+
+.lgc-limit-fill {
+  height: 100%;
+  background: var(--interactive-accent);
+}
+
+.lgc-limit-fill.is-warn {
+  background: var(--text-warning);
+}
+
+.lgc-limit-fill.is-full {
+  background: var(--text-error);
+}
+
+/* When the bars were read, once that is over ten minutes ago. Empty (and then not there) while they are fresh. */
+.lgc-limits-asof:empty {
+  display: none;
+}

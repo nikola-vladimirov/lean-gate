@@ -1,151 +1,15 @@
-// 4.0 P1 (D1, D3): settings as Markdown files with frontmatter in the workspace's `_lean/` folder. Pure: vault-cli.mjs and the
-// readers do the file work. `_lean/` answers first, key by key; lean-gate.json answers the keys `_lean/` does not set.
-// Keys that name programs or switch on unattended runs (trackers, release_commands, opencode_*) stay global only (D2).
+// 4.0 P1 (D1, D3), 5.0 (E7): the `_lean/` folder, where the owner's one may be, and its settings by key. Pure: vault-cli.mjs and
+// the readers do the file work. The file format and its schema are in leanfile.ts.
+// Keys that name programs or switch on unattended runs (release_commands, opencode_*) stay global only (D2).
+import { homeOf, LEAN_FILES, readFront, readLeanFile, writeFront } from './leanfile.js';
+export { LEAN_FILES, readFront, writeFront };
 export const LEAN_DIR = '_lean';
-// Which file holds which top-level lean-gate.json key. Maps of plain values are written one dotted line per entry
-// (`rules.tests-before-done: warn`) so Obsidian's Properties view edits them; lists and nested objects are one JSON line.
-export const LEAN_FILES = {
-    'careful.md': {
-        keys: ['modes', 'default_mode', 'folder_modes'],
-        title: 'How careful',
-        about: 'The How careful presets (modes) and which one applies where: default_mode for every folder, folder_modes per folder or git remote.',
-    },
-    'who-does-what.md': {
-        keys: ['routing', 'agent_caps', 'max_agents', 'delegate_after_lead_calls'],
-        title: 'Who does what',
-        about: 'Per kind of work (routing.read, routing.code, routing.review and the rest), the model and effort that does it, and how many helpers may run at once.',
-    },
-    'guardrails.md': {
-        keys: ['mode', 'rules', 'reminders', 'custom_rules', 'scope', 'quiet'],
-        title: 'Guardrails',
-        about: 'Every rule and its level: off, warn (Remind me) or block (Stop me). mode is the level for the whole gate.',
-    },
-};
-export const LEAN_KEYS = Object.values(LEAN_FILES).flatMap(f => f.keys);
-// The maps written as one dotted line per entry.
-const DOTTED = new Set(['rules', 'reminders', 'routing', 'agent_caps']);
-export const leanHome = (key) => Object.entries(LEAN_FILES).find(([, f]) => f.keys.includes(key))?.[0];
-const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
-// ---- Frontmatter: the YAML subset lean-gate writes, plus Obsidian's block lists (`key:` then `  - item` lines).
-// shortcut: no nested block mappings, anchors or multi-line strings; a value Obsidian rewrites into one reads as text
-const NUM = /^-?\d+(\.\d+)?$/;
-function scalar(raw) {
-    const v = raw.trim();
-    if (v === '')
-        return '';
-    if (/^[[{"]/.test(v)) {
-        try {
-            return JSON.parse(v);
-        }
-        catch {
-            return v;
-        }
-    }
-    if (v.startsWith("'") && v.endsWith("'") && v.length >= 2)
-        return v.slice(1, -1).replace(/''/g, "'");
-    if (v === 'true' || v === 'false')
-        return v === 'true';
-    if (v === 'null' || v === '~')
-        return null;
-    if (NUM.test(v))
-        return Number(v);
-    return v;
-}
-// The frontmatter of a Markdown file as an object ({} when there is none), and the body after it.
-export function readFront(text) {
-    const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-    const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(src);
-    if (m === null)
-        return { front: {}, body: src };
-    const front = {};
-    let list;
-    for (const line of (m[1] ?? '').split(/\r?\n/)) {
-        if (line.trim() === '' || line.trimStart().startsWith('#'))
-            continue;
-        const item = /^\s*-\s+(.*)$/.exec(line);
-        if (item !== null && list !== undefined) {
-            list.push(scalar(item[1] ?? ''));
-            continue;
-        }
-        // A key may hold colons (`agent_caps.sonnet:high`): it ends at the first colon followed by a space or the line end.
-        const kv = /^([^\s#-].*?):(?:\s+(.*))?$/.exec(line);
-        if (kv === null)
-            continue;
-        const rawKey = (kv[1] ?? '').trim();
-        const key = /^".*"$/.test(rawKey) ? String(scalar(rawKey)) : rawKey;
-        const value = kv[2] ?? '';
-        if (value.trim() === '') {
-            list = [];
-            front[key] = list;
-        }
-        else {
-            list = undefined;
-            front[key] = scalar(value);
-        }
-    }
-    // A key with no value and no items is empty, not an empty list.
-    for (const [k, v] of Object.entries(front))
-        if (Array.isArray(v) && v.length === 0)
-            front[k] = null;
-    return { front, body: src.slice(m[0].length) };
-}
-const PLAIN = /^[A-Za-z0-9_./@+-][A-Za-z0-9_./@+: -]*$/;
-function show(v) {
-    if (typeof v === 'string')
-        return PLAIN.test(v) && !/[: ]$/.test(v) && !v.includes(': ') && scalar(v) === v ? v : JSON.stringify(v);
-    if (typeof v === 'number' || typeof v === 'boolean' || v === null)
-        return String(v);
-    return JSON.stringify(v);
-}
-// Frontmatter text for an object, in its key order.
-export const writeFront = (front) => `---\n${Object.entries(front).map(([k, v]) => `${k}: ${show(v)}`).join('\n')}\n---\n`;
-// ---- Settings in and out of `_lean/`.
-// The keys one `_lean/` file sets: dotted lines rebuilt into their map; keys the file does not own are ignored.
-function fileSettings(name, text) {
-    const own = LEAN_FILES[name];
-    if (own === undefined || text === undefined)
-        return {};
-    const out = {};
-    for (const [k, v] of Object.entries(readFront(text).front)) {
-        const dot = k.indexOf('.');
-        const top = dot < 0 ? k : k.slice(0, dot);
-        if (!own.keys.includes(top))
-            continue;
-        if (dot < 0)
-            out[k] = v;
-        else if (DOTTED.has(top)) {
-            const map = isObj(out[top]) ? out[top] : {};
-            map[k.slice(dot + 1)] = v;
-            out[top] = map;
-        }
-    }
-    return out;
-}
-// Every setting the `_lean/` files hold, by top-level key. files: text by file name (careful.md and the rest); missing ones left out.
-export const leanSettings = (files) => Object.assign({}, ...Object.keys(LEAN_FILES).map(n => fileSettings(n, files[n])));
+export const leanHome = homeOf;
+// ---- Settings of `_lean/`.
+// Every setting the `_lean/` files hold that passes its check, by top-level key. files: text by file name; missing ones left out.
+export const leanSettings = (files) => Object.assign({}, ...Object.entries(files).map(([name, text]) => (text === undefined ? {} : readLeanFile(name, text).values)));
 // The global settings as lean-gate reads them: a key `_lean/` sets wins whole, the rest comes from lean-gate.json.
 export const withLean = (global, lean) => ({ ...global, ...lean });
-// The `_lean/` files for a lean-gate.json object: only the keys it sets, each file with a plain-words body.
-export function toLean(global) {
-    const out = {};
-    for (const [name, f] of Object.entries(LEAN_FILES)) {
-        const front = {};
-        for (const k of f.keys) {
-            if (!(k in global))
-                continue;
-            const v = global[k];
-            if (DOTTED.has(k) && isObj(v))
-                for (const [sub, x] of Object.entries(v))
-                    front[`${k}.${sub}`] = x;
-            else
-                front[k] = v;
-        }
-        if (Object.keys(front).length === 0)
-            continue;
-        out[name] = `${writeFront(front)}\n# ${f.title}\n\n${f.about}\n\nlean-gate reads these values before ~/.claude/lean-gate.json. Only the owner edits this file (agents are stopped); Obsidian's Properties view edits the values above.\n`;
-    }
-    return out;
-}
 // The folders that may hold the workspace's `_lean/`, nearest first: the folder itself, then each parent.
 export function vaultCandidates(dir) {
     const parts = dir.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
@@ -168,6 +32,15 @@ export const outsideRepos = (dir, exists) => vaultCandidates(dir).filter(c => !i
 // The nearest folder holding the owner's `_lean/` for `dir` (the folder itself, then each parent): a `_lean/` inside a repo is
 // skipped and the walk goes on up. The one rule for the gate (hooks/register.tsx) and the commands (core/vault-cli.mjs).
 export const ownerVault = (dir, exists) => outsideRepos(dir, exists).find(c => exists(`${c}/${LEAN_DIR}`));
+// 5.0: the owner's vault for a folder: the `_lean/` found upwards (ownerVault), else the one the global lean-gate.json names as
+// "vault" (a worktree or another folder outside the vault). The named one counts only when it is absolute, holds `_lean/` and is
+// not inside a repo (D22). Only the global file may name it, never a project's. The one rule for the gate and the commands.
+export function vaultFor(found, pointer, exists) {
+    if (found !== undefined || typeof pointer !== 'string')
+        return found;
+    const vault = pointer.replace(/\\/g, '/').replace(/\/+$/, '');
+    return /^([A-Za-z]:)?(\/|$)/.test(vault) && vault !== '' && exists(`${vault}/${LEAN_DIR}`) && !inRepo(vault, exists) ? vault : undefined;
+}
 // The project's type from its AGENTS.md frontmatter (`type: wordpress-plugin`), for the type rule layer `_lean/rules/<type>.md`.
 export function agentsType(agents) {
     const t = readFront(agents ?? '').front.type;

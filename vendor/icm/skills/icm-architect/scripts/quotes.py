@@ -179,7 +179,8 @@ def main():
     sources = load_sources(root)
     keep_out = keep_out_patterns(root)
 
-    files = sorted(f for f in root.rglob("*.md") if not SKIP_DIRS & set(f.relative_to(root).parts))
+    files = sorted(f for f in root.rglob("*.md") if not SKIP_DIRS & set(f.relative_to(root).parts)
+                   and not any(p.lower() == "credentials" for p in f.resolve().parts[:-1]))
     notes, quotes = 0, 0
     for f in files:
         rel = f.relative_to(root).as_posix()

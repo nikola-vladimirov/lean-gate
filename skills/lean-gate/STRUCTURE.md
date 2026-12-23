@@ -1,6 +1,6 @@
 # Hub structure: how every project is laid out
 
-One standard for starting and adopting projects. It merges the ICM method (Interpretable Context Methodology, `RinDig/icm-architect`, MIT: folder structure as agent architecture) with its own files. Read it for "start a project", "adopt this folder" and the walk test. The gate (the panel settings) outranks it where they differ.
+One standard for starting and adopting projects. It merges the ICM method (Interpretable Context Methodology, `RinDig/icm-architect`, MIT: folder structure as agent architecture) with its own files. Read it for "start a project", "adopt this folder" and the walk test. The gate (its settings) outranks it where they differ.
 
 ## The layout
 
@@ -27,7 +27,7 @@ A person, a script or a small model confirms the stage's output before the next 
 1. Run the detect-first setup in `STARTUP.md`.
 2. Ask what the project is for; loose ideas go through `GRILL.md`.
 3. Scaffold the smallest layout that carries it: `AGENTS.md`, the one-line `CLAUDE.md`, the index, the state file, and one numbered folder per phase.
-4. Register the folder (the panel's Register button) so detection finds it.
+4. Register the folder (file it with `lean-gate request add`, or the owner runs `lean-gate project setup`) so detection finds it.
 5. Run the walk test.
 
 ## Adopting a project that exists

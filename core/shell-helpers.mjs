@@ -2,14 +2,18 @@
 // data folder, the token estimate, find_files, the files Claude Code loads on its own, the bytes the session-start hook prints,
 // and safe file writes. No bash, awk, sort, wc or date is started. Paths come out with forward slashes, also on Windows, where
 // bash showed the Git Bash form (/c/Users/...). Later batches import from here.
+/* eslint-disable security/detect-non-literal-fs-filename, security/detect-object-injection -- security-ok: file helpers for the paths their callers name; keys come from fixed lists and file contents */
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TextDecoder } from 'node:util'
 import * as S from './dist/shellbits.js'
+import * as V from './dist/vault.js'
+import { registry } from './dist/projectsmd.js'
+import { registryList } from './dist/project.js'
 
 export const { byteCompare, byteLength, cutBytes, asciiLower, gateNorm, eolOf, records, newlines } = S
 
@@ -28,6 +32,38 @@ export function die(message) {
 }
 
 export const printLines = lines => process.stdout.write(lines.map(line => `${line}\n`).join(''))
+
+// ---- A folder named Credentials holds the owner's secrets: lean-gate opens no file in one, whatever its case or depth.
+
+export const isCredentials = name => name.toLowerCase() === 'credentials'
+export const inCredentials = path => path.split(/[\\/]/).some(isCredentials)
+// The Credentials folder a file path (relative to root) lies in, or undefined: the path up to it, or the file's own folder when a
+// link leads there (git lists the files behind a junction as the project's own).
+export function credentialsFolderOf(file, root = '.') {
+  const parts = file.split(/[\\/]/)
+  const at = parts.slice(0, -1).findIndex(isCredentials)
+  if (at >= 0) return parts.slice(0, at + 1).join('/')
+  return reachesCredentials(resolve(root, file)) ? dirname(file) : undefined
+}
+// The line a check prints for the folders it left out, so their code is not taken as checked; '' when it left none out.
+export function notChecked(folders) {
+  const all = [...new Set(folders.filter(Boolean))].sort()
+  if (all.length === 0) return ''
+  return `not checked: ${all.length} ${all.length === 1 ? 'folder' : 'folders'} named credentials: ${all.slice(0, 10).join(', ')}${all.length > 10 ? `, and ${all.length - 10} more` : ''}`
+}
+// The same for a path given to a command, by what it really is (a link into a Credentials folder counts). A file that is not there
+// yet is judged by its folder; a plain file that is itself called credentials is no such folder.
+export function reachesCredentials(path) {
+  for (const at of [path, dirname(path)]) {
+    try {
+      const real = realpathSync.native(at)
+      return inCredentials(isDir(real) ? real : dirname(real))
+    } catch {
+      // not there
+    }
+  }
+  return false
+}
 
 // ---- Files and folders
 
@@ -76,8 +112,9 @@ export function countNewlines(file) {
 // tok: the estimate of what a file costs, bytes / 4.
 export const tok = file => Math.floor((stat(file)?.size ?? 0) / 4)
 
-// find_files: the files under dir (not links), leaving out version control, dependencies, build output, archives and every
-// hidden name, and a start folder with such a name. Paths are shown as find shows them, dir first. accept is asked each file name.
+// find_files: the files under dir (not links), leaving out version control, dependencies, build output, archives, every
+// hidden name, a start folder with such a name, and every Credentials folder below the start. Paths are shown as find shows
+// them, dir first. accept is asked each file name.
 // (`find .` inside a folder never prunes the start, whatever the folder is called: say checkStart false for that.)
 const PRUNED = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', 'archive', 'backups'])
 const pruned = name => PRUNED.has(name) || (name.length > 1 && name.startsWith('.'))
@@ -93,7 +130,7 @@ export function findFiles(dir, accept = () => true, limit = Infinity, checkStart
       continue
     }
     for (const entry of entries) {
-      if (pruned(entry.name)) continue
+      if (pruned(entry.name) || (entry.isDirectory() && isCredentials(entry.name))) continue
       if (entry.isDirectory()) work.push([`${item[1]}${entry.name}`, `${item[1]}${entry.name}/`])
       else if (entry.isFile() && accept(entry.name)) {
         found.push(`${item[1]}${entry.name}`)
@@ -198,12 +235,36 @@ export const lessonsFile = () => (process.env.LESSONS_FILE ? slash(process.env.L
 // Session drafts: the session_drafts_dir setting, or the data folder's sessions (where the session-end hook writes).
 export const sessionsDir = () => (process.env.CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR ? slash(process.env.CLAUDE_PLUGIN_OPTION_SESSION_DRAFTS_DIR) : `${dataDir()}/sessions`)
 
-// The registered project folders (lean-projects.json), each through gateNorm, one entry per "path" the file holds.
-export function registeredProjects() {
-  const text = readText(`${claudeDir()}/lean-projects.json`)
-  if (text === undefined) return []
-  return text.split('\n').flatMap(line => [...line.matchAll(/"path"[ \t\r\f\v]*:[ \t\r\f\v]*"([^"]*)"/g)].map(found => gateNorm(found[1] ?? '')))
+// ---- The owner's vault and the project registry (5.0 E6, E7)
+
+// What marks a folder above: `_lean` must be a folder, `.git` may be a folder or a file (a worktree, a submodule).
+const marks = p => (p.endsWith('/.git') ? existsSync(p) : isDir(p))
+
+// The folder that holds the owner's `_lean/` for `dir` (the nearest one up, else the vault the global lean-gate.json names), or
+// undefined. D22: a `_lean/` inside a repo came with a clone and is skipped (V.ownerVault).
+export function findVault(dir) {
+  let pointer
+  try {
+    pointer = JSON.parse(readText(`${claudeDir()}/lean-gate.json`) ?? '{}')?.vault
+  } catch {
+    // a broken lean-gate.json names no vault
+  }
+  return V.vaultFor(V.ownerVault(slash(resolve(dir)), marks), pointer, marks)
 }
+
+// The registry: the rows of the vault's PROJECTS.md plus the lean-projects.json entries whose folder has no row. The one reader
+// of both for the commands. raw: lean-projects.json; own: its usable entries (as the gate reads them); text: PROJECTS.md.
+export function projectRegistry(dir = process.cwd()) {
+  const vault = findVault(dir)
+  const raw = readText(`${claudeDir()}/lean-projects.json`)
+  const own = (registryList(raw) ?? []).flatMap(o => (typeof o?.name === 'string' && typeof o.path === 'string' && o.name !== '' && o.path !== ''
+    ? [{ name: o.name, path: slash(o.path), aliases: Array.isArray(o.aliases) ? o.aliases.filter(a => typeof a === 'string') : [] }] : []))
+  const text = vault === undefined ? undefined : readText(`${vault}/PROJECTS.md`)
+  return { vault, raw, own, text, projects: vault === undefined ? own : registry(text, vault, own) }
+}
+
+// The registered project folders, each through gateNorm.
+export const registeredProjects = dir => projectRegistry(dir).projects.map(p => gateNorm(p.path))
 
 // ---- git and dates
 

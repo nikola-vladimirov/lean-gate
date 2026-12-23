@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -24,6 +25,10 @@ if (process.platform === 'win32') process.env.NoDefaultCurrentDirectoryInExePath
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const MANAGED = '# lean-gate managed hook';
+// The waiver listing leaves out every Credentials folder, so git never hands their lines over.
+const DIFF_PATHS = ['--', '.', ':(exclude,icase,glob)**/credentials/**'];
+// Their words are a note, a lesson, a card or a request, not paths.
+const TEXT_COMMANDS = ['memory', 'memory-cmd', 'lesson', 'lessons', 'request', 'board', 'board-cmd'];
 const slash = value => value.replace(/\\/g, '/');
 const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
@@ -94,6 +99,17 @@ const SCOPE_FILE = 'lean-gate-rules-scope';
 
 async function main() {
   const args = process.argv.slice(2);
+  // A folder named Credentials holds the owner's secrets: no command runs inside one or takes a path in one. A git hook there
+  // still runs, for the secret check alone (shut): a key may not pass because of the folder it is in.
+  const { inCredentials, reachesCredentials } = await import('./shell-helpers.mjs');
+  // What git gives a hook (a remote's name and address) says nothing about the repo, so there only the folder counts.
+  const held = [process.cwd(), ...(args[0] === 'hook' || TEXT_COMMANDS.includes(args[0]) ? [] : args.slice(1))].find(reachesCredentials);
+  const shut = held !== undefined;
+  if (shut && args[0] !== 'hook') {
+    console.error(`lean-gate: ${slash(held)} is in a Credentials folder, where lean-gate opens nothing`);
+    process.exitCode = 1;
+    return;
+  }
   if (args[0] === 'migrate') {
     const { runMigrate } = await import('./migrate-cli.mjs');
     await runMigrate(args.slice(1));
@@ -112,6 +128,11 @@ async function main() {
   if (args[0] === 'mode') {
     const { runMode } = await import('./mode-cli.mjs');
     await runMode(args.slice(1));
+    return;
+  }
+  if (args[0] === 'request') {
+    const { runRequest } = await import('./request-cli.mjs');
+    runRequest(args.slice(1));
     return;
   }
   if (args[0] === 'project') {
@@ -157,7 +178,7 @@ async function main() {
   }
   if (args[0] === 'health') {
     const { runHealth } = await import('./health-cli.mjs');
-    runHealth(args.slice(1));
+    await runHealth(args.slice(1));
     return;
   }
   // 4.0 P8 batch 2: ported from bin/lib/{stats,packs,icm,phpcs}.sh; the bash functions now call these.
@@ -191,9 +212,12 @@ async function main() {
   const remoteList = () => (run('git', ['remote', '-v']) ?? '').replace(/\r/g, '');
 
   const { globalWithLean, findVault } = await import('./vault-cli.mjs');
-  const globalConfig = globalWithLean(asObject(read(join(claudeDir, 'lean-gate.json'))), project);
-  const projectConfig = asObject(read(join(project, '.lean-gate.json')));
-  const mode = R.isLevel(globalConfig.mode) ? globalConfig.mode : 'warn';
+  // Where the settings are read from: for a hook in a repo inside a Credentials folder, the folder above it, so nothing inside opens.
+  const from = shut ? slash(resolve(`${slash(realpathSync.native(project)).split(/\/credentials(?=\/|$)/i)[0]}/`)) : project;
+  const globalConfig = globalWithLean(asObject(read(join(claudeDir, 'lean-gate.json'))), from);
+  const projectConfig = asObject(read(join(from, '.lean-gate.json')));
+  // 5.0: the master level is block unless the owner sets it; only the hard stops and rules set to Stop me block.
+  const mode = R.isLevel(globalConfig.mode) ? globalConfig.mode : 'block';
   const tightened = R.tightenOnly(
     { ...R.DEFAULT_LEVELS, ...validRules(globalConfig.rules) },
     validRules(projectConfig.rules),
@@ -202,8 +226,9 @@ async function main() {
   const known = id => R.RULES.includes(id) || customRules.some(rule =>
     rule !== null && typeof rule === 'object' && !Array.isArray(rule) && rule.id === id
   );
-  const { layers, missingPacks } = await R.loadLayers(io, { project, claudeDir, pluginRoot, vault: findVault(project) });
-  const resolved = R.resolveLevels(tightened.levels, layers, known);
+  const { layers, missingPacks } = await R.loadLayers(io, { project: from, claudeDir, pluginRoot, vault: findVault(from) });
+  // The owner's own levels win over packs and RULES.md, as in the gate; what the project's file raised still holds.
+  const resolved = R.resolveLevels(tightened.levels, layers, known, validRules(globalConfig.rules), validRules(projectConfig.rules));
   const agentsPath = join(project, 'AGENTS.md');
 
   const usage = () => {
@@ -345,7 +370,7 @@ async function main() {
         base = id;
       }
     }
-    const diff = run('git', ['diff', '-U0', '--no-color', base, 'HEAD']) ?? '';
+    const diff = run('git', ['diff', '-U0', '--no-color', base, 'HEAD', ...DIFF_PATHS]) ?? '';
     const found = R.waivers(R.addedLines(diff));
     if (found.length === 0) {
       console.log(`no waivers since ${label}`);
@@ -389,18 +414,28 @@ async function main() {
       diff = diffs.join('\n');
     }
 
-    const { findings, waived } = R.checkLines(R.addedLines(diff), resolved.levels, mode);
+    // What a commit adds under a Credentials folder is read from git's data by the secret check alone: a key may not pass from there.
+    const lines = R.addedLines(diff);
+    const secretOnly = { ...resolved.levels, ...Object.fromEntries(Object.keys(R.LINE_CHECKS).filter(rule => rule !== 'no-secrets-outward').map(rule => [rule, 'off'])) };
+    const under = l => shut || inCredentials(dirname(l.file));
+    const rest = R.checkLines(lines.filter(l => !under(l)), resolved.levels, mode);
+    const keys = R.checkLines(lines.filter(under), secretOnly, mode);
+    const only = [...new Set(lines.filter(under).map(l => l.file))].sort();
+    if (only.length !== 0) console.error(`lean-gate: checked for keys only, under a Credentials folder: ${only.slice(0, 10).join(', ')}${only.length > 10 ? `, and ${only.length - 10} more` : ''}`);
+    const findings = [...rest.findings, ...keys.findings];
     for (const finding of findings) {
       console.error(`lean-gate ${finding.level} ${finding.rule}: ${finding.detail} at ${finding.file}:${finding.line}`);
     }
-    if (waived.length !== 0) {
-      console.error(`lean-gate: ${waived.length} waived line(s), listed at release (lean-gate rules waivers)`);
+    if (rest.waived.length !== 0) {
+      console.error(`lean-gate: ${rest.waived.length} waived line(s), listed at release (lean-gate rules waivers)`);
     }
+    // The release list leaves Credentials folders out, so a key waived there is named here.
+    for (const w of keys.waived) console.error(`lean-gate: waived ${w.rule} at ${w.file}:${w.line}, under a Credentials folder, so lean-gate rules waivers does not list it`);
     // D44: a staged manifest without its lockfile, when its folder has one.
     const lockLevel = R.effectiveLevel(mode, resolved.levels['lockfile-with-manifest']);
-    if (args[1] === 'pre-commit' && lockLevel !== 'off') {
+    if (args[1] === 'pre-commit' && lockLevel !== 'off' && !shut) {
       const { manifestsWithoutLock } = await import('./dist/release.js');
-      const staged = (run('git', ['diff', '--cached', '--name-only']) ?? '').split(/\r?\n/).filter(Boolean);
+      const staged = (run('git', ['diff', '--cached', '--name-only']) ?? '').split(/\r?\n/).filter(f => f !== '' && !inCredentials(dirname(f)));
       const lone = manifestsWithoutLock(staged, p => existsSync(join(project, p)));
       for (const p of lone) console.error(`lean-gate ${lockLevel} lockfile-with-manifest: ${p} is staged without its lockfile`);
       if (lone.length > 0 && lockLevel === 'block') {

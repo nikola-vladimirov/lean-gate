@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer'
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename } from 'node:path'
-import { esc, gateOn, globalFile, hook, projectFile, readInput, sessionOf, str } from './gate-on.mjs'
+import { esc, gateOn, globalFile, hook, leanSettings, projectFile, readInput, sessionOf, str } from './gate-on.mjs'
 
 const WEEK = 7 * 24 * 3600 * 1000
 const TAIL_BYTES = 4 * 1024 * 1024
@@ -43,7 +43,8 @@ hook(() => {
   const usage = tailLines(transcript).filter(l => l.includes('"usage"') && !l.includes('"isSidechain":true')).at(-1) ?? ''
   const ctx = num(usage, 'input_tokens') + num(usage, 'cache_creation_input_tokens') + num(usage, 'cache_read_input_tokens')
   const cwd = str(input?.cwd).replace(/\\/g, '/')
-  const limit = limitIn(projectFile(cwd)) || limitIn(globalFile()) || process.env.CLAUDE_PLUGIN_OPTION_CONTEXT_LIMIT || '300000'
+  // The project's own limit, then the owner's (`_lean/`, else lean-gate.json).
+  const limit = limitIn(projectFile(cwd)) || String(leanSettings(cwd).context_limit ?? '') || limitIn(globalFile()) || process.env.CLAUDE_PLUGIN_OPTION_CONTEXT_LIMIT || '300000'
   const step = process.env.CLAUDE_PLUGIN_OPTION_REMIND_EVERY || '50000'
   if (!/^\d+$/.test(limit) || !/^\d+$/.test(step) || ctx < Number(limit) || Number(step) <= 0) return
   const state = process.env.CLAUDE_PLUGIN_DATA || `${process.env.TMPDIR || tmpdir()}/lean-gate`

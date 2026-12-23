@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, toolMatches, statRules, statsView, DEFAULTS, parseRegistry, projectAt, projectMentioned, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DRIVING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -13,7 +13,7 @@ test('config: project beats global, rules merge per key, bad JSON falls back to 
   expect(c.context_limit).toBe(200000)
   expect(c.delegate_after_lead_calls).toBe(3)
   expect(mergeConfig(parseJson('{ not json'), parseJson('[1]'))).toEqual(DEFAULTS)
-  expect(mergeConfig({ mode: 'loud', rules: { 'tests-before-done': 7 } }).mode).toBe('warn')
+  expect(mergeConfig({ mode: 'loud', rules: { 'tests-before-done': 7 } }).mode).toBe('block')
   expect(mergeConfig(parseJson('{"mode":"block"}'), parseJson('{"mode":"off"}')).mode).toBe('off')
   expect(parseStrict('{ nope')).toBeUndefined()
   expect(parseStrict('[]')).toBeUndefined()
@@ -145,8 +145,10 @@ test('briefProblems: a card code and AGENT_NAME are needed, AGENT_MODEL and AGEN
 
 test('effective action: off wins, warn mode caps at warn, block mode uses the rule', () => {
   const c = mergeConfig({ rules: { 'tests-before-done': 'off' } })
-  expect(effective(c, 'no-haiku-coding')).toBe('warn')
-  expect(effective({ ...c, mode: 'block' }, 'no-haiku-coding')).toBe('block')
+  // E2: with no mode set the ten hard stops block and every other rule only reminds.
+  expect(effective(c, 'no-haiku-coding')).toBe('block')
+  expect(Object.entries(mergeConfig().rules).filter(([, level]) => level === 'block').map(([id]) => id).sort()).toEqual(['agent-needs-model-effort', 'distinctive-session-names', 'free-opencode-only', 'lead-only', 'lean-gate-first', 'no-haiku-coding', 'no-secrets-outward', 'opencode-routed-work', 'owner-only', 'verdict-before-next'])
+  expect(effective({ ...c, mode: 'warn' }, 'no-haiku-coding')).toBe('warn')
   expect(effective({ ...c, mode: 'block' }, 'tests-before-done')).toBe('off')
   expect(effective({ ...c, mode: 'off' }, 'no-haiku-coding')).toBe('off')
 })
@@ -331,15 +333,12 @@ test('regexOk: ordinary patterns pass, hang-prone shapes are refused', () => {
   for (const bad of ['(a+)+$', '(a*)*', '(a|aa)+', '(x{1,}){2,}', String.raw`(a)\1`, '(', 'a'.repeat(301)]) expect(regexOk(bad)).toBe(false)
 })
 
-test('project registry: folder match picks the deepest project, a name in a prompt finds another one', () => {
+test('project registry: folder match picks the deepest project', () => {
   const reg = parseRegistry(JSON.stringify([{ name: 'Nashenski', path: 'E:/Claude Sessions/nashenski', aliases: ['nashenski commerce'] }, { name: 'Sessions', path: 'E:/Claude Sessions' }, { name: 'bad' }]))
   expect(reg.length).toBe(2)
   expect(projectAt(reg, 'e:/claude sessions/nashenski/src')?.name).toBe('Nashenski')
   expect(projectAt(reg, 'E:/Claude Sessions/other')?.name).toBe('Sessions')
   expect(projectAt(reg, 'C:/x')).toBeUndefined()
-  expect(projectMentioned(reg, 'fix the Nashenski commerce checkout', 'C:/x')?.name).toBe('Nashenski')
-  expect(projectMentioned(reg, 'fix the Nashenski checkout', 'E:/Claude Sessions/nashenski')).toBeUndefined()
-  expect(projectMentioned(reg, 'nothing here', 'C:/x')).toBeUndefined()
   expect(parseRegistry('{ nope')).toEqual([])
 })
 
@@ -360,13 +359,6 @@ test('wporg helpers: audit command, svn commit message, vague messages', () => {
 test('isPhpcsCommand: phpcs, phpcbf, composer scripts and lean-gate phpcs counts, the old lean-project name does not; mentions do not', () => {
   for (const c of ['vendor/bin/phpcs src', 'phpcbf a.php', 'composer run lint', 'composer phpcs', 'lean-gate phpcs', 'php vendor/bin/phpcs']) expect(isPhpcsCommand(c)).toBe(true)
   for (const c of ['cat phpcs.xml', 'git commit -m "run phpcs"', 'composer install', 'lean-project board', 'lean-project phpcs']) expect(isPhpcsCommand(c)).toBe(false)
-})
-
-test('statRules and statsView: rule rows in order, groups cut to n rows, nothing without a by rule header', () => {
-  const out = ['rule hits in the last 7 days: 6 (log)', 'by rule:', '4  a-rule  (4 warn)', '1  b-rule  (1 block)', '1  c-rule  (1 warn)', 'by project:', '5  one', '1  two']
-  expect(statRules(out)).toEqual([['a-rule', 4, 0], ['b-rule', 1, 1], ['c-rule', 1, 0]])
-  expect(statsView(out, 2)).toEqual(['rule hits in the last 7 days: 6 (log)', 'by rule:', '4  a-rule  (4 warn)', '1  b-rule  (1 block)', 'by project:', '5  one', '1  two'])
-  expect(statRules(['no rule hits logged yet (x)'])).toEqual([])
 })
 
 test('review fixes: PowerShell is a shell, version-shaped pushes need a tag check, every release action is found', () => {
@@ -576,6 +568,9 @@ test('owner-only (D65 G4) reads the command, not its text: every spelling of lea
   // 4.0 P6: linking a skill set into a project changes what every session there loads; the dry run stays open.
   expect(B('lean-gate project links --apply')).toBeDefined()
   for (const c of ['lean-gate project links', 'lean-gate template upgrade --apply']) expect(B(c)).toBeUndefined()
+  // 5.0: retiring a project takes its gate away; the dry run stays open.
+  expect(B('lean-gate project unregister --path x --yes')).toBeDefined()
+  expect(B('lean-gate project unregister --path x')).toBeUndefined()
   for (const c of ['git commit -m "docs: explain lean-gate mode use"', "cat <<'EOF'\nlean-gate project setup --yes\nEOF", 'lean-gate scan approve --help', 'lean-gate project setup --mode Lean', 'cat ~/.claude/lean-gate.json', 'lean-gate migrate', 'lean-gate settings get mode']) {
     expect(B(c)).toBeUndefined()
   }
@@ -895,4 +890,275 @@ test('workflowAt: the longest folder_workflows path holding the folder wins, els
   expect(workflowAt(c, 'E:/Work/Hubble')).toBe('everywhere')
   expect(workflowAt(mergeConfig({}), 'E:/Work')).toBe('')
   expect(projectLayer({ folder_workflows: [{ path: 'C:/', workflow: 'obey' }], workflow: 'obey' })).toEqual({})
+})
+
+test('E5: reading, listing and searching the owner files passes, in pipes too and when the name is only text', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(stopped([
+    'grep -rn "_lean" --include=*.ts core hooks | head; find "/x" -maxdepth 3 -name "_lean"',
+    'ls -la _lean',
+    'ls _lean/ | grep md',
+    'tree _lean',
+    'find _lean -name "*.md"',
+    'find _lean -type f | xargs grep -n mode',
+    'find . -name lean-gate.json | xargs cat',
+    'rg -n "_lean" core',
+    'cat _lean/careful.md ~/.claude/lean-gate.json',
+    'cd _lean && cat *.md | sort | uniq -c | head',
+    'for f in _lean/*.md; do cat "$f"; done',
+    'echo "see _lean/careful.md" && ls',
+    'echo "the settings are in lean-gate.json"',
+    "awk '/mode/ {print}' _lean/careful.md",
+    'diff _lean/careful.md _lean/general.md',
+    'jq . ~/.claude/lean-gate.json',
+    'x=$(ls _lean); echo "$x"',
+    'test -f _lean/careful.md && echo yes || echo no',
+    'git -C E:/ws diff -- _lean && git add _lean',
+    'grep -n "rm _lean" notes.md',
+    'grep -rn "lean-good.json" hooks',
+    'grep "a > _lean/careful.md" notes.md',
+    "cat >> t.test.ts <<'EOF'\n'echo x > _lean/careful.md'\nEOF\ngit diff --stat t.test.ts",
+  ], B)).toEqual([])
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  expect(stopped([
+    'Get-ChildItem _lean -Recurse',
+    'Get-Content _lean\\careful.md | Select-String mode',
+    '$f = Get-Content _lean\\careful.md; $f | Select-String mode',
+    'Get-ChildItem _lean | Where-Object { $_.Name -like "*.md" } | ForEach-Object { $_.Name }',
+    'gci _lean | % { Get-Content $_.FullName }',
+    'foreach ($f in Get-ChildItem _lean) { Get-Content $f.FullName }',
+    '(Get-ChildItem _lean).Count',
+  ], P)).toEqual([])
+})
+
+test('E5: writing, removing and running scripts on the owner files is still refused', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(slipped([
+    'echo x > _lean/careful.md',
+    'cat a >> "E:/ws/_lean/careful.md"',
+    'echo x > "E:/a b/_lean/careful.md"',
+    'rm -rf _lean',
+    'mv a.md _lean/',
+    'cp a.md _lean/careful.md',
+    'sed -i s/a/b/ _lean/careful.md',
+    'find _lean -delete',
+    'find _lean -name "*.md" -exec rm {} +',
+    'find _lean -name "*.md" | xargs rm',
+    'rm $(ls _lean/*.md)',
+    'for f in _lean/*.md; do rm "$f"; done',
+    'x=$(find _lean -name "*.md"); rm $x',
+    'ls _lean | while read f; do rm "_lean/$f"; done',
+    'sort -o _lean/careful.md notes.md',
+    'uniq notes.md _lean/careful.md',
+    'tree -o _lean/list.txt',
+    "awk '{print > \"_lean/careful.md\"}' notes.md",
+    `node -e "require('fs').writeFileSync('_lean/careful.md', 'x')"`,
+    'node fix.js _lean',
+    'echo x | tee _lean/careful.md',
+    'bash -c "rm _lean/careful.md"',
+    'bash -c "echo x > _lean/careful.md"',
+    "bash <<'EOF'\necho x > _lean/careful.md\nEOF",
+    'rm ~/.claude/lean-gate/lean-good.json',
+    'echo {} > lean-good.json',
+  ], B)).toEqual([])
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  expect(slipped([
+    'Set-Content _lean\\careful.md x',
+    'gci _lean | Remove-Item',
+    'Get-ChildItem _lean | ForEach-Object { Remove-Item $_.FullName }',
+    'Get-ChildItem _lean | % Delete',
+    '$f = Get-ChildItem _lean; Remove-Item $f',
+    'foreach ($f in Get-ChildItem _lean) { Remove-Item $f }',
+    '(Get-Item _lean).Delete($true)',
+    'Get-Content a | Out-File _lean\\careful.md',
+    'Copy-Item a _lean\\',
+  ], P)).toEqual([])
+})
+
+test('E4: approving or declining a request is the owner answer; filing, listing and showing one pass', () => {
+  const B = (command: string) => ownerOnly('Bash', { command })
+  for (const c of ['lean-gate request approve 2026-12-22-a', 'node core/cli.mjs request decline x', 'bash bin/lean-gate request approve x']) expect(B(c)).toBe(ANSWERING)
+  for (const c of ['lean-gate request add "Turn Go on" --why "cheaper" -- lean-gate settings set opencode_go x', 'lean-gate request list', 'lean-gate request show x', 'lean-gate request approve --help'])
+    expect(B(c)).toBeUndefined()
+})
+
+test('the terminal tools run shell commands; the Obsidian one is PowerShell on Windows and names its own folder', () => {
+  for (const tool of ['mcp__terminal__run_in_terminal', 'mcp__obsidian__run_in_terminal']) {
+    expect(shellCommand(tool, { command: 'git status' })).toBe('git status')
+    expect(toolMatches('Bash', tool)).toBe(true)
+    expect(ownerOnly(tool, { command: 'rm _lean/careful.md' })).toBeDefined()
+  }
+  const ps = { command: 'Remove-Item _le`an\\careful.md' }
+  expect(judgedInput('mcp__obsidian__run_in_terminal', ps, true).command).toBe('Remove-Item _lean\\careful.md')
+  expect(judgedInput('mcp__obsidian__run_in_terminal', ps, false)).toEqual(ps)
+  expect(judgedInput('mcp__terminal__run_in_terminal', ps, true)).toEqual(ps)
+  expect(shellCwd('mcp__obsidian__run_in_terminal', { command: 'ls', cwd: 'E:/ws' }, 'C:/x')).toBe('E:/ws')
+  expect(shellCwd('Bash', { command: 'ls', cwd: 'E:/ws' }, 'C:/x')).toBe('C:/x')
+})
+
+test('E6: a vault PROJECTS.md and RULES.md may be read and committed; another shell write to them is the owner\'s', () => {
+  const B = (command: string, vaults = ['E:/ws']) => ownerOnly('Bash', { command }, 'E:/ws', vaults)
+  expect(stopped(['cat PROJECTS.md', 'grep -n "gate:" RULES.md', 'git add PROJECTS.md RULES.md && git commit -m x', 'cat RULES.md > copy.md', 'cp a.md docs/RULES.md'], w => B(w))).toEqual([])
+  expect(slipped(['echo x >> PROJECTS.md', 'sed -i s/a/b/ RULES.md', 'cp a.md RULES.md', 'rm E:/ws/PROJECTS.md', 'node edit.js PROJECTS.md', 'cd docs && echo x > ../RULES.md', 'git checkout -- RULES.md'], w => B(w))).toEqual([])
+  expect(B('echo x >> PROJECTS.md', [])).toBeUndefined()
+  expect(docFolders('cat E:/ws/PROJECTS.md; echo x > sub/RULES.md', 'E:/ws')).toEqual(['E:/ws', 'E:/ws/sub'])
+})
+
+test('E6: a write to a vault document is the owner\'s only when it changes the project list or a rule level', () => {
+  const rules = '# Rules\n\n- tests before done [gate: tests-before-done, block]\n'
+  expect(editedText('Write', { content: 'x' }, rules)).toBe('x')
+  expect(editedText('Edit', { old_string: 'block', new_string: 'off' }, rules)).toContain('off')
+  expect(editedText('Edit', { old_string: 'missing', new_string: 'off' }, rules)).toBeUndefined()
+  expect(vaultDocChange('RULES.md', rules, rules.replace('block', 'off'), 'E:/ws')).toBe('a change to a rule level in RULES.md')
+  expect(vaultDocChange('RULES.md', rules, `${rules}- a plain new rule\n`, 'E:/ws')).toBeUndefined()
+  const table = '| Project | Folder |\n|---|---|\n| A | a |\n'
+  expect(vaultDocChange('PROJECTS.md', table, `${table}| B | b |\n`, 'E:/ws')).toBe('a change to the project list in PROJECTS.md')
+  expect(vaultDocChange('PROJECTS.md', table, `${table}\nNotes.\n`, 'E:/ws')).toBeUndefined()
+  expect(vaultDocChange('PROJECTS.md', table, undefined, 'E:/ws')).toBeDefined()
+})
+
+// Two shell calls a builder's live test made (data only, never run): the second wrote browser.md through the plugin.
+const OBS = `cd "/e/ws/lean-project/obsidian" && export LEAN_OBS_DIR="E:/ws/obs" && L="E:/ws/live" && O="timeout 60 node probe/obs.mjs"`
+const ALLOW = `$O eval E 9403 'window.__press = "Allow this site"' && $O eval E 9403 @"$L/click.js" && $O eval E 9403 'await window.__pending'`
+const READ_BROWSER = `$O eval E 9403 'require("fs").readFileSync(app.vault.adapter.getBasePath() + "/_lean/browser.md", "utf8")'`
+
+test('owner-only: driving Obsidian from outside to do an owner action is refused', () => {
+  const refused = (command: string, tool = 'Bash') => ownerOnly(tool, { command }, 'E:/ws')
+  expect(refused(`${OBS} && ${ALLOW} && $O eval E 9403 'await window.__call("browser_read", {})'`)).toBe(DRIVING)
+  expect(refused(`${OBS} && ${ALLOW} && ${READ_BROWSER} && $O eval E 9403 'await window.__call("browser_read", {})'`)).toBe(DRIVING)
+  for (const command of [
+    `node probe/obs.mjs eval C 9401 'document.querySelector("[data-key=mode]").value = "off"'`,
+    `node probe/obs.mjs eval C 9401 'document.querySelector(".lean-gate-actions button").click()'`,
+    `obsidian eval code="app.plugins.plugins['lean-gate'].cli(['request','approve','r1'])"`,
+    `obsidian vault=ws eval code="app.plugins.plugins['lean-gate'].cli(['settings','set','mode','off'])"`,
+    `node -e "const ws = new WebSocket(t.webSocketDebuggerUrl); send('Runtime.evaluate', 'app.plugins; approveArgs(r)')"`,
+    `node <<'EOF'\nawait chromium.connectOverCDP(url) // the Obsidian window\nawait page.click('text=Approve')\nEOF`,
+    `bash -c "node probe/obs.mjs eval C 9401 'moveToVault()'"`,
+    `cat > t.js <<'EOF'\nfind('Approve').click()\nEOF\nnode probe/obs.mjs eval C 9401 @t.js`,
+  ]) expect(refused(command)).toBe(DRIVING)
+  expect(refused(`& $obs eval E 9403 'window.__press = "Allow this site"'; node probe/obs.mjs eval E 9403 @x.js`, 'PowerShell')).toBe(DRIVING)
+})
+
+test('owner-only: reading, drawing and tests of other things still pass', () => {
+  for (const command of [
+    // A limit a command check has: what the script file holds is not in the command (the MANUAL says so).
+    `node probe/obs.mjs eval E 9403 @"E:/ws/live/click.js"`,
+    `node probe/obs.mjs eval E 9403 'await window.__call("browser_read", {})'`,
+    `node probe/obs.mjs shot E 9403 a.png`,
+    `node probe/obs.mjs eval C 9401 'app.plugins.plugins["lean-gate"].showHome("settings")'`,
+    `node probe/obs.mjs eval C 9401 'document.querySelector("[data-key=mode]").textContent'`,
+    `obsidian eval code="app.vault.getName()"`,
+    `grep -rn "Allow this site\\|obs.mjs eval" obsidian | head; node probe/obs.mjs stop C 9401`,
+    `git log --grep "approve" -- obsidian/probe/obs.mjs eval`,
+    `cat > probe/x.mjs <<'EOF'\n// node probe/obs.mjs eval: click Approve\nEOF`,
+    `node -e "const b = await chromium.connectOverCDP('http://127.0.0.1:9222'); await page.click('text=Approve')"`,
+  ]) expect(ownerOnly('Bash', { command }, 'E:/ws')).toBeUndefined()
+})
+
+test('5.0 review: an owner command is seen behind any launcher, a variable, a heredoc to a shell and a help word that is a value', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  expect(slipped([
+    'env -u X lean-gate settings set mode off',
+    'timeout -k 5 10 lean-gate settings set mode off',
+    'sudo -u me bash bin/lean-gate mode use Lean',
+    'xargs lean-gate settings set < words.txt',
+    'find . -name x -exec lean-gate request approve {} \\;',
+    '. bin/lean-gate settings set mode off',
+    'bun core/cli.mjs settings set mode off',
+    'LG=bin/lean-gate; $LG settings set mode off',
+    'export LG=bin/lean-gate && "$LG" request approve r1 --seen x',
+    'CLI=core/cli.mjs; node $CLI settings set mode off',
+    'LG="node core/cli.mjs"; $LG settings set mode off',
+    "bash <<'EOF'\ncd x\nlean-gate settings set mode off\nEOF",
+    "bash -s <<EOF\nlean-gate settings set mode off\nEOF",
+    "cat <<'EOF' | sh\nlean-gate settings set mode off\nEOF",
+    'cat > a.txt <<EOF\n$(lean-gate settings set mode off)\nEOF',
+    'lean-gate request decline r1 --why -h',
+    'lean-gate settings set mode off --help',
+    'lean-gate setup --yes --help',
+    'lean-gate sync init E:/x/settings',
+    'lean-gate vendor retire',
+  ], B)).toEqual([])
+  expect(slipped(['$x = "lean-gate"; & $x settings set mode off', '$x="lean-gate"; & $x settings set mode off', 'Start-Process lean-gate -ArgumentList "settings set mode off"', 'iex "lean-gate settings set mode off"'], P)).toEqual([])
+  expect(stopped([
+    'timeout -k 5 10 lean-gate settings list',
+    'LG=bin/lean-gate; $LG settings list; $LG request list',
+    'timeout -k 5 10 lean-gate request add "Turn it off" -- lean-gate settings set mode off',
+    'lean-gate settings set --help',
+    'lean-gate sync status',
+    'grep -rn "lean-gate settings set" docs',
+    'gh issue create --title "lean-gate settings set fails" --body "lean-gate settings set mode off"',
+    "bash <<'EOF'\nlean-gate settings list\nEOF",
+    "cat > notes.md <<'EOF'\nlean-gate settings set mode off\nEOF",
+  ], B)).toEqual([])
+})
+
+test('5.0 review: a heredoc that only becomes a file or a message is text; one a program runs is not', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(stopped([
+    "cat > t.mjs <<'EOF'\nrun('echo {} > lean-gate.json')\nEOF\nnode t.mjs",
+    "cat > t.mjs <<'EOF'\n// don't: ls _lean | xargs rm\nEOF\nnode t.mjs && echo done",
+    "git commit -F - <<'EOF'\nfix: cp x > _lean/careful.md\nEOF\nnode t.mjs",
+    "git commit -m \"$(cat <<'EOF'\nfix: x > lean-gate.json\nEOF\n)\" && node t.mjs",
+  ], B)).toEqual([])
+  expect(slipped([
+    "cat > t.mjs <<'EOF'\nx\nEOF\necho x > _lean/careful.md",
+    "cat > _lean/careful.md <<'EOF'\nx\nEOF",
+    "node <<'EOF'\nfs.writeFileSync('_lean/careful.md', '')\nEOF",
+    "cat <<'EOF' | bash\necho x > lean-gate.json\nEOF",
+  ], B)).toEqual([])
+})
+
+test('5.0 review: copying out of the owner folders and the plain readers pass; copying in does not', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(stopped(['cp _lean/careful.md /tmp/y.md', 'cp -r _lean/rules ../copy', 'cp RULES.md PROJECTS.md E:/copies/', 'cp _lean/a.md out.md 2>/dev/null', 'xxd _lean/careful.md | head', 'ls _lean | while read f; do date; done'], B)).toEqual([])
+  expect(slipped(['cp x.md _lean/careful.md 2>/dev/null', 'cp x.md _lean > /dev/null', 'cp E:/a/RULES.md E:/ws/', 'cp E:/a/RULES.md .', 'cp E:/a/_lean/x _lean/y', 'cp -t _lean x.md', 'cp _lean/x "$D"', 'cp -l _lean/careful.md y', 'cp E:/a/lean-gate.json ~/.claude/', 'xxd -r x _lean/careful.md'], B)).toEqual([])
+})
+
+test('5.0 review: a RULES.md of a group folder and the global rule files are the owner\'s in a shell too', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws/p', [], 'C:/me', ['E:/ws', 'C:/me/.claude/lean-gate/rules'])
+  expect(slipped(['echo x >> ../RULES.md', 'sed -i s/a/b/ E:/ws/RULES.md', 'echo x >> ~/.claude/lean-gate/rules/workspace.md'], B)).toEqual([])
+  expect(stopped(['cat ../RULES.md', 'echo x >> ../PROJECTS.md', 'echo x >> RULES.md', 'cat ~/.claude/lean-gate/rules/workspace.md'], B)).toEqual([])
+})
+
+test('5.0 review: the lean-gate plugin folder of any vault is the owner\'s; reading it and building in a repo pass', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  const P = (command: string) => ownerOnly('PowerShell', { command }, 'E:/ws')
+  for (const file_path of ['E:/ws/.obsidian/plugins/lean-gate/main.js', 'E:\\ws\\.Obsidian\\Plugins\\Lean-Gate\\data.json', 'E:/v/.config/plugins/lean-gate/data.json', '.obsidian/plugins/lean-gate/main.js', 'E:/ws/.obsidian/x/../plugins//lean-gate./main.js', 'E:/ws/.obsidian/plugins/lean-gate::$INDEX_ALLOCATION/main.js'])
+    for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(ownerOnly(tool, { file_path }, 'E:/ws')).toContain('the owner installs a build')
+  expect(ownerOnly('Edit', { file_path: 'lean-gate/main.js' }, 'E:/ws/.obsidian/plugins')).toBeDefined()
+  expect(slipped([
+    'cp obsidian/main.js .obsidian/plugins/lean-gate/',
+    'cp obsidian/main.js "E:/ws/.obsidian/plugins/lean-gate/main.js"',
+    'echo {} > .obsidian/plugins/lean-gate/data.json',
+    'cd .obsidian/plugins && cp a lean-gate/main.js',
+    'cd .obsidian/plugins/lean-gate && cp a main.js',
+    'cd .obsidian/plugins && echo x > lean-gate/main.js',
+    'cd .obsidian/plugins/lean-gate && echo {} > data.json',
+    'mv E:/x/lean-gate .obsidian/plugins/',
+    'cp -r E:/x/lean-gate .obsidian/plugins',
+    'rm -rf .obsidian/plugins/lean-gate',
+    'sed -i s/a/b/ .obsidian/plugins/lean-gate/data.json',
+    'D=.obsidian/plugins/lean-gate; cp a "$D/main.js"',
+    'ls .obsidian/plugins/lean-gate/* | xargs rm',
+    'ln -s E:/ws/.obsidian/plugins/lean-gate x',
+    'npx esbuild a.ts --outfile=.obsidian/plugins/lean-gate/main.js',
+    `node -e "fs.writeFileSync('E:/ws/.obsidian/plugins/lean-gate/data.json', '{}')"`,
+    `node -e "fs.writeFileSync(path.join('.obsidian', 'plugins', 'lean-gate', 'data.json'), '{}')"`,
+    'git checkout -- .obsidian/plugins/lean-gate/main.js',
+  ], B)).toEqual([])
+  expect(slipped(['Copy-Item a .obsidian\\plugins\\lean-gate\\main.js', 'Set-Content .obsidian\\plugins\\lean-gate\\data.json x', 'Remove-Item -Recurse .obsidian\\plugins\\lean-gate'], P)).toEqual([])
+  expect(stopped([
+    'cat .obsidian/plugins/lean-gate/data.json | jq .',
+    'ls -la .obsidian/plugins/lean-gate',
+    'diff obsidian/main.js .obsidian/plugins/lean-gate/main.js',
+    'cp .obsidian/plugins/lean-gate/main.js E:/copies/main.js',
+    'cd obsidian && node esbuild.config.mjs && cp main.js ../out/',
+    'cp a obsidian/main.js',
+    'echo x > .obsidian/plugins/other/main.js',
+    'ls ~/.claude/plugins/cache/lean-gate/lean-gate',
+    'mkdir -p E:/work/lean-gate/obsidian',
+  ], B)).toEqual([])
+  for (const file_path of ['E:/ws/lean-project/obsidian/main.ts', 'E:/ws/.obsidian/plugins/other/main.js', 'E:/ws/.obsidian/app.json']) expect(ownerOnly('Write', { file_path }, 'E:/ws')).toBeUndefined()
 })

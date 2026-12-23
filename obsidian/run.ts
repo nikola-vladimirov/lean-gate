@@ -1,4 +1,4 @@
-// The few things the panes do with the machine: run the lean-gate command, ask a server on this PC, read the start of a file, look
+// The few things the pane does with the machine: run the lean-gate command, ask a server on this PC, read the start of a file, look
 // for a file. No obsidian import, so the tests run them for real. The command is always a program and an argument list, never a
 // shell string.
 import { execFile } from 'child_process'
@@ -6,7 +6,7 @@ import { statSync } from 'fs'
 import { open } from 'fs/promises'
 import { request as httpRequest } from 'http'
 import { request as httpsRequest } from 'https'
-import { clip, isLocalUrl, type Launch } from './lean'
+import { clip, isLocalUrl, plural, type Launch } from './lean'
 
 export interface Result {
   // The command ran and said yes (exit 0).
@@ -24,7 +24,7 @@ const MAX_OUT = 1024 * 1024
 function problemOf(error: { code?: string | number | null; killed?: boolean }, file: string, timeoutMs: number): string | undefined {
   // A number is the exit code: the command ran and said no, and its own words are in err.
   if (typeof error.code === 'number') return undefined
-  if (error.killed === true) return `It took longer than ${timeoutMs < 60000 ? `${Math.round(timeoutMs / 1000)} seconds` : `${Math.round(timeoutMs / 60000)} minutes`} and was stopped.`
+  if (error.killed === true) return `It took longer than ${timeoutMs < 60000 ? plural(Math.round(timeoutMs / 1000), 'second') : plural(Math.round(timeoutMs / 60000), 'minute')} and was stopped.`
   if (error.code === 'ENOENT') return `${file} was not found.`
   if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'It printed more than 1 MB, so it was stopped.'
   return `${file} could not be started (${error.code ?? 'error'}).`
@@ -46,10 +46,17 @@ export function run(launch: Launch, cwd: string, timeoutMs: number): Promise<Res
   })
 }
 
-// What a Result says, for a notice: the command's own words, or why it could not run.
-export function shown(r: Result): string {
+// What a Result says, for a notice (cut at max characters): the command's own words, or why it could not run.
+export function shown(r: Result, max = 1500): string {
   const text = [r.out, r.err].map(s => s.trim()).filter(s => s !== '').join('\n')
-  return clip(r.problem ?? (text === '' ? (r.ok ? 'Done.' : 'It stopped without saying why.') : text), 1500)
+  return clip(r.problem ?? (text === '' ? (r.ok ? 'Done.' : 'It stopped without saying why.') : text), max)
+}
+
+// Shows a file in the system's file manager; nothing is run.
+export function showInFolder(path: string): void {
+  const electron = (window as unknown as { require?: (id: string) => unknown }).require?.('electron') as { shell?: { showItemInFolder?: (p: string) => void } } | undefined
+  if (electron?.shell?.showItemInFolder === undefined) throw new Error('This version of Obsidian cannot show files outside the vault.')
+  electron.shell.showItemInFolder(path)
 }
 
 export function isFile(path: string): boolean {

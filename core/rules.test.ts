@@ -124,6 +124,18 @@ test('trusted hard rules set floors but repo hard tags do not', () => {
   expect(result.ignored).toEqual([])
 })
 
+test('E2: the owner\'s own levels win over every layer; a project raise and a hard rule still hold', () => {
+  const layers = [
+    parseLayer('- Pack stops [gate: no-em-dashes, block]', 'pack:demo', 'pack'),
+    parseLayer('- Vault lowers [gate: no-ai-phrases, warn]', 'RULES.md', 'global'),
+    parseLayer('- Hard [hard] [gate: no-secrets-outward, block]', 'hard', 'hard'),
+  ]
+  const own = { 'no-em-dashes': 'off', 'no-ai-phrases': 'block', 'no-secrets-outward': 'off', 'not-a-rule': 'block' }
+  const base = { 'no-em-dashes': 'off', 'no-ai-phrases': 'block', 'no-secrets-outward': 'block' } as const
+  expect(resolveLevels({ ...base }, layers, () => true, own).levels).toEqual({ 'no-em-dashes': 'off', 'no-ai-phrases': 'block', 'no-secrets-outward': 'block' })
+  expect(resolveLevels({ ...base }, layers, () => true, own, { 'no-em-dashes': 'warn' }).levels['no-em-dashes']).toBe('warn')
+})
+
 test('tightenOnly applies raises and reports only lowerings', () => {
   const result = tightenOnly(
     { 'no-em-dashes': 'warn', 'lean-gate-first': 'block', 'ponytail-active': 'warn' },
@@ -236,6 +248,13 @@ test('addedLines tracks new line numbers across unified diffs', () => {
     '-const gone = true',
   ].join('\n')
   expect(addedLines(deleted)).toEqual([])
+
+  // An added line that starts with +++ is content: it must not pass for a file name, which messages print.
+  const plus = ['--- a/x.txt', '+++ b/x.txt', '@@ -0,0 +1,2 @@', '+++ not a name', '+two'].join('\n')
+  expect(addedLines(plus)).toEqual([
+    { file: 'x.txt', line: 1, text: '++ not a name' },
+    { file: 'x.txt', line: 2, text: 'two' },
+  ])
 })
 
 test('checkLines reports secrets and punctuation while honoring waivers and mode', () => {

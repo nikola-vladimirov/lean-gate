@@ -1,12 +1,13 @@
 // Pure rule logic for lean-gate: config merge and command checks. No engine calls here.
 
 // The rule model (levels, rule ids, defaults, secrets, precedence) is host-neutral and lives in core/rules.ts.
-import { DEFAULT_LEVELS, LEVELS, RULES, effectiveLevel, isLevel } from '../core/rules'
+import { DEFAULT_LEVELS, LEVELS, RETIRED_RULES, RULES, addedLines, effectiveLevel, isLevel, parseLayer, ruleSections, secretKind } from '../core/rules'
 import { isProseFile } from '../core/prose'
+import { sameRegistry } from '../core/projectsmd'
 export { LEVELS, RULES, secretKind, tightenOnly } from '../core/rules'
 export type { Level, Rule } from '../core/rules'
 import type { Level, Rule } from '../core/rules'
-// Config keys that no longer do anything: named at session start and in the panel, never read.
+// Config keys that no longer do anything: named at session start, never read.
 export const RETIRED_KEYS = ['pr_repos']
 
 // A task tracker the global config names (Planka first): the folders it covers, the commands that start and claim card work,
@@ -38,9 +39,8 @@ export function sectionsFor(routing: Record<RoutingKey, string>, input: { model?
 export const RUNNER_ROUTES = ['free', 'go', 'outside'] as const
 export const isRunner = (v: string) => (RUNNER_ROUTES as readonly string[]).includes(v)
 export const runnerSections = (routing: Record<RoutingKey, string>): RoutingKey[] => ROUTING_KEYS.filter(k => isRunner(routing[k]))
-// The Go model the global config allows ('' = Go off). The default is what the panel's switch turns on.
+// The Go model the global config allows ('' = Go off).
 export const GO_MODEL = /^opencode-go\/[\w.-]{1,60}$/
-export const DEFAULT_GO_MODEL = 'opencode-go/glm-5.3'
 
 export type Config = {
   mode: Level
@@ -81,14 +81,11 @@ export type Config = {
   scope: 'projects' | 'everywhere'
   // Warnings are counted and listed without the pop-up.
   quiet: boolean
-  // How the panel opens at session start.
-  panel_start: 'details' | 'compact' | 'closed'
-  // 4.0 D43: the Claude app pill and panel are retired but kept; `"panel": true` in lean-gate.json brings them back.
-  panel: boolean
 }
 
 export const DEFAULTS: Config = {
-  mode: 'warn',
+  // E2: the master level only caps. Each rule's own level decides, and only the ten hard stops default to block.
+  mode: 'block',
   custom: [],
   demo_pattern: '(^|/)(demos?|examples?|samples?|screenshots?|scratch|backups?|fixtures)/|\\.(zip|sql|log|env)$',
   rules: { ...DEFAULT_LEVELS },
@@ -112,11 +109,23 @@ export const DEFAULTS: Config = {
   reminders: {},
   scope: 'projects',
   quiet: false,
-  panel_start: 'closed',
-  panel: false,
 }
 
 export const norm = (p: string) => p.replace(/\\/g, '/')
+// A folder named Credentials holds the owner's secrets: lean-gate opens no file in one, whatever its case or depth. Windows drops
+// trailing dots and spaces, and CREDEN~1 is its short name.
+export const inCredentials = (p: string) => /(^|\/)(credentials|creden~\d+)[. ]*\//i.test(norm(p))
+// The first key-shaped string a diff adds: its kind and the file it is in, never the text. Per file, so a key over two lines counts.
+// A Credentials folder is read here too, from git's data: a key may not pass because of the folder it is in.
+export function secretInDiff(diff: string): { kind: string; file: string } | undefined {
+  const added = new Map<string, string>()
+  for (const { file, text } of addedLines(diff.slice(0, 2_000_000))) added.set(file, `${added.get(file) ?? ''}${text}\n`)
+  for (const [file, text] of added) {
+    const kind = secretKind(text)
+    if (kind !== undefined) return { kind, file }
+  }
+  return undefined
+}
 
 // undefined = not a JSON object: the caller decides whether that is "defaults" (reading) or "do not touch" (writing).
 export function parseStrict(text: string): Record<string, unknown> | undefined {
@@ -161,6 +170,7 @@ function customRule(v: unknown): CustomRule | undefined {
   return { id, tool, match, message: typeof message === 'string' ? message.slice(0, 200) : '', level: isLevel(r.level) ? r.level : 'warn' }
 }
 
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // One entry of `trackers`, or undefined when it has no name or paths, or a pattern the gate will not run. {person} and {code} are
 // filled into `branch` first; a branch that needs one that is not set is left out, so its check is skipped.
 function tracker(v: unknown, person: string): Tracker | undefined {
@@ -217,8 +227,6 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
     for (const [k, v] of Object.entries(obj(l.reminders))) if (v === 'once' || v === 'every') c.reminders[k] = v
     if (l.scope === 'projects' || l.scope === 'everywhere') c.scope = l.scope
     if (typeof l.quiet === 'boolean') c.quiet = l.quiet
-    if (typeof l.panel === 'boolean') c.panel = l.panel
-    if (l.panel_start === 'details' || l.panel_start === 'compact' || l.panel_start === 'closed') c.panel_start = l.panel_start
     if (typeof l.person === 'string' && /^[\w.-]{1,40}$/.test(l.person)) c.person = l.person
     if (Array.isArray(l.trackers)) trackers = l.trackers
     if (typeof l.opencode_go === 'string' && (l.opencode_go === '' || GO_MODEL.test(l.opencode_go))) c.opencode_go = l.opencode_go
@@ -232,7 +240,7 @@ export function mergeConfig(...layers: Record<string, unknown>[]): Config {
 
 // A project's own config file can ship inside a cloned repo, so it may tune rules, routing and limits but cannot switch the whole
 // gate off, add rules, set the demo pattern or put text into the session prompt: those come from the global file only.
-// Rules it turns down are allowed but never silent: loweredRules names them for the session start and the panel.
+// Rules it turns down are allowed but never silent: loweredRules names them for the session start.
 export function projectLayer(l: Record<string, unknown>): Record<string, unknown> {
   const { mode: _m, workflow: _w, folder_workflows: _fw, custom_rules: _c, demo_pattern: _d, trackers: _t, person: _p, opencode_go: _g, lead: _l, modes: _ms, default_mode: _dm, folder_modes: _fm, quiet: _q, ...rest } = l
   // A repo may not send work to OpenCode Go: that spends the owner's subscription, which only the global file turns on.
@@ -245,7 +253,7 @@ export function projectLayer(l: Record<string, unknown>): Record<string, unknown
 export function unknownNames(c: Config, ...layers: Record<string, unknown>[]): string[] {
   const out = new Set<string>()
   for (const l of layers) {
-    for (const k of Object.keys(obj(l.rules))) if (!(RULES as readonly string[]).includes(k) && !c.custom.some(x => x.id === k)) out.add(k)
+    for (const k of Object.keys(obj(l.rules))) if (!(RULES as readonly string[]).includes(k) && !RETIRED_RULES.includes(k) && !c.custom.some(x => x.id === k)) out.add(k)
     for (const k of RETIRED_KEYS) if (k in l) out.add(k)
   }
   return [...out]
@@ -277,10 +285,20 @@ export const effective = (c: Config, rule: string): Level => effectiveLevel(c.mo
 
 // ---- Rules added from your recurring reminders. Pure checks; register.tsx supplies the session facts.
 
+// The terminals of the Claude app and of an Obsidian chat run a command line too, so every shell rule holds there.
+const TERMINALS = ['mcp__obsidian__run_in_terminal', 'mcp__terminal__run_in_terminal']
+const isShellTool = (tool: string) => tool === 'Bash' || tool === 'PowerShell' || TERMINALS.includes(tool)
+// The folder a shell call runs in: a terminal tool may name one, else the session's.
+export const shellCwd = (tool: string, input: Record<string, unknown>, cwd: string) => (TERMINALS.includes(tool) && typeof input.cwd === 'string' && input.cwd !== '' ? resolveDir(cwd, input.cwd) : cwd)
+
+// The Obsidian terminal runs PowerShell on Windows, so there its command is read as PowerShell's: backtick escapes dropped.
+export const judgedInput = (tool: string, input: Record<string, unknown>, windows: boolean): Record<string, unknown> =>
+  windows && tool === 'mcp__obsidian__run_in_terminal' && typeof input.command === 'string' ? { ...input, command: input.command.replace(/`/g, '') } : input
+
 // The command a shell tool runs, or undefined for any other tool. Bash and PowerShell are both shells to every rule; PowerShell's
 // backtick escapes are dropped, since the command parser reads a backtick as bash command substitution.
 export function shellCommand(tool: string, input: Record<string, unknown>): string | undefined {
-  if (tool !== 'Bash' && tool !== 'PowerShell') return undefined
+  if (!isShellTool(tool)) return undefined
   const c = typeof input.command === 'string' ? input.command : ''
   // A backtick before a line break continues the line; before anything else it escapes that character.
   return tool === 'PowerShell' ? c.replace(/`\r?\n/g, ' ').replace(/`(.)/g, '$1') : c
@@ -293,8 +311,8 @@ export function callText(tool: string, input: Record<string, unknown>): string {
   return text.slice(0, 20000)
 }
 
-// A custom rule's tool field: "Edit|Write", or "*" for any tool. "Bash" covers PowerShell too: both are the shell.
-export const toolMatches = (spec: string, tool: string) => spec === '*' || spec.split('|').some(t => t.trim() === tool || (t.trim() === 'Bash' && tool === 'PowerShell'))
+// A custom rule's tool field: "Edit|Write", or "*" for any tool. "Bash" covers PowerShell and the terminals too: all are shells.
+export const toolMatches = (spec: string, tool: string) => spec === '*' || spec.split('|').some(t => t.trim() === tool || (t.trim() === 'Bash' && isShellTool(tool)))
 
 export function customHit(r: CustomRule, tool: string, input: Record<string, unknown>): boolean {
   if (!toolMatches(r.tool, tool)) return false
@@ -369,18 +387,30 @@ export function leanArgs(n: string, a: Tok[]): string[] | undefined {
   const k = a.findIndex(x => progName(x.v) === 'lean-gate' || (n === 'node' && isLeanCli(x.v)))
   return k < 0 ? undefined : a.slice(k + 1).map(x => x.v)
 }
+// The same behind a launcher exe() does not know or whose options take values (`timeout -k 5 10 lean-gate`, `xargs lean-gate`,
+// `find -exec lean-gate`, `. bin/lean-gate`, `Start-Process lean-gate -ArgumentList "mode use x"`).
+function launchedLean(a: Tok[]): string[] | undefined {
+  const k = a.findIndex(x => progName(x.v) === 'lean-gate' || isLeanCli(x.v))
+  return k < 0 ? undefined : a.slice(k + 1).flatMap(x => x.v.split(/[\s,]+/)).filter(v => v !== '' && !/^-(argumentlist|args)$/i.test(v))
+}
 
 // The walk's read-only helpers (lean-gate release plan, targets, ...): everything else under `release` is the walk itself.
 const RELEASE_HELPERS = new Set(['plan', 'targets', 'requires', 'version', 'changelog', 'findings', 'deps', 'review-plan'])
 
 // D65 G4: what only the owner decides, refused to Claude: registering a folder, mapping folders to modes, the machine setup,
-// approving models, confirming tools, the migration, changing a setting or a mode by command, and editing the files that hold
-// them. The dry runs, --help and the read-only forms pass. Answers what it is, never the command.
+// approving models, confirming tools, the migration, changing a setting or a mode by command, answering a request, and editing the
+// files that hold them. The dry runs, --help and the read-only forms pass. Answers what it is, never the command.
+export const ANSWERING = 'answering a request'
 function ownerVerb(a: string[]): string | undefined {
-  if (a.some(v => v === '--help' || v === '-h')) return undefined
+  // Help is asked for as the last word of a bare command; anywhere else it is a value (`request decline <id> --why -h`).
+  if (a.length <= 3 && /^(--help|-h)$/.test(a[a.length - 1] ?? '') && !a.some(v => /^--(yes|apply|undo|web)$/.test(v))) return undefined
   const [s0 = '', s1 = '', s2 = ''] = a
   const yes = a.includes('--yes')
+  if (s0 === 'vendor' && s1 === 'retire') return 'switching a plugin off in the Claude settings'
+  if (s0 === 'sync' && s1 === 'init') return 'taking the settings of a settings repo'
+  if (s0 === 'request' && (s1 === 'approve' || s1 === 'decline')) return ANSWERING
   if (s0 === 'project' && s1 === 'setup' && yes) return 'registering a folder'
+  if (s0 === 'project' && s1 === 'unregister' && yes) return 'unregistering a folder'
   if (s0 === 'setup' && yes) return 'the machine setup'
   if (s0 === 'mode' && ['use', 'forget', 'edit', 'reset'].includes(s1)) return 'changing a mode or its folders'
   if (s0 === 'scan' && (['approve', 'revoke', 'demote'].includes(s1) || (s1 === 'tools' && s2 === 'confirm'))) return s1 === 'tools' ? 'confirming tools' : 'approving models'
@@ -393,16 +423,28 @@ function ownerVerb(a: string[]): string | undefined {
 }
 // Windows reaches the same file through `name.json.`, `name.json ` and `name.json::$DATA`.
 const plainName = (p: string) => (norm(p).split('/').pop() ?? '').replace(/:.*$/, '').replace(/[. ]+$/, '').toLowerCase()
-const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
+const OWNER_FILES: Record<string, string> = { 'lean-projects.json': 'the project registry', 'lean-gate.json': 'the global settings', 'lean-good.json': 'the last good settings', 'machine.json': 'the machine scan', 'setup-done': 'the machine setup mark', 'migrated-3.0': 'the migration mark' }
 // shortcut: machine.json counts anywhere by name; a project's own machine.json edit is refused too, which is rare.
-// 4.0 D28: everything under a `_lean/` folder is the owner's; agents propose changes as a job. Windows reaches the same folder through
-// `_lean.`, `_lean `, `_lean::$INDEX_ALLOCATION` (any stream suffix after a colon) and the drive-relative `C:_lean`.
+// 4.0 D28: everything under a `_lean/` folder is the owner's; agents propose changes as a request. Windows reaches the same folder
+// through `_lean.`, `_lean `, `_lean::$INDEX_ALLOCATION` (any stream suffix after a colon) and the drive-relative `C:_lean`.
 const LEAN_PATH = /(^|[/:])_lean[. ]*(:|\/|$)/i
 const LEAN_NAME = 'the _lean settings folder'
+// The lean-gate plugin of any vault, whatever its settings folder is called: Obsidian runs that code and the programs its data.json
+// names, so a write there would be a way around every other rule.
+const PLUGIN_PATH = /(^|[/:])\.[^/]+\/plugins[. ]*(:[^/]*)?\/lean-gate[. ]*(:|\/|$)/i
+const PLUGIN_NAME = 'the lean-gate plugin in Obsidian (the owner installs a build: copy main.js, manifest.json and styles.css from obsidian/ into that folder, then turn the plugin off and on)'
+const ownerFolder = (p: string): string | undefined => (LEAN_PATH.test(p) ? LEAN_NAME : PLUGIN_PATH.test(resolveDir('', p)) ? PLUGIN_NAME : undefined)
 const ownerFile = (p: string): string | undefined => {
   const s = p.replace(/^:(?:\([^)]*\)|[/!^])*/, '')
-  return OWNER_FILES[plainName(s)] ?? (LEAN_PATH.test(norm(s).replace(/^["']|["']$/g, '')) ? LEAN_NAME : undefined)
+  return OWNER_FILES[plainName(s)] ?? ownerFolder(norm(s).replace(/^["']|["']$/g, ''))
 }
+// The value glued to an option (`--output=x`, `-ox`), or the word itself.
+const optionValue = (v: string) => {
+  const eq = /^--?[\w-]+[=:](.*)$/.exec(v)
+  if (eq) return eq[1] ?? ''
+  return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
+}
+const namedOwnerFile = (v: string) => ownerFile(v) ?? ownerFile(optionValue(v))
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
   const match = (value: unknown): boolean => {
@@ -420,9 +462,72 @@ export function readsPrivateInstructions(tool: string, input: Record<string, unk
   return match(input.path) || (typeof pattern === 'string' && /^(?:\/|~|[a-zA-Z]:)/.test(pattern) && match(pattern))
 }
 
-const READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'get-content', 'ls', 'stat', 'diff', 'test', '[', 'select-string', 'findstr'])
+// E5: reading, listing and searching the owner's files always passes. These programs only read; `writes` names the options with
+// which some of them write or run something.
+const READERS = new Set([
+  'cat', 'head', 'tail', 'less', 'more', 'grep', 'rg', 'jq', 'wc', 'type', 'ls', 'stat', 'diff', 'test', '[', '[[', 'findstr', 'find', 'tree', 'dir', 'du', 'file',
+  'realpath', 'readlink', 'basename', 'dirname', 'md5sum', 'sha1sum', 'sha256sum', 'od', 'hexdump', 'base64', 'strings', 'sort', 'uniq', 'cut', 'tr', 'nl', 'tac', 'rev',
+  'fold', 'paste', 'join', 'column', 'comm', 'cmp', 'where', 'clip', 'egrep', 'fgrep', 'cksum', 'xxd', 'which', 'date', 'seq', 'cygpath', 'mapfile', 'readarray',
+  // PowerShell.
+  'get-content', 'gc', 'get-childitem', 'gci', 'get-item', 'gi', 'test-path', 'resolve-path', 'split-path', 'join-path', 'select-string', 'sls', 'get-filehash',
+  'get-member', 'gm', 'compare-object', 'write-output', 'write-host', 'where-object', '?', 'select-object', 'select', 'sort-object', 'measure-object', 'measure',
+  'group-object', 'format-table', 'ft', 'format-list', 'fl', 'format-wide', 'out-string', 'out-host', 'out-null', 'convertto-json', 'convertfrom-json', 'convertfrom-csv', '@',
+  // Shell words that write no file themselves.
+  'echo', 'printf', 'pwd', 'true', 'false', 'read', 'sleep', 'set', 'shift', 'export', 'local', 'declare', 'readonly', 'exit', 'return', 'break', 'continue', 'for', 'done', 'fi', 'esac',
+])
+const writes = (n: string, v: string[]) =>
+  (n === 'find' && v.some(x => /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/.test(x))) ||
+  (n === 'tree' && v.some(x => /^-[a-zA-Z]*o$|^--output/.test(x))) ||
+  (n === 'sort' && v.some(x => /^-[bdfghiMnRrVcCmsuz]*o$|^-o.|^--output/.test(x))) ||
+  (n === 'base64' && v.some(x => /^-o|^--output/.test(x))) ||
+  ((n === 'uniq' || n === 'xxd') && v.filter(x => !x.startsWith('-')).length > 1) ||
+  (n === 'rg' && v.some(x => /^--pre($|=)/.test(x))) ||
+  (n === 'less' && v.some(x => /^-[oO]|^--log-file/i.test(x)))
+// awk writes through a redirect or a pipe in print, system() or a command piped into getline; a script from a file is unknown.
+const AWK = new Set(['awk', 'gawk', 'mawk', 'nawk'])
+const awkWrites = (v: string[]) => v.some(x => /^-[ifElopd]|^--(file|include|exec|load|pretty-print|profile|dump-variables)/.test(x) || /\bprintf?\b[^;{}\n]*[>|]|\bsystem\s*\(|\|\s*getline|\|&|@(load|include)\b/.test(x))
+// The program xargs runs, its own options and their values skipped (none: it echoes).
+function xargsProgram(a: Tok[]): Tok[] {
+  let i = 0
+  while (a[i]?.v.startsWith('-')) i += /^-[InPLEdas]$/.test(a[i]?.v ?? '') ? 2 : 1
+  return a.slice(i)
+}
+// True when the program only reads; xargs counts as what it runs, and sed with read-only options only.
+function onlyReads(n: string, a: Tok[]): boolean {
+  if (n === 'xargs') {
+    const run = exe(xargsProgram(a))
+    return run.length === 0 || onlyReads(progName(run[0]?.v ?? ''), run.slice(1))
+  }
+  if (n === 'sed') return sedFiles(a) !== undefined
+  const v = a.map(x => x.v)
+  if (AWK.has(n)) return !awkWrites(v)
+  // ForEach-Object runs its script block (its commands are judged on their own) or a member (`% Delete`).
+  if (n === '%' || n === 'foreach-object' || n === 'foreach') return a.length === 0
+  return READERS.has(n) && !writes(n, v)
+}
+// PowerShell's `$x = <command>` and `foreach ($x in <command>)` run the command; a literal value is listed, as by echo.
+const PS_ASSIGN = /^\$[\w:]+(=(.*))?$/
+function assignedCommand(t: Tok[]): Tok[] {
+  const m = PS_ASSIGN.exec(t[0]?.v ?? '')
+  if (m === null) return t
+  const glued = m[2] !== undefined && m[2] !== '' ? [{ v: m[2], q: t[0]?.q ?? false }, ...t.slice(1)] : undefined
+  const rest = glued ?? (m[1] !== undefined ? t.slice(1) : t[1]?.v === '=' || t[1]?.v.toLowerCase() === 'in' ? t.slice(2) : undefined)
+  if (rest === undefined) return t
+  return rest[0]?.q === true ? [{ v: 'echo', q: false }, ...rest] : exe(rest)
+}
+// A segment that keeps names in a variable: bash `x=$(...)` or PowerShell `$x = ...`.
+const keeps = (s: Tok[]) => (/^[A-Za-z_]\w*=/.test(s[0]?.v ?? '') && exe(s).length === 0) || assignedCommand(s) !== s
+// A PowerShell expression on a variable or a member (`$_.Name -eq 'x'`, `(...).Count`) runs no program; a method call can.
+const PS_VALUE = /^\$[\w:?^]*(\.\w+)*(\[\d+\])?$|^(\.\w+)+$/
+const PS_OPERATOR = /^-[ci]?(eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|is|isnot|and|or|join|split|replace|f)$/i
+const isExpression = (t: Tok[], command: string) => PS_VALUE.test(t[0]?.v ?? '') && (t.length === 1 || PS_OPERATOR.test(t[1]?.v ?? '')) && !/(\.|::)\w+\s*\(/.test(command)
+
 // Git subcommands that do not change files in the work tree: reads, index-only operations and object checks.
 const GIT_READERS = new Set(['status', 'log', 'show', 'diff', 'grep', 'ls-files', 'ls-tree', 'rev-parse', 'blame', 'cat-file', 'shortlog', 'describe', 'rev-list', 'whatchanged', 'add', 'commit', 'check-ignore', 'check-attr', 'hash-object'])
+const gitReads = (a: Tok[]) => {
+  const g = gitSub(a, '', '')
+  return GIT_READERS.has(g.sub) || (g.sub === 'stash' && ['show', 'list'].includes(g.rest[0] ?? ''))
+}
 
 // Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write.
 const sedFiles = (a: { v: string }[]): string[] | undefined => {
@@ -484,65 +589,255 @@ const sedFiles = (a: { v: string }[]): string[] | undefined => {
 // The targets of the redirects in a command text, as typed: `> f`, `>> f`, `2> f`, `&> f`, `>& f`, `>| f`. `2>&1` and `>&-` name no file.
 const redirectTargets = (text: string): string[] =>
   [...text.slice(0, MATCH_CHARS).matchAll(/(?:^|[^>])>{1,2}(?:[|&](?![\d-]))?\s*["']?([^\s"';&|<>]{1,400})/g)].map(m => m[1] ?? '')
+// The files a segment's redirects write: a `>` inside quotes is text (`grep "a > b"`); the target is the rest of the word, or the
+// next word whole, spaces kept (`> "E:/a b/x"`).
+function redirects(seg: Tok[]): string[] {
+  return seg.flatMap((t, i) =>
+    [...(t.m ?? t.v).matchAll(/>{1,2}[|&]?/g)].flatMap(m => {
+      const end = m.index + m[0].length
+      if (m[0].endsWith('&') && /^[\d-]/.test(t.v.slice(end))) return []
+      const target = t.v.slice(end) || seg[i + 1]?.v
+      return target === undefined ? [] : [target]
+    })
+  )
+}
+
+// A segment's words without its redirects and the names they lead to.
+const REDIRECT = /[<>]/
+const withoutRedirects = (seg: Tok[]): Tok[] => seg.filter((t, i) => !REDIRECT.test(t.m ?? t.v) && !/[<>][|&]?$/.test(seg[i - 1]?.m ?? seg[i - 1]?.v ?? ''))
+
+// A script run by an interpreter is never read-only, so its code may not even name the settings (`node -e "...'_lean/x'..."`).
+const INTERPRETERS_OF_CODE = new Set(['node', 'nodejs', 'deno', 'bun', 'python', 'python3', 'py', 'php', 'ruby', 'perl'])
+const CODE_NAMES = /(^|[^\w-])_lean([/\\'"]|$)|(^|[^.\w-])lean-(good|gate|projects)\.json|[/\\'"]plugins['"]?[/\\,\s]+['"]?lean-gate([/\\'"]|$)/i
+// `cp _lean/x ../copy.md` only reads what it copies. Every place the copies may land (the last name, or inside it when it is a folder);
+// undefined for another program, or a copy with options or a target that cannot be read here.
+function copyTargets(n: string, all: Tok[], dir: string, home: string): string[] | undefined {
+  const a = withoutRedirects(all)
+  const names = a.filter(x => !x.v.startsWith('-')).map(x => x.v)
+  const last = names.pop()
+  if (n !== 'cp' || last === undefined || names.length === 0 || /[$*?`]/.test(last) || a.some(x => x.v.startsWith('-') && !/^-[rRfpavn]+$/.test(x.v))) return undefined
+  const to = resolveDir(dir, last, home)
+  return [to, ...names.map(v => `${to}/${baseName(v)}`)]
+}
+// A heredoc that only becomes a file's or a message's text (`cat > x.ts <<'EOF'`, `git commit -F - <<'EOF'`) is data: without its
+// body here. One fed to a shell or another program, piped on, or with an unquoted mark (its $(...) runs) stays.
+function withoutText(command: string): string {
+  if (!/<<(?!<)/.test(command)) return command
+  const lines = command.split('\n')
+  const out: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    const m = /<<-?\s*(['"])([\w.-]+)\1([^|]*)$/.exec(line)
+    const n = m === null ? '' : progName(exe(segments(line.slice(0, m.index)).pop() ?? [])[0]?.v ?? '')
+    const data = m !== null && ['cat', 'tee', 'git', 'gh'].includes(n)
+    out.push(data ? `${line.slice(0, m.index)}${m[3]}` : line)
+    while (data && ++i < lines.length && lines[i]?.trim() !== m[2]);
+  }
+  return out.join('\n')
+}
+
+// The vault's PROJECTS.md and RULES.md (E6), by path: the folder they are in and which of the two.
+export function vaultDoc(path: string): { dir: string; doc: 'PROJECTS.md' | 'RULES.md' } | undefined {
+  const parts = norm(path).replace(/\/+$/, '').split('/')
+  const name = plainName(parts[parts.length - 1] ?? '')
+  // The global rule files (~/.claude/lean-gate/rules/<name>.md) are read as a RULES.md is.
+  const doc = name === 'projects.md' ? 'PROJECTS.md' : name === 'rules.md' || /(^|\/)lean-gate\/rules\/[^/]+\.md$/i.test(parts.join('/')) ? 'RULES.md' : undefined
+  return doc === undefined ? undefined : { dir: parts.slice(0, -1).join('/'), doc }
+}
+const docsIn = (seg: Tok[], dir: string, home: string) => {
+  // `cp x/RULES.md <folder>` names the document in that folder too.
+  const names = withoutRedirects(seg)
+  const last = names[names.length - 1]
+  const into = resolveDir(dir, last?.v ?? '', home)
+  return seg.flatMap(x =>
+    [x.v, optionValue(x.v)].flatMap(v => {
+      const d = vaultDoc(resolveDir(dir, v, home))
+      return d === undefined ? [] : last === undefined || x === last || !names.includes(x) ? [d] : [d, { dir: into, doc: d.doc }]
+    })
+  )
+}
+// The folders of every PROJECTS.md or RULES.md a shell command names, so the caller can check which of them are vaults.
+export const docFolders = (command: string, cwd: string, home = ''): string[] => [
+  ...new Set(walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...redirects(s.seg).flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]).map(d => d.dir)),
+]
+
+// Driving Obsidian from outside, to answer or change something there in the owner's place, is the owner's too. A command check
+// sees only the command: what a script file does, a click by coordinates and a write the plugin itself makes after such a click
+// are not seen, so this stops the direct ways only (docs/MANUAL.md).
+export const DRIVING = 'driving Obsidian to answer or change something there'
+const OBSIDIAN_CLI = /\bobsidian(\.exe|\.com)?["']?(\s+[\w:.-]+=\S*)*\s+(eval|command|dev:cdp)\b/i
+const DEBUG_PORT = /Runtime\.(evaluate|callFunctionOn)|Input\.dispatch\w*Event|webSocketDebuggerUrl|connectOverCDP|\/json\/(list|version)\b|devtools\/(page|browser)\//i
+const drivesObsidian = (text: string) =>
+  (/\bobs\.mjs\b/i.test(text) && /\beval\b/.test(text)) || OBSIDIAN_CLI.test(text) || (DEBUG_PORT.test(text) && /obsidian|app\.plugins|lgc-|lean-gate/i.test(text))
+// The owner's actions by name (approve, decline, allow a site, move to vault, a CLI change), or a change made to a control.
+const OWNERS_ACTION = /\bapprove(?!d)|\bdecline(?!d)|\bdeclined:|\ballow(?!ed)|move-?to-?vault|move:apply|saveSettings|\.cli\s*\([^)]*['"](set|use|edit|reset|forget|revoke|demote|confirm|--apply|--undo|--yes)['"]/i
+const CONTROL = /lean-gate-actions|lgc-card|mod-cta|data-key|\.lg-(?!tab)[\w-]+/
+const CHANGES = /\.click\s*\(|dispatchEvent|\.checked\s*=(?!=)|\.value\s*=(?!=)/
+// Programs that can reach the window; a command without one drives nothing, whatever it names (writing a script file, say).
+const DRIVERS = /^(node|bun|deno|python3?|py|curl|wscat|websocat|powershell|pwsh|obs|obsidian.*)$|^\$/
+const LOOKS = new Set(['grep', 'rg', 'findstr', 'select-string', 'sls', 'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'find', 'tree', 'get-content', 'gc', 'get-childitem', 'gci', 'sed', 'wc', 'diff'])
+function drivesForTheOwner(command: string): boolean {
+  const segs = allSegments(command).map(seg => {
+    const t = assignedCommand(exe(seg))
+    return { seg, n: progName(t[0]?.v ?? ''), a: t.slice(1) }
+  })
+  if (!segs.some(s => DRIVERS.test(s.n))) return false
+  // A heredoc's body is not a segment, so then the command is judged as typed; else searches and reads, which only name things, are left out.
+  const text = /<<(?!<)/.test(command)
+    ? command
+    : segs.filter(s => !((LOOKS.has(s.n) && onlyReads(s.n, s.a)) || (s.n === 'git' && gitReads(s.a)))).map(s => s.seg.map(x => x.v).join(' ')).join('\n')
+  return drivesObsidian(text) && (OWNERS_ACTION.test(text) || (CONTROL.test(text) && CHANGES.test(text)))
+}
 
 // cwd: the folder the session runs in. A relative name points from it, and from the folders a cd in the command then sets, so a write
-// that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. shortcut: only the cd's of this command and the folder
-// the engine reports are followed; upgrade if the engine ever lags behind a cd of an earlier call.
-export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''): string | undefined {
+// that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. vaults: folders whose PROJECTS.md and RULES.md are the
+// owner's; groups: folders whose RULES.md may lower a rule. shortcut: only the cd's of this command and the folder the engine reports
+// are followed; upgrade if the engine ever lags behind a cd of an earlier call. Names kept in a variable and used in a later call,
+// names with a glob or a backslash in them, script files and text piped into a shell are not followed.
+export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = '', vaults: string[] = [], home = '', groups: string[] = []): string | undefined {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
-    const f = ownerFile(String(input.file_path ?? input.notebook_path ?? ''))
+    const f = ownerFile(resolveDir(cwd, String(input.file_path ?? input.notebook_path ?? ''), home))
     return f === undefined ? undefined : `an edit of ${f}`
   }
   const cmd = shellCommand(tool, input)
   if (cmd === undefined) return undefined
-  for (const { n, a, dir, seg } of walk(cmd, cwd, '')) {
-    const args = leanArgs(n, a)
+  // With the text of its heredocs: a command may write a script and run it.
+  if (drivesForTheOwner(cmd)) return DRIVING
+  const typed = withoutText(cmd)
+  const folders = (list: string[]) => new Set(list.map(v => norm(v).replace(/\/+$/, '').toLowerCase()))
+  const owned = folders(vaults)
+  const ruled = folders([...vaults, ...groups])
+  const vaultOwned = (d: { dir: string; doc: string } | undefined) => d !== undefined && (d.doc === 'RULES.md' ? ruled : owned).has(d.dir.toLowerCase())
+  // What a shell writes is not read, so the way out for a plain line is named.
+  const shellWrite = (doc: string) => `a change to ${doc} by a shell command (the Edit tool may change its plain text)`
+  const segs = walk(cmd, cwd, home)
+  for (const [i, { dir, seg }] of segs.entries()) {
+    const typedWords = assignedCommand(exe(seg))
+    const t = exe(typedWords.flatMap(x => namedWords(segs, i, x)))
+    const n = progName(t[0]?.v ?? '')
+    const a = t.slice(1)
+    // Not behind a launcher: `env --chdir=<folder> cp a b` lands elsewhere.
+    const copies = copyTargets(progName(seg[0]?.v ?? ''), a, dir, home)
+    const reads = onlyReads(n, a) || isExpression(typedWords, cmd) || (copies !== undefined && !copies.some(x => ownerFile(x) !== undefined || vaultOwned(vaultDoc(x))))
+    const args = leanArgs(n, a) ?? (reads || n === 'git' ? undefined : launchedLean(a))
     const verb = args === undefined ? undefined : ownerVerb(args)
     if (verb !== undefined) return verb
     // 4.0 D28 inside the folder: a segment that runs in `_lean/` writes there unless it only reads. A redirect is judged where it lands
     // (a bare name is inside), anything but a reader is refused (a program with no path argument writes into its own folder), and sed
     // and git's command-running options count as writers: a sed script's `w` and git's --output name a bare file.
-    const inLean = dir !== '' && LEAN_PATH.test(dir)
-    if (inLean) {
-      const landed = redirectTargets(seg.map(x => x.v).join(' ')).map(x => ownerFile(resolveDir(dir, x))).find(x => x !== undefined)
-      if (landed !== undefined) return `a change to ${landed}`
-    }
-    if (n === 'sed' && !inLean) {
+    const inside = ownerFolder(dir)
+    const landed = redirects(seg).map(x => resolveDir(dir, x, home))
+    const into = landed.map(x => ownerFile(x)).find(x => x !== undefined)
+    if (into !== undefined) return `a change to ${into}`
+    const written = landed.map(x => vaultDoc(x)).find(vaultOwned)
+    if (written !== undefined) return shellWrite(written.doc)
+    // A segment that runs no program writes nothing by itself, and the command a request asks for is data for the owner.
+    if (t.length === 0 || (args?.[0] === 'request' && args[1] === 'add')) continue
+    // The vault's two documents: a shell may read them, add and commit them; any other use counts as a change.
+    const named = docsIn(seg, dir, home).find(vaultOwned)
+    if (named !== undefined && !reads && !(n === 'git' && gitReads(a))) return shellWrite(named.doc)
+    if (n === 'sed' && inside === undefined) {
       const files = sedFiles(a)
       if (files !== undefined) continue
     }
-    if (n === 'git') {
-      const g = gitSub(a, '', '')
-      const reader = GIT_READERS.has(g.sub) || (g.sub === 'stash' && ['show', 'list'].includes(g.rest[0] ?? ''))
-      if (reader) {
-        const risky = a.some((x, i) =>
-          x.v === '-c'
-            ? Object.keys(OWNER_FILES).some(f => (a[i + 1]?.v ?? '').toLowerCase().includes(f))
-            : x.v.startsWith('-O') || x.v.startsWith('--open-files-in-pager') || x.v === '--ext-diff' || /^--output(?:=|$)/.test(x.v) || x.v.startsWith('--config-env')
-        ) || /\bGIT_\w+\s*=/.test(cmd.slice(0, MATCH_CHARS))
-        if (!risky) continue
-        const hit = Object.entries(OWNER_FILES).find(([f]) => cmd.slice(0, MATCH_CHARS).toLowerCase().includes(f))
-        if (hit) return `a change to ${hit[1]}`
-        if (!inLean) continue
-      }
+    if (n === 'git' && gitReads(a)) {
+      const risky = a.some((x, i) =>
+        x.v === '-c'
+          ? Object.keys(OWNER_FILES).some(f => (a[i + 1]?.v ?? '').toLowerCase().includes(f))
+          : x.v.startsWith('-O') || x.v.startsWith('--open-files-in-pager') || x.v === '--ext-diff' || /^--output(?:=|$)/.test(x.v) || x.v.startsWith('--config-env')
+      ) || /\bGIT_\w+\s*=/.test(cmd.slice(0, MATCH_CHARS))
+      if (!risky) continue
+      const hit = Object.entries(OWNER_FILES).find(([f]) => cmd.slice(0, MATCH_CHARS).toLowerCase().includes(f))
+      if (hit) return `a change to ${hit[1]}`
+      if (inside === undefined) continue
     }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
-    if (!READERS.has(n)) {
-      if (inLean) return `a change to ${LEAN_NAME}`
-      const optionValue = (v: string) => {
-        const eq = /^--?[\w-]+[=:](.*)$/.exec(v)
-        if (eq) return eq[1] ?? ''
-        return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
-      }
+    if (n === 'sed' || !reads) {
+      if (inside !== undefined) return `a change to ${inside}`
+      // The command a shell is handed is judged in its own segments.
+      const handed = new Set(handedOn(exe(seg)))
       // seg, not a: `env -C <folder> cmd` and `env --chdir=<folder> cmd` keep the folder in what exe() strips.
-      const f = seg.map(x => ownerFile(x.v) ?? ownerFile(optionValue(x.v))).find(x => x !== undefined)
+      // From the folder too: `cd .obsidian/plugins && cp a lean-gate/main.js`, or a build folder copied in among the plugins.
+      const words = seg.filter(x => !handed.has(x))
+      const at = (v: string) => resolveDir(dir, v, home)
+      const f = words.map(x => namedOwnerFile(x.v) ?? ownerFolder(at(x.v))).find(x => x !== undefined)
       if (f !== undefined) return `a change to ${f}`
+      if (words.some(x => plainName(x.v) === 'lean-gate') && words.some(x => PLUGIN_PATH.test(`${at(x.v)}/lean-gate`))) return `a change to ${PLUGIN_NAME}`
+      if (args === undefined && INTERPRETERS_OF_CODE.has(n) && (a.some(x => CODE_NAMES.test(x.v)) || (/<<(?!<)/.test(typed) && CODE_NAMES.test(typed)))) return `a change to ${LEAN_NAME}`
     }
   }
-  // A redirect into one of those files, whatever program writes it.
-  for (const target of redirectTargets(cmd)) {
-    const f = ownerFile(target)
-    if (f !== undefined) return `a change to ${f}`
+  // A redirect into one of those files, whatever program writes it. Where a program may run quoted text (xargs sh -c, a heredoc to
+  // bash), the statement is read as typed too.
+  const targets = allSegments(cmd).flatMap(redirects)
+  for (const part of /<<(?!<)/.test(typed) ? [typed] : statements(typed)) if (!allSegments(part).every(s => passes(s, cmd))) targets.push(...redirectTargets(part))
+  const hit = targets.map(x => ownerFile(x)).find(x => x !== undefined)
+  if (hit !== undefined) return `a change to ${hit}`
+  // Reading passes, but not as the source of a write: find _lean | xargs rm, gci _lean | Remove-Item, rm $(ls _lean).
+  const fed = fedToWriter(typed)
+  return fed === undefined ? undefined : `a change to ${fed}`
+}
+
+// The command's statements: split at `;`, `&&`, `||`, `&` and line ends outside quotes, backticks and parentheses, so a pipeline
+// stays whole (a line that ends in `|` goes on).
+export function statements(command: string): string[] {
+  const out: string[] = []
+  let start = 0
+  let depth = 0
+  let quote = ''
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i] as string
+    if (quote !== '') {
+      if (c === '\\' && quote === '"') i++
+      else if (c === quote) quote = ''
+    } else if (c === '\\') i++
+    else if (c === "'" || c === '"' || c === '`') quote = c
+    else if (c === '(') depth++
+    else if (c === ')') depth--
+    else if (depth <= 0 && (c === ';' || (c === '\n' && !command.slice(start, i).trimEnd().endsWith('|')) || (c === '&' && command[i + 1] !== '>' && !'>|'.includes(command[i - 1] ?? ' ')) || (c === '|' && command[i + 1] === '|'))) {
+      out.push(command.slice(start, i))
+      if ((c === '&' || c === '|') && command[i + 1] === c) i++
+      start = i + 1
+    }
+  }
+  out.push(command.slice(start))
+  return out.filter(s => s.trim() !== '')
+}
+
+// The words after a search's pattern: the pattern names no file (`grep -rn "_lean" core`).
+function afterPattern(a: Tok[]): Tok[] {
+  if (a.some(x => /^(-e|-f|--regexp|--file)(=|$)|^-pattern$/i.test(x.v))) return a
+  const k = a.findIndex(x => !x.v.startsWith('-') && !/^\/[a-z]+(:.*)?$/i.test(x.v))
+  return a.filter((_, i) => i !== k)
+}
+// The owner file a segment's output can carry: what a reader lists, not what it searches for. `p=_lean` keeps a name too.
+function lists(seg: Tok[]): string | undefined {
+  const t = assignedCommand(exe(seg))
+  if (t.length === 0) return seg.map(x => namedOwnerFile(x.v.replace(/^[A-Za-z_]\w*=/, ''))).find(x => x !== undefined)
+  const n = progName(t[0]?.v ?? '')
+  const a = t.slice(1)
+  if (n !== 'git' && !onlyReads(n, a)) return undefined
+  const grepAt = n === 'git' ? a.findIndex(x => x.v === 'grep') : -1
+  const named = ['grep', 'rg', 'findstr', 'select-string', 'sls'].includes(n) ? afterPattern(a) : grepAt >= 0 ? afterPattern(a.slice(grepAt + 1)) : a
+  return named.map(x => namedOwnerFile(x.v)).find(x => x !== undefined)
+}
+// True when a segment writes nothing it is handed: a reader, tee (it writes the files it names, judged by name), a folder change,
+// a read-only git call, a lean-gate command (the owner's ones are refused above) or a shell handed a command (its own segments).
+function passes(seg: Tok[], command: string): boolean {
+  const t = assignedCommand(exe(seg))
+  const n = progName(t[0]?.v ?? '')
+  const a = t.slice(1)
+  return n === '' || n === 'tee' || n === 'tee-object' || CD.has(n) || onlyReads(n, a) || isExpression(t, command) || (n === 'git' && gitReads(a)) || leanArgs(n, a) !== undefined || handedOn(exe(seg)).length > 0
+}
+// The owner file that reaches a writer: a listing in the same statement as a program that writes. A loop, or a listing kept in a
+// variable, carries names past its statement, so then the whole command counts as one.
+function fedToWriter(command: string): string | undefined {
+  const parts = statements(command)
+  const carried = (s: Tok[][]) => s.some(keeps) && s.some(x => lists(x) !== undefined)
+  const whole = allSegments(command).some(s => s[0]?.q === false && /^(for|while|until|foreach)$/i.test(s[0].v)) || parts.some(p => carried(allSegments(p)))
+  for (const part of whole ? [command] : parts) {
+    const segs = allSegments(part)
+    const fed = segs.map(lists).find(x => x !== undefined)
+    if (fed !== undefined && segs.some(s => !passes(s, command))) return fed
   }
   return undefined
 }
@@ -604,8 +899,6 @@ export const demoPaths = (files: string[], pattern: string): string[] => {
   return files.map(f => f.trim()).filter(f => f !== '' && re.test(f))
 }
 
-export const nextLevel = (l: Level): Level => LEVELS[(LEVELS.indexOf(l) + 1) % LEVELS.length] ?? 'off'
-
 // Rules 1 and 2: the Agent tool input.
 // Haiku passes only when its model and effort match a section that does no coding (the routing table says which).
 export function agentProblems(input: { model?: unknown; effort?: unknown }, routing?: Record<RoutingKey, string>, lead = ''): { rule: Rule; detail: string }[] {
@@ -657,7 +950,8 @@ export function outwardText(tool: string, input: Record<string, unknown>): strin
 
 // ---- Command parsing: segments of tokens, with quoted text and heredoc bodies kept out of the way.
 
-export type Tok = { v: string; q: boolean }
+// m: the word with each quoted `>` blanked, so a redirect check can tell text from a redirect; absent when there is none.
+export type Tok = { v: string; q: boolean; m?: string }
 
 // The line after the heredoc's closing delimiter, or the end of the text.
 function afterHeredoc(cmd: string, from: number, delim: string): number {
@@ -682,10 +976,12 @@ export function segments(cmd: string): Tok[][] {
     let cur = ''
     let has = false
     let quoted = false
+    // Where in the word a `>` stands inside quotes.
+    let quotedGt: number[] = []
     // Where the word's quoted text starts and ends, so a brace outside it is known to be unquoted.
     let qStart = Infinity
     let qEnd = 0
-    let heredoc: string | undefined
+    let heredoc: { mark: string; quoted: boolean; to: Tok[] } | undefined
     const last = () => out[out.length - 1] as Tok[]
     const word = () => {
       if (has) {
@@ -694,15 +990,22 @@ export function segments(cmd: string): Tok[][] {
         const lead = cur.includes('}') ? 0 : Math.min(/^\{*/.exec(cur)?.[0].length ?? 0, qStart)
         const trail = cur.includes('{') ? 0 : Math.min(/\}*$/.exec(cur)?.[0].length ?? 0, cur.length - qEnd)
         const v = cur.slice(lead, cur.length - trail)
+        const m = quotedGt.length === 0 ? undefined : cur.split('').map((ch, k) => (quotedGt.includes(k) ? ' ' : ch)).join('').slice(lead, cur.length - trail)
         if (lead > 0 && last().length > 0) out.push([])
-        if (v !== '' || (lead === 0 && trail === 0)) last().push({ v, q: quoted })
+        if (v !== '' || (lead === 0 && trail === 0)) last().push(m === undefined ? { v, q: quoted } : { v, q: quoted, m })
         if (trail > 0 && last().length > 0) out.push([])
       }
       cur = ''
       has = false
       quoted = false
+      quotedGt = []
       qStart = Infinity
       qEnd = 0
+    }
+    // Appends quoted text, noting each `>` in it.
+    const quote = (s: string) => {
+      for (let k = 0; k < s.length; k++) if (s[k] === '>') quotedGt.push(cur.length + k)
+      cur += s
     }
     const cut = () => {
       word()
@@ -727,7 +1030,7 @@ export function segments(cmd: string): Tok[][] {
         const j = cmd.indexOf("'", i + 1)
         const end = j < 0 ? cmd.length : j
         qStart = Math.min(qStart, cur.length)
-        cur += cmd.slice(i + 1, end)
+        quote(cmd.slice(i + 1, end))
         qEnd = cur.length
         has = quoted = true
         i = end + 1
@@ -742,7 +1045,7 @@ export function segments(cmd: string): Tok[][] {
           } else if (cmd[i] === '`') i = tick(i)
           else {
             if (cmd[i] === '\\' && '$`"\\\n'.includes(cmd[i + 1] ?? 'x')) i++
-            cur += cmd[i]
+            quote(cmd[i] ?? '')
             i++
           }
         }
@@ -759,13 +1062,22 @@ export function segments(cmd: string): Tok[][] {
         has = true
         i += 2
       } else if (c === '\n') {
+        word()
+        const piped = last()
         cut()
-        i = heredoc === undefined ? i + 1 : afterHeredoc(cmd, i + 1, heredoc)
+        const from = i + 1
+        i = heredoc === undefined ? from : afterHeredoc(cmd, from, heredoc.mark)
+        if (heredoc !== undefined) {
+          const body = cmd.slice(from, i).split('\n').filter(l => l.trim() !== heredoc?.mark).join('\n')
+          // A shell runs the body, straight or down the pipe; elsewhere only the substitutions of an unquoted mark run.
+          if (readsCommands(heredoc.to) || readsCommands(piped)) extra.push(...segments(body))
+          else if (!heredoc.quoted && /\$\(|`/.test(body)) extra.push(...segments(`"${body.replaceAll('"', ' ')}"`).slice(1))
+        }
         heredoc = undefined
       } else if (c === '<' && next === '<' && cmd[i + 2] !== '<' && cmd[i - 1] !== '<') {
         word()
-        const m = /^<<-?\s*(['"]?)\\?([\w.-]+)\1/.exec(cmd.slice(i))
-        heredoc = m?.[2]
+        const m = /^<<-?\s*(['"]?)(\\?)([\w.-]+)\1/.exec(cmd.slice(i))
+        heredoc = m?.[3] === undefined ? undefined : { mark: m[3], quoted: m[1] !== '' || m[2] !== '', to: last() }
         i += m ? m[0].length : 2
       } else if (c === '#' && !has) {
         while (i < cmd.length && cmd[i] !== '\n') i++
@@ -774,6 +1086,10 @@ export function segments(cmd: string): Tok[][] {
         i++
       } else if (c === ';' || c === '(' || c === ')') {
         cut()
+        i++
+      } else if (c === '|' && cmd[i - 1] === '>') {
+        cur += c
+        has = true
         i++
       } else if (c === '|') {
         cut()
@@ -826,19 +1142,28 @@ export function exe(seg: Tok[]): Tok[] {
   }
 }
 
-// The command string a segment hands to another shell, if it does: bash/sh/zsh -c|-lc|-ec, eval, cmd /c, powershell -Command.
-function inner(t: Tok[]): string | undefined {
+// A shell with no script and no -c takes its commands from what it is fed.
+function readsCommands(seg: Tok[]): boolean {
+  const [p, ...a] = withoutRedirects(exe(seg))
+  if (!['bash', 'sh', 'zsh', 'dash', 'pwsh', 'powershell'].includes(progName(p?.v ?? ''))) return false
+  return a.some(x => /^-(s|command)?$/i.test(x.v)) || a.every(x => x.v.startsWith('-') && !/^-[a-z]*c$/.test(x.v))
+}
+
+// The words of a segment that are a command handed to another shell: bash/sh/zsh -c|-lc|-ec, eval, cmd /c, powershell -Command.
+function handedOn(t: Tok[]): Tok[] {
   const n = progName(t[0]?.v ?? '')
   const a = t.slice(1)
-  const rest = (k: number) => (k >= 0 ? a.slice(k + 1).map(x => x.v).join(' ') : undefined)
-  if (['bash', 'sh', 'zsh', 'dash'].includes(n)) {
-    const k = a.findIndex(x => /^-[a-zA-Z]*c$/.test(x.v))
-    return k >= 0 ? a[k + 1]?.v : undefined
-  }
-  if (n === 'eval') return a.map(x => x.v).join(' ')
-  if (n === 'cmd') return rest(a.findIndex(x => /^\/[ck]$/i.test(x.v)))
-  if (n === 'powershell' || n === 'pwsh') return rest(a.findIndex(x => /^-(c|command)$/i.test(x.v)))
-  return undefined
+  const after = (k: number) => (k >= 0 ? a.slice(k + 1) : [])
+  if (['bash', 'sh', 'zsh', 'dash'].includes(n)) return after(a.findIndex(x => /^-[a-zA-Z]*c$/.test(x.v))).slice(0, 1)
+  if (n === 'eval' || n === 'iex' || n === 'invoke-expression') return a
+  if (n === 'cmd') return after(a.findIndex(x => /^\/[ck]$/i.test(x.v)))
+  if (n === 'powershell' || n === 'pwsh') return after(a.findIndex(x => /^-(c|command)$/i.test(x.v)))
+  return []
+}
+// The command string a segment hands to another shell, if it does.
+function inner(t: Tok[]): string | undefined {
+  const words = handedOn(t)
+  return words.length === 0 ? undefined : words.map(x => x.v).join(' ')
 }
 
 // Every segment of the command, plus the segments of the string a shell is handed, right after that segment.
@@ -875,8 +1200,6 @@ export function opencodeProblem(command: string, go = false): string | undefined
 }
 
 // ---- Rule 4: real release actions only.
-
-export const SHA = /^[0-9a-f]{7,64}$/
 
 // A path as the next command sees it: backslashes to slashes, ~ to home, Git Bash /e/x to E:/x, relative joined to dir, . and .. resolved.
 export function resolveDir(dir: string, p: string, home = ''): string {
@@ -1056,17 +1379,6 @@ export function newBranch({ sub, rest }: GitCall): string | undefined {
 // shortcut: the first heredoc in the command; one written before the commit's own (cat > f <<EOF) is read instead, upgrade if that bites.
 export const heredocSubject = (command: string) => /<<-?\s*['"]?\w+['"]?[^\n]*\n([^\n]*)/.exec(command)?.[1]?.trim() ?? ''
 
-export async function sha1Hex(text: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text)))
-  return [...hash].map(b => b.toString(16).padStart(2, '0')).join('')
-}
-
-// Where the reviewed state of a repo is kept: outside the repo, so it never ships in a zip and a repo cannot plant it.
-export async function repoKey(top: string): Promise<string> {
-  return (await sha1Hex(norm(top).replace(/\/+$/, '').toLowerCase())).slice(0, 16)
-}
-
-export const CODE_RELEASE = /\.(php|js|jsx|ts|tsx|py|sh)$/i
 export const CODE_EDITED = /\.(php|js|jsx|ts|tsx|py|sh|css|scss)$/i
 export const STATE_FILE = /(HANDOFF|STATE)[^/\\]*\.md$/i
 
@@ -1138,12 +1450,23 @@ function varProgram(before: Tok[][], w: string): string {
   if (name === undefined) return w
   let value = w
   for (const seg of before) {
-    for (const t of seg) {
+    // PowerShell: `$x = "lean-gate"` and `$x="lean-gate"`.
+    const [p, eq, v] = seg.map(t => t.v)
+    if (seg.length === 3 && eq === '=' && p?.toLowerCase() === `$${name}`.toLowerCase()) value = v ?? w
+    else if (seg.length === 1 && p?.toLowerCase().startsWith(`$${name}=`.toLowerCase())) value = p.slice(name.length + 2)
+    for (const t of /^(export|declare|local|readonly|typeset)$/.test(seg[0]?.v ?? '') ? seg.slice(1) : seg) {
       if (!ENV_ASSIGN.test(t.v)) break
       if (t.v.startsWith(`${name}=`)) value = t.v.slice(name.length + 1)
     }
   }
   return value
+}
+// A word that is a variable the command set before it, as the words it stands for (`LG="node core/cli.mjs"; $LG settings list`).
+function namedWords(segs: { seg: Tok[] }[], i: number, x: Tok): Tok[] {
+  if (!x.v.startsWith('$')) return [x]
+  const value = varProgram(segs.slice(0, i).map(s => s.seg), x.v)
+  if (value === x.v) return [x]
+  return x.q ? [{ v: value, q: true }] : value.split(/\s+/).filter(v => v !== '').map(v => ({ v, q: false }))
 }
 
 export function isTestCommand(command: string): boolean {
@@ -1245,28 +1568,34 @@ export function projectAt(reg: Project[], cwd: string): Project | undefined {
   return reg.filter(p => c === p.path.toLowerCase() || c.startsWith(`${p.path.toLowerCase()}/`)).sort((a, b) => b.path.length - a.path.length)[0]
 }
 
-// A project named in the prompt (name or alias, whole word, 4+ letters) that is not the one already open.
-const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-export function projectMentioned(reg: Project[], text: string, cwd: string): Project | undefined {
-  const here = projectAt(reg, cwd)
-  const t = text.toLowerCase()
-  const named = (n: string) => n.length >= 4 && new RegExp('(^|[^a-z0-9])' + escRe(n.toLowerCase()) + '($|[^a-z0-9])').test(t)
-  return reg.find(p => p !== here && [p.name, ...p.aliases].some(named))
+// ---- The vault's PROJECTS.md and RULES.md (E6): what a file tool's write to them changes for the gate.
+
+// The text a Write, Edit or MultiEdit leaves; undefined when an edit's old text is not in the file as it stands.
+export function editedText(tool: string, input: Record<string, unknown>, before: string): string | undefined {
+  const lf = (v: unknown) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n') : '')
+  if (tool === 'Write') return lf(input.content)
+  let text = lf(before)
+  for (const raw of tool === 'MultiEdit' && Array.isArray(input.edits) ? input.edits : [input]) {
+    const e = obj(raw)
+    const from = lf(e.old_string)
+    const to = lf(e.new_string)
+    if (from === '') text = text === '' ? to : text
+    else if (!text.includes(from)) return undefined
+    else text = e.replace_all === true ? text.split(from).join(to) : text.replace(from, () => to)
+  }
+  return text
 }
 
-// `lean-gate stats` output, trimmed lines: the rows under "by rule:" as [rule, hits, blocks], noisiest first.
-export function statRules(out: string[]): [string, number, number][] {
-  const from = out.indexOf('by rule:')
-  const to = out.indexOf('by project:')
-  if (from < 0) return []
-  return out.slice(from + 1, to < 0 ? undefined : to).flatMap(l => {
-    const m = /^(\d+)\s+(\S+)/.exec(l)
-    return m?.[1] && m[2] ? [[m[2], Number(m[1]), Number(/(\d+) block/.exec(l)?.[1] ?? 0)] as [string, number, number]] : []
-  })
+// Every gate tag with its level and hard mark, by the part of RULES.md it sits in.
+function gateMarks(text: string): string {
+  const { common, types } = ruleSections(text)
+  const parts: [string, string][] = [['', common], ...Object.entries(types)]
+  return parts.flatMap(([part, body]) => parseLayer(body, 'RULES.md', 'global').rules.flatMap(r => (r.gate === undefined ? [] : [`${part}|${r.gate}|${r.level ?? ''}|${r.hard}`]))).sort().join('\n')
 }
 
-// The same output with only the first n rows of each group (rows start with their hit count).
-export function statsView(out: string[], n = 5): string[] {
-  let kept = 0
-  return out.filter(l => (/^\d/.test(l) ? ++kept <= n : ((kept = 0), true)))
+// A write is the owner's where it changes what the gate reads: the project registry, or a rule's gate tag or level. `after`
+// undefined: an edit that cannot be worked out counts as a change.
+export function vaultDocChange(doc: 'PROJECTS.md' | 'RULES.md', before: string, after: string | undefined, vault: string): string | undefined {
+  const same = after !== undefined && (doc === 'PROJECTS.md' ? sameRegistry(before, after, vault) : gateMarks(before) === gateMarks(after))
+  return same ? undefined : doc === 'PROJECTS.md' ? 'a change to the project list in PROJECTS.md' : 'a change to a rule level in RULES.md'
 }

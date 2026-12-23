@@ -5,10 +5,10 @@ The text pack (D59, D60). It loads for every project. Any layer (global, group, 
 
 ## Rules
 
-- No em dashes in files, commit messages, PR and release bodies or posts; use a colon, a comma or parentheses [gate: no-em-dashes, block]
-- No typographic or decorative symbols in prose: other dashes, curly quotes, the ellipsis character, bullets, arrows, check marks, stars, emoji, trademark signs. Letters in any language, code, paths, math and quotes are left alone [gate: no-typographic-symbols, block]
-- No banned AI phrases (the list below and any layer's additions) [gate: no-ai-phrases, block]
-- User-facing text (a readme, changelog, FAQ, guide or site copy) starts from a source read this session, and every feature claim is checked against the code first [gate: copy-needs-source, block]
+- No em dashes in files, commit messages, PR and release bodies or posts; use a colon, a comma or parentheses [gate: no-em-dashes, warn]
+- No typographic or decorative symbols in prose: other dashes, curly quotes, the ellipsis character, bullets, arrows, check marks, stars, emoji, trademark signs. Letters in any language, code, paths, math and quotes are left alone [gate: no-typographic-symbols, warn]
+- No banned AI phrases (the list below and any layer's additions) [gate: no-ai-phrases, warn]
+- User-facing text (a readme, changelog, FAQ, guide or site copy) starts from a source read this session, and every feature claim is checked against the code first [gate: copy-needs-source, warn]
 - A report ends with nothing left open: finish the open, optional, later or next-step items, or ask about them [gate: no-open-items, warn]
 - Say tested, verified or works only after a test or a live check this turn [gate: no-unverified-claims, warn]
 

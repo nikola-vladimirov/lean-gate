@@ -8,6 +8,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { isCredentials, notChecked } from './shell-helpers.mjs'
 
 const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const slash = p => p.replace(/\\/g, '/')
@@ -81,15 +82,17 @@ export function findBash() {
 }
 
 // find_files: the files under `root` that `want` accepts, as paths relative to it, in the order find lists them. Never entered or
-// listed: version control, dependencies, build output, archives and hidden names. Links are not followed. `skip` can change which.
+// listed: version control, dependencies, build output, archives and hidden names. Links are not followed. `skip` can change which;
+// a Credentials folder is never entered, and `left` collects the ones passed by.
 const SKIP = new Set(['.git', 'node_modules', 'vendor', 'dist', 'build', 'archive', 'backups'])
-export function walk(root, want, skip = name => SKIP.has(name) || /^\..+/.test(name)) {
+export function walk(root, want, skip = name => SKIP.has(name) || /^\..+/.test(name), left = []) {
   const found = []
   const visit = (dir, prefix) => {
     for (const e of readdirSafeEntries(dir)) {
       if (skip(e.name)) continue
       const rel = `${prefix}${e.name}`
-      if (e.isDirectory()) visit(join(dir, e.name), `${rel}/`)
+      if (e.isDirectory() && isCredentials(e.name)) left.push(rel)
+      else if (e.isDirectory()) visit(join(dir, e.name), `${rel}/`)
       else if (e.isFile() && want(e.name)) found.push(rel)
     }
   }
@@ -290,6 +293,7 @@ const nameUnder = (root, given) => {
 
 function security(args) {
   const named = isFile(args[0] ?? '')
+  const left = []
   let root
   let files
   if (named) {
@@ -300,7 +304,7 @@ function security(args) {
     const dir = args[0] ?? '.'
     if (!isDir(dir)) return die(`audit security: ${dir} is not a folder`)
     root = slash(realpathSync.native(dir))
-    files = walk(root, n => /\.(php|js)$/.test(n)).sort(byBytes).map(rel => ({ abs: join(root, rel), rel }))
+    files = walk(root, n => /\.(php|js)$/.test(n), undefined, left).sort(byBytes).map(rel => ({ abs: join(root, rel), rel }))
   }
   const out = []
   for (const { abs, rel } of files) {
@@ -310,6 +314,7 @@ function security(args) {
   }
   if (out.length > 0) console.log(out.join('\n'))
   console.log(`SECURITY AUDIT: ${out.length} finding(s) in ${files.length} file(s). Heuristic: read each line, do not trust it blindly. Fixes: skills/lean-gate/WORDPRESS.md, Fixes section.`)
+  if (left.length > 0) console.log(notChecked(left))
 }
 
 // ---- perf

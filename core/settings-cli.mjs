@@ -1,5 +1,5 @@
 // lean-gate settings (D51): the 4 tabs as a printout, a terminal menu, scriptable get and set, and a local web page. All of
-// them read and write the global file the panel uses, so they never disagree.
+// them read and write the global lean-gate.json, so they never disagree.
 /* eslint-disable security/detect-non-literal-fs-filename -- the only paths are the user's own CLAUDE_CONFIG_DIR files */
 /* eslint-disable security/detect-object-injection -- indexes are tab numbers or keys the field table has validated */
 import * as fs from 'node:fs'
@@ -13,7 +13,7 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { URL } from 'node:url'
 import * as S from './dist/settings.js'
 import { TABS } from './dist/tabs.js'
-import { globalWithLean, leanShadow } from './vault-cli.mjs'
+import { globalWithLean, settingsCheck, writeSettings } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -71,29 +71,38 @@ function writeGlobal(paths, json) {
 // The settings as lean-gate reads them here: `_lean/` first, then lean-gate.json (4.0 P1).
 const effective = file => globalWithLean(readGlobal(file), process.cwd())
 
-// Validate, apply and write one key. No change means no write.
+// Validate, apply and write one key. No change means no write. A key `_lean/` holds goes into its md file (5.0 E7).
 function change(paths, key, raw) {
   const json = readGlobal(paths.globalFile)
-  const checked = S.validate(key, raw, json)
+  // Checked against what is in effect (`_lean/` first): the owner's modes and rules may be there.
+  const before = effective(paths.globalFile)
+  const checked = S.validate(key, raw, before)
   if (!checked.ok) return checked
-  const next = S.apply(json, key, checked.value)
-  if (JSON.stringify(next) === JSON.stringify(json)) return { ok: true, value: checked.value, changed: false, json }
-  // 4.0 P1: a key `_lean/` holds is the owner's to edit there; writing it here would change nothing.
-  const shadow = leanShadow(process.cwd(), json, next)
-  if (shadow !== undefined) return { ok: false, error: shadow }
-  const written = writeGlobal(paths, next)
+  const after = S.apply(before, key, checked.value)
+  if (JSON.stringify(after) === JSON.stringify(before)) return { ok: true, value: checked.value, changed: false }
+  let done
+  try {
+    done = writeSettings(process.cwd(), json, before, after)
+  } catch (error) {
+    return { ok: false, error: error.message }
+  }
+  if (JSON.stringify(done.json) === JSON.stringify(json)) return { ok: true, value: checked.value, changed: true, files: done.files }
+  const written = writeGlobal(paths, done.json)
   if (!written.ok) return written
-  return { ok: true, value: checked.value, changed: true, backup: written.backup, json: next }
+  return { ok: true, value: checked.value, changed: true, files: done.files, backup: written.backup }
 }
 
-const saved = (key, result) =>
-  `settings: ${key} = ${show(result.value)} (${!result.changed ? 'unchanged' : result.backup === undefined ? 'new file' : `backup ${result.backup}`})`
+const saved = (key, result) => {
+  const where = !result.changed ? 'unchanged' : result.files?.length > 0 ? `in ${result.files.join(', ')}` : result.backup === undefined ? 'new file' : `backup ${result.backup}`
+  return `settings: ${key} = ${show(result.value)} (${where})`
+}
 
 function usage() {
   for (const line of [
     'lean-gate settings [--tab status|work|project|rules] [--advanced]',
     'lean-gate settings get <key>',
     'lean-gate settings set <key> <value>',
+    'lean-gate settings check',
     'lean-gate settings --web [--port <n>]',
   ]) console.error(line)
   process.exitCode = 2
@@ -176,7 +185,7 @@ export async function runMenu(paths, io, start, advanced) {
     if (typed === undefined) return
     if (typed.trim() === '') continue
     const value = typed.trim() === '-' && row.kind === 'text' ? '' : typed.trim()
-    const checked = S.validate(row.key, value, readGlobal(paths.globalFile))
+    const checked = S.validate(row.key, value, effective(paths.globalFile))
     if (!checked.ok) {
       out(`not saved: ${checked.error}`)
       continue
@@ -451,7 +460,7 @@ function serve(paths, port) {
     if (!parsed.ok) return sendJson(res, 400, { error: parsed.error })
     const result = change(paths, parsed.key, parsed.value)
     if (!result.ok) return sendJson(res, 400, { error: result.error })
-    return sendJson(res, 200, { changed: result.changed, view: S.view(result.json, true) })
+    return sendJson(res, 200, { changed: result.changed, view: S.view(effective(paths.globalFile), true) })
   }
 
   const server = http.createServer((req, res) => {
@@ -514,6 +523,12 @@ export async function runSettings(args) {
     }
     if (row.source === 'invalid') console.error(`settings: ${row.key} in the file is ${row.bad}, so the default applies`)
     console.log(row.value)
+    return
+  }
+  if (args[0] === 'check' && args.length === 1) {
+    const { problems, lines } = settingsCheck()
+    for (const line of lines) console.log(line)
+    if (problems.length > 0) process.exitCode = 1
     return
   }
   if (args[0] === 'set' && args.length === 3) {

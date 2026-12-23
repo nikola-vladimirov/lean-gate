@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import * as S from './dist/setup.js'
 import { parseMachine } from './dist/scan.js'
-import { leanShadow } from './vault-cli.mjs'
+import { globalWithLean, writeSettings } from './vault-cli.mjs'
 
 const slash = p => p.replace(/\\/g, '/')
 const join = (...parts) => slash(path.join(...parts))
@@ -112,13 +112,14 @@ function parseSetupArgs(args) {
 }
 
 function showStatus(paths) {
-  const global = loadGlobal(paths)
-  if (global === undefined) return
+  const file = loadGlobal(paths)
+  if (file === undefined) return
   const done = read(paths.done)
   const machine = parseMachine(read(paths.machine))
   const rows = S.setupStatus({
     ...(done === undefined ? {} : { done: done.trim() || 'yes' }),
-    global,
+    // As lean-gate reads them here: `_lean/` first (5.0 E7).
+    global: globalWithLean(file, process.cwd()),
     scanned: machine.scanned,
     models: machine.models.length,
     approved: machine.approved.length,
@@ -209,8 +210,10 @@ export async function runSetup(args = []) {
     usage()
     return
   }
-  const current = loadGlobal(paths)
-  if (current === undefined) return
+  const file = loadGlobal(paths)
+  if (file === undefined) return
+  // 5.0 E7: the settings as lean-gate reads them here; a change goes where its key lives.
+  const current = globalWithLean(file, process.cwd())
   const folders = opts.paths.length > 0 ? opts.paths.map(resolveFolder) : [resolveFolder()]
   const plan = S.planSetup(current, { mode: opts.mode, tracker: opts.tracker, paths: folders })
   if (plan.error !== undefined) {
@@ -235,15 +238,20 @@ export async function runSetup(args = []) {
     fs.writeFileSync(paths.migrated, `fresh 3.0 setup ${today()}, nothing from 2.x\n`, 'utf8')
   }
   if (plan.changes.length > 0) {
-    // 4.0 P1: a key `_lean/` holds is the owner's to edit there; writing it here would change nothing.
-    const shadow = leanShadow(process.cwd(), current, plan.next)
-    if (shadow !== undefined) {
-      console.error(`lean-gate setup: ${shadow}`)
+    // What `_lean/` holds is written into its md file, the rest into lean-gate.json (as `lean-gate mode` writes).
+    let done
+    try {
+      done = writeSettings(process.cwd(), file, current, plan.next)
+    } catch (error) {
+      console.error(`lean-gate setup: ${error.message}`)
       process.exitCode = 1
       return
     }
-    const backup = writeGlobal(paths, plan.next)
-    console.log(`wrote ${paths.globalFile}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)
+    for (const written of done.files) console.log(`wrote ${written}`)
+    if (JSON.stringify(done.json) !== JSON.stringify(file)) {
+      const backup = writeGlobal(paths, done.json)
+      console.log(`wrote ${paths.globalFile}${backup === undefined ? ' (new file)' : ` (backup ${backup})`}`)
+    }
   }
   try {
     execFileSync(process.execPath, [cliFile, 'scan'], { stdio: 'inherit', env: process.env })
