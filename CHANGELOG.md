@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.1 (2026-12-23)
+
+- WordPress standards record set to 2026-12-23 with the tool versions read: WPCS 3.4.1, Plugin Check 2.2.0, phpstan-wordpress 2.0.5. Sources were read again; no rule or check changed, so the update reminder is quiet for 30 days.
+- Self-test: the linked-Credentials check expects what git lists outside Windows.
+- README: known problems on macOS.
+
 ## 5.0.0 (2026-12-23)
 
 Obsidian is now the place to see and steer lean-gate. The window inside Claude is gone; the gate, the hooks and the commands stay.

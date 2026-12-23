@@ -1,7 +1,7 @@
 {
   "name": "lean-gate",
   "displayName": "lean-gate",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "A rule gate for how Claude works on your projects. A hard gate before any work: folders map to modes that pick the models per kind of work, a machine scan finds your providers and you approve which models run, delegated runs are sandboxed, and rule layers build one rules block that git hooks check again. It warns or blocks on model and effort, agent caps, owner-only choices, secrets, releases and project habits (state file, tests, PHPCS). In Claude it is hooks and commands; settings and requests are Markdown files in an Obsidian vault, handled by its Obsidian plugin. It carries token-saving project guides (plans, docs, file maps, memory, lessons, a shared agent board), its own ponytail (short code) and grilling (rounds of questions), the WordPress performance audit, PHPCS with the WordPress standard and the ICM project layout, and registers, detects, starts and adopts projects.",
   "author": {
     "name": "nikola-vladimirov",
