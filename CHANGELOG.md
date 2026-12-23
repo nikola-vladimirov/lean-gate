@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0.0 (Unreleased)
+## 5.0.0 (2026-12-23)
 
 Obsidian is now the place to see and steer lean-gate. The window inside Claude is gone; the gate, the hooks and the commands stay.
 
