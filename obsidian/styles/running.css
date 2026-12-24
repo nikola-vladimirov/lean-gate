@@ -1,0 +1,82 @@
+/* The strip above the input: what this chat started (running-view.ts). Its slot is the dock's (dock.css), kept short here, so a long
+   list scrolls inside itself. */
+.lgc-dock-run {
+  max-height: 11em;
+}
+
+.lgc-run {
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-run > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lgc-run summary:focus-visible,
+.lgc-run button:focus-visible,
+.lgc-run-out:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.lgc-run-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lgc-run-row {
+  padding: 4px 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.lgc-run-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.lgc-run-kind {
+  flex: none;
+}
+
+.lgc-run-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgc-run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.lgc-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.lgc-run-actions button {
+  height: auto;
+  padding: 2px 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-run-note:empty {
+  display: none;
+}
+
+.lgc-run .lgc-run-out {
+  max-height: 6em;
+}

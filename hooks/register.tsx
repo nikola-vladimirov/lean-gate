@@ -7,6 +7,9 @@ import {
   isDelegation,
   ownerOnly,
   docFolders,
+  readFolders,
+  PY_MODULE_FILE,
+  PY_PACKAGE,
   vaultDoc,
   vaultDocChange,
   editedText,
@@ -393,6 +396,19 @@ async function loadRegistry($: EngineInterface) {
 // The Obsidian terminal is read as the shell it is on this machine.
 const judged = async ($: EngineInterface, tool: string, e: ToolCallInput) => judgedInput(tool, e as unknown as Record<string, unknown>, (await $.env.get('OS')) === 'Windows_NT')
 
+// E5: a python script is proven to only read while its folder holds no module an import would run; a folder that cannot be
+// listed counts as holding one.
+async function holdsModule($: EngineInterface, dir: string): Promise<boolean> {
+  const list = await $.fs.list(dir).catch(() => undefined)
+  if (list === undefined) return true
+  for (const f of list) {
+    if (PY_MODULE_FILE.test(f.name)) return true
+    // Not only `dir`: a link to a folder is a package too.
+    if (f.kind !== 'file' && PY_PACKAGE.test(f.name) && (await $.fs.list(`${dir}/${f.name}`).catch(() => undefined))?.some(x => /^__init__\./.test(x.name)) !== false) return true
+  }
+  return false
+}
+
 // D65 G4, E4, E6: what only the owner decides, when this call would do it. The vault's PROJECTS.md and RULES.md are the owner's
 // only where a write changes the project list or a rule's gate tag or level.
 async function ownerChange($: EngineInterface, tool: string, input: Record<string, unknown>, cwd: string): Promise<string | undefined> {
@@ -408,7 +424,9 @@ async function ownerChange($: EngineInterface, tool: string, input: Record<strin
       if ((await vaultAt($, d)) === d) vaults.push(d)
       if (await mayLower(d)) groups.push(d)
     }
-  const change = ownerOnly(tool, input, cwd, vaults, userHome, groups)
+  const planted: string[] = []
+  for (const d of (tool === 'Bash' && cmd !== undefined ? readFolders(cmd, cwd, userHome) : undefined) ?? []) if (await holdsModule($, d)) planted.push(d)
+  const change = ownerOnly(tool, input, cwd, vaults, userHome, groups, planted)
   if (change !== undefined || !['Write', 'Edit', 'MultiEdit'].includes(tool)) return change
   const path = resolveDir(cwd, String(input.file_path ?? ''), userHome)
   const d = vaultDoc(path)

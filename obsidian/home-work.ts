@@ -1,10 +1,13 @@
-// The Work tab: the job whose note is open, every job by state, the recent runs on the boards, and the helpers jobs can go to.
+// The Work tab: the job whose note is open, what the chats started, every job by state, the recent runs on the boards, and the helpers
+// jobs can go to.
 import type { JobItem } from './main'
 import type { HomeView, Part } from './home'
 import { actions, button, chip, commandError, copy, item, link, list, muted, section, select } from './home-ui'
 import { checkWord, describeHelper, inFolder, jobOf, kindWord, mapLimit, plural, signInFor, statusWord } from './lean'
 import { checkLine, parseContract, type Model } from './parse'
 import { shown } from './run'
+import { KIND_WORDS, canStop, howToStop, isGoing, stateWords, timeOf, type Row } from './running'
+import { hasOutput, outputWords } from './running-view'
 
 const folderName = (project: string): string => (project === '' ? 'this vault' : project)
 const jobNote = (project: string, name: string): string => inFolder(project, `docs/jobs/${name}/CONTEXT.md`)
@@ -192,8 +195,56 @@ async function helpers(into: HTMLElement, view: HomeView): Promise<void> {
   })
 }
 
+// What every chat started that runs now or finished today (G7, G8): the list of the strip above a chat's input, with its chat.
+function started(into: HTMLElement, view: HomeView): void {
+  const rows = view.plugin.chatHost.running.home()
+  view.ticks.delete('started')
+  if (rows.length === 0) {
+    muted(into, 'Nothing a chat started is running, and nothing has finished today.')
+    return
+  }
+  // The view's half-minute tick is soon enough for a time, and for a run's tab the owner closed.
+  if (rows.some(r => isGoing(r.item))) view.ticks.set('started', () => view.refresh('started'))
+  const items = list(into)
+  for (const row of rows) startedRow(item(items), view, row)
+}
+
+function startedRow(li: HTMLElement, view: HomeView, { key, chat, open, item: work }: Row): void {
+  const store = view.plugin.chatHost.running
+  const id = `started:${key}:${work.id}`
+  const about = `${KIND_WORDS[work.kind]} ${work.title}`
+  const head = li.createDiv({ cls: 'lg-head' })
+  head.createSpan({ cls: 'lg-strong', text: work.title })
+  head.createSpan({ cls: 'lg-muted', text: KIND_WORDS[work.kind] })
+  chip(head, stateWords(work), work.state === 'failed' ? 'bad' : work.cut === true ? 'warn' : '')
+  const ended = work.ended === undefined ? '' : `, ended ${new Date(work.ended).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+  const where = muted(li, `${timeOf(work, Date.now())}${ended}. Chat: `)
+  if (open) link(where, chat, () => store.show(key), `${id}:chat`)
+  else where.appendText(`${chat} (closed)`)
+  const how = howToStop(work)
+  if (how !== '') muted(li, how)
+  const bar = actions(li)
+  // An agent's card is only there while its chat is open.
+  if (work.side !== undefined || work.run?.tab === true || (open && work.card !== undefined)) {
+    const look = async (): Promise<void> => {
+      if (work.card !== undefined) await store.show(key)
+      await store.open(key, work)
+    }
+    button(bar, 'Open', look, { key: `${id}:open`, about })
+  }
+  if (canStop(work)) button(bar, 'Stop', () => store.stop(key, work), { key: `${id}:stop`, about })
+  if (!hasOutput(work)) return
+  const box = li.createEl('details', { attr: { 'data-key': `${id}:output` } })
+  box.createEl('summary', { text: 'Output', attr: { 'data-key': `${id}:output:summary`, 'aria-label': `Output of ${about}` } })
+  const pre = box.createEl('pre', { cls: 'lg-code', attr: { tabindex: 0 } })
+  box.addEventListener('toggle', () => {
+    if (box.open) void outputWords(store, key, work).then(text => pre.setText(text))
+  })
+}
+
 export const WORK_PARTS: Part[] = [
   { key: 'open-job', draw: openJob, follows: ['open-note'], watch: p => watched !== '' && p.startsWith(watched) },
+  { key: 'started', title: 'Started by chats', draw: started, follows: ['chats'] },
   { key: 'jobs', title: 'Jobs', draw: jobs, watch: p => p.includes('docs/jobs/'), wait: 2000 },
   { key: 'runs', title: 'Runs on the boards', draw: runs, watch: p => p.endsWith('docs/BOARD.md'), wait: 2000 },
   { key: 'helpers', title: 'Helpers', draw: helpers },

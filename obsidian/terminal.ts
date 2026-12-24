@@ -19,6 +19,12 @@ export interface TerminalTools {
   list(key: string): RunInfo[]
   stopBackground(): number   // the owner's stop, and when the plugin goes: ends every background run; how many it ended
 }
+// What the list of running things needs besides (running.ts).
+export interface RunControls {
+  stop(key: string, id: string): boolean   // the owner's stop of one background run; false when it is not one that runs
+  reveal(key: string, id: string): Promise<void>   // the owner looks at a run's tab
+  onChange(listener: () => void): () => void   // a run started or ended
+}
 
 const VIEW = 'terminal:terminal'
 const START_MS = 20_000
@@ -137,6 +143,7 @@ interface Run {
   output(): string
   leaf?: WorkspaceLeaf
   child?: ChildProcess
+  stopped?: boolean // the owner stopped it, so how it ended is not a failure
 }
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : 'unknown error')
@@ -176,6 +183,15 @@ async function openTab(app: App, o: { executable: string; args: string[]; cwd: s
 const EXT: Record<Shell, string> = { bash: 'sh', zsh: 'sh', powershell: 'ps1', pwsh: 'ps1', cmd: 'cmd', batch: 'cmd' }
 const asFile = (shell: Shell, command: string): string => (shell === 'cmd' || shell === 'batch' ? `${command.replace(/\n/g, '\r\n')}\r\n` : `${command}\n`)
 
+// What an agent's run in a tab starts. Without a working Python the Terminal plugin opens a Windows tab on ConHost, and refuses there
+// a command line over 8,191 characters, its own part included: a longer one reads the command from a file (text), as a block is read.
+const CONHOST_ROOM = 7_000
+export function tabLaunch(platform: string, command: string, o: { ticket: string; file: string }): { executable: string; args: string[]; text?: string } {
+  const direct = shellLaunch(platform, command, { ticket: o.ticket, interactive: true })
+  if (platform !== 'win32' || [direct.executable, ...direct.args].join(' ').length <= CONHOST_ROOM) return direct
+  return { ...blockLaunch(platform, { shell: 'powershell', program: POWERSHELL, command, ...o }), text: asFile('powershell', command) }
+}
+
 // The Play button of a code block (G13): the click was the owner's yes, so there is no card, and it runs only in a tab they see. The run
 // is not one of the chat's: read_terminal never gives its output to the agent.
 export async function runBlock(app: App, o: { shell: Shell; program: string; command: string; cwd: string }): Promise<void> {
@@ -204,14 +220,23 @@ export async function runBlock(app: App, o: { shell: Shell; program: string; com
   }
 }
 
-export function createTerminalTools(app: App): TerminalTools {
+export function createTerminalTools(app: App): TerminalTools & RunControls {
   const runs = new Map<string, Run>()
   let count = 0
+  const listeners = new Set<() => void>()
+  const changed = (): void => {
+    for (const listener of [...listeners]) listener()
+  }
   // Obsidian quitting does not end a child process by itself on Windows.
   const quit = (): void => void stopBackground()
+  const stopRun = (run: Run): boolean => {
+    if (run.child === undefined || !kill(run.child)) return false
+    run.stopped = true
+    return true
+  }
   const stopBackground = (): number => {
     window.removeEventListener('beforeunload', quit)
-    return [...runs.values()].filter(r => r.child !== undefined && kill(r.child)).length
+    return [...runs.values()].filter(stopRun).length
   }
 
   const state = (run: Run): RunInfo => {
@@ -221,17 +246,21 @@ export function createTerminalTools(app: App): TerminalTools {
 
   const ended = (run: Run, exit: number | string): void => {
     run.info.state = 'done'
-    run.info.exit = exit
+    run.info.exit = run.stopped === true ? 'stopped' : exit
+    changed()
   }
 
   async function inTab(run: Run): Promise<void> {
     const ticket = join(tmpdir(), `lean-gate-run-${randomBytes(12).toString('hex')}`)
+    const file = `${ticket}.ps1`
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a new random name in the temp folder
     await writeFile(ticket, '', { flag: 'wx' })
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the file made above
-    const drop = (): Promise<void> => unlink(ticket).catch(() => undefined)
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the file made above and the one beside it
+    const drop = async (): Promise<void> => void (await Promise.all([ticket, file].map(f => unlink(f).catch(() => undefined))))
     try {
-      const { executable, args } = shellLaunch(process.platform, run.info.command, { ticket, interactive: true })
+      const { executable, args, text } = tabLaunch(process.platform, run.info.command, { ticket, file })
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: beside the file made above
+      if (text !== undefined) await writeFile(file, text, { flag: 'wx', mode: 0o600 })
       const { leaf, emulator } = await openTab(app, { executable, args, cwd: run.info.cwd, title: run.info.title })
       run.leaf = leaf
       const terminal = emulator.terminal
@@ -250,6 +279,8 @@ export function createTerminalTools(app: App): TerminalTools {
           code => {
             run.output()
             ended(run, code)
+            // For a tab closed before its script removed them: a command stays in the temp folder no longer than its run.
+            void drop()
           },
           (error: unknown) => {
             ended(run, `did not start: ${said(error)}`)
@@ -307,6 +338,7 @@ export function createTerminalTools(app: App): TerminalTools {
       if (run.info.where === 'tab') await inTab(run)
       else inBackground(run)
       runs.set(id, run)
+      changed()
       return state(run)
     },
 
@@ -319,5 +351,20 @@ export function createTerminalTools(app: App): TerminalTools {
     list: key => [...runs.values()].filter(r => r.key === key).map(state),
 
     stopBackground,
+
+    stop(key, id) {
+      const run = runs.get(id)
+      return run !== undefined && run.key === key && stopRun(run)
+    },
+
+    async reveal(key, id) {
+      const run = runs.get(id)
+      if (run?.key === key && run.leaf !== undefined) await app.workspace.revealLeaf(run.leaf)
+    },
+
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
   }
 }

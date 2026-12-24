@@ -21,7 +21,7 @@ export interface PaneHost extends ChatHost {
   removePane(pane: ChatView): void
   opening(key: string, o: OpenOptions): void // before a chat of `o` starts: a side session keeps to its asker's rights
   closed(key: string): void // a chat was closed
-  keepRunning(held: HeldChats, working: number): Promise<void> // the pane was closed while chats worked
+  keepRunning(held: HeldChats, working: number, lost: string[]): Promise<void> // the pane was closed while chats worked, or would lose something
   stopping(): boolean // the plugin is being unloaded
   savedTitle(sessionId: string): string | undefined
   filled(o: OpenOptions): OpenOptions // the chat agent and pool a chat opens with when none is named
@@ -277,8 +277,9 @@ export class ChatView extends ItemView {
     this.elsewhere.remove()
     this.host.removePane(this)
     const working = this.chats.list().filter(i => i.state === 'working' || i.state === 'needs-you').length
-    if (working === 0 || this.unloading()) this.chats.disposeAll()
-    else this.tell(this.host.keepRunning(this.chats.detach(), working))
+    const lost = this.chats.list().flatMap(i => (this.chats.get(i.key)?.closing() ?? []).map(line => `${i.title}: ${line}`))
+    if ((working === 0 && lost.length === 0) || this.unloading()) this.chats.disposeAll()
+    else this.tell(this.host.keepRunning(this.chats.detach(), working, lost))
     this.contentEl.empty()
   }
 
