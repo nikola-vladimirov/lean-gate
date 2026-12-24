@@ -1,12 +1,7 @@
-/* The strip above the input: what this chat started (running-view.ts). It scrolls inside itself, so the input and the last lines of
-   the chat stay in sight in a short pane. */
-.lgc-dock-run:empty {
-  display: none;
-}
-
+/* The strip above the input: what this chat started (running-view.ts). Its slot is the dock's (dock.css), kept short here, so a long
+   list scrolls inside itself. */
 .lgc-dock-run {
   max-height: 11em;
-  overflow-y: auto;
 }
 
 .lgc-run {

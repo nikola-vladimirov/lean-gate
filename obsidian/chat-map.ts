@@ -233,8 +233,11 @@ export function taskOf(s: MapState, params: unknown): ChatEvent[] {
   if (s.replay || m.type !== 'system' || n.sessionId !== s.root || id === undefined || !TASK_ID.test(id)) return []
   if (m.subtype === 'task_started') {
     if (m.skip_transcript === true) return [] // the program's own housekeeping
-    const title = clip(plain(str(m.description) ?? ''), 200)
     const what = str(m.task_type)?.endsWith('agent') === true ? 'agent' : 'process'
+    // A command is named by what runs, as its card shows it (the adapter titles a shell call with the command itself); the model's
+    // description only when the call was not seen.
+    const command = what === 'process' ? s.tools.get(str(m.tool_use_id) ?? '')?.title : undefined
+    const title = clip(plain(visible(command ?? str(m.description) ?? '')), 200)
     return [work(s, { id, what, ...(title === '' ? {} : { title }), state: 'running', background: m.is_backgrounded === true })]
   }
   if (m.subtype === 'task_updated') {

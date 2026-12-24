@@ -110,6 +110,16 @@ test('G7: a saved session replayed shows nothing running: not its agents, not th
   expect(work.today(1)).toEqual([])
 })
 
+// Built here, not recorded: the tool call whose id the task names comes before it, titled with the command.
+test('G7: a background command is named by its command, hidden characters shown; its description only when the call was not seen', () => {
+  const s = engine('session-1')
+  mapUpdate(s, { sessionId: 'session-1', update: { sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'npm run dev\u202e --port 3000', kind: 'execute', status: 'pending' } })
+  const work = new ChatWork()
+  const task = (task_id: string, tool_use_id: string) => ({ sessionId: 'session-1', message: { type: 'system', subtype: 'task_started', task_id, tool_use_id, description: 'Start the dev server', task_type: 'local_bash', is_backgrounded: true } })
+  feed(work, [...taskOf(s, task('a', 'c1')), ...taskOf(s, task('b', 'unseen'))], 1)
+  expect(work.strip(1).map(i => i.title)).toEqual(['npm run dev\\u{202e} --port 3000', 'Start the dev server'])
+})
+
 test('G7: a task message of another session, or one that is not a task, is left out', () => {
   expect(play(engine('someone-else'), started).filter(e => e.kind === 'work' && e.what === 'process')).toEqual([])
   expect(taskOf(engine('session-1'), { sessionId: 'session-1', message: { type: 'system', subtype: 'task_started', task_id: '../x', task_type: 'local_bash' } })).toEqual([])
