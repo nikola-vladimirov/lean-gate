@@ -798,6 +798,38 @@ test('queue: what lean-gate tells starts no session after the agent stopped, and
   assert.deepEqual([paid.prompts(), paid.held()], [['one'], 'Held. This chat is now paid with the API key.'])
 })
 
+test('a picture pasted before the chat has started goes with the message sent right after it, and one that fails keeps the message', async t => {
+  const make = globalThis.createEl
+  const canvas = { getContext: () => ({ fillRect: () => undefined, drawImage: () => undefined }), toDataURL: () => 'data:image/png;base64,QUJD' }
+  Object.assign(globalThis, {
+    createEl: (tag: string, o?: Opts) => (tag === 'canvas' ? canvas : new El(tag, o)),
+    createImageBitmap: async (f: { bad?: boolean }) => {
+      await pause(50)
+      if (f.bad === true) throw new Error('not a picture')
+      return { width: 1, height: 1, close: () => undefined }
+    },
+  })
+  t.after(() => Object.assign(globalThis, { createEl: make }))
+  const q = queueChat(t)
+  const paste = (bad: boolean): void => {
+    for (const f of q.box().heard.get('paste') ?? []) f({ clipboardData: { files: [{ type: 'image/png', size: 10, bad }] }, preventDefault: () => undefined })
+  }
+  paste(true)
+  q.enter('look')
+  await until('the reason', () => q.says('not a picture'))
+  await pause(100)
+  assert.deepEqual([q.prompts(), q.box().value], [[], 'look'])
+  paste(false)
+  paste(false)
+  q.key()
+  q.key()
+  await until('the message', () => q.prompts().length === 1)
+  await until('its turn to end', () => q.conv.info().state === 'idle')
+  await pause(100)
+  assert.deepEqual(q.log().map(l => l.p.prompt.map(b => b.type)), [['image', 'image', 'text']])
+  assert.equal(q.box().value, '')
+})
+
 test('queue: Ask about this note while busy keeps the note and the selection as they were', async t => {
   const q = queueChat(t)
   await q.running('wait 1')

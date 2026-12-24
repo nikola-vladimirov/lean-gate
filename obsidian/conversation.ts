@@ -205,6 +205,8 @@ export class Conversation implements ConversationApi {
   // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
   // waits for it.
   private starts: Promise<boolean> = Promise.resolve(true)
+  // Pictures being read in: true once each of them is attached. A message sent meanwhile waits, and stays when one is missing.
+  private attaching: Promise<boolean> | undefined
   // What failed to start and with which options, for the Retry button and for the next message, which tries again.
   private again: { o: Start; keep: boolean } | undefined
   private resumed = false
@@ -934,6 +936,7 @@ export class Conversation implements ConversationApi {
 
   // The Grill entry: /grill with what is typed as its topic.
   private async grill(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     const { words, images } = this.unsentBox()
     const topic = words.replace(/^\/grill\b\s*/, '')
     const text = topic === '' ? '/grill' : `/grill ${topic}`
@@ -2005,6 +2008,7 @@ export class Conversation implements ConversationApi {
   }
 
   private async submit(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     if (this.aim !== undefined) {
       await this.askNote()
       return
@@ -2021,6 +2025,7 @@ export class Conversation implements ConversationApi {
 
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   private async askNote(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     const aim = this.aim
     const path = aim?.path ?? this.host.noteOpen()
     if (path === undefined) {
@@ -2422,21 +2427,33 @@ export class Conversation implements ConversationApi {
     }
   }
 
+  // Before the chat has started it is not known whether the agent takes images: the send says so then, and the message stays.
   private async attach(files: File[]): Promise<void> {
-    const chat = await this.ensure()
-    if (chat === undefined) return
-    if (!chat.caps.images) {
+    if (!this.starting && this.chat?.caps.images === false) {
       this.say(`${this.agentName()} does not take images.`)
       return
     }
+    const work = this.addImages(files, this.attaching)
+    const all = work.catch(() => false)
+    this.attaching = all
+    void all.then(() => {
+      if (this.attaching === all) this.attaching = undefined
+    })
+    await work
+  }
+
+  // After the ones before it. False when one of them is not there.
+  private async addImages(files: File[], before: Promise<boolean> | undefined): Promise<boolean> {
+    const had = (await before) !== false
     try {
       for (const f of files) {
         if (this.images.length >= MAX_IMAGES) {
           this.say(`At most ${MAX_IMAGES} images go with one message.`)
-          break
+          return false
         }
         this.images.push(await shrink(f))
       }
+      return had
     } finally {
       this.drawThumbs()
     }
