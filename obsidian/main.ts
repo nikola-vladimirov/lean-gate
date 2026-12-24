@@ -378,6 +378,8 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     this.chatEngine.stopAll()
     this.leaving = true
     void this.flush()
+    // The plugin may be loaded again at once: nothing that ends late here may write the old settings over the new ones.
+    this.savedRead = false
   }
 
   // ---- Where things are
