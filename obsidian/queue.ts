@@ -26,7 +26,7 @@ export interface Queued {
   told?: boolean // lean-gate's own words (tell): ahead of the owner's, drawn as such, never saved
   tried?: boolean // words of lean-gate's that did not go once: they wait like the rest
   lost?: number // pictures that were not kept over a reload
-  unsure?: boolean // it was on its way when Obsidian stopped, so it may have been sent: only the owner's Send now sends it again
+  unsure?: boolean // it was on its way when Obsidian stopped or the agent did not answer, so it may have been sent: only the owner's Send now sends it again
 }
 export type NewQueued = Pick<Queued, 'text' | 'context' | 'note' | 'images'>
 // The message being sent. steer: it is being put into a running turn, so it cannot be taken back any more.

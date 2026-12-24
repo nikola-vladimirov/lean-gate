@@ -722,6 +722,14 @@ test('queue: Send now puts a message into the running turn, and it stays queued 
   await until('the unknown answer', () => q.held().startsWith('Held.'))
   assert.deepEqual([q.rows(), q.held()], [['later', 'refuse this', 'odd one'], 'Held. It is not known whether the message reached the agent.'])
   assert.equal(q.prompts().length, 1)
+  // It may have been read, so Send queue does not send it a second time.
+  q.press('Remove', 0)
+  q.press('Remove', 0)
+  q.press('Send queue')
+  q.release('1')
+  await until('the warning', () => q.held() === 'Held. The first message may have been sent already: use Send now or Remove on it.')
+  await pause(200)
+  assert.deepEqual([q.prompts().length, q.rows()], [1, ['odd one']])
 })
 
 test('queue: closing names only what would be lost of a queue, and the question fits it', async t => {

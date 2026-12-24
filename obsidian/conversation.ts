@@ -2316,6 +2316,7 @@ export class Conversation implements ConversationApi {
         this.queueChanged()
         this.say(this.queue.held === undefined ? 'The turn had just ended: it goes out next.' : 'The turn had just ended: it stays queued.')
       } else {
+        item.unsure = true
         stays()
         this.holdQueue('It is not known whether the message reached the agent.')
       }
