@@ -33,6 +33,7 @@ import {
   turnDone,
   turnFailed,
   turnStart,
+  visible,
   writeBlocked,
   type LaunchHost,
   type MapState,
@@ -530,6 +531,11 @@ test('S1: a turn gets its price from the running total, and its tokens, in one c
   turnStart(s)
   expect(turnDone(s, {})).toEqual([{ kind: 'done', stop: 'unknown' }])
   expect(turnDone(s, { stopReason: 'cancelled' })).toEqual([{ kind: 'done', stop: 'cancelled' }])
+})
+
+test('G13: characters that are drawn as nothing are written out, and what is only unusual is not', () => {
+  for (const c of [0x34f, 0x17b4, 0x180b, 0x180f, 0x200b, 0x206a, 0xfe00, 0xfff0, 0xe0100]) expect(visible(`a${String.fromCodePoint(c)}b`)).toBe(`a\\u{${c.toString(16)}}b`)
+  for (const s of ['наздраве', 'e\u0301', '\u2764\ufe0f', 'a\u00a0b', '日本']) expect(visible(s)).toBe(s)
 })
 
 test('S1: work the agent does on its own outside a turn is priced when it arrives', () => {
