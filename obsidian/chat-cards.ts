@@ -5,12 +5,12 @@ import { setIcon } from 'obsidian'
 
 import { visible } from './chat-map'
 import type { Answers, ChatEvent, ConfirmSpec, FileChange, PlanEntry, QuestionField } from './chat-types'
-import { lineDiff, type DiffRow } from './diff'
+import { MAX_CHANGE_CHARS, lineDiff, sizeOf, type DiffRow } from './diff'
 import { askedParts, askedWords } from './dock'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
 
-// A card that waits for the owner: close() takes its controls away and says what became of it.
+// A card that waits for the owner: close() is for one that was not answered through it (Stop, say). Answered or closed, it leaves.
 export interface Card {
   el: HTMLElement
   close(said: string): void
@@ -30,20 +30,6 @@ function card(parent: HTMLElement, cls: string, label: string): HTMLElement {
 // A long command or diff scrolls in here, so the buttons under it stay in sight; the keyboard scrolls it too.
 function scroller(el: HTMLElement): HTMLElement {
   return el.createDiv({ cls: 'lgc-card-body', attr: { tabindex: 0, role: 'group', 'aria-label': 'What is asked' } })
-}
-
-// What a closed card says, once.
-function closing(el: HTMLElement, controls: HTMLElement): (said: string) => void {
-  let open = true
-  return said => {
-    if (!open) return
-    open = false
-    controls.remove()
-    el.addClass('is-closed')
-    // Answered: its diffs fold away (the tool's own card above still shows the change).
-    for (const d of Array.from(el.querySelectorAll('details'))) d.open = false
-    el.createDiv({ cls: 'lean-gate-muted lgc-card-said', text: said })
-  }
 }
 
 // ---- Allow or Deny
@@ -72,9 +58,8 @@ export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into
     else if (e.toolKind === 'execute') body.createDiv({ cls: 'lean-gate-muted lgc-card-line', text: visible(more) })
     else body.createEl('pre', { cls: 'lgc-chat-detail', text: visible(more) })
   }
-  for (const change of e.changes ?? []) diffView(body, change, draw.opener)
+  for (const change of e.changes ?? []) diffView(body, change, draw.opener, true)
   const actions = el.createDiv({ cls: 'lean-gate-actions' })
-  const close = closing(el, actions)
   const button = (name: string, kind: string, optionId: string | undefined): void => {
     // An "always allow" option quotes the command in its name.
     const label = visible(name)
@@ -82,14 +67,13 @@ export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into
     // Only "yes, this once" is the main button: a refusal and an "always" stay plain.
     if (kind === 'allow_once') b.addClass('mod-cta')
     b.addEventListener('click', () => {
-      const said = optionId === undefined ? 'Denied.' : `You chose: ${label}`
-      close(said)
-      choose(optionId, said)
+      el.remove()
+      choose(optionId, optionId === undefined ? 'Denied.' : `You chose: ${label}`)
     })
   }
   for (const o of e.options) button(o.name, o.kind, o.id)
   if (!e.options.some(o => o.kind.startsWith('reject'))) button('Deny', 'reject_once', undefined)
-  return { el, close, asked: askedWords(heading, visible(e.title)) }
+  return { el, close: () => el.remove(), asked: askedWords(heading, visible(e.title)) }
 }
 
 // ---- Questions
@@ -175,7 +159,6 @@ export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: strin
   // A form with no field (an MCP server's yes or no) is accepted or skipped.
   actions.createEl('button', { cls: 'mod-cta', text: readers.length === 0 ? 'Accept' : 'Answer', attr: { type: 'submit' } })
   const skip = actions.createEl('button', { text: 'Skip', attr: { type: 'button' } })
-  const close = closing(el, form)
   form.addEventListener('submit', ev => {
     ev.preventDefault()
     const answers: Answers = {}
@@ -191,15 +174,14 @@ export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: strin
       at?.focus()
       return
     }
-    const said = readers.length === 0 ? 'Accepted.' : summary(e.fields, answers)
-    close(said)
-    answer(answers, said)
+    el.remove()
+    answer(answers, readers.length === 0 ? 'Accepted.' : summary(e.fields, answers))
   })
   skip.addEventListener('click', () => {
-    close('Skipped.')
+    el.remove()
     answer(undefined, 'Skipped.')
   })
-  return { el, close, asked: askedWords(visible(e.message)) }
+  return { el, close: () => el.remove(), asked: askedWords(visible(e.message)) }
 }
 
 // ---- The confirm card (the plugin's own yes or no: a new site, a side session)
@@ -211,19 +193,17 @@ export function confirmCard(parent: HTMLElement, o: ConfirmSpec, answer: (yes: b
   // The lines can come from an agent (a command, a prompt): what would hide in them or turn them around is spelled out.
   for (const line of o.lines) body.createDiv({ cls: 'lgc-card-line', text: visible(line) })
   const actions = el.createDiv({ cls: 'lean-gate-actions' })
-  const close = closing(el, actions)
   const button = (label: string, yes: boolean): void => {
     const b = actions.createEl('button', { text: label })
     if (yes) b.addClass('mod-cta')
     b.addEventListener('click', () => {
-      const said = `You chose: ${label}`
-      close(said)
-      answer(yes, said)
+      el.remove()
+      answer(yes, `You chose: ${label}`)
     })
   }
   button(o.yes, true)
   button(o.no ?? 'Cancel', false)
-  return { el, close, asked: askedWords(...[o.title, ...o.lines].map(visible)) }
+  return { el, close: () => el.remove(), asked: askedWords(...[o.title, ...o.lines].map(visible)) }
 }
 
 // ---- The task list: one card above the conversation, updated in place
@@ -268,6 +248,7 @@ export class TaskList {
 const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 const SIGN = { add: '+', del: '-', ctx: ' ' } as const
 const OPEN_ROWS = 30 // a diff up to this many lines is shown unfolded
+const PREVIEW_CHARS = 5_000 // of a change too big to compare: what is shown before the rest is asked for
 
 function diffRow(body: HTMLElement, t: 'add' | 'del' | 'ctx', s: string, before?: HTMLElement): void {
   const row = createDiv({ cls: `lgc-diff-row is-${t}` })
@@ -291,17 +272,33 @@ function diffRows(body: HTMLElement, rows: readonly DiffRow[]): void {
   }
 }
 
-export function diffView(parent: HTMLElement, change: FileChange, opener: Opener): void {
+// What the rows leave out can still be read: the new text as it is, all of it once asked for.
+function wholeText(box: HTMLElement, text: string, shown: number): void {
+  const pre = box.createEl('pre', { cls: 'lgc-diff-whole', text: visible(text.slice(0, shown)), attr: { tabindex: 0, 'aria-label': 'The new text' } })
+  if (shown >= text.length) return
+  const all = box.createEl('button', { cls: 'lgc-diff-fold', text: shown === 0 ? 'Show the whole new text' : 'Show all of the new text', attr: { type: 'button' } })
+  all.addEventListener('click', () => {
+    pre.setText(visible(text))
+    all.remove()
+    if (text.length > MAX_CHANGE_CHARS) box.createDiv({ cls: 'lean-gate-muted', text: 'The rest of it did not reach the chat.' })
+  })
+}
+
+// asked: the owner is asked to allow this change, so one too big to compare is shown unfolded.
+export function diffView(parent: HTMLElement, change: FileChange, opener: Opener, asked = false): void {
   const d = lineDiff(change.before, change.after)
   const wrap = parent.createDiv({ cls: 'lgc-diff' })
   const box = wrap.createEl('details')
-  box.open = !d.tooBig && d.rows.length <= OPEN_ROWS
+  box.open = d.tooBig ? asked : d.rows.length <= OPEN_ROWS
   const head = box.createEl('summary', { cls: 'lgc-diff-head', attr: { title: visible(change.path) } })
   head.createSpan({ cls: 'lgc-diff-name', text: visible(baseName(change.path)) })
-  head.createSpan({ cls: 'lgc-diff-count', text: d.tooBig ? 'too big to show' : `${change.before === undefined ? 'new file, ' : ''}+${d.added} -${d.removed}` })
+  const fresh = change.before === undefined ? 'new file, ' : ''
+  head.createSpan({ cls: 'lgc-diff-count', text: d.tooBig ? `${fresh}too big to compare: ${sizeOf(change.after)}` : `${fresh}+${d.added} -${d.removed}` })
   const body = box.createDiv({ cls: 'lgc-diff-body' })
   diffRows(body, d.rows)
+  if (d.tooBig && change.before !== undefined) body.createDiv({ cls: 'lean-gate-muted', text: `It replaces ${sizeOf(change.before)}.` })
   if (d.more > 0) body.createDiv({ cls: 'lean-gate-muted', text: `${d.more} more lines not shown.` })
+  if (d.cut) wholeText(box, change.after, d.tooBig ? PREVIEW_CHARS : 0)
   const open = wrap.createEl('button', { cls: 'lgc-diff-open', text: opener.label(change.path), attr: { type: 'button' } })
   open.addEventListener('click', () => opener.open(change.path))
 }

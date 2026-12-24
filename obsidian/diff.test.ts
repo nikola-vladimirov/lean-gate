@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { MAX_CHANGE_CHARS, MAX_SHOWN, lineDiff, type DiffRow } from './diff'
+import { MAX_CHANGE_CHARS, MAX_SHOWN, lineDiff, sizeOf, type DiffRow } from './diff'
 
 const show = (rows: DiffRow[]): string[] => rows.map(r => (r.t === 'fold' ? `fold ${r.rows.length}` : `${r.t === 'add' ? '+' : r.t === 'del' ? '-' : ' '}${r.s}`))
 const numbered = (n: number): string => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n')
@@ -40,4 +40,11 @@ test('diff: a very long line is clipped', () => {
   const d = lineDiff(undefined, 'y'.repeat(1000))
   const row = d.rows[0]
   expect(row?.t === 'add' ? row.s.length : 0).toBe(400)
+})
+
+test('diff: a change the rows do not hold all of says so, and how big a side is', () => {
+  expect(lineDiff(undefined, 'a\nb').cut).toBe(false)
+  expect([lineDiff(undefined, numbered(MAX_SHOWN + 1)).cut, lineDiff('y'.repeat(401), 'y').cut, lineDiff(undefined, 'x'.repeat(MAX_CHANGE_CHARS + 1)).cut]).toEqual([true, true, true])
+  expect([sizeOf(numbered(3)), sizeOf('a\n'), sizeOf(numbered(1000))]).toEqual(['3 lines, 20 characters', '1 line, 2 characters', '1,000 lines, 8,892 characters'])
+  expect(sizeOf('x'.repeat(MAX_CHANGE_CHARS + 1))).toBe('over 500,000 characters')
 })

@@ -533,7 +533,7 @@ export class Conversation implements ConversationApi {
     const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
     let open = true
     let kept = false
-    const done = (said = card.el.querySelector('.lgc-card-said')?.textContent ?? '', keep = false): void => {
+    const done = (said = '', keep = false): void => {
       if (!open && !kept) return
       kept = keep
       line.setText(keptLine(asked, said))
