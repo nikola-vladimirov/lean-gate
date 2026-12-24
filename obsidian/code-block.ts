@@ -79,11 +79,13 @@ export function playOf(lang: string, text: string): Play | undefined {
   if (shell === undefined || text.trim() === '') return undefined
   if (HIDDEN.test(text)) return { why: HIDDEN_WHY, shown: visible(text) }
   if (WINDOWS_PROMPT.test(text)) return { why: UNSURE }
+  const lines = text.split('\n')
+  // The first line that says something. A > there is a prompt of another kind: run whole, it would write a file.
+  const first = lines.find(l => l.trim() !== '' && !l.startsWith('#'))
+  if (first?.startsWith('> ') === true) return { why: UNSURE }
   if (shell !== 'bash' && shell !== 'zsh') return { run: text, picked: false }
   if (OTHER_PROMPT.test(text)) return { why: UNSURE }
-  const lines = text.split('\n')
-  // The first line that says something: in a script it is a prompt only when the block is a transcript.
-  const first = lines.find(l => l.trim() !== '' && !l.startsWith('#'))
+  // In a script a `$ ` is a prompt only when the block is a transcript.
   const starts = first !== undefined && PROMPT.test(first)
   const transcript = TRANSCRIPTS.has(lang.toLowerCase())
   if (transcript ? !lines.some(l => PROMPT.test(l)) : !starts) {

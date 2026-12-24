@@ -52,6 +52,9 @@ test('code: where it is not certain which lines are commands there is no Play', 
   for (const text of ['PS C:\\Users\\me> dir', 'PS> dir', 'C:\\Users\\me>dir', 'C:\\>ver']) {
     for (const lang of ['console', 'powershell', 'cmd']) expect(why(lang, text)).toContain('not certain')
   }
+  // a > as the prompt, in any shell; further down it is a script's own line
+  for (const lang of ['bash', 'zsh', 'cmd', 'bat', 'powershell']) expect(why(lang, '# install\n> npm install')).toContain('not certain')
+  expect(playOf('bash', 'cat <<EOF\n> quoted\nEOF')).toEqual({ run: 'cat <<EOF\n> quoted\nEOF', picked: false })
 })
 
 test('code: hidden and direction-changing characters are written out and nothing runs', () => {
