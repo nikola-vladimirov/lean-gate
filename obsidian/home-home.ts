@@ -5,6 +5,7 @@ import type { Limit } from './chat-types'
 import { asOf, until } from './chat-view-parts'
 import { ago, approveArgs, commandLine, declineArgs, type RequestItem } from './home-model'
 import type { HomeView, Part } from './home'
+import { NOTICES_PART } from './home-notices'
 import { actions, button, chip, item, link, list, muted, section } from './home-ui'
 import { jobRow } from './home-work'
 import type { Project } from '../core/projectsmd'
@@ -224,6 +225,7 @@ function limits(into: HTMLElement, view: HomeView): void {
 }
 
 export const HOME_PARTS: Part[] = [
+  NOTICES_PART,
   { key: 'requests', title: 'Requests', draw: requests, watch: p => p.startsWith('_lean/requests') || p === 'PROJECTS.md' },
   { key: 'chats', title: 'Chats', draw: chats, follows: ['chats'] },
   { key: 'jobs', title: 'Jobs', draw: jobs, watch: p => p.includes('docs/jobs/') },
