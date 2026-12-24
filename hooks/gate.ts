@@ -1226,7 +1226,9 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
     }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (n === 'sed' || !reads) {
-      const how = programs(n, a).some(([p]) => INTERPRETERS_OF_CODE.has(p)) ? ' by a script (to only read it: cat, jq or the Read tool)' : ''
+      const runs = programs(n, a)
+      const interpreted = runs.some(([p]) => INTERPRETERS_OF_CODE.has(p))
+      const how = interpreted ? ' by a script (to only read it: cat, jq or the Read tool)' : ''
       if (inside !== undefined) return `a change to ${inside}${how}`
       // The command a shell is handed is judged in its own segments.
       const handed = new Set(handedOn(exe(seg)))
@@ -1239,10 +1241,9 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
       if (words.some(x => plainName(x.v) === 'lean-gate') && words.some(x => PLUGIN_PATH.test(`${at(x.v)}/lean-gate`))) return `a change to ${PLUGIN_NAME}${how}`
       // Code handed as text names a file inside it: an interpreter's script, a writing awk's program and variables, a sed script
       // that runs commands.
-      const runs = programs(n, a)
       const seds = runs.filter(([p]) => p === 'sed').map(([, w]) => sedScripts(w))
       const texts = [...runs.filter(([p]) => INTERPRETERS_OF_CODE.has(p) || AWK.has(p)).flatMap(([, w]) => w.map(x => x.v)), ...seds.filter(x => sedScript(x.script).runs).map(x => x.script)]
-      const heredoc = (runs.some(([p]) => INTERPRETERS_OF_CODE.has(p)) || seds.some(x => x.stdin)) && /<<(?!<)/.test(typed)
+      const heredoc = (interpreted || seds.some(x => x.stdin)) && /<<(?!<)/.test(typed)
       const code = args === undefined ? (texts.map(x => codeName(x)).find(Boolean) ?? (heredoc ? codeName(typed) : undefined)) : undefined
       if (code !== undefined) return `a change to ${code}${how}`
       const doc = [...texts, heredoc ? heredocBodies(typed) : ''].flatMap(x => codeDocs(x, dir, home)).find(vaultOwned)

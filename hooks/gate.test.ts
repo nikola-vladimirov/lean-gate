@@ -1267,6 +1267,7 @@ test('owner-only 2026-12-24: the python read that was stopped passes; writing th
   expect(written).toContain('the lean-gate plugin in Obsidian')
   expect(written).toContain('by a script (to only read it: cat, jq or the Read tool)')
   expect(written).not.toContain('_lean')
+  expect(run(`python -c "open('C:/u/.claude/lean-gate.json', 'w')"`)).toContain('a change to the global settings')
 })
 
 test('owner-only E5: a python script that can only read passes: open to read, json, print, its own functions and a quoted heredoc', () => {
