@@ -131,7 +131,7 @@ export interface ChatHost {
   releaseTools(key: string): void
   noteAsked(path: string): void   // the pane: the owner asked about this note, so the timer does not send its path as well
   savedQueue(sessionId: string): SavedQueue | undefined   // the messages that waited in this session's queue (queue.ts)
-  saveQueue(sessionId: string, queue: SavedQueue | undefined): void   // undefined: nothing waits
+  saveQueue(sessionId: string, queue: SavedQueue | undefined): Promise<void> // written at once; undefined: nothing waits
   preferredConfig(agentId: string): Record<string, string>   // category (or option id) -> value id remembered for this agent
   rememberConfig(agentId: string, key: string, value: string): void   // key = category when present, else option id
 }

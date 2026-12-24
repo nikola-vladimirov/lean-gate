@@ -107,6 +107,7 @@ const QUEUES = 'Message. Enter queues it, Shift+Enter adds a line.'
 const STOPPED = 'You pressed Stop.'
 const NOT_WELL = 'The turn did not end normally.'
 const STAYS_HELD = 'The queued messages stay held: press Send queue to send them.'
+const MAYBE_SENT = 'The first message may have been sent already: use Send now or Remove on it.'
 
 // What a queued message is when it goes: a note's lines first, then the words.
 const msgOf = (i: Queued): Msg => ({
@@ -1814,6 +1815,8 @@ export class Conversation implements ConversationApi {
       if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
       if (this.lean.waits(m.text)) await this.knowCommands()
+      // On disk as on its way before it is handed over, so a reload in between never sends it by itself.
+      if (o.from !== undefined) await this.keepQueue()
       // A queued message can be removed or edited while the chat gets ready for it.
       if (this.closed || o.still?.() === false) return { sent: false }
       const part = this.lean.compose(m.text, this.commands, this.agentId === 'claude-code', this.host.workStyle())
@@ -2086,9 +2089,14 @@ export class Conversation implements ConversationApi {
     return true
   }
 
+  // Written under its session, the message on its way marked.
+  private keepQueue(): Promise<void> {
+    return this.home === '' ? Promise.resolve() : this.host.saveQueue(this.home, toSaved(this.queue.items, Date.now(), this.queue.out?.id))
+  }
+
   // After every change to the queue: kept with its session, drawn, told, and looked at again.
   private queueChanged(): void {
-    if (this.home !== '') this.host.saveQueue(this.home, toSaved(this.queue.items, Date.now()))
+    void this.keepQueue()
     this.drawQueue()
     this.report()
     this.pumpSoon()
@@ -2096,9 +2104,11 @@ export class Conversation implements ConversationApi {
 
   // The queue is written under a session that can be opened again; when the chat goes on in another, it moves there.
   private keepWith(sessionId: string): void {
-    if (this.home !== '' && this.home !== sessionId) this.host.saveQueue(this.home, undefined)
+    const old = this.home
     this.home = sessionId
     this.queueChanged()
+    // The new place is written before the old one is dropped: a stop in between leaves both, never neither.
+    if (old !== '' && old !== sessionId) void this.host.saveQueue(old, undefined)
   }
 
   private holdQueue(why: string): void {
@@ -2147,6 +2157,7 @@ export class Conversation implements ConversationApi {
       this.judge = false
       if (this.stopAsked || this.ending !== 'end_turn') this.holdQueue(this.stopAsked ? STOPPED : NOT_WELL)
     }
+    if (this.queue.items[0]?.unsure === true) this.holdQueue(MAYBE_SENT)
     const next = this.queue.next()
     if (next !== undefined) this.run(() => this.sendQueued(next.id))
   }
@@ -2168,7 +2179,8 @@ export class Conversation implements ConversationApi {
         this.queueChanged()
       },
     })
-    if (this.closed || went.sent || this.queue.get(id) === undefined) return
+    // A chat that closed meanwhile writes it back too: it was not handed over.
+    if (went.sent || this.queue.get(id) === undefined) return
     if (went.why === undefined) this.queue.back(id)
     else this.queue.failed(id, went.why)
     this.queueChanged()
@@ -2210,6 +2222,12 @@ export class Conversation implements ConversationApi {
         return
       }
       const summary = this.handoff
+      // On disk as on its way first, as for a queued message sent on its own.
+      await this.keepQueue()
+      if (this.closed || this.stopAsked || this.chat !== chat || this.queue.get(id) === undefined) {
+        stays()
+        return
+      }
       const how = await chat.steer(this.promptFor(part, summary), m.images.length > 0 ? m.images : undefined)
       if (this.closed || this.queue.get(id) === undefined) return
       if (how === 'injected') {

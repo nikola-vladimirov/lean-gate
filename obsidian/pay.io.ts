@@ -144,7 +144,10 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean, s
     releaseTools: () => undefined,
     handoff: () => 'summary',
     savedQueue: (id: string) => kept(store.queues, id),
-    saveQueue: (id: string, queue: SavedQueue | undefined) => void (store.queues = withQueue(store.queues, id, queue)),
+    saveQueue: (id: string, queue: SavedQueue | undefined): Promise<void> => {
+      store.queues = withQueue(store.queues, id, queue)
+      return Promise.resolve()
+    },
   }
   const root = new El('div')
   const conv = new Conversation({ vault: { adapter: {} } } as unknown as App, host as unknown as ChatHost, root as unknown as HTMLElement, 'k')
@@ -479,7 +482,7 @@ function queueRoom(t: { after(f: () => void): void }) {
 }
 
 // A chat on the real engine, and what the owner does with its queue.
-function queueChat(t: { after(f: () => void): void }, o: { steer?: boolean; store?: { queues: SavedQueues }; room?: ReturnType<typeof queueRoom> } = {}) {
+function queueChat(t: { after(f: () => void): void }, o: { steer?: boolean; store?: { queues: SavedQueues }; room?: ReturnType<typeof queueRoom>; handing?: () => void } = {}) {
   const { dir, engine } = o.room ?? queueRoom(t)
   const script = join(dir, 'agent.mjs')
   writeFileSync(script, QUEUE_AGENT)
@@ -487,7 +490,15 @@ function queueChat(t: { after(f: () => void): void }, o: { steer?: boolean; stor
   const c = setup(t, 'account', true, o.store)
   c.s.agents = [agent]
   c.s.folder = dir
-  c.s.real = start => engine.start({ agent, pool: start.pool, env: envFor(process.env, agent, 'account', undefined, undefined), cwd: start.cwd, ...(start.resume === undefined ? {} : { resume: start.resume }) })
+  c.s.real = async start => {
+    const chat = await engine.start({ agent, pool: start.pool, env: envFor(process.env, agent, 'account', undefined, undefined), cwd: start.cwd, ...(start.resume === undefined ? {} : { resume: start.resume }) })
+    const send = chat.send.bind(chat)
+    chat.send = (text, images) => {
+      o.handing?.()
+      return send(text, images)
+    }
+    return chat
+  }
   const log = (): { m: string; p: { prompt: { type: string; text?: string }[]; _meta?: unknown } }[] =>
     existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as ReturnType<typeof log>[number]) : []
   const words = (method: string): string[] => log().filter(l => l.m === method).map(l => l.p.prompt.flatMap(b => b.text ?? []).join(''))
@@ -646,6 +657,33 @@ test('queue: after a reload the queue comes back with its session, held, without
   await until('the saved message', () => again.prompts().length === 2)
   assert.equal(again.prompts()[1], 'two')
   await until('the queue to be written out', () => kept(store.queues, session) === undefined)
+})
+
+test('queue: on disk a message is on its way before it is handed over, and one read back so waits for the owner', async t => {
+  const store = { queues: {} as SavedQueues }
+  const room = queueRoom(t)
+  const written: unknown[] = []
+  const q = queueChat(t, { store, room, handing: () => written.push(Object.values(store.queues)[0]?.items) })
+  await q.running('wait 1')
+  const session = q.conv.info().sessionId ?? ''
+  q.enter('two')
+  q.release('1')
+  await until('the queued message', () => q.prompts().length === 2 && q.conv.info().state === 'idle')
+  assert.deepEqual([written.at(-1), kept(store.queues, session)], [[{ text: 'two', going: true }], undefined])
+  q.conv.dispose()
+  // What a stop between the two writes leaves behind.
+  store.queues = { [session]: { at: 1, items: [{ text: 'two', going: true }, { text: 'three' }] } }
+  const again = queueChat(t, { store, room })
+  await again.open({ resume: session })
+  again.press('Send queue')
+  await until('the warning', () => again.held() === 'Held. The first message may have been sent already: use Send now or Remove on it.')
+  await pause(200)
+  assert.equal(again.prompts().length, 2)
+  assert.ok(again.says('It may have been sent already'))
+  again.press('Remove')
+  again.press('Send queue')
+  await until('the next one', () => again.prompts().length === 3)
+  assert.equal(again.prompts()[2], 'three')
 })
 
 test('queue: Send now puts a message into the running turn, and it stays queued when the agent does not take it', async t => {

@@ -26,12 +26,14 @@ export interface Queued {
   told?: boolean // lean-gate's own words (tell): ahead of the owner's, drawn as such, never saved
   tried?: boolean // words of lean-gate's that did not go once: they wait like the rest
   lost?: number // pictures that were not kept over a reload
+  unsure?: boolean // it was on its way when Obsidian stopped, so it may have been sent: only the owner's Send now sends it again
 }
 export type NewQueued = Pick<Queued, 'text' | 'context' | 'note' | 'images'>
 // The message being sent. steer: it is being put into a running turn, so it cannot be taken back any more.
 export interface Out { id: string; steer: boolean }
 
-export interface SavedItem { text: string; context?: string; note?: string; images?: Attachment[]; lost?: number }
+// going: written before the message is handed to the agent, so that a saved one read back is not sent by itself a second time.
+export interface SavedItem { text: string; context?: string; note?: string; images?: Attachment[]; lost?: number; going?: boolean }
 export interface SavedQueue { at: number; items: SavedItem[] }
 export type SavedQueues = Record<string, SavedQueue> // by the agent's session id
 
@@ -61,13 +63,13 @@ export class Queue {
   }
 
   // What may go now: nothing while a message is on its way; lean-gate's words even when the queue is held, once; else the first, unless
-  // the queue is held or that message is being edited.
+  // the queue is held, that message is being edited, or it may have been sent already.
   next(): Queued | undefined {
     if (this.out !== undefined) return undefined
     const told = this.items.find(i => i.told === true && i.tried !== true)
     if (told !== undefined) return told
     const first = this.items[0]
-    return this.held === undefined && first !== undefined && first.id !== this.editing ? first : undefined
+    return this.held === undefined && first !== undefined && first.id !== this.editing && first.unsure !== true ? first : undefined
   }
 
   // It is being sent now. Undefined when it cannot be: another is on its way, it is being edited, or it is gone.
@@ -154,7 +156,7 @@ export class Queue {
   // The queue saved with a session that is opened again goes in front of anything typed meanwhile, and is held: nobody has looked at it
   // since.
   restore(saved: SavedQueue, why: string): void {
-    this.items = [...saved.items.map(s => ({ ...s, id: this.id(), images: s.images?.slice() ?? [] })), ...this.items]
+    this.items = [...saved.items.map(({ going, ...s }) => ({ ...s, ...(going === true ? { unsure: true } : {}), id: this.id(), images: s.images?.slice() ?? [] })), ...this.items]
     this.hold(why)
   }
 
@@ -181,12 +183,14 @@ export function keeping(items: readonly Queued[]): Keeping[] {
   })
 }
 
-export function toSaved(items: readonly Queued[], at: number): SavedQueue | undefined {
+// out: the message on its way.
+export function toSaved(items: readonly Queued[], at: number, out?: string): SavedQueue | undefined {
   const kept = keeping(items).flatMap(({ item, secret, images, dropped }): SavedItem[] => {
     if (secret || item.told === true) return []
     const lost = (item.lost ?? 0) + dropped
     const { text, context, note } = item
-    return [{ text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }) }]
+    const going = item.id === out || item.unsure === true
+    return [{ text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }), ...(going ? { going } : {}) }]
   })
   return kept.length === 0 ? undefined : { at, items: kept }
 }
@@ -233,7 +237,9 @@ function readItem(v: unknown): SavedItem | undefined {
   const images = pictures.flatMap(x => readPicture(x) ?? [])
   const gone = typeof v.lost === 'number' && Number.isInteger(v.lost) && v.lost > 0 ? v.lost : 0
   const lost = Math.min(MAX_PICTURES, gone + pictures.length - images.length)
-  return { text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }) }
+  // Anything that is there counts: when in doubt it waits for the owner.
+  const going = v.going !== undefined && v.going !== false
+  return { text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }), ...(going ? { going } : {}) }
 }
 
 const newest = (rows: [string, SavedQueue][]): [string, SavedQueue][] => rows.sort((a, b) => b[1].at - a[1].at).slice(0, MAX_SAVED_QUEUES)

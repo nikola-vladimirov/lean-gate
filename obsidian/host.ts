@@ -180,6 +180,7 @@ export class Host implements PaneHost {
   private readonly limitListeners = new Set<(l: Limits) => void>()
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
+  private queueWritten: Promise<void> = Promise.resolve() // the last write of the saved queues
   private readonly timer: NoteTimer
   private readonly quit: EventRef
   // Approve and decline, one way for Home and for the chats (G11).
@@ -673,12 +674,15 @@ export class Host implements PaneHost {
     return Object.entries(this.d.queues ?? {}).find(([id]) => id === sessionId)?.[1]
   }
 
-  saveQueue(sessionId: string, queue: SavedQueue | undefined): void {
+  // At once, not after persist's moment: a reload must not lose a queued message, nor bring back one already handed over.
+  saveQueue(sessionId: string, queue: SavedQueue | undefined): Promise<void> {
     const all = this.d.queues ?? {}
     const next = withQueue(all, sessionId, queue)
-    if (next === all) return
-    this.d.queues = next
-    this.b.persist()
+    if (next !== all) {
+      this.d.queues = next
+      this.queueWritten = this.b.flush()
+    }
+    return this.queueWritten
   }
 
   renameSession(id: string, title: string): void {

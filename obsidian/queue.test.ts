@@ -189,6 +189,26 @@ test('queue: a saved queue comes back held, in front of what was typed meanwhile
   expect(q.items[0]?.images).toEqual([])
 })
 
+test('queue: a message on its way is written as such, read back unsure, and never goes by itself again', () => {
+  const q = filled('one', 'two')
+  const first = q.items[0]?.id ?? ''
+  q.take(first)
+  const saved = toSaved(q.items, 1, q.out?.id)
+  expect(saved?.items).toEqual([{ text: 'one', going: true }, { text: 'two' }])
+  // Anything that stands there counts as on its way.
+  expect(readQueues({ s: { at: 1, items: [{ text: 'x', going: 'yes' }, { text: 'y', going: false }] } }).s?.items).toEqual([{ text: 'x', going: true }, { text: 'y' }])
+  const again = new Queue()
+  again.restore(readQueues({ s: saved }).s ?? { at: 0, items: [] }, 'These waited.')
+  expect(again.items.map(i => i.unsure ?? false)).toEqual([true, false])
+  again.release()
+  expect(again.next()).toBeUndefined()
+  // Written once more it is still marked; Send now may take it, and once it is gone the next one goes.
+  expect(toSaved(again.items, 2)?.items[0]).toEqual({ text: 'one', going: true })
+  expect(again.take(again.items[0]?.id ?? '')?.text).toBe('one')
+  again.remove(again.items[0]?.id ?? '')
+  expect(again.next()?.text).toBe('two')
+})
+
 test('queue: closing says what would be lost and never the words', () => {
   expect(queueLosses([], false)).toEqual([])
   const q = filled('one', `key ${SECRET}`)
