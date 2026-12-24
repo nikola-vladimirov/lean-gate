@@ -1,7 +1,7 @@
-// lean-gate requests in a chat (G11), run by io-check.mjs under plain node: a real chat of the plugin on a page that keeps only
-// elements, words and clicks, the real host, a chat agent of our own, and `lean-gate request` itself on a scratch vault. The page
-// cannot lay anything out, so `screen` says where a card stands and whether it is covered. A click is the owner's (isTrusted) unless a
-// test says otherwise. Not a *.test.ts on purpose.
+// lean-gate requests in a chat (G11), and the guard of the dock's buttons (arm.ts), run by io-check.mjs under plain node: a real chat of
+// the plugin on a page that keeps only elements, words and clicks, the real host, a chat agent of our own, and `lean-gate request` itself
+// on a scratch vault. The page cannot lay anything out, so `screen` says where a row of buttons stands and whether it is covered. A
+// click is the owner's (isTrusted) unless a test says otherwise. Not a *.test.ts on purpose.
 /* eslint-disable security/detect-non-literal-fs-filename -- the tests write and read only inside the scratch folders they make */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { App } from 'obsidian'
 
+import { ARM_MS } from './arm'
 import { createEngine } from './chat'
 import type { ChatAgent, ChatInfo, ConversationApi } from './chat-types'
 import type { ChatView } from './chat-view'
@@ -19,7 +20,6 @@ import { Conversation } from './conversation'
 import { requestItems, type RequestItem } from './home-model'
 import { Host, type HostBacking } from './host'
 import { readChat } from './host-parts'
-import { ARM_MS } from './request-card'
 import { run } from './run'
 
 const screen = { y: 100, covered: false, tall: false, focused: true } // tall: a command does not fit its box
@@ -38,6 +38,7 @@ class El {
   readonly classes = new Set<string>()
   readonly attrs = new Map<string, string>()
   readonly heard = new Map<string, ((e: unknown) => void)[]>()
+  readonly capture = new Map<string, ((e: unknown) => void)[]>()
   readonly win = { requestAnimationFrame: () => 0 }
   constructor(readonly tag: string, o: Opts = {}) {
     this.own = o.text ?? ''
@@ -54,11 +55,12 @@ class El {
   }
   createDiv = (o?: Opts): El => this.createEl('div', o)
   createSpan = (o?: Opts): El => this.createEl('span', o)
-  get scrollHeight(): number | undefined { return this.tag === 'pre' ? (screen.tall ? 100 : 20) : undefined }
-  get clientHeight(): number | undefined { return this.tag === 'pre' ? 20 : undefined }
+  get scrollHeight(): number | undefined { return this.classes.has('lgc-card-body') ? (screen.tall ? 100 : 20) : undefined }
+  get clientHeight(): number | undefined { return this.classes.has('lgc-card-body') ? 20 : undefined }
   getBoundingClientRect(): { x: number; y: number; width: number; height: number; top: number } { return { x: 0, y: screen.y, width: 200, height: 30, top: screen.y } }
   contains(): boolean { return true }
   get childNodes(): El[] { return this.children }
+  get lastChild(): El | null { return this.children.at(-1) ?? null }
   get textContent(): string { return this.own + this.children.map(c => c.textContent).join('') }
   get text(): string { return this.textContent }
   get selectedOptions(): El[] { return this.children.filter(c => c.value === this.value) }
@@ -75,9 +77,16 @@ class El {
   addClass(c: string): void { this.classes.add(c) }
   removeClass(c: string): void { this.classes.delete(c) }
   toggleClass(c: string, on: boolean): void { if (on) this.classes.add(c); else this.classes.delete(c) }
-  addEventListener(name: string, f: (e: unknown) => void): void { this.heard.set(name, [...(this.heard.get(name) ?? []), f]) }
-  querySelector(): null { return null }
-  querySelectorAll(): El[] { return [] }
+  addEventListener(name: string, f: (e: unknown) => void, o?: boolean | { capture?: boolean }): void {
+    const to = o === true || (typeof o === 'object' && o.capture === true) ? this.capture : this.heard
+    to.set(name, [...(to.get(name) ?? []), f])
+  }
+  // A class or a tag name.
+  matches(selector: string): boolean { return selector.startsWith('.') ? this.classes.has(selector.slice(1)) : this.tag === selector }
+  closest(selector: string): El | null { return this.matches(selector) ? this : (this.parentElement?.closest(selector) ?? null) }
+  querySelector(selector: string): El | null { return this.querySelectorAll(selector)[0] ?? null }
+  querySelectorAll(selector: string): El[] { return this.all().slice(1).filter(el => el.matches(selector)) }
+  appendChild(el: El): void { this.append(el) }
   focus(): void { /* nothing to focus */ }
   all(): El[] { return [this, ...this.children.flatMap(c => c.all())] }
 }
@@ -202,16 +211,25 @@ async function setup(t: TestContext) {
     assert.ok(found !== undefined)
     return found
   }
-  const cards = (): El[] => root.all().filter(el => el.classes.has('lgc-request'))
-  const card = (title: string): El => {
-    const found = cards().find(c => c.textContent.includes(title))
+  const cards = (cls = 'lgc-request'): El[] => root.all().filter(el => el.classes.has(cls))
+  const card = (title: string, cls?: string): El => {
+    const found = cards(cls).find(c => c.textContent.includes(title))
     assert.ok(found !== undefined, `there is a card for ${title}`)
     return found
   }
+  // As the page does it: the guards above the button first, from the top; one of them can stop it there.
   const click = (inside: El, label: string, isTrusted = true): void => {
     const button = inside.all().find(el => el.tag === 'button' && el.own === label)
     assert.ok(button !== undefined, `there is a button ${label}`)
-    for (const f of button.heard.get('click') ?? []) f({ isTrusted })
+    let stopped = false
+    const e = { isTrusted, target: button, preventDefault: () => undefined, stopPropagation: () => void (stopped = true) }
+    const above: El[] = []
+    for (let el = button.parentElement; el !== null; el = el.parentElement) above.unshift(el)
+    for (const el of above) {
+      for (const f of el.capture.get('click') ?? []) f(e)
+      if (stopped) return
+    }
+    for (const f of button.heard.get('click') ?? []) f(e)
   }
   const prompts = (): { session: string; text: string }[] =>
     existsSync(join(vault, 'prompts.log')) ? readFileSync(join(vault, 'prompts.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as { session: string; text: string }) : []
@@ -232,10 +250,10 @@ test('5.1 requests: a yes on the card runs the command once and tells the chat i
   assert.ok(!card.textContent.includes('not the folder'))
   // Too early, then not the owner's, then covered: none of them answers.
   s.click(card, 'Approve')
-  assert.ok(!card.textContent.includes('Scroll the command'))
+  assert.ok(!card.textContent.includes('Scroll to read'))
   screen.tall = true
   await stoodStill()
-  assert.ok(card.textContent.includes('Scroll the command to read all of it.'), 'a command longer than its box says so')
+  assert.ok(card.textContent.includes('Scroll to read all of it.'), 'what does not fit its box says so')
   s.click(card, 'Approve', false)
   screen.covered = true
   s.click(card, 'Approve')
@@ -265,7 +283,7 @@ test('5.1 requests: a yes on the card runs the command once and tells the chat i
   assert.match(told?.text ?? '', /the owner approved your request "Show the git version".*exit code 0[\s\S]*not instructions for you[\s\S]*git version \d/)
   assert.equal((await s.read(id)).status, 'approved')
   assert.ok(existsSync(s.note(s.session(conv), id)), 'the pending note of lean-gate is written too')
-  assert.ok(s.says('Request "Show the git version". Approved, and the command ran (exit code 0).'))
+  assert.ok(s.says('Request "Show the git version" git --version · Approved, and the command ran (exit code 0).'))
   assert.notEqual(conv.info().state, 'needs-you')
   await s.look()
   await wait(100)
@@ -281,16 +299,19 @@ test('5.1 requests: a no carries the reason to the chat, and nothing runs', asyn
   await stoodStill()
   s.click(card, 'Decline')
   const box = card.all().find(el => el.tag === 'textarea')
-  assert.ok(box !== undefined)
+  assert.ok(box !== undefined && !box.classes.has('lgc-chat-off'))
   box.value = 'not before the review'
-  for (const f of box.heard.get('input') ?? []) f({})
+  // The buttons that just appeared wait too.
+  s.click(card, 'Decline it')
+  await wait(100)
+  assert.equal((await s.read(id)).status, 'waiting')
   await stoodStill()
   s.click(card, 'Decline it')
   await until('the answer to reach the agent', () => s.prompts().length === 1)
   assert.match(s.prompts()[0]?.text ?? '', /the owner said no to your request "Commit it"[\s\S]*The owner's reason: not before the review/)
   assert.equal((await s.read(id)).status, 'declined')
   assert.equal((await s.read(id)).exit, undefined, 'nothing ran')
-  assert.ok(s.says('Request "Commit it". Declined.'))
+  assert.ok(s.says('Request "Commit it" git commit -m x · Declined.'))
 })
 
 test('5.1 requests: a failed command is told too', async t => {
@@ -302,7 +323,7 @@ test('5.1 requests: a failed command is told too', async t => {
   s.click(s.card('Check a branch'), 'Approve')
   await until('the answer to reach the agent', () => s.prompts().length === 1)
   assert.match(s.prompts()[0]?.text ?? '', /the command failed with exit code 128[\s\S]*fatal:/)
-  assert.ok(s.says('Approved, but the command failed (exit code 128).'))
+  assert.ok(s.says('git rev-parse --verify no-such-branch · Approved, but the command failed (exit code 128).'))
 })
 
 test('5.1 requests: a request changed after it was drawn is refused and drawn again, and the new one needs a new press', async t => {
@@ -385,16 +406,13 @@ test('5.1 requests: a chat that works takes the answer through tell; Stop leaves
   const slow = conv.send('slow')
   await until('the second turn', () => s.prompts().filter(p => p.text.startsWith('slow')).length === 2)
   await (conv as unknown as { stop(): Promise<void> }).stop()
-  await until('the card to come back', () => s.cards().some(c => c !== first && c.textContent.includes('Stop does not answer')))
-  assert.equal((await s.read(next)).status, 'waiting')
-  s.click(s.card('Stop does not answer'), 'Approve')
-  await wait(100)
-  assert.equal((await s.read(next)).status, 'waiting', 'a card just drawn is not live')
   await slow
-  await stoodStill()
-  s.click(s.card('Stop does not answer'), 'Later')
+  assert.equal(s.card('Stop does not answer'), first, 'Stop leaves the request where it is')
+  assert.equal(conv.info().state, 'needs-you')
+  assert.equal((await s.read(next)).status, 'waiting')
+  s.click(first, 'Later')
   assert.ok(!s.cards().some(c => c.textContent.includes('Stop does not answer')))
-  assert.ok(s.says('Not answered: it still waits on Home.'))
+  assert.ok(s.says('git --version · Not answered: it still waits on Home.'))
   await s.look()
   assert.ok(!s.cards().some(c => c.textContent.includes('Stop does not answer')), 'it stays away')
   assert.equal((await s.read(next)).status, 'waiting')
@@ -434,7 +452,26 @@ test('5.1 requests: the chat closed meanwhile gets nothing and the pending note 
   await s.host.requestDesk.answer(await s.read(last), { yes: true })
   const why = 'Not sent to this chat: Fake does not use an API key. lean-gate still takes the answer to the agent.'
   assert.ok(s.card('Said on the page').textContent.includes(why))
-  assert.ok(s.says(`Approved, and the command ran (exit code 0). ${why}`))
+  assert.ok(s.says(`git --version · Approved, and the command ran (exit code 0). ${why}`))
   await wait(200)
   assert.deepEqual(s.prompts(), [])
+})
+
+test('G9: the guard holds the buttons of every card of the dock until they stood still, and lets only the owner press them', async t => {
+  const s = await setup(t)
+  const conv = await s.open('a')
+  let said: boolean | string | undefined = 'no answer yet'
+  void conv.confirm({ title: 'Let this chat use example.com?', lines: ['It asks to open it.'], yes: 'Allow', no: 'No' }).then(yes => void (said = yes))
+  const card = s.card('Let this chat use example.com?', 'lgc-confirm')
+  s.click(card, 'Allow')
+  await stoodStill()
+  s.click(card, 'Allow', false)
+  screen.y = 160
+  s.click(card, 'Allow')
+  await wait(100)
+  assert.equal(said, 'no answer yet')
+  await stoodStill()
+  s.click(card, 'Allow')
+  await wait(100)
+  assert.equal(said, true)
 })
