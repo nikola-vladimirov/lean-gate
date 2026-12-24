@@ -60,15 +60,16 @@ export function lasted(ms: number): string {
 // How long it has run, or ran.
 export const timeOf = (i: WorkItem, now: number): string => lasted((i.ended ?? now) - i.started)
 
-// The strip closed: how many and the first of them, and apart its time, which is not read out as it ticks.
-export function headline(items: readonly WorkItem[], now: number): { what: string; time: string } {
+// The strip closed: how many, the first one's title (the only part a narrow pane cuts), and apart its time, which is not read out as it
+// ticks.
+export function headline(items: readonly WorkItem[], now: number): { count: string; title: string; time: string } {
   const going = items.filter(isGoing)
   const bad = items.filter(i => i.state === 'failed' || i.cut === true)
   const lead = going.length > 0 ? going : bad.length > 0 ? bad : items
   const first = lead[0]
-  if (first === undefined) return { what: '', time: '' }
+  if (first === undefined) return { count: '', title: '', time: '' }
   const word = going.length > 0 ? 'running' : bad.length === 0 ? 'finished' : bad.every(i => i.cut === true) ? 'cut off' : 'failed'
-  return { what: `${lead.length} ${word}: ${first.title}`, time: timeOf(first, now) }
+  return { count: `${lead.length} ${word}: `, title: first.title, time: timeOf(first, now) }
 }
 
 // The output file the adapter named for a background command: only that task's own .output file is ever read.

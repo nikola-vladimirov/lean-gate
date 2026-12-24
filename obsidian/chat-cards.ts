@@ -6,7 +6,7 @@ import { setIcon } from 'obsidian'
 import { visible } from './chat-map'
 import type { Answers, ChatEvent, ConfirmSpec, FileChange, PlanEntry, QuestionField } from './chat-types'
 import { MAX_CHANGE_CHARS, lineDiff, sizeOf, type DiffRow } from './diff'
-import { askedParts, askedWords } from './dock'
+import { askedParts, askedWords, sayMore } from './dock'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
 
@@ -28,8 +28,16 @@ function card(parent: HTMLElement, cls: string, label: string): HTMLElement {
 }
 
 // A long command or diff scrolls in here, so the buttons under it stay in sight; the keyboard scrolls it too.
-function scroller(el: HTMLElement): HTMLElement {
-  return el.createDiv({ cls: 'lgc-card-body', attr: { tabindex: 0, role: 'group', 'aria-label': 'What is asked' } })
+function scroller(el: HTMLElement, into: HTMLElement = el): { body: HTMLElement; leave: () => void } {
+  const body = into.createDiv({ cls: 'lgc-card-body', attr: { tabindex: 0, role: 'group', 'aria-label': 'What is asked' } })
+  const end = sayMore(body, into.createDiv({ cls: 'lean-gate-muted lgc-card-more' }))
+  return {
+    body,
+    leave: () => {
+      end()
+      el.remove()
+    },
+  }
 }
 
 // ---- Allow or Deny
@@ -49,7 +57,7 @@ export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into
   const el = card(parent, 'lgc-ask', 'The agent asks for permission')
   const heading = HEADINGS[e.toolKind ?? ''] ?? 'Allow this?'
   el.createDiv({ cls: 'lgc-card-title', text: heading })
-  const body = scroller(el)
+  const { body, leave } = scroller(el)
   const { what, more } = askedParts(e.toolKind, e.title, e.detail)
   body.createDiv({ cls: e.toolKind === 'execute' ? 'lgc-card-what is-command' : 'lgc-card-what', text: visible(what) })
   if (more !== undefined) {
@@ -67,13 +75,13 @@ export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into
     // Only "yes, this once" is the main button: a refusal and an "always" stay plain.
     if (kind === 'allow_once') b.addClass('mod-cta')
     b.addEventListener('click', () => {
-      el.remove()
+      leave()
       choose(optionId, optionId === undefined ? 'Denied.' : `You chose: ${label}`)
     })
   }
   for (const o of e.options) button(o.name, o.kind, o.id)
   if (!e.options.some(o => o.kind.startsWith('reject'))) button('Deny', 'reject_once', undefined)
-  return { el, close: () => el.remove(), asked: askedWords(heading, visible(e.title)) }
+  return { el, close: leave, asked: askedWords(heading, visible(e.title)) }
 }
 
 // ---- Questions
@@ -151,7 +159,7 @@ function summary(fields: readonly QuestionField[], answers: Answers): string {
 export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: string, answer: (answers: Answers | undefined, said: string) => void): Card {
   const el = card(parent, 'lgc-question', 'The agent asks a question')
   const form = el.createEl('form', { cls: 'lgc-form' })
-  const body = scroller(form)
+  const { body, leave } = scroller(el, form)
   body.createDiv({ cls: 'lgc-card-title', text: e.message })
   const readers = e.fields.map((f, i) => field(form, body, f, `${name}-${i}`))
   const note = form.createDiv({ cls: 'lgc-card-note', attr: { role: 'alert' } })
@@ -174,14 +182,14 @@ export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: strin
       at?.focus()
       return
     }
-    el.remove()
+    leave()
     answer(answers, readers.length === 0 ? 'Accepted.' : summary(e.fields, answers))
   })
   skip.addEventListener('click', () => {
-    el.remove()
+    leave()
     answer(undefined, 'Skipped.')
   })
-  return { el, close: () => el.remove(), asked: askedWords(visible(e.message)) }
+  return { el, close: leave, asked: askedWords(visible(e.message)) }
 }
 
 // ---- The confirm card (the plugin's own yes or no: a new site, a side session)
@@ -189,7 +197,7 @@ export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: strin
 export function confirmCard(parent: HTMLElement, o: ConfirmSpec, answer: (yes: boolean, said: string) => void): Card {
   const el = card(parent, 'lgc-confirm', o.title)
   el.createDiv({ cls: 'lgc-card-title', text: visible(o.title) })
-  const body = scroller(el)
+  const { body, leave } = scroller(el)
   // The lines can come from an agent (a command, a prompt): what would hide in them or turn them around is spelled out.
   for (const line of o.lines) body.createDiv({ cls: 'lgc-card-line', text: visible(line) })
   const actions = el.createDiv({ cls: 'lean-gate-actions' })
@@ -197,13 +205,13 @@ export function confirmCard(parent: HTMLElement, o: ConfirmSpec, answer: (yes: b
     const b = actions.createEl('button', { text: label })
     if (yes) b.addClass('mod-cta')
     b.addEventListener('click', () => {
-      el.remove()
+      leave()
       answer(yes, `You chose: ${label}`)
     })
   }
   button(o.yes, true)
   button(o.no ?? 'Cancel', false)
-  return { el, close: () => el.remove(), asked: askedWords(...[o.title, ...o.lines].map(visible)) }
+  return { el, close: leave, asked: askedWords(...[o.title, ...o.lines].map(visible)) }
 }
 
 // ---- The task list: one card above the conversation, updated in place

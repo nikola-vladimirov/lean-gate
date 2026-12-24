@@ -6,7 +6,7 @@ import { runProblem } from '../core/request'
 import { secretKind } from '../core/rules'
 import type { Card } from './chat-cards'
 import { HIDDEN } from './chat-map'
-import { askedWords } from './dock'
+import { askedWords, sayMore } from './dock'
 import { approveArgs, commandLine, declineArgs, type RequestItem } from './home-model'
 import { clip, oneLine } from './lean'
 import type { Result } from './run'
@@ -16,8 +16,6 @@ import { samePath } from './settings-model'
 const RUN_MS = 30 * 60_000
 // The result stays on its card this long; its line stays in the chat.
 const STAY_MS = 12_000
-// How often a card looks whether all of it is in sight.
-const FIT_MS = 500
 const REASON_CHARS = 500
 const TITLE_CHARS = 80
 
@@ -165,7 +163,7 @@ interface Shown {
   phase: 'open' | 'running' | 'over'
   pressed: boolean // this card's own answer is on its way
   done: Done
-  fitting: number
+  endMore: () => void // ends the looking for the line under the body
   going: number
 }
 
@@ -206,18 +204,18 @@ export class RequestCards {
       title: el.createDiv({ cls: 'lgc-card-title' }),
       warn: el.createDiv({ cls: 'lgc-request-warn' }),
       body: el.createDiv({ cls: 'lgc-card-body', attr: { tabindex: 0, role: 'group', 'aria-label': 'What is asked' } }),
-      more: el.createDiv({ cls: 'lean-gate-muted lgc-request-more' }),
+      more: el.createDiv({ cls: 'lean-gate-muted lgc-card-more' }),
       why: el.createEl('textarea', { cls: 'lgc-q-text lgc-chat-off', attr: { rows: 2, placeholder: 'Why (optional)', 'aria-label': 'Why you decline (optional)' } }),
       status: el.createDiv({ cls: 'lgc-request-status', attr: { 'aria-live': 'polite' } }),
       actions: el.createDiv({ cls: 'lean-gate-actions' }),
       phase: 'open',
       pressed: false,
       done: () => undefined,
-      fitting: 0,
+      endMore: () => undefined,
       going: 0,
     }
     this.cards.set(r.id, c)
-    c.fitting = window.setInterval(() => this.fit(c), FIT_MS)
+    c.endMore = sayMore(c.body, c.more)
     this.open(c, '')
   }
 
@@ -268,12 +266,6 @@ export class RequestCards {
       if (c.phase === 'open') press()
     })
     return b
-  }
-
-  // What is asked is never cut in silence: a scroll bar alone is easy to miss.
-  private fit(c: Shown): void {
-    const said = c.body.scrollHeight > c.body.clientHeight + 1 ? 'Scroll to read all of it.' : ''
-    if (c.more.textContent !== said) c.more.setText(said)
   }
 
   private update(c: Shown, r: RequestItem, why: string | undefined): void {
@@ -359,7 +351,7 @@ export class RequestCards {
   }
 
   private remove(c: Shown): void {
-    window.clearInterval(c.fitting)
+    c.endMore()
     window.clearTimeout(c.going)
     c.el.remove()
     if (this.cards.get(c.r.id) === c) this.cards.delete(c.r.id)

@@ -181,11 +181,11 @@ test('G7: the closed strip says how many run and the first of them, else what fa
   const work = new ChatWork()
   work.fact({ id: 'a', what: 'process', title: 'npm run dev', state: 'running', background: true }, 0)
   work.fact({ id: 'b', what: 'agent', title: 'review', state: 'running' }, 1000)
-  expect(headline(work.strip(180_000), 180_000)).toEqual({ what: '2 running: npm run dev', time: '3 min' })
+  expect(headline(work.strip(180_000), 180_000)).toEqual({ count: '2 running: ', title: 'npm run dev', time: '3 min' })
   work.fact({ id: 'a', state: 'done' }, 180_000)
   work.fact({ id: 'b', state: 'failed' }, 181_000)
-  expect(headline(work.strip(181_000), 181_000)).toEqual({ what: '1 failed: review', time: '3 min' })
-  expect(headline([], 0)).toEqual({ what: '', time: '' })
+  expect(headline(work.strip(181_000), 181_000)).toEqual({ count: '1 failed: ', title: 'review', time: '3 min' })
+  expect(headline([], 0)).toEqual({ count: '', title: '', time: '' })
 })
 
 test('G7: only a task\'s own output file is read', () => {

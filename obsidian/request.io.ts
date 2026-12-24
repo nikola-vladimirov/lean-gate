@@ -254,6 +254,9 @@ test('5.1 requests: a yes on the card runs the command once and tells the chat i
   screen.tall = true
   await stoodStill()
   assert.ok(card.textContent.includes('Scroll to read all of it.'), 'what does not fit its box says so')
+  screen.tall = false
+  await stoodStill()
+  assert.ok(!card.textContent.includes('Scroll to read'), 'and stops saying so once it fits')
   s.click(card, 'Approve', false)
   screen.covered = true
   s.click(card, 'Approve')

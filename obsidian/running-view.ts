@@ -62,6 +62,8 @@ export class RunningStrip {
   private root: HTMLDetailsElement | undefined
   private summary: HTMLElement = createEl('summary')
   private line: HTMLElement = createSpan()
+  private count: HTMLElement = createSpan()
+  private first: HTMLElement = createSpan()
   private age: HTMLElement = createSpan()
   private list: HTMLElement = createEl('ul')
   private readonly rows = new Map<string, RowEls>()
@@ -98,7 +100,9 @@ export class RunningStrip {
     if (this.root === undefined) this.build()
     const now = Date.now()
     const head = headline(items, now)
-    set(this.line, head.what)
+    set(this.count, head.count)
+    set(this.first, head.title)
+    this.line.title = head.count + head.title // all of it on hover: the title is cut in a narrow pane
     set(this.age, `, ${head.time}`)
     const keep = new Set(items.map(i => i.id))
     for (const [id, row] of this.rows) {
@@ -123,8 +127,11 @@ export class RunningStrip {
   private build(): void {
     const root = this.slot.createEl('details', { cls: 'lgc-run' })
     this.summary = root.createEl('summary')
-    this.line = this.summary.createSpan({ cls: 'lgc-run-line', attr: { 'aria-live': 'polite' } })
-    this.age = this.summary.createSpan({ cls: 'lgc-run-age' })
+    const words = this.summary.createSpan({ cls: 'lgc-run-words' })
+    this.line = words.createSpan({ cls: 'lgc-run-line', attr: { 'aria-live': 'polite' } })
+    this.count = this.line.createSpan({ cls: 'lgc-run-count' })
+    this.first = this.line.createSpan({ cls: 'lgc-run-first' })
+    this.age = words.createSpan({ cls: 'lgc-run-age' })
     this.list = root.createEl('ul', { cls: 'lgc-run-list', attr: { 'aria-label': 'What this chat started' } })
     this.root = root
   }

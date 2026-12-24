@@ -44,7 +44,6 @@
 }
 
 .lgc-request-warn:empty,
-.lgc-request-more:empty,
 .lgc-request-status:empty,
 .lgc-request > .lean-gate-actions:empty {
   display: none;
