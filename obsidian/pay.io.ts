@@ -400,6 +400,15 @@ test('quitting Obsidian stops the chats, then saves, and Obsidian waits for the 
   assert.equal(did.at(-1), 'off quit')
 })
 
+test('a link to a chat of a closed pane says that the question about closing it comes first', async () => {
+  const { settings, data } = readChat({}, '')
+  const host = new Host({ app: { workspace: { on: () => ({}), offref: () => undefined } }, chatSettings: settings, chatData: data } as unknown as HostBacking)
+  const show = (key: string): Promise<void> => (host as unknown as { showChat(key: string): Promise<void> }).showChat(key)
+  void host.keepRunning({ items: [{ conv: { key: 'k' } }] } as unknown as Parameters<Host['keepRunning']>[0], 1)
+  await assert.rejects(show('k'), /question about closing it/)
+  await show('gone')
+})
+
 test('pay: a yes in the window about paying starts nothing once the plugin has gone', async () => {
   const starts: string[] = []
   const { settings, data } = readChat({ defaultPool: 'api' }, '')

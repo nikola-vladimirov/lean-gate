@@ -788,7 +788,10 @@ export class Host implements PaneHost {
 
   private async showChat(key: string): Promise<void> {
     const pane = this.panes.find(p => p.chats.get(key) !== undefined)
-    if (pane === undefined) return
+    if (pane === undefined) {
+      if ([...this.held].some(h => h.items.some(i => i.conv.key === key))) throw new Error('The pane of this chat was closed. Answer the question about closing it first.')
+      return
+    }
     await this.b.app.workspace.revealLeaf(pane.leaf)
     pane.chats.show(key)
   }
