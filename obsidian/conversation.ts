@@ -15,7 +15,7 @@ import ponytailSkill from '../skills/ponytail/SKILL.md'
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
 import { CodeBlocks } from './code-view'
-import { askedWords, countWords, keptLine } from './dock'
+import { countWords, keptLine } from './dock'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
 import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
@@ -499,20 +499,19 @@ export class Conversation implements ConversationApi {
 
   // ---- Cards that wait for the owner
 
-  // The card is pinned above the input, oldest on top, until it is answered; a line stays in the conversation where it was asked. The
-  // returned function is for an answered card: the card goes, and the line says what became of it. Nothing here takes the focus.
+  // The card is pinned above the input, oldest on top, until it is answered. The returned function takes it off the count; the card
+  // removes itself once it is done with (a request stays a moment to show how it ended). A card with `asked` leaves a line where it was
+  // asked, saying what became of it; a request writes its own lines (G11). Nothing here takes the focus.
   private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string) => void {
     if (card.el.parentElement !== this.needEl) this.needEl.appendChild(card.el)
-    const asked = card.asked ?? askedWords(card.el.querySelector('.lgc-card-title')?.textContent ?? card.el.getAttribute('aria-label') ?? 'A request')
-    const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
+    const kept = card.asked === undefined ? undefined : { asked: card.asked, line: this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' }) }
     let open = true
-    const done = (said = card.el.querySelector('.lgc-card-said')?.textContent ?? ''): void => {
+    const done = (said = ''): void => {
       if (!open) return
       open = false
       this.waiting.delete(id)
       this.askedAt.delete(id)
-      line.setText(keptLine(asked, said))
-      card.el.remove()
+      kept?.line.setText(keptLine(kept.asked, said))
       this.needEl.scrollTop = 0 // the oldest that is left, from its top
       this.countEl.setText(countWords(this.waiting.size))
       this.report()
@@ -525,7 +524,7 @@ export class Conversation implements ConversationApi {
     })
     this.askedAt.set(id, Date.now())
     this.countEl.setText(countWords(this.waiting.size))
-    this.newsEl.setText(`Waiting for you: ${asked}`)
+    this.newsEl.setText(`Waiting for you: ${card.asked ?? card.el.querySelector('.lgc-card-title')?.textContent ?? 'a request'}`)
     this.lastActivity = Date.now()
     this.report()
     // The dock takes room from the conversation: its last lines stay in sight.

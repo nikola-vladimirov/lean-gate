@@ -42,15 +42,20 @@
   font-weight: var(--font-semibold);
 }
 
-/* The last lines of the conversation stay in sight over a full dock. */
+/* The last lines of the conversation stay in sight over a full dock; fewer while a card waits, so what it asks can be read. */
 .lgc-chat:has(> .lgc-dock > :not(:empty)) > .lgc-chat-list {
   min-height: 4.5em;
 }
 
-/* Cards: oldest on top. The first is as tall as the room lets it, whatever waits behind it; the others are kept short. */
+.lgc-chat:has(> .lgc-dock > .lgc-dock-need > .lgc-card) > .lgc-chat-list {
+  flex-basis: 2.2em;
+  min-height: 2.2em;
+}
+
+/* Cards: oldest on top, each as tall as it needs up to the room there is; more than that scrolls under them. */
 .lgc-dock-need > .lgc-card {
   flex: none;
-  max-height: 16em;
+  max-height: 100%;
   overflow: auto;
   gap: 4px;
   padding: 6px 8px;
@@ -59,16 +64,27 @@
   animation: lgc-arrive 0.2s ease-out;
 }
 
-.lgc-dock-need > .lgc-card:first-child {
-  max-height: 100%;
+/* A card that shows how it ended (a request) goes below the ones that still wait. */
+.lgc-dock-need > .lgc-card.is-closed {
+  order: 1;
 }
 
-/* In a pane too small for the whole card, the card scrolls and its buttons stay at its foot. */
-.lgc-dock-need > .lgc-card .lean-gate-actions {
+/* In a pane too small for the whole card, the card scrolls and the buttons at its foot stay in sight. They sit side by side, so they
+   leave room for what they answer: a short one keeps its width, a long one wraps (an agent can quote a whole command in one), and a
+   longer one still scrolls in their row instead of covering the card. */
+.lgc-dock-need > .lgc-card > .lean-gate-actions:last-child,
+.lgc-dock-need > .lgc-question > .lgc-form > .lean-gate-actions {
   position: sticky;
   bottom: -6px;
-  margin: 0 0 -6px;
-  padding: 2px 0 6px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(3.5em, auto);
+  justify-content: start;
+  align-items: start;
+  max-height: 8em;
+  overflow-y: auto;
+  margin: 0 -3px -6px;
+  padding: 3px 3px 6px;
   background: var(--background-primary);
 }
 
@@ -97,12 +113,13 @@
   }
 }
 
-/* A tall card scrolls in its body; its title and buttons stay where they are. */
+/* A tall card scrolls in its body (a request in its words); its title and buttons stay where they are. */
 .lgc-card > * {
   flex: none;
 }
 
-.lgc-card > .lgc-form,
+.lgc-question > .lgc-form,
+.lgc-card > .lgc-request-words,
 .lgc-card-body {
   display: flex;
   flex-direction: column;
@@ -110,12 +127,17 @@
   min-height: 2.6em;
 }
 
-.lgc-card-body {
-  gap: 6px;
+.lgc-card-body,
+.lgc-card > .lgc-request-words {
   overflow: auto;
 }
 
-.lgc-card-body > * {
+.lgc-card-body {
+  gap: 6px;
+}
+
+.lgc-card-body > *,
+.lgc-request-words > * {
   flex: none;
 }
 
@@ -133,7 +155,8 @@
 .lgc-card .lgc-card-what,
 .lgc-card .lgc-card-plan,
 .lgc-card .lgc-chat-detail,
-.lgc-card .lgc-diff-body {
+.lgc-card .lgc-diff-body,
+.lgc-card .lgc-diff-whole {
   max-height: none;
 }
 
