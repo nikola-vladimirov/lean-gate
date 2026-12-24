@@ -151,15 +151,13 @@ function obsidianRows(into: HTMLElement, view: HomeView): void {
   if (said.text === '') return
   muted(into, said.text)
   if (!said.reload) return
-  button(
-    actions(into),
-    'Reload Obsidian',
-    async () => {
-      await plugin.flush()
-      ;(plugin.app as unknown as { commands: { executeCommandById(id: string): void } }).commands.executeCommandById('app:reload')
-    },
-    { key: 'obsidian:reload' },
-  )
+  button(actions(into), 'Reload Obsidian', () => reload(plugin), { key: 'obsidian:reload' })
+}
+
+// Saves what is waiting, then reloads Obsidian, for what counts only from a start.
+export async function reload(plugin: HomeView['plugin']): Promise<void> {
+  await plugin.flush()
+  ;(plugin.app as unknown as { commands: { executeCommandById(id: string): void } }).commands.executeCommandById('app:reload')
 }
 
 // One chat agent: its switch, and, while it is on, its command, arguments, pools, daily API limit and API key.
