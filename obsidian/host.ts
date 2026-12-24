@@ -176,7 +176,6 @@ export class Host implements PaneHost {
   private readonly sides = new Map<string, Side>() // side sessions by their conversation key
   private readonly notes = new Map<string, string[]>() // lines that wait for a chat's next prompt, by conversation key
   private readonly held = new Set<HeldChats>() // the chats of a closed pane, while the owner decides
-  private readonly watched = new Map<ChatView, () => void>() // how each pane's chats are no longer followed
   // What each chat started that runs or ran today (G7): the pane's strip and Home, Work read it.
   readonly running = new Running({ chats: () => this.openChats(), show: key => this.showChat(key) })
   private tools: ToolServer | undefined
@@ -730,13 +729,10 @@ export class Host implements PaneHost {
 
   addPane(pane: ChatView): void {
     this.panes.push(pane)
-    this.watched.set(pane, pane.chats.onChange(() => this.running.changed()))
     pane.report()
   }
 
   removePane(pane: ChatView): void {
-    this.watched.get(pane)?.()
-    this.watched.delete(pane)
     const at = this.panes.indexOf(pane)
     if (at >= 0) this.panes.splice(at, 1)
     const next = this.newestPane()

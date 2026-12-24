@@ -722,7 +722,10 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     const fresh = panes.filter(p => !this.followed.has(p.chats))
     for (const { chats } of fresh) {
       this.followed.add(chats)
-      this.register(chats.onChange(() => this.countSoon()))
+      this.register(chats.onChange(() => {
+        this.countSoon()
+        this.chatHost.running.changed() // the strips and Home's list read the side sessions from the chats
+      }))
     }
     if (fresh.length > 0 || panes.length !== this.chatPaneCount) this.countSoon()
     this.chatPaneCount = panes.length
