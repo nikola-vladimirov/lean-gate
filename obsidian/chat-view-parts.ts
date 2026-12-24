@@ -211,8 +211,9 @@ const startsBlock = (line: string): boolean =>
   fenceOpen(line) !== undefined || headingOf(line) !== undefined || isRule(line) || ITEM.test(line) || QUOTE.test(line)
 
 // Says line by line which lines open, fill and close a fence; parseMd and finishedUpTo both go by it. It keeps where the text of each
-// list item above begins, as a fence in a nested list is indented by more than three spaces.
-function fenceReader(): (line: string) => { mark: string; lang: string } | 'body' | 'close' | undefined {
+// list item above begins, as a fence in a nested list is indented by more than three spaces. strip: how far the block under an
+// opening line is indented, which is not part of its text.
+function fenceReader(): (line: string) => { lang: string; strip: number } | 'body' | 'close' | undefined {
   const columns: number[] = [] // deepest last
   let fence: { mark: string; base: number } | undefined
   let blank = false
@@ -232,11 +233,16 @@ function fenceReader(): (line: string) => { mark: string; lang: string } | 'body
     // A line that starts a block, or comes after a blank one, ends the items it is not indented under; another is their lazy next line.
     if ((columns.at(-1) ?? 0) > indent && (after || marker !== null || startsBlock(line))) while ((columns.at(-1) ?? 0) > indent) columns.pop()
     const base = columns.at(-1) ?? 0
-    const open = text.startsWith('`') || text.startsWith('~') ? fenceOpen(line, base) : undefined
-    if (open !== undefined) fence = { mark: open.mark, base }
-    // Deeper than that it is no item, but the text of one or an indented block.
-    else if (marker !== null && indent <= base + 3) columns.push(marker[0].length)
-    return open
+    // Deeper than base + 3 it is no item, but the text of one or an indented block.
+    const column = marker !== null && indent <= base + 3 ? marker[0].length : undefined
+    if (column !== undefined) columns.push(column)
+    // A fence begins its line, or is the first thing of a list item ("- ```sh"): the block under it is then indented as the item is.
+    const rest = column === undefined ? text : line.slice(column)
+    if (!rest.startsWith('`') && !rest.startsWith('~')) return undefined
+    const open = column === undefined ? fenceOpen(line, base) : fenceOpen(rest)
+    if (open === undefined) return undefined
+    fence = { mark: open.mark, base: column ?? base }
+    return { lang: open.lang, strip: column ?? indent }
   }
 }
 
@@ -267,11 +273,10 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
     if (typeof fence === 'object') {
       const body: string[] = []
       // As CommonMark says, what the fence itself is indented by (a block in a list) is not part of its text.
-      const indent = line.length - line.trimStart().length
       while (marks.at(++i) === 'body') {
         const l = lines.at(i) ?? ''
         let cut = 0
-        while (cut < indent && l.charAt(cut) === ' ') cut++
+        while (cut < fence.strip && l.charAt(cut) === ' ') cut++
         body.push(l.slice(cut))
       }
       const closed = marks.at(i) === 'close'
@@ -314,8 +319,9 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
         const m = ITEM.exec(l)
         const last = items.at(-1)
         // A fence line always ends the list, as it ends a paragraph: finishedUpTo relies on every fence line opening a fence.
+        if (opens(i)) break
         if (m !== null && /\d/.test(m[1] ?? '') === ordered) items.push([m[2] ?? ''])
-        else if (m === null && l.trim() !== '' && last !== undefined && !opens(i) && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim())
+        else if (m === null && l.trim() !== '' && last !== undefined && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim())
         else break
         i++
       }
