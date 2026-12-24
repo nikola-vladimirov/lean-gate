@@ -7,6 +7,8 @@ import { realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join, normalize, resolve } from 'path'
 import { envFor, importAgentClient } from './agents'
+import type { RequestItem } from './home-model'
+import { answerMessage, requestDesk, type RequestDesk, type RequestPlugin } from './request-card'
 import { cacheKey, getAnswer, putAnswer } from './answer-cache'
 import { readAppRecords } from './app-records'
 import type { Chat, ChatAgent, ChatEvent, ChatInfo, ConfirmSpec, ConversationApi, Conversations, Engine, Limits, McpServerSpec, OpenOptions, Pool, SessionRow, SideSessions, ToolServer, Turn, WorkStyle } from './chat-types'
@@ -120,8 +122,8 @@ export const ask = (app: App, spec: Ask): Promise<string | undefined> => new Pro
 // ---- The host
 
 // What the plugin gives the host: Obsidian, the chat's settings and data (read afresh at every use, so the settings tab's changes
-// count at once), the engine, a debounced save, the vault's folder on disk, and the pane that shows a view type.
-export interface HostBacking {
+// count at once), the engine, a debounced save, the vault's folder on disk, the pane that shows a view type, and lean-gate's requests.
+export interface HostBacking extends RequestPlugin {
   app: App
   chatSettings: ChatSettings
   chatData: ChatData
@@ -179,8 +181,11 @@ export class Host implements PaneHost {
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
   private readonly timer: NoteTimer
   private readonly quit: EventRef
+  // Approve and decline, one way for Home and for the chats (G11).
+  readonly requestDesk: RequestDesk
 
   constructor(private readonly b: HostBacking) {
+    this.requestDesk = requestDesk(b, (all, now) => this.tellChat(all, now))
     this.timer = new NoteTimer(b.chatSettings.noteDelaySec * 1000, path => this.noteContext(path))
     // Obsidian quits without unloading its plugins, but waits for this: a turn that is cut off still counts what it has cost.
     this.quit = b.app.workspace.on('quit', tasks => {
@@ -753,6 +758,30 @@ export class Host implements PaneHost {
 
   private conversationsOf(key: string): Conversations | undefined {
     return this.panes.find(p => p.chats.get(key) !== undefined)?.chats
+  }
+
+  // ---- lean-gate requests in the chats that filed them (G11)
+
+  // Given every request file read: each open chat draws and updates the cards of its own. Answers the keys of the chats that need you
+  // for those only.
+  showRequests(all: readonly RequestItem[]): Set<string> {
+    const only = new Set<string>()
+    for (const pane of this.panes) for (const i of pane.chats.list()) if (pane.chats.get(i.key)?.showRequests(all, this.requestDesk) === true) only.add(i.key)
+    return only
+  }
+
+  // The answer goes to the chat that filed the request as its next message. A chat that is not open gets nothing, and one that cannot
+  // take it now says why; lean-gate's own note takes the answer to the agent either way.
+  private tellChat(all: readonly RequestItem[], r: RequestItem): void {
+    for (const pane of this.panes) {
+      const info = pane.chats.list().find(i => r.session !== '' && i.sessionId === r.session)
+      const chat = info === undefined ? undefined : pane.chats.get(info.key)
+      if (info === undefined || chat === undefined) continue
+      const why = info.state === 'ended' ? 'the chat agent had stopped' : info.pool === 'api' ? this.apiAllowed(info.agentId).why : undefined
+      chat.showRequests(all, this.requestDesk, why === undefined ? undefined : { id: r.id, why })
+      if (why === undefined) void chat.tell(answerMessage(r)).catch(() => new Notice('lean-gate could not send the answer of a request to its chat. It still reaches the agent with its next message.'))
+      return
+    }
   }
 
   // Before a chat of `o` starts: a side session takes the asker's chat agent and mode.

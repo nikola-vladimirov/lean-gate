@@ -677,8 +677,11 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   }
 
   private async count(): Promise<void> {
-    const open = (await this.requests()).filter(r => r.status === 'waiting').length
-    const asking = this.chatPanes().flatMap(p => p.chats.list()).filter(c => c.state === 'needs-you').length
+    const requests = await this.requests()
+    // The chat that filed a request shows it above its input too (G11); a chat that needs you for those only is counted with them.
+    const shownInChats = this.chatHost.showRequests(requests)
+    const open = requests.filter(r => r.status === 'waiting').length
+    const asking = this.chatPanes().flatMap(p => p.chats.list()).filter(c => c.state === 'needs-you' && !shownInChats.has(c.key)).length
     this.waiting = open + asking
     this.ribbon?.querySelector('.lg-ribbon-badge')?.remove()
     if (this.waiting > 0) this.ribbon?.createSpan({ cls: 'lg-ribbon-badge', text: String(this.waiting) })
