@@ -575,7 +575,7 @@ class AcpChat implements Chat {
     if (this.closed) return
     this.closed = true
     this.withdrawAll()
-    // Only Windows ends the whole tree (killTree): elsewhere what the program started may go on.
+    // Only Windows ends the whole tree (killTree): elsewhere what left the program's process group may go on.
     this.emit({ kind: 'work-end', cut: !WIN })
     const proc = this.proc
     if (proc === undefined || this.exited) return
