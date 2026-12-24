@@ -7,6 +7,8 @@ import { realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { isAbsolute, join, normalize, resolve } from 'path'
 import { envFor, importAgentClient } from './agents'
+import type { RequestItem } from './home-model'
+import { answerMessage, requestDesk, type RequestDesk, type RequestPlugin } from './request-card'
 import { cacheKey, getAnswer, putAnswer } from './answer-cache'
 import { readAppRecords } from './app-records'
 import type { Chat, ChatAgent, ChatEvent, ChatInfo, ConfirmSpec, ConversationApi, Conversations, Engine, Limits, McpServerSpec, OpenOptions, Pool, SessionRow, SideSessions, ToolServer, Turn, WorkStyle } from './chat-types'
@@ -17,7 +19,9 @@ import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX
 import { claudeProgram, inFolder, oneLine } from './lean'
 import { addCost, capReached, hasPriced, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
+import { withQueue, type SavedQueue } from './queue'
 import { isFile } from './run'
+import { Running } from './running'
 import { mergeSessions, type AppRecord } from './sessions'
 import { workStyleNow } from './settings-io'
 
@@ -63,6 +67,7 @@ export interface Ask {
   lines: string[]
   input?: { label: string; value: string; secret?: boolean }
   yes: string
+  no?: string // the words of the way out, 'Cancel' when not given
   // A sentence when the field's text is not acceptable: the window stays open and shows it.
   check?: (value: string) => string | undefined
 }
@@ -101,7 +106,7 @@ class AskModal extends Modal {
     })
     const actions = contentEl.createDiv({ cls: 'lean-gate-actions' })
     actions.createEl('button', { text: spec.yes, cls: 'mod-cta' }).addEventListener('click', submit)
-    const cancel = actions.createEl('button', { text: 'Cancel' })
+    const cancel = actions.createEl('button', { text: spec.no ?? 'Cancel' })
     cancel.addEventListener('click', () => this.close())
     // A question without a field has its way out focused: a stray Enter never says yes.
     if (field === undefined) cancel.focus()
@@ -120,8 +125,8 @@ export const ask = (app: App, spec: Ask): Promise<string | undefined> => new Pro
 // ---- The host
 
 // What the plugin gives the host: Obsidian, the chat's settings and data (read afresh at every use, so the settings tab's changes
-// count at once), the engine, a debounced save, the vault's folder on disk, and the pane that shows a view type.
-export interface HostBacking {
+// count at once), the engine, a debounced save, the vault's folder on disk, the pane that shows a view type, and lean-gate's requests.
+export interface HostBacking extends RequestPlugin {
   app: App
   chatSettings: ChatSettings
   chatData: ChatData
@@ -172,15 +177,21 @@ export class Host implements PaneHost {
   private readonly sides = new Map<string, Side>() // side sessions by their conversation key
   private readonly notes = new Map<string, string[]>() // lines that wait for a chat's next prompt, by conversation key
   private readonly held = new Set<HeldChats>() // the chats of a closed pane, while the owner decides
+  // What each chat started that runs or ran today (G7): the pane's strip and Home, Work read it.
+  readonly running = new Running({ chats: () => this.openChats(), show: key => this.showChat(key) })
   private tools: ToolServer | undefined
   private ending = false
   private readonly limitListeners = new Set<(l: Limits) => void>()
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
+  private queueWritten: Promise<void> = Promise.resolve() // the last write of the saved queues
   private readonly timer: NoteTimer
   private readonly quit: EventRef
+  // Approve and decline, one way for Home and for the chats (G11).
+  readonly requestDesk: RequestDesk
 
   constructor(private readonly b: HostBacking) {
+    this.requestDesk = requestDesk(b, (all, now) => this.tellChat(all, now))
     this.timer = new NoteTimer(b.chatSettings.noteDelaySec * 1000, path => this.noteContext(path))
     // Obsidian quits without unloading its plugins, but waits for this: a turn that is cut off still counts what it has cost.
     this.quit = b.app.workspace.on('quit', tasks => {
@@ -570,7 +581,7 @@ export class Host implements PaneHost {
     this.b.persist()
   }
 
-  async confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean> {
+  async confirm(o: ConfirmSpec): Promise<boolean> {
     return (await ask(this.b.app, o)) !== undefined
   }
 
@@ -661,6 +672,21 @@ export class Host implements PaneHost {
       own.splice(0, own.length - MAX_OWN)
     }
     this.b.persist()
+  }
+
+  savedQueue(sessionId: string): SavedQueue | undefined {
+    return Object.entries(this.d.queues ?? {}).find(([id]) => id === sessionId)?.[1]
+  }
+
+  // At once, not after persist's moment: a reload must not lose a queued message, nor bring back one already handed over.
+  saveQueue(sessionId: string, queue: SavedQueue | undefined): Promise<void> {
+    const all = this.d.queues ?? {}
+    const next = withQueue(all, sessionId, queue)
+    if (next !== all) {
+      this.d.queues = next
+      this.queueWritten = this.b.flush()
+    }
+    return this.queueWritten
   }
 
   renameSession(id: string, title: string): void {
@@ -755,6 +781,45 @@ export class Host implements PaneHost {
     return this.panes.find(p => p.chats.get(key) !== undefined)?.chats
   }
 
+  // Every chat that is open: in the panes, and of a closed pane while the owner decides.
+  private openChats(): ChatInfo[] {
+    return [...this.panes.flatMap(p => p.chats.list()), ...[...this.held].flatMap(h => h.items.map(i => i.conv.info()))]
+  }
+
+  private async showChat(key: string): Promise<void> {
+    const pane = this.panes.find(p => p.chats.get(key) !== undefined)
+    if (pane === undefined) {
+      if ([...this.held].some(h => h.items.some(i => i.conv.key === key))) throw new Error('The pane of this chat was closed. Answer the question about closing it first.')
+      return
+    }
+    await this.b.app.workspace.revealLeaf(pane.leaf)
+    pane.chats.show(key)
+  }
+
+  // ---- lean-gate requests in the chats that filed them (G11)
+
+  // Given every request file read: each open chat draws and updates the cards of its own. Answers the keys of the chats that need you
+  // for those only.
+  showRequests(all: readonly RequestItem[]): Set<string> {
+    const only = new Set<string>()
+    for (const pane of this.panes) for (const i of pane.chats.list()) if (pane.chats.get(i.key)?.showRequests(all, this.requestDesk) === true) only.add(i.key)
+    return only
+  }
+
+  // The answer goes to the chat that filed the request as its next message. A chat that is not open gets nothing, and one that cannot
+  // take it now says why; lean-gate's own note takes the answer to the agent either way.
+  private tellChat(all: readonly RequestItem[], r: RequestItem): void {
+    for (const pane of this.panes) {
+      const info = pane.chats.list().find(i => r.session !== '' && i.sessionId === r.session)
+      const chat = info === undefined ? undefined : pane.chats.get(info.key)
+      if (info === undefined || chat === undefined) continue
+      const why = info.state === 'ended' ? 'the chat agent had stopped' : info.pool === 'api' ? this.apiAllowed(info.agentId).why : undefined
+      chat.showRequests(all, this.requestDesk, why === undefined ? undefined : { id: r.id, why })
+      if (why === undefined) void chat.tell(answerMessage(r)).catch(() => new Notice('lean-gate could not send the answer of a request to its chat. It still reaches the agent with its next message.'))
+      return
+    }
+  }
+
   // Before a chat of `o` starts: a side session takes the asker's chat agent and mode.
   opening(key: string, o: OpenOptions): void {
     if (o.parent === undefined) return
@@ -777,14 +842,20 @@ export class Host implements PaneHost {
     if (this.ending) throw new Error('lean-gate was switched off, so the chat did not start.')
   }
 
-  // The pane was closed while chats worked: they go on until the owner says. Anything but a yes brings the pane back with them.
-  async keepRunning(held: HeldChats, working: number): Promise<void> {
+  // The pane was closed while chats worked, ran something in the background or had queued messages that cannot be kept: they go on
+  // until the owner says. Anything but a yes brings the pane back with them.
+  async keepRunning(held: HeldChats, working: number, lost: string[] = []): Promise<void> {
     this.held.add(held)
-    const end = await this.confirm({
-      title: working === 1 ? 'End the chat that is working?' : `End ${working} working chats?`,
-      lines: ['You closed the chat pane. Cancel opens it again with the chats still running.'],
-      yes: working === 1 ? 'End it' : 'End them',
-    })
+    const runs = held.items.some(i => this.running.closing(i.conv.key).length > 0)
+    const end = await this.confirm(
+      lost.length === 0
+        ? {
+            title: working === 1 ? 'End the chat that is working?' : `End ${working} working chats?`,
+            lines: ['You closed the chat pane. Cancel opens it again with the chats still running.'],
+            yes: working === 1 ? 'End it' : 'End them',
+          }
+        : { title: runs ? 'Close the chats and stop what runs?' : 'Close the chats?', lines: ['You closed the chat pane. Ending its chats would lose:', ...lost], yes: runs ? 'Stop them and close' : 'Close anyway', no: 'Keep the chat open' },
+    )
     if (!this.held.delete(held)) return
     if (end) held.end()
     else await (await this.pane()).adopt(held)

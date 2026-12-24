@@ -66,92 +66,92 @@ Contents table below: open only the section you need.
   - 864-867: Workflow card in `AGENTS.md`
   - 868-878: Commands
 - 879-924: Jobs as folders (4.0)
-- 925-1031: The Obsidian plugin (5.0)
+- 925-1033: The Obsidian plugin (5.0)
   - 933-936: Install and build
   - 937-947: Obsidian's settings page
   - 948-951: How the command is started
-  - 952-987: Home
-  - 988-1003: Health
-  - 1004-1017: Load notes only
-  - 1018-1021: Commands and ribbon
-  - 1022-1031: What it reads
-- 1032-1161: Chat in Obsidian (5.0)
-  - 1036-1042: What it needs
-  - 1043-1057: Chat agents and pools
-  - 1058-1065: API keys and the daily limit
-  - 1066-1071: Price lines and limit bars
-  - 1072-1078: Saving tokens
-  - 1079-1086: The open note
-  - 1087-1093: The chat list
-  - 1094-1097: Many chats, two panes and popouts
-  - 1098-1121: In the chat itself
-  - 1122-1129: The chat's Obsidian tools
-  - 1130-1143: Chat settings
-  - 1144-1147: One rules file for the other agents
-  - 1148-1151: Health checks the adapter
-  - 1152-1157: What it does not do
-  - 1158-1161: Where its data is, and how it is tested
-- 1162-1173: What this does not stop
-- 1174-1235: Memory: three homes and layers
-  - 1176-1189: Homes and inboxes
-  - 1190-1209: Merging at session end and session start
-  - 1210-1219: Layered memory
-  - 1220-1235: Commands
-- 1236-1283: Tokens: session start, ledger and limits
-  - 1238-1243: What a fresh chat really costs
-  - 1244-1251: Session-start budget and the start card
-  - 1252-1259: The ledger and capped delegation output
-  - 1260-1267: Token-saving rules
-  - 1268-1273: AGENTS.md and MCP servers at start
-  - 1274-1283: Commands
-- 1284-1318: Text rules and end-of-turn rules
-  - 1286-1291: The text rules and banned phrases
-  - 1292-1299: Write-time prose rules
-  - 1300-1306: End-of-turn reply checks
-  - 1307-1318: Rule levels
-- 1319-1435: Releases
-  - 1321-1339: Recipes in `AGENTS.md`
-  - 1340-1363: The step library
-  - 1364-1379: The walk
-  - 1380-1396: Reviews and findings
-  - 1397-1410: Audits and checks
-  - 1411-1420: Release rules
-  - 1421-1435: Commands
-- 1436-1498: Settings repo, setup and other apps
-  - 1440-1449: The settings repo (D9)
-  - 1450-1469: First-run setup and tracker presets (D13)
-  - 1470-1473: Other agent apps (D49)
-  - 1474-1483: Settings views (D51)
-  - 1484-1498: Commands
-- 1499-1533: Project setup and the mandatory gate
-  - 1503-1515: Detect first (D14)
-  - 1516-1519: The mandatory gate (D8, D65 G4)
-  - 1520-1533: Commands
-- 1534-1573: Project templates (4.0)
-- 1574-1613: The project card (4.0)
-  - 1589-1592: Waiting on you (D45)
-  - 1593-1598: Setup questions (D46)
-  - 1599-1602: Two-read check (D47)
-  - 1603-1606: Shared folders on the card (D50)
-  - 1607-1613: Skill links and guards by type (D15, D16)
-- 1614-1666: Health and housekeeping (4.0)
-  - 1636-1642: Every Fix
-  - 1643-1650: Archives (D18)
-  - 1651-1654: The PATH and the launchers (D19)
-  - 1655-1658: Housekeeping (D18, Q6)
-  - 1659-1666: Commands
-- 1667-1730: WordPress standards updates (4.0)
-  - 1671-1688: The record
-  - 1689-1697: Where it shows
-  - 1698-1707: The nudge at session start (D14)
-  - 1708-1722: The update (D15, D16)
-  - 1723-1730: Commands
-- 1731-1854: Configuration
-  - 1792-1830: Trackers
-  - 1831-1854: Files
-- 1855-1906: CLI reference
-- 1907-1933: Hooks and helpers
-- 1934-1963: Skills and vendored tools
+  - 952-989: Home
+  - 990-1005: Health
+  - 1006-1019: Load notes only
+  - 1020-1023: Commands and ribbon
+  - 1024-1033: What it reads
+- 1034-1171: Chat in Obsidian (5.0)
+  - 1038-1044: What it needs
+  - 1045-1059: Chat agents and pools
+  - 1060-1067: API keys and the daily limit
+  - 1068-1073: Price lines and limit bars
+  - 1074-1080: Saving tokens
+  - 1081-1088: The open note
+  - 1089-1095: The chat list
+  - 1096-1099: Many chats, two panes and popouts
+  - 1100-1129: In the chat itself
+  - 1130-1139: The chat's Obsidian tools
+  - 1140-1153: Chat settings
+  - 1154-1157: One rules file for the other agents
+  - 1158-1161: Health checks the adapter
+  - 1162-1167: What it does not do
+  - 1168-1171: Where its data is, and how it is tested
+- 1172-1183: What this does not stop
+- 1184-1245: Memory: three homes and layers
+  - 1186-1199: Homes and inboxes
+  - 1200-1219: Merging at session end and session start
+  - 1220-1229: Layered memory
+  - 1230-1245: Commands
+- 1246-1293: Tokens: session start, ledger and limits
+  - 1248-1253: What a fresh chat really costs
+  - 1254-1261: Session-start budget and the start card
+  - 1262-1269: The ledger and capped delegation output
+  - 1270-1277: Token-saving rules
+  - 1278-1283: AGENTS.md and MCP servers at start
+  - 1284-1293: Commands
+- 1294-1328: Text rules and end-of-turn rules
+  - 1296-1301: The text rules and banned phrases
+  - 1302-1309: Write-time prose rules
+  - 1310-1316: End-of-turn reply checks
+  - 1317-1328: Rule levels
+- 1329-1445: Releases
+  - 1331-1349: Recipes in `AGENTS.md`
+  - 1350-1373: The step library
+  - 1374-1389: The walk
+  - 1390-1406: Reviews and findings
+  - 1407-1420: Audits and checks
+  - 1421-1430: Release rules
+  - 1431-1445: Commands
+- 1446-1508: Settings repo, setup and other apps
+  - 1450-1459: The settings repo (D9)
+  - 1460-1479: First-run setup and tracker presets (D13)
+  - 1480-1483: Other agent apps (D49)
+  - 1484-1493: Settings views (D51)
+  - 1494-1508: Commands
+- 1509-1543: Project setup and the mandatory gate
+  - 1513-1525: Detect first (D14)
+  - 1526-1529: The mandatory gate (D8, D65 G4)
+  - 1530-1543: Commands
+- 1544-1583: Project templates (4.0)
+- 1584-1623: The project card (4.0)
+  - 1599-1602: Waiting on you (D45)
+  - 1603-1608: Setup questions (D46)
+  - 1609-1612: Two-read check (D47)
+  - 1613-1616: Shared folders on the card (D50)
+  - 1617-1623: Skill links and guards by type (D15, D16)
+- 1624-1676: Health and housekeeping (4.0)
+  - 1646-1652: Every Fix
+  - 1653-1660: Archives (D18)
+  - 1661-1664: The PATH and the launchers (D19)
+  - 1665-1668: Housekeeping (D18, Q6)
+  - 1669-1676: Commands
+- 1677-1740: WordPress standards updates (4.0)
+  - 1681-1698: The record
+  - 1699-1707: Where it shows
+  - 1708-1717: The nudge at session start (D14)
+  - 1718-1732: The update (D15, D16)
+  - 1733-1740: Commands
+- 1741-1864: Configuration
+  - 1802-1840: Trackers
+  - 1841-1864: Files
+- 1865-1916: CLI reference
+- 1917-1943: Hooks and helpers
+- 1944-1973: Skills and vendored tools
 <!-- /toc -->
 
 This is the one place that documents every function of lean-gate: the rules, the settings, the requests, the command line, the hooks, the Obsidian plugin and the bundled tools. Short pages for special topics: [HUB.md](HUB.md) (the hub, project registry and layout), [../README.md](../README.md) (features, delegation, install).
@@ -242,7 +242,7 @@ A request is a file in `<vault>/_lean/requests/`: what it is, why, and the comma
 
 ### What Claude may read and write
 
-Reading is never refused: `cat`, `rg`, `grep`, `ls`, `tree`, `find` without `-delete`, `-exec` or `-fprint`, `Get-ChildItem` and the like may read `_lean/`, `lean-gate.json` and the other owner files, also inside pipes, and `_lean` as text in a search pattern or an `echo` is fine. Writing them is refused: edits, redirects, `rm`, `mv`, `cp` into them, `sed -i`, and a script that names them on its command line. The same holds for the `run_in_terminal` tools of the Obsidian plugin and the desktop app.
+Reading is never refused: `cat`, `rg`, `grep`, `ls`, `tree`, `find` without `-delete`, `-exec` or `-fprint`, `Get-ChildItem` and the like may read `_lean/`, `lean-gate.json` and the other owner files, also inside pipes, and `_lean` as text in a search pattern or an `echo` is fine. Writing them is refused: edits, redirects, `rm`, `mv`, `cp` into them, `sed -i`, and a script that names them on its command line, unless it is a python script that can only read (see `owner-only` in the rules table). The same holds for the `run_in_terminal` tools of the Obsidian plugin and the desktop app.
 
 The lean-gate plugin's own folder in a vault, `<vault>/.obsidian/plugins/lean-gate/` (whatever the settings folder is called), is yours in the same way: Claude may read it, but writing there by a tool or a shell command is refused, because Obsidian runs that code and the programs its `data.json` names. So installing a new build of the plugin is yours.
 
@@ -413,7 +413,7 @@ They run after the turn, so they cannot stop a tool call. Each miss (and `push-a
 | Rule | Default | What it checks |
 | --- | --- | --- |
 | `lean-gate-first` | Stop me | D8, the mandatory gate: in a folder the rules judge (a project folder, or any folder with `scope` everywhere), no Write, Edit, MultiEdit, NotebookEdit, Agent or delegated run (`lean-gate delegate run`, `opencode run`) until the lean-gate skill is loaded and the folder is added as a project with a How careful setting (in `lean-projects.json`; the setting comes from the git remote, the path or `default_mode`). Reads and other commands stay allowed so Claude can orient, and edits of Claude's own files (under the Claude folder or a temp folder) pass. Until the machine setup is done (`~/.claude/lean-gate/setup-done`, written by `lean-gate setup --yes`) it only reminds (D65 G4). The skill counts as loaded from the session-start marker `[lean-gate skill loaded at session start]` (as hook context or a user row of the transcript) or a Skill call earlier in the transcript, so a plugin update or resume does not ask again; a compaction runs session start again. The old skill name lean-project no longer counts. |
-| `owner-only` | Stop me | D65 G4: what only the owner decides is refused to Claude: `lean-gate project setup ... --yes` and `project unregister ... --yes`, `lean-gate setup ... --yes`, `lean-gate sync init`, `lean-gate vendor retire`, a change to a gate tag in the `RULES.md` of the vault or a group folder or in `~/.claude/lean-gate/rules/`, `lean-gate mode use` and `mode forget`, `lean-gate mode edit` and `mode reset`, `lean-gate scan approve`, `revoke`, `demote` and `tools confirm`, `lean-gate settings set` and `settings --web`, `lean-gate migrate --apply` and `--undo`, `lean-gate move-to-vault --apply` and `--undo`, `lean-gate health fix` and `health housekeeping` (4.0: they archive and remove files under the Claude folder; the `health` listing passes), `lean-gate project links --apply` (4.0: it changes which skills every session in the project loads; the dry run passes), `lean-gate request approve` and `request decline`, driving Obsidian from outside to answer or change something there (see [What Claude may read and write](#what-claude-may-read-and-write)), a write into the Obsidian plugin's folder `<vault>/.obsidian/plugins/lean-gate/` by a tool or a shell command (reading it passes), a change to the vault's `PROJECTS.md` that changes the registry or to its `RULES.md` that changes a `[gate: ...]` tag (a shell write to either counts as a change, except readers and `git add` or `git commit`), any edit, copy or move into a `_lean/` folder (4.0 D28; reading it passes; the Windows names of the folder count too: a trailing dot or space as in `_lean.`, a stream suffix as in `_lean::$INDEX_ALLOCATION`, and the drive-relative `C:_lean`; a bare name counts after a `cd`: a shell command that runs inside `_lean/`, after a `cd`, `pushd`, `Set-Location` or `cd /d` in the same command, or in a session whose folder the engine reports as inside it, is refused unless it only reads, so `cd _lean && cp a careful.md` and `cd _lean && echo x > careful.md` are stopped and `cd _lean && cat careful.md` passes; there only the readers named below and git's read-only subcommands pass, a redirect is judged where it lands (`cat a > careful.md` is refused, `cat a > ../copy.md` passes), and a `sed`, or a git option that writes or runs a command, counts as a write), any edit or removal of `lean-projects.json`, `lean-gate.json`, `lean-good.json`, `machine.json`, or the `setup-done` and `migrated-3.0` marks (also by a shell write or redirect, with a file number, `&>`, `>&` or `>|` as well as `>`; Windows aliases such as a trailing dot or `::$DATA` count; a name counts wherever a `cd` led), however the program is spelled (quoted, a path, `.cmd`, upper case, `bash <path>/lean-gate` (or `sh`, `zsh`, `dash`), or `node .../core/cli.mjs`, with any options before the script: `node --stack-size 2000 core/cli.mjs ...`, `node -r ./a.js core/cli.mjs ...`, `bash -o pipefail bin/lean-gate ...`; another program's `cli.mjs` is not lean-gate). The command is read, not its text: a commit message or heredoc that only mentions these passes. The dry runs, `--help` and read-only forms pass. Reading, listing and searching them in a shell passes, also inside pipes: `cat`, `head`, `tail`, `grep`, `rg`, `jq`, `ls`, `tree`, `dir`, `wc`, `find` without `-delete`, `-exec`, `-ok` or `-fprint`, `findstr`, `Get-Content`, `Get-ChildItem`, `Select-String` and the like, and a `sed` that uses only read-only options (`-n`, `-E`, `-r`, `-s`, `-u`, `-z` and their long names, `-e` and `--expression`; for example `sed -n '1,40p' ~/.claude/lean-gate.json`). Any other `sed` option is refused, since GNU sed takes abbreviations such as `--i` for `--in-place` and BSD sed edits in place with `-I`. A `sed` script that names one of these files (its `w` command writes) or can run a shell command (the `e` command, or the `e` flag of `s`) is refused too. `git` passes only for subcommands that do not change files in the work tree (`status`, `log`, `show`, `diff`, `grep`, `ls-files`, `ls-tree`, `rev-parse`, `blame`, `cat-file`, `shortlog`, `describe`, `rev-list`, `whatchanged`, `add`, `commit`, `check-ignore`, `check-attr`, `hash-object`, and `stash show` and `stash list`); any other git subcommand that names one of these files is refused (for example `git -C ~/.claude checkout lean-gate.json`, `git restore`, or a pathspec such as `":(literal)lean-gate.json"`). One of those subcommands is refused too when the command names one of these files and uses an option that writes or runs a command (`--output`, `-O` and `--open-files-in-pager` of `git grep`, `--ext-diff`, `--config-env`), a `-c` value that names the file, or a `GIT_...=` variable. A file name glued to an option (`--output=lean-gate.json`, `-Path:lean-gate.json`, `-olean-gate.json`) counts for every program. Not caught: a `git` call that names no file, such as `git checkout .` run inside `~/.claude`, a glob pathspec (`'*.json'`), attribute-driven filters, which need a `.gitattributes` written first, a node option whose value is itself named `core/cli.mjs`, put ahead of the real script, a folder spelled by a glob or a variable (`_le*`, `$DIR`), which is never expanded, and a `cd` made by an earlier call that the engine does not report as the session's folder. A `node` one-liner that names one of these files is refused even when it only reads: no pattern can tell every write apart. Use the Read tool to read them. Claude files what it needs as a request (`lean-gate request add`), and the owner approves it in Obsidian or runs the command in a terminal. |
+| `owner-only` | Stop me | D65 G4: what only the owner decides is refused to Claude: `lean-gate project setup ... --yes` and `project unregister ... --yes`, `lean-gate setup ... --yes`, `lean-gate sync init`, `lean-gate vendor retire`, a change to a gate tag in the `RULES.md` of the vault or a group folder or in `~/.claude/lean-gate/rules/`, `lean-gate mode use` and `mode forget`, `lean-gate mode edit` and `mode reset`, `lean-gate scan approve`, `revoke`, `demote` and `tools confirm`, `lean-gate settings set` and `settings --web`, `lean-gate migrate --apply` and `--undo`, `lean-gate move-to-vault --apply` and `--undo`, `lean-gate health fix` and `health housekeeping` (4.0: they archive and remove files under the Claude folder; the `health` listing passes), `lean-gate project links --apply` (4.0: it changes which skills every session in the project loads; the dry run passes), `lean-gate request approve` and `request decline`, driving Obsidian from outside to answer or change something there (see [What Claude may read and write](#what-claude-may-read-and-write)), a write into the Obsidian plugin's folder `<vault>/.obsidian/plugins/lean-gate/` by a tool or a shell command (reading it passes), a change to the vault's `PROJECTS.md` that changes the registry or to its `RULES.md` that changes a `[gate: ...]` tag (a shell write to either counts as a change, except readers and `git add` or `git commit`), any edit, copy or move into a `_lean/` folder (4.0 D28; reading it passes; the Windows names of the folder count too: a trailing dot or space as in `_lean.`, a stream suffix as in `_lean::$INDEX_ALLOCATION`, and the drive-relative `C:_lean`; a bare name counts after a `cd`: a shell command that runs inside `_lean/`, after a `cd`, `pushd`, `Set-Location` or `cd /d` in the same command, or in a session whose folder the engine reports as inside it, is refused unless it only reads, so `cd _lean && cp a careful.md` and `cd _lean && echo x > careful.md` are stopped and `cd _lean && cat careful.md` passes; there only the readers named below and git's read-only subcommands pass, a redirect is judged where it lands (`cat a > careful.md` is refused, `cat a > ../copy.md` passes), and a `sed`, or a git option that writes or runs a command, counts as a write), any edit or removal of `lean-projects.json`, `lean-gate.json`, `lean-good.json`, `machine.json`, or the `setup-done` and `migrated-3.0` marks (also by a shell write or redirect, with a file number, `&>`, `>&` or `>|` as well as `>`; Windows aliases such as a trailing dot or `::$DATA` count; a name counts wherever a `cd` led), however the program is spelled (quoted, a path, `.cmd`, upper case, `bash <path>/lean-gate` (or `sh`, `zsh`, `dash`), or `node .../core/cli.mjs`, with any options before the script: `node --stack-size 2000 core/cli.mjs ...`, `node -r ./a.js core/cli.mjs ...`, `bash -o pipefail bin/lean-gate ...`; another program's `cli.mjs` is not lean-gate). The command is read, not its text: a commit message or heredoc that only mentions these passes. The dry runs, `--help` and read-only forms pass. Reading, listing and searching them in a shell passes, also inside pipes: `cat`, `head`, `tail`, `grep`, `rg`, `jq`, `ls`, `tree`, `dir`, `wc`, `find` without `-delete`, `-exec`, `-ok` or `-fprint`, `findstr`, `Get-Content`, `Get-ChildItem`, `Select-String` and the like, and a `sed` that uses only read-only options (`-n`, `-E`, `-r`, `-s`, `-u`, `-z` and their long names, `-e` and `--expression`; for example `sed -n '1,40p' ~/.claude/lean-gate.json`). Any other `sed` option is refused, since GNU sed takes abbreviations such as `--i` for `--in-place` and BSD sed edits in place with `-I`. A `sed` script that names one of these files (its `w` command writes) or can run a shell command (the `e` command, or the `e` flag of `s`) is refused too. `git` passes only for subcommands that do not change files in the work tree (`status`, `log`, `show`, `diff`, `grep`, `ls-files`, `ls-tree`, `rev-parse`, `blame`, `cat-file`, `shortlog`, `describe`, `rev-list`, `whatchanged`, `add`, `commit`, `check-ignore`, `check-attr`, `hash-object`, and `stash show` and `stash list`); any other git subcommand that names one of these files is refused (for example `git -C ~/.claude checkout lean-gate.json`, `git restore`, or a pathspec such as `":(literal)lean-gate.json"`). One of those subcommands is refused too when the command names one of these files and uses an option that writes or runs a command (`--output`, `-O` and `--open-files-in-pager` of `git grep`, `--ext-diff`, `--config-env`), a `-c` value that names the file, or a `GIT_...=` variable. A file name glued to an option (`--output=lean-gate.json`, `-Path:lean-gate.json`, `-olean-gate.json`) counts for every program. Not caught: a `git` call that names no file, such as `git checkout .` run inside `~/.claude`, a glob pathspec (`'*.json'`), attribute-driven filters, which need a `.gitattributes` written first, a node option whose value is itself named `core/cli.mjs`, put ahead of the real script, a folder spelled by a glob or a variable (`_le*`, `$DIR`), which is never expanded, and a `cd` made by an earlier call that the engine does not report as the session's folder. A python script passes when the whole Bash command can only read: `python -c` or a quoted heredoc, `open()` in a read mode, only `json` and `sys` imported, and no module file beside it unless `-I` is given. Any other script that names these files is refused even when it only reads: no pattern can tell every write apart. Use `cat`, `jq` or the Read tool to read them. Claude files what it needs as a request (`lean-gate request add`), and the owner approves it in Obsidian or runs the command in a terminal. |
 | `ponytail-active` | Remind me | Ponytail is on before code is edited: the session's level file `~/.claude/lean-gate/ponytail/<session>` is there, or, while the separate ponytail plugin is on, its `~/.claude/.ponytail-active` is not `off`. Quiet when `ponytail.level` is off. |
 | `state-file-fresh` | Remind me only | The state file is touched in a turn that edited code. Project folders only, once per session. |
 | `tests-before-done` | Remind me only | A test command ran in a turn that edited code. A test command is a test runner (phpunit, pytest, vitest, jest, pest, mocha, ava), `bun`, `deno`, `go`, `cargo`, `dotnet` or `make test`, `npm`, `pnpm`, `yarn` or `composer test`, `node --test`, `php artisan test`, `claude plugin test` (also when the program is a variable set earlier in the command, as in `C=/x/claude.exe; "$C" plugin test .`; the last assignment before the call counts, and text inside quotes never does), or an interpreter running a script in a `tests/` folder or named test, check or harness. Lint and typecheck are not tests. |
@@ -953,9 +953,10 @@ Under Obsidian's Settings, lean-gate:
 
 The Home pane has five tabs and a Refresh button. A part draws again when its files change, and text you are typing stays. Buttons are dimmed while they work.
 
-**Home tab.** What waits on you:
+**Home tab.** At the top, only when there is something to say (5.1): the vault loads very many files at every start and **Load notes only** is off (a button turns it on and offers the reload), or Obsidian's Web viewer is off, so chats cannot use the browser (a button opens Core plugins). Then what waits on you:
 
 - **Requests.** What Claude asked you to decide (see [Requests](#requests)). Each card shows the title, why, the exact command it would run (or "No command: approving only says yes."), the project and when it was asked. **Approve** runs it with `lean-gate request approve`, only if the request is still the one you saw. **Decline** opens "Why (optional)" with **Decline it** and **Cancel**. An answered card shows the answer, stays one hour, then moves under "Answered earlier".
+- **The same request in the chat (5.1).** A request filed by a chat that is open here also shows as a card in that chat, see [In the chat itself](#in-the-chat-itself). Answered in one place, it is answered in both. Approve and Decline take a press only once the card has stood still for a second, so nothing that moves under the pointer is approved by accident.
 - **Chats.** The chats of every chat pane that need you or are working. A click opens the chat.
 - **Jobs.** Jobs waiting for you, failed and running (`lean-gate job list`).
 - **Files waiting for your input.** Notes whose first line is `<!-- needs-input -->` (D45). Fill one in, then delete that line.
@@ -965,6 +966,7 @@ The Home pane has five tabs and a Refresh button. A part draws again when its fi
 
 **Work tab.**
 
+- **Started by chats (5.1)**: the background commands, agents and side sessions of every open chat, the running ones first, then today's finished ones (kept while Obsidian is open), each with its chat, **Open**, **Stop** where it can be stopped, and the end of its output.
 - When the open note is a job's `CONTEXT.md`, the tab starts with that job: state, kind of work, helper noted in the job, check, last reason, project and "What the helper may read" (only listed files are sent). The **Helper** menu offers the approved helpers or "The usual order (lean-gate chooses)"; one not tried out, or whose try-out failed, says so. **Run this job** (`lean-gate job run <job> [helper]`) is dimmed while the job runs or waits for you; while it waits there are **Accept**, **Fix** and **Redo** (`lean-gate job verdict <job> accepted|fixed|redone [why]`), also on its row under Jobs. Fix and Redo ask why, 8 characters or more, since the reason becomes a lesson.
 - **Jobs**, grouped "Waiting for you", "Running", "Failed their check", "Not run yet" and "Done". A failed job stops: mend what its `check.md` says, then run it again.
 - **Runs on the boards**: each project's recent delegated runs (`lean-gate board export`).
@@ -1101,11 +1103,17 @@ One chat pane holds many chats: one is on screen and the others keep running, al
 
 **Under the message box.** Enter sends and Shift+Enter adds a line. **Send**, **Stop** while a turn runs (it cancels the turn), **Ask about this note** and "API, paid". Then a row of menus (the chat agent, the model, the effort and the mode, where the agent has them), one line with the plan limits, and **More**: Account or API, the agent's other settings (such as speed), **Ponytail** and **Grill me**, which model the next message goes to and how it is paid, and the folder.
 
-**Cards.** What needs you shows as a card in the conversation; **Stop** closes the open ones.
+**The queue (5.1).** Enter or **Send** while the agent works puts the message in a list above the message box. The queue sends one message at a time, each as its own turn, when the turn before it has ended well. Each can be changed (**Edit**), taken out (**Remove**) or put into the running work at once (**Send now**, for an agent that can take it; Claude Code can). After Stop, an error, a usage limit, a switch to the API key or a restart the queue is held: it says why, and nothing goes out until you press **Send queue**. The answer to a lean-gate request that was still waiting is held with it. A message you type, or a request you approve or decline, while the queue is held and the chat is idle goes at once, and the queue stays held. The queue belongs to its chat: switching chats loses nothing, and it comes back, held, when the session is opened again. Not kept over a restart: text that looks like a secret, pictures too large to keep, and the queue of a chat that has not sent its first message; the row says so. A message that may have gone out just before a crash is marked and never sent again by itself.
+
+**What runs (5.1).** A line above the message box says what this chat started and is still going: background commands, agents and side sessions. It opens to a list with the time, the state, **Open** and, where one can be stopped alone, **Stop**. It stays after the turn has ended. A finished one leaves after a minute, a failed one stays until **Dismiss**. Closing a chat ends the background commands and agents it started, so it asks first and names them; a terminal tab and a side session go on by themselves. If the agent's program ends by itself, or on macOS and Linux, a background command may go on running: the row says so.
+
+**Cards.** What needs you is pinned above the message box until you answer, the oldest on top; a line stays in the conversation where it was asked and says what became of it. When another chat needs you, a bar names it and a click goes there. The buttons take a press only once the card has stood still for a second. **Stop** closes the open cards, except requests.
 
 - A permission card says what is asked ("Run this command?", "Make this change?", "Delete this?" and so on), shows the command or the change, and has the agent's own choices as buttons, with **Deny** when it offers no refusal. Invisible and text-direction characters in a command are shown as codes.
 - A question card has Claude Code's questions and their choices, **Other** for your own words, **Answer** and **Skip**.
 - The plugin asks its own yes or no for a new browser site, a terminal command or a proposed side session (below).
+- A lean-gate request filed by this chat shows its title, why, the exact command and the folder, with **Approve**, **Decline** (with a reason if you like) and **Later**, which leaves it on Home. After your answer the command's result, or your no, goes to the chat as its next message, ahead of the queue. That message is a turn. Output that looks like a secret is not sent. Only Claude Code chats say which chat filed a request; those of other agents show on Home only.
+- A change too big to compare says how big it is and shows the start of the new text, with **Show all of the new text**.
 
 **Task list, diffs and agents' steps.** A task list shows as one line above the conversation ("Tasks: 2 of 5 done, now: Write the tests") that opens into the list. A changed file shows as a diff with its added and removed lines counted (short ones open by themselves, unchanged lines fold away), with **Open file**, or **Show in folder** for a file outside the vault. Each tool call is a line that opens to its output. A Claude Code subagent shows as a card with its name, state, last step and "Steps", under the call that started it.
 
@@ -1115,13 +1123,15 @@ One chat pane holds many chats: one is on screen and the others keep running, al
 
 **Model menu.** The model menu lists what the running agent offers, and for Claude Code its foot says "From Claude Code" with the version. A new model shows there once the Claude Code the chat runs is updated; Settings, Chat shows which `claude.exe` and version that is. A menu is dimmed while a turn runs, and a change applies to the session you are in; a message sent right after a change waits for the agent to take it. The menu shows what the agent says it put in place, which can differ from what you picked. If the model you picked before is not offered any more, the chat says so and uses the agent's own. Only the model, the effort and the speed are remembered for that agent (never a mode or an approval setting, so a choice that skips questions cannot come back by itself), and a new chat starts with them where the agent still offers them, also a setting that only a remembered model brings; a session you resume keeps its own. OpenCode keeps the model picked here as its own default for new sessions everywhere (its terminal and its app too, measured): its list holds paid models as well, so picking one makes it OpenCode's default until another is picked. The first time you change an OpenCode chat's model a notice says so, once. The price line and the "Next turn" line under **More** name the model in use. Settings, Chat has a row for what each agent remembers, with **Forget**, so a new chat starts with the agent's own choices again.
 
-Text from the agent is drawn by the pane itself, a finished block once and only the block still growing again while the answer streams in, never as HTML and never through Obsidian's own Markdown renderer (whose code block processors, such as Dataview's JavaScript queries, would run what an agent wrote). Paragraphs, headings, lists, quotes, bold, italic, code and rules look as usual; a code block is plain text with its language as a label; a table is plain text rows. A picture, HTML, an embed (`![[...]]`) or a wikilink stays text and is never loaded. A link shows its words and its address, and opens only when you click it, only for an `http` or `https` address, after a window that names the site.
+Text from the agent is drawn by the pane itself, a finished block once and only the block still growing again while the answer streams in, never as HTML and never through Obsidian's own Markdown renderer (whose code block processors, such as Dataview's JavaScript queries, would run what an agent wrote). Paragraphs, headings, lists, quotes, bold, italic, code and rules look as usual; a code block is plain text with its language as a label, a **Copy** button for its exact text and, for a shell language, a **Play** button (5.1): one press runs the block in a new Terminal tab, in the chat's folder and in the shell the block names (Git Bash for `bash` and `sh` on Windows). Play needs the Terminal plugin. It refuses a block with hidden characters, says so when the shell is missing, and is not offered where it is not certain which lines are commands. The agent does not see what you run this way; a table is plain text rows. A picture, HTML, an embed (`![[...]]`) or a wikilink stays text and is never loaded. A link shows its words and its address, and opens only when you click it, only for an `http` or `https` address, after a window that names the site.
 
 The files an agent asks the plugin to read or write stay inside the chat's folder, and a write into a `.obsidian` folder, the vault's settings folder or `_lean/` is refused, even when the chat's folder is the vault: Obsidian's settings, every plugin's code and your rules live there. Both the path as written and its real path (a link or junction followed) are checked, without case and without the dots and spaces Windows drops from the end of a name, and on Windows a name that can be the short 8.3 name of `.obsidian`, the vault's settings folder or this plugin's folder (such as `OBSIDI~1` or `LEAN-G~1`) is refused. Any other name with a `~` and a digit, such as a vault called `Notes~2024`, is an ordinary name. Claude Code does not ask the plugin: it writes with its own tools, which its permission mode and lean-gate judge (see [What this does not stop](#what-this-does-not-stop)). A program is never looked up in a relative PATH folder (such as `.`, or `\tools`, which is relative to a drive), which could be the chat's own folder.
 
 ### The chat's Obsidian tools
 
 A chat whose agent can use an HTTP MCP server (Claude Code can) gets tools named `obsidian`:
+
+Since 5.1 such a chat is also told that it runs inside Obsidian, which tools it has there and when to use them: the browser by default for looking at a site, a test site or a preview, the built-in tools for searches and documentation.
 
 - **Browser** (`browser_open`, `browser_read`, `browser_screenshot`, `browser_click`, `browser_type`): each chat has its own tab of Obsidian's web viewer, for `http` and `https` pages only. A site you have not allowed asks "Let this chat use <name> in the web viewer?" with **Allow this site** or **Do not allow**. A yes covers the site and its subdomains and is saved in `_lean/browser.md` (Settings, Browser sites); a no holds for that chat. Every action checks the site again, so a page that moves to a new site asks again. It does not type into password, one-time code or payment fields, and what a page says is marked as untrusted.
 - **Terminal** (`run_in_terminal`, `read_terminal`, `list_terminals`): for long commands such as builds and dev servers. It asks before every run, whatever the chat's mode: "Run this command in a terminal?" with the folder and the whole command, **Run it** or **Do not run**. The folder must be inside the chat's folder or the vault. The shell is PowerShell on Windows and bash elsewhere, without API key variables. A run gets a Terminal plugin tab when that plugin is on, else it runs in the background, at most 10 at once per chat. The command "Stop the chat's background runs" ends the background ones; a tab ends when you close it.
@@ -1157,7 +1167,7 @@ Claude Code reads every `CLAUDE.md` from the chat's folder up to the drive root.
 
 ### Where its data is, and how it is tested
 
-`data.json` holds the two paths, the chat's settings, the cost ledger (60 days), the kept answers, the sessions this plugin started and the last limits read. It never holds a key. If it cannot be read, a copy named `data.unread-<time>.json` is kept beside it and a notice says so. `npm test` in `obsidian/` also runs `chat.io.ts`: it starts a small agent made for the test and checks what the engine tells its listeners, reads a scratch folder of app records, checks that a fresh Claude Code session reports its settings and its limits before any message (no tokens), and then does one short real turn with Claude Code on the account pool (with a small picture; it costs a little of the plan, about 0.15 USD at API prices) and one with OpenCode. An agent that is not installed is skipped with a line that says SKIP.
+`data.json` holds the two paths, the chat's settings, the cost ledger (60 days), the kept answers, the sessions this plugin started and the last limits read. It never holds a key. It is saved to a temporary file first and then put in place, so a cut-off save leaves the old one whole, and the last good copy is kept beside it as `data.good.json` (5.1). If `data.json` is empty, broken or gone, the plugin starts from that copy and says so. A broken one is kept once as `data.unread-<code>.json`. `npm test` in `obsidian/` also runs `chat.io.ts`: it starts a small agent made for the test and checks what the engine tells its listeners, reads a scratch folder of app records, checks that a fresh Claude Code session reports its settings and its limits before any message (no tokens), and then does one short real turn with Claude Code on the account pool (with a small picture; it costs a little of the plan, about 0.15 USD at API prices) and one with OpenCode. An agent that is not installed is skipped with a line that says SKIP.
 
 ## What this does not stop
 

@@ -12,14 +12,22 @@ import auditSkill from '../skills/ponytail-audit/SKILL.md'
 import reviewSkill from '../skills/ponytail-review/SKILL.md'
 import ponytailSkill from '../skills/ponytail/SKILL.md'
 
+import { armRows } from './arm'
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
+import { CodeBlocks } from './code-view'
+import { askedWords, countWords, keptLine } from './dock'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
-import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
+import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Part, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
+import { MAX_QUEUE_TEXT, Queue, queueLosses, toSaved, type NewQueued, type Queued } from './queue'
+import { QueueView, type QueueActions } from './queue-view'
 import { showInFolder } from './run'
+import type { RequestItem } from './home-model'
+import { isAnswer, RequestCards, type RequestDesk, type Trouble } from './request-card'
+import { RunningStrip } from './running-view'
 import { folderName, sessionTitle } from './sessions'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
@@ -40,11 +48,19 @@ interface Msg {
   images: Attachment[]
   note?: string
   cache?: { key: string; path: string; mtime: number }
+  told?: boolean // lean-gate's own words (tell), drawn as such
 }
 interface Send {
   composer: boolean
   echo: boolean
+  // A message of the queue: still() says whether it is to be sent after all, handed() that the agent took it.
+  still?: () => boolean
+  handed?: () => void
+  from?: Queued
 }
+// sent: the agent took the prompt, whatever happens to the turn after. Not sent, with why: something is wrong, so the queue is held.
+// Without why: taken back, or the chat closed.
+type Delivery = { sent: true } | { sent: false; why?: string }
 // A piece of text being drawn: agent text as Markdown, everything else as plain text. upTo: how much of the Markdown is drawn for good
 // (finishedUpTo); tail: the nodes of the rest, drawn again at each paint.
 interface Entry {
@@ -87,7 +103,22 @@ const COMMANDS_MS = 1_500 // the longest a first message waits to learn whether 
 // lean-gate's skills, bundled as text: the commands every chat offers (E15).
 const SKILLS: Record<SkillName, Skill> = { ponytail: skillOf(ponytailSkill), 'ponytail-review': skillOf(reviewSkill), 'ponytail-audit': skillOf(auditSkill), grill: skillOf(grillSkill) }
 const BUSY_WORDS = 'Wait for the answer, or press Stop.'
-const STARTING_WORDS = 'The chat is starting, one moment.'
+const PLACEHOLDER = 'Message. Enter sends, Shift+Enter adds a line.'
+const QUEUES = 'Message. Enter queues it, Shift+Enter adds a line.'
+// Why a queue is held, as its line says.
+const STOPPED = 'You pressed Stop.'
+const NOT_WELL = 'The turn did not end normally.'
+const STAYS_HELD = 'The queued messages stay held: press Send queue to send them.'
+const MAYBE_SENT = 'The first message may have been sent already: use Send now or Remove on it.'
+
+// What a queued message is when it goes: a note's lines first, then the words.
+const msgOf = (i: Queued): Msg => ({
+  text: i.context === undefined ? i.text : `${i.context}\n\n${i.text}`,
+  shown: i.text,
+  images: i.images.slice(),
+  ...(i.note === undefined ? {} : { note: i.note }),
+  ...(i.told === true ? { told: true } : {}),
+})
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
 // The settings an agent offers are drawn in this order of category; the rest follow in the order the agent gave them.
 const CONFIG_ORDER = ['model', 'thought_level', 'speed']
@@ -174,6 +205,8 @@ export class Conversation implements ConversationApi {
   // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
   // waits for it.
   private starts: Promise<boolean> = Promise.resolve(true)
+  // Pictures being read in: true once each of them is attached. A message sent meanwhile waits, and stays when one is missing.
+  private attaching: Promise<boolean> | undefined
   // What failed to start and with which options, for the Retry button and for the next message, which tries again.
   private again: { o: Start; keep: boolean } | undefined
   private resumed = false
@@ -215,16 +248,64 @@ export class Conversation implements ConversationApi {
   private asOfEl: HTMLElement | undefined
   private images: Attachment[] = []
 
+  // ---- The queue (queue.ts): what waits to be sent, kept on disk under `home` ('' while there is no session that can be reopened)
+  private readonly queue = new Queue()
+  private queueView!: QueueView
+  private home = ''
+  // What a send under way has taken from the box, which holds it until the agent takes the message.
+  private claim: { draft: string; images: Attachment[] } | undefined
+  private pumpTimer: number | undefined
+  // The turn that runs or ran last: how it ended decides whether the next queued message goes.
+  private running = false
+  private judge = false // a turn ended and the queue has not looked at how yet
+  private ending: string | undefined
+  private stopAsked = false
+  private steered = false // a message was put into it
+  private turnFrom: Queued | undefined // the queued message it was started by
+  private refusedId: string | undefined // that message, refused for a limit and back in the queue
+  private readonly queueActions: QueueActions = {
+    edit: id => {
+      const can = this.queue.startEdit(id)
+      if (can) this.queueChanged()
+      return can
+    },
+    save: text => {
+      const why = this.queue.saveEdit(text)
+      if (why === undefined) this.queueChanged()
+      else this.say(why, true)
+      return why === undefined
+    },
+    cancel: () => {
+      this.queue.endEdit()
+      this.queueChanged()
+    },
+    remove: id => {
+      this.queue.remove(id)
+      this.queueChanged()
+      this.say('Removed from the queue.')
+    },
+    sendNow: id => this.run(() => this.sendNow(id)),
+    release: () => {
+      this.queue.release()
+      this.queueChanged()
+      if (this.busy) this.say('The queue goes on after this turn.')
+    },
+    leave: () => this.input.focus(),
+  }
+
   // What the pane reads about this chat (info()).
   private givenTitle: string | undefined
   private title = ''
   private parent: string | undefined
+  private broke = false // the last turn ended in an error or at a limit
   private lastActivity = Date.now()
   private told = ''
   private readonly infoListeners = new Set<(i: ChatInfo) => void>()
-  // The cards waiting for the owner, by id: calling one closes it, saying what became of it.
+  // The cards waiting for the owner, by id: calling one closes it, saying what became of it. askedAt: when each was asked, oldest first.
   private readonly waiting = new Map<string, (said: string) => void>()
+  private readonly askedAt = new Map<string, number>()
   private seq = 0
+  private requestCards: RequestCards | undefined
 
   // What is drawn.
   private agentSel: HTMLSelectElement = createEl('select')
@@ -244,6 +325,13 @@ export class Conversation implements ConversationApi {
   private noteEl: HTMLElement = createDiv()
   private retryEl: HTMLElement = createDiv()
   private tasks!: TaskList
+  private needEl: HTMLElement = createDiv()
+  private countEl: HTMLElement = createDiv() // how many cards wait, when more than one does
+  private disarm: () => void = () => undefined // takes off the guard of the cards' and the queue's buttons (arm.ts)
+  private newsEl: HTMLElement = createDiv() // read out when a card is asked
+  private runEl: HTMLElement = createDiv()
+  private strip!: RunningStrip // what this chat started, in runEl (G7)
+  private queueEl: HTMLElement = createDiv()
   private list: HTMLElement = createDiv()
   private emptyEl: HTMLElement = createDiv()
   private thumbsEl: HTMLElement = createDiv()
@@ -256,10 +344,13 @@ export class Conversation implements ConversationApi {
   private turnEl: HTMLElement | undefined
   private costRow: HTMLElement | undefined
   private stick = true
+  private scrolledAt = 0 // when the list last followed the newest text
   private pinning: Window | undefined // the window whose next frame scrolls the list
   private readonly entries = new Map<string, Entry>()
   private readonly tools = new Map<string, ToolRow>()
   private readonly cards = new Map<string, AgentCard>()
+  private codes: CodeBlocks | undefined // the buttons of the code blocks, from the first one drawn
+  private readonly drawn = new WeakMap<Node, string>() // the block each node of the agent's text was drawn from
 
   // Opening a changed file from a diff or a permission card.
   private readonly opener: Opener = {
@@ -277,6 +368,11 @@ export class Conversation implements ConversationApi {
     this.el = parent.createDiv({ cls: 'lgc-chat' })
     this.lean = new LeanChat(host.workStyle(), SKILLS)
     this.build()
+    // What the list of running things asks of this chat: an agent's card, and to stop one.
+    host.running.attach(key, {
+      openAgent: card => this.showCard(card),
+      stopAgent: session => this.chat?.stopChild?.(session) ?? Promise.resolve(),
+    })
     this.defaults()
     this.limits = host.limits()
     this.offLimits = host.onLimits(l => {
@@ -311,6 +407,9 @@ export class Conversation implements ConversationApi {
       state: this.state(),
       lastActivity: this.lastActivity,
       ...(this.parent === undefined ? {} : { parent: this.parent }),
+      ...(this.queue.items.length === 0 ? {} : { queued: this.queue.items.length }),
+      ...(this.broke ? { failed: true } : {}),
+      ...(this.askedAt.size === 0 ? {} : { waitingSince: this.askedAt.values().next().value }),
     }
   }
 
@@ -325,8 +424,15 @@ export class Conversation implements ConversationApi {
   // told in the chat, not thrown. The chat that was here goes first: when the new one cannot start (no key, the window about paying was
   // cancelled), the next message must not go to the old one, which may be paid from the other pool.
   async startWith(o: OpenOptions): Promise<void> {
-    if (this.busy || this.sending) {
-      const go = await this.host.confirm({ title: 'Stop the running turn?', lines: ['The agent is still working. Opening another chat here ends this turn and clears the conversation.'], yes: 'Stop and open' })
+    const runs = this.host.running.closing(this.key)
+    // A queue with no saved session yet stays in this pane (leave), so opening another chat loses none of it.
+    const lost = this.home === '' ? runs : this.closing()
+    if (this.busy || this.sending || lost.length > 0) {
+      const go = await this.host.confirm(
+        lost.length === 0
+          ? { title: 'Stop the running turn?', lines: ['The agent is still working. Opening another chat here ends this turn and clears the conversation.'], yes: 'Stop and open' }
+          : { title: 'Open another chat here?', lines: ['It ends the chat that is here, which would lose:', ...lost], yes: runs.length > 0 ? 'Stop them and open' : 'Open anyway', no: 'Keep the chat open' },
+      )
       if (!go) return
     }
     if (o.title !== undefined && o.title !== '') this.givenTitle = o.title
@@ -359,12 +465,36 @@ export class Conversation implements ConversationApi {
     this.modes = []
     this.config = []
     this.drawMode()
+    // What waits stays with its session and comes back with it; with no saved session yet it stays here, held.
+    if (this.home === '') this.holdQueue('These were queued before this chat was opened.')
+    else {
+      this.queue.clear()
+      this.home = ''
+      this.drawQueue()
+    }
   }
 
   async send(text: string): Promise<void> {
     const typed = text.trim()
     if (this.closed || typed === '') return
+    if (this.mustQueue()) {
+      this.enqueue({ text: typed, images: [] })
+      return
+    }
     await this.deliver({ text: typed, shown: typed, images: [] }, { composer: false, echo: true })
+  }
+
+  // lean-gate's own words (after the owner answered a request): now when the chat is idle, also past a held queue, else as the next turn,
+  // or held with the queue when the turn that runs does not end well.
+  tell(text: string): Promise<void> {
+    // With no agent to take them they would start a session of their own.
+    if (this.closed || this.stopped) return Promise.reject(new Error('The chat agent had stopped.'))
+    const words = text.trim()
+    if (words !== '') {
+      this.queue.tell(clip(words, MAX_QUEUE_TEXT))
+      this.queueChanged()
+    }
+    return Promise.resolve()
   }
 
   // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
@@ -379,21 +509,39 @@ export class Conversation implements ConversationApi {
     if (this.closed) return Promise.resolve(undefined)
     const id = `confirm-${++this.seq}`
     return new Promise(resolve => {
+      let done: (said?: string) => void = () => undefined
       let answered = false
-      const answer = (yes: boolean | undefined): void => {
+      const answer = (yes: boolean | undefined, said?: string): void => {
         if (answered) return
         answered = true
-        this.waiting.delete(id)
-        this.report()
+        done(said)
         resolve(yes)
       }
-      const card = confirmCard(this.turnBox(), o, answer)
-      this.wait(id, card, () => answer(undefined))
+      done = this.wait(id, confirmCard(this.needEl, o, answer), () => answer(undefined))
     })
+  }
+
+  // The lean-gate requests this chat's agent filed, on cards above the input until answered (G11). True when the chat now needs you
+  // for nothing but them, so they are not counted twice.
+  showRequests(all: readonly RequestItem[], desk: RequestDesk, trouble?: Trouble): boolean {
+    if (this.closed) return false
+    this.requestCards ??= new RequestCards({
+      slot: this.needEl,
+      session: () => this.sessionId,
+      folder: () => this.cwd,
+      wait: (id, card) => this.wait(id, card),
+      note: (text, bad) => this.note(text, bad),
+    })
+    this.requestCards.show(all, desk, trouble)
+    return this.waiting.size > 0 && Array.from(this.waiting.keys()).every(id => id.startsWith('request:'))
   }
 
   lastAnswer(): string {
     return this.whole.trim()
+  }
+
+  closing(): string[] {
+    return [...this.host.running.closing(this.key), ...this.queueLoss()]
   }
 
   // The session starts early, so the model and effort pickers and the limit bars are there before the first message (starting a session
@@ -419,11 +567,18 @@ export class Conversation implements ConversationApi {
   show(focus = true): void {
     this.el.removeClass('lgc-chat-hidden')
     this.pin(true)
+    this.strip.show()
     if (focus) this.input.focus()
+  }
+
+  // At once: by the next frame the browser has moved the list itself, and that reads as the owner having scrolled up.
+  fit(): void {
+    this.toEnd()
   }
 
   hide(): void {
     this.el.addClass('lgc-chat-hidden')
+    this.strip.hide()
   }
 
   dispose(): void {
@@ -433,10 +588,16 @@ export class Conversation implements ConversationApi {
     this.off?.()
     this.offLimits()
     this.closeCards('Closed.')
+    this.codes?.dispose()
+    this.requestCards?.dispose()
+    this.disarm()
     this.chat?.close()
     this.chat = undefined
+    this.strip.dispose()
+    this.host.running.detach(this.key)
     this.host.releaseTools(this.key)
     window.clearInterval(this.ticker)
+    window.clearTimeout(this.pumpTimer)
     for (const en of this.entries.values()) window.clearTimeout(en.timer)
     this.el.remove()
     this.report()
@@ -446,16 +607,18 @@ export class Conversation implements ConversationApi {
   // ---- What the pane is told about this chat
 
   private state(): ChatState {
-    if (this.closed || this.stopped) return 'ended'
+    if (this.closed) return 'ended'
+    // A card can wait in a chat whose agent stopped (a request, G11): it still needs the owner.
     if (this.waiting.size > 0) return 'needs-you'
-    const used = this.turns.length > 0 || this.resumed
+    if (this.stopped) return 'ended'
+    const used = this.turns.length > 0 || this.resumed || this.queue.items.length > 0
     if (this.busy || this.sending || (this.starting && (used || this.resuming))) return 'working'
     return used ? 'idle' : 'new'
   }
 
   private report(): void {
     const i = this.info()
-    const now = JSON.stringify([i.state, i.title, i.sessionId, i.agentId, i.pool, i.cwd, i.parent])
+    const now = JSON.stringify([i.state, i.title, i.sessionId, i.agentId, i.pool, i.cwd, i.parent, i.queued, i.waitingSince])
     if (now === this.told) return
     this.told = now
     for (const listener of [...this.infoListeners]) listener(i)
@@ -463,41 +626,47 @@ export class Conversation implements ConversationApi {
 
   // ---- Cards that wait for the owner
 
-  private wait(id: string, card: Card, cancelled: () => void = () => undefined): () => void {
-    const done = (): void => {
+  // The card is pinned above the input, oldest on top, until it is answered; a line stays in the conversation where it was asked. The
+  // returned function is for an answered card: the card goes, and the line says what became of it. With keep the card stays (a request
+  // that runs, or shows how it ended): it waits no more, and a later call says more. Nothing here takes the focus.
+  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string, keep?: boolean) => void {
+    if (card.el.parentElement !== this.needEl) this.needEl.appendChild(card.el)
+    const asked = card.asked ?? askedWords(card.el.querySelector('.lgc-card-title')?.textContent ?? card.el.getAttribute('aria-label') ?? 'A request')
+    const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
+    let open = true
+    let kept = false
+    const done = (said = '', keep = false): void => {
+      if (!open && !kept) return
+      kept = keep
+      line.setText(keptLine(asked, said))
+      if (!keep) card.el.remove()
+      if (!open) return
+      open = false
       this.waiting.delete(id)
+      this.askedAt.delete(id)
+      this.needEl.scrollTop = 0 // the oldest that is left, from its top
+      this.countEl.setText(countWords(this.waiting.size))
       this.report()
-      // The answered card folds up: the next open one comes into view, else the conversation goes on at its end.
-      const next = this.list.querySelector<HTMLElement>('.lgc-card:not(.is-closed)')
-      if (next === null) this.pin(true)
-      else {
-        this.stick = true
-        this.reveal(next)
-      }
+      this.pin()
     }
     this.waiting.set(id, said => {
       card.close(said)
-      done()
+      done(said)
       cancelled()
     })
+    this.askedAt.set(id, Date.now())
+    this.countEl.setText(countWords(this.waiting.size))
+    this.newsEl.setText(`Waiting for you: ${asked}`)
     this.lastActivity = Date.now()
     this.report()
-    this.reveal(card.el)
+    // The dock takes room from the conversation: its last lines stay in sight.
+    this.pin()
     return done
   }
 
-  // A card is in view when the owner follows the conversation: shown from its top (the list stops at its end by itself), so the first
-  // question of a tall one is not scrolled past.
-  private reveal(el: HTMLElement): void {
-    this.el.win.requestAnimationFrame(() => {
-      if (!this.stick) return
-      this.list.scrollTop += el.getBoundingClientRect().top - this.list.getBoundingClientRect().top
-      this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48
-    })
-  }
-
+  // A lean-gate request is not the agent's question: a Stop, a failed turn or a new session does not answer it (request-card.ts).
   private closeCards(said: string): void {
-    for (const close of [...this.waiting.values()]) close(said)
+    for (const [id, close] of [...this.waiting]) if (!id.startsWith('request:')) close(said)
   }
 
   // ---- The chat's parts: above the conversation only what needs attention, under it the tasks and the composer with its row of settings
@@ -513,6 +682,22 @@ export class Conversation implements ConversationApi {
     })
     this.tasks = new TaskList(root)
     this.showEmpty()
+    // Above the input, in this order: what waits for the owner, what runs, what is queued. Each slot is hidden while it is empty.
+    const dock = root.createDiv({ cls: 'lgc-dock' })
+    this.countEl = dock.createDiv({ cls: 'lgc-dock-count' })
+    this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
+    const cards = armRows(this.needEl, '.lean-gate-actions', '.lgc-card')
+    this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
+    this.strip = new RunningStrip(this.runEl, this.host.running, this.key)
+    this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
+    this.queueView = new QueueView(this.queueEl, this.queueActions)
+    // A queued message that goes out can move the rows after it: a click meant for one of them must not press another's Send now.
+    const queued = armRows(this.queueEl, '.lean-gate-actions', '.lgc-queue-item')
+    this.disarm = () => {
+      cards()
+      queued()
+    }
+    this.newsEl = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })
     this.buildComposer(root)
     this.wireDrops(root)
   }
@@ -619,17 +804,17 @@ export class Conversation implements ConversationApi {
     else this.sendBtn.removeAttribute('aria-label')
   }
 
-  // Stop takes Send's place while a turn runs; the focus never stays on a button that goes.
+  // Stop stands beside Send while a turn runs, and what is sent then is queued; the focus never stays on a button that goes.
   private drawBusy(): void {
-    if (this.el.ownerDocument.activeElement === (this.busy ? this.sendBtn : this.stopBtn)) this.input.focus()
-    this.sendBtn.toggleClass('lgc-chat-off', this.busy)
+    if (!this.busy && this.el.ownerDocument.activeElement === this.stopBtn) this.input.focus()
     this.stopBtn.toggleClass('lgc-chat-off', !this.busy)
     this.stopBtn.disabled = !this.busy
-    this.sendBtn.disabled = this.busy || this.sending
     this.list.setAttribute('aria-busy', String(this.busy))
     this.workEl.setText(this.starting ? 'Starting...' : this.busy ? 'Working...' : '')
     this.syncSettings()
     this.report()
+    this.drawQueue()
+    this.pumpSoon()
   }
 
   private setBusy(busy: boolean): void {
@@ -758,9 +943,15 @@ export class Conversation implements ConversationApi {
 
   // The Grill entry: /grill with what is typed as its topic.
   private async grill(): Promise<void> {
-    const topic = this.input.value.trim().replace(/^\/grill\b\s*/, '')
+    if (this.attaching !== undefined && !(await this.attaching)) return
+    const { words, images } = this.unsentBox()
+    const topic = words.replace(/^\/grill\b\s*/, '')
     const text = topic === '' ? '/grill' : `/grill ${topic}`
-    await this.deliver({ text, shown: text, images: this.images.slice() }, { composer: true, echo: true })
+    if (this.mustQueue()) {
+      this.enqueueBox({ text, images })
+      return
+    }
+    await this.deliver({ text, shown: text, images }, { composer: true, echo: true })
   }
 
   // Limits come from the host (the last ones it kept, then each fresh report) and from this chat's own events. A report with no bar in
@@ -848,6 +1039,11 @@ export class Conversation implements ConversationApi {
     const agent = this.agentFor(o.agentId)
     const want = o.pool ?? (keep ? this.want : this.host.defaultPool())
     const pool = poolFor(agent, want)
+    // A new session ends the program of the one here, and with it what that runs in the background: the owner says first.
+    const lost = this.chat === undefined ? [] : this.host.running.closing(this.key)
+    if (lost.length > 0 && !(await this.host.confirm({ title: 'Stop what runs and switch?', lines: ['A new session ends what this chat started:', ...lost], yes: 'Stop them and switch', no: 'Keep this session' }))) {
+      throw new Error('This session was kept, so nothing was switched.')
+    }
     const gen = ++this.gen
     this.starting = true
     this.next = { agentId: agent.id, pool }
@@ -871,6 +1067,8 @@ export class Conversation implements ConversationApi {
     } catch (error) {
       // With no chat to fall back on, the reason stays on the page with a Retry button, and the next message tries again.
       if (gen === this.gen && this.chat === undefined) this.failed({ ...o, agentId: agent.id, pool: want }, keep, error)
+      // What was queued does not go to a chat the owner did not get.
+      if (gen === this.gen) this.holdQueue(plain(error))
       throw error
     } finally {
       if (gen === this.gen) {
@@ -882,6 +1080,8 @@ export class Conversation implements ConversationApi {
   }
 
   private pays(agent: ChatAgent, pool: Pool, want: Pool): void {
+    // Nothing that waits is paid with the API key just because the pool changed.
+    if (pool === 'api' && this.pool !== 'api') this.holdQueue('This chat is now paid with the API key.')
     this.agentId = agent.id
     this.pool = pool
     // An agent with one pool leaves nothing to choose, so what was chosen before stays.
@@ -951,6 +1151,7 @@ export class Conversation implements ConversationApi {
       this.handoff = undefined
       this.pending = undefined
       this.refused = undefined
+      this.refusedId = undefined
       this.last = undefined
       this.title = ''
       this.current = { id: '', text: '' }
@@ -958,7 +1159,21 @@ export class Conversation implements ConversationApi {
     }
     // The new chat has no turn running; the old one's events no longer reach this one.
     this.busy = false
+    this.running = false
+    this.judge = false
+    this.ending = undefined
+    this.stopAsked = false
+    this.steered = false
+    this.turnFrom = undefined
+    // A session opened again brings back what waited with it.
+    if (resumed && !same) {
+      const saved = this.host.savedQueue(chat.sessionId)
+      if (saved !== undefined) this.queue.restore(saved, 'These waited when the chat was closed.')
+      this.keepWith(chat.sessionId)
+    }
     this.say('')
+    // The running list follows the program itself, so it also hears of the end of what it ran after this chat stops listening.
+    this.host.running.follow(this.key, chat)
     // The chat is set before the listener is added: the events held back during start (the replay of a saved session) are handed over at once.
     this.off = chat.on(e => {
       if (chat === this.chat) this.handle(e)
@@ -1047,6 +1262,8 @@ export class Conversation implements ConversationApi {
 
   private async stop(): Promise<void> {
     if (this.chat === undefined || !this.busy) return
+    this.stopAsked = true
+    this.holdQueue(STOPPED)
     // The engine answers its own open questions; the cards go with it.
     this.closeCards('Stopped.')
     await this.chat.stop()
@@ -1117,12 +1334,15 @@ export class Conversation implements ConversationApi {
         this.finish(e.stop)
         break
       case 'limit-hit':
+        this.broke = true
         this.limitHit(e.message)
         break
       case 'error':
+        this.broke = true
         this.ended()
         this.closeCards('Closed: the turn failed.')
         this.note(e.message, true)
+        this.cutShort('The turn failed.')
         break
       case 'exit':
         this.exited(e)
@@ -1136,8 +1356,20 @@ export class Conversation implements ConversationApi {
     this.lastActivity = Date.now()
     if (busy) {
       this.begun++
-      if (!this.sending) this.turnEl = undefined
+      if (!this.sending) {
+        this.turnEl = undefined
+        this.turnFrom = undefined
+      }
       this.changed = false
+      this.broke = false
+      this.running = true
+      this.judge = false
+      this.ending = undefined
+      this.stopAsked = false
+      this.steered = false
+    } else if (this.running) {
+      this.running = false
+      this.judge = true
     }
     this.setBusy(busy)
   }
@@ -1172,8 +1404,11 @@ export class Conversation implements ConversationApi {
     en.raw += e.text
     if (en.md) this.schedule(en)
     else en.el.setText(en.raw)
-    if (e.child !== undefined) this.card(e.child).last.setText(clip(oneLine(en.raw.trimEnd().split('\n').at(-1) ?? ''), 100))
-    else if (e.role === 'agent') {
+    if (e.child !== undefined) {
+      // Only the last line is cut out: splitting the whole message on every chunk grows with its length.
+      const sofar = en.raw.trimEnd()
+      this.card(e.child).last.setText(clip(oneLine(sofar.slice(sofar.lastIndexOf('\n') + 1)), 100))
+    } else if (e.role === 'agent') {
       const fresh = e.id !== this.lastId
       this.lastId = e.id
       this.remember(e.text, fresh)
@@ -1213,6 +1448,10 @@ export class Conversation implements ConversationApi {
     const { own, added } = ownWords(en.raw)
     en.el.setText(own)
     if (added) en.el.createDiv({ cls: 'lean-gate-muted lgc-chat-added', text: "lean-gate's text went with this message" })
+    if (isAnswer(own)) {
+      en.el.addClass('lgc-chat-told')
+      en.el.createDiv({ cls: 'lean-gate-muted', text: 'From lean-gate' })
+    }
     const last = this.turns.at(-1)
     if (last !== undefined) last.text = own
     this.lastId = ''
@@ -1237,19 +1476,35 @@ export class Conversation implements ConversationApi {
   // Blocks that are finished are parsed and drawn once; only the block still growing is parsed and drawn again.
   private paint(en: Entry): void {
     if (this.closed) return
-    for (const n of en.tail) n.remove()
     const cut = finishedUpTo(en.raw, en.upTo)
-    if (cut > en.upTo) {
-      const done = createDiv()
-      this.drawBlocks(done, parseMd(en.raw.slice(en.upTo, cut)))
-      en.el.append(...Array.from(done.childNodes))
-      en.upTo = cut
-    }
-    const tail = createDiv()
-    this.drawBlocks(tail, parseMd(en.raw.slice(en.upTo)))
-    en.tail = Array.from(tail.childNodes)
-    en.el.append(...en.tail)
+    const done = cut > en.upTo ? parseMd(en.raw.slice(en.upTo, cut)) : []
+    const nodes = this.redraw(en.el, en.tail, [...done, ...parseMd(en.raw.slice(cut))])
+    en.upTo = cut
+    en.tail = nodes.slice(done.length)
     this.pin()
+  }
+
+  // The blocks in place of the nodes of the last paint. A node that still says the same stays, so a button in it keeps the focus.
+  private redraw(parent: HTMLElement, old: ChildNode[], blocks: MdBlock[]): ChildNode[] {
+    let kept = 0
+    while (this.keeps(old.at(kept), blocks.at(kept))) kept++
+    for (const n of old.slice(kept)) n.remove()
+    const rest = createDiv()
+    this.drawBlocks(rest, blocks.slice(kept))
+    const added = Array.from(rest.childNodes)
+    parent.append(...added)
+    return [...old.slice(0, kept), ...added]
+  }
+
+  private keeps(node: ChildNode | undefined, b: MdBlock | undefined): boolean {
+    if (node === undefined || b === undefined) return false
+    const was = JSON.stringify(b)
+    if (this.drawn.get(node) === was) return true
+    // A code block or a quote that grew is changed in place.
+    if (b.t === 'quote' && node.nodeName === 'BLOCKQUOTE') this.redraw(node as HTMLElement, Array.from(node.childNodes), b.c)
+    else if (b.t !== 'code' || this.codes?.update(node, b) !== true) return false
+    this.drawn.set(node, was)
+    return true
   }
 
   // The tree of parseMd, drawn with elements and text nodes only.
@@ -1262,14 +1517,12 @@ export class Conversation implements ConversationApi {
         case 'h':
           this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? 'h6'), b.c)
           break
-        case 'code': {
-          const pre = parent.createEl('pre', { cls: 'lgc-md-code' })
-          if (b.lang !== '') pre.createDiv({ cls: 'lgc-md-lang', text: b.lang })
-          pre.createEl('code', { text: b.s })
+        case 'code':
+          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd, () => this.scrolledAt)
+          this.codes.draw(parent, b)
           break
-        }
         case 'list': {
-          const list = parent.createEl(b.ordered ? 'ol' : 'ul')
+          const list = parent.createEl(b.ordered ? 'ol' : 'ul', b.start === undefined ? undefined : { attr: { start: b.start } })
           for (const item of b.items) this.drawInline(list.createEl('li'), item)
           break
         }
@@ -1285,6 +1538,7 @@ export class Conversation implements ConversationApi {
           parent.createEl('hr')
           break
       }
+      if (parent.lastChild !== null) this.drawn.set(parent.lastChild, JSON.stringify(b))
     }
   }
 
@@ -1383,6 +1637,18 @@ export class Conversation implements ConversationApi {
     return c
   }
 
+  // An agent's card, opened and brought into view (the running list's Open).
+  private showCard(id: string): void {
+    const c = this.cards.get(id)
+    if (c === undefined) return
+    const box = c.el.querySelector('details')
+    if (box !== null) box.open = true
+    for (let p = c.el.parentElement; p !== null && p !== this.list; p = p.parentElement) if (p.tagName === 'DETAILS') p.setAttribute('open', '')
+    this.stick = false
+    this.list.scrollTop += c.el.getBoundingClientRect().top - this.list.getBoundingClientRect().top
+    c.count.focus({ preventScroll: true })
+  }
+
   private step(c: AgentCard, cls: string): HTMLElement {
     const el = c.steps.createDiv({ cls })
     c.count.setText(`Steps (${c.steps.childElementCount})`)
@@ -1406,10 +1672,10 @@ export class Conversation implements ConversationApi {
   private askPermission(e: Ev<'ask'>): void {
     const chat = this.chat
     if (chat === undefined) return
-    let done = (): void => undefined
+    let done: (said?: string) => void = () => undefined
     const draw = { markdown: (into: HTMLElement, text: string) => this.drawBlocks(into, parseMd(text)), opener: this.opener }
-    const card = askCard(this.turnBox(), e, draw, optionId => {
-      done()
+    const card = askCard(this.needEl, e, draw, (optionId, said) => {
+      done(said)
       chat.answer(e.id, optionId)
       this.input.focus()
     })
@@ -1420,9 +1686,9 @@ export class Conversation implements ConversationApi {
   private askQuestion(e: Ev<'question'>): void {
     const chat = this.chat
     if (chat === undefined) return
-    let done = (): void => undefined
-    const card = questionCard(this.turnBox(), e, `lgc-${this.key}-${e.id}`, answers => {
-      done()
+    let done: (said?: string) => void = () => undefined
+    const card = questionCard(this.needEl, e, `lgc-${this.key}-${e.id}`, (answers, said) => {
+      done(said)
       chat.answerQuestion(e.id, answers)
       this.input.focus()
     })
@@ -1494,9 +1760,12 @@ export class Conversation implements ConversationApi {
   private finish(stop: string): void {
     const priced = this.turnPriced
     this.ended()
+    this.ending = stop
     if (stop === 'cancelled') this.closeCards('Stopped.')
     const words = stopWords(stop)
     if (words !== '') this.note(words)
+    if (stop !== 'end_turn') this.cutShort(this.stopAsked ? STOPPED : words || NOT_WELL)
+    else this.turnFrom = undefined
     if (this.pool === 'api' && !priced && !this.toldUnpriced) {
       this.toldUnpriced = true
       this.note(`${this.agentName()} reported no price for this turn: its cost is unknown and is not counted toward the daily limit.`)
@@ -1519,6 +1788,13 @@ export class Conversation implements ConversationApi {
     this.pending = undefined
     this.turns.splice(this.turnStart)
     this.refused = this.last
+    // A refused message of the queue goes back to its front, so it is not lost and the ones after it do not overtake it.
+    this.refusedId = this.turnFrom?.id
+    if (this.turnFrom !== undefined) {
+      this.queue.putBack(this.turnFrom)
+      this.queueChanged()
+    }
+    this.cutShort('The account limit is reached.')
     const box = this.turnBox().createDiv({ cls: 'lgc-chat-limit-hit', attr: { role: 'alert' } })
     box.createDiv({ text: message })
     const options = this.host.fallbacks(this.agentId, this.pool)
@@ -1551,10 +1827,14 @@ export class Conversation implements ConversationApi {
   // The same agent resumes its session (the other pool pays); another agent gets a summary. Either way the refused message goes again.
   private async continueWith(f: Fallback): Promise<void> {
     const refused = this.refused
+    const queued = this.refusedId
     const same = f.agentId === this.agentId && this.chat?.caps.load === true
     await this.begin(same ? { agentId: f.agentId, pool: f.pool, resume: this.sessionId } : { agentId: f.agentId, pool: f.pool }, !same)
     this.refused = undefined
-    if (refused !== undefined) await this.deliver(refused, { composer: false, echo: same })
+    this.refusedId = undefined
+    // A refused message of the queue goes on from there, as it stands now: not at all when the owner removed it meanwhile.
+    if (queued !== undefined) await this.sendQueued(queued, same)
+    else if (refused !== undefined) await this.deliver(refused, { composer: false, echo: same })
   }
 
   private exited(e: Ev<'exit'>): void {
@@ -1564,7 +1844,10 @@ export class Conversation implements ConversationApi {
     this.chat = undefined
     chat?.close()
     this.stopped = true
+    this.running = false
+    this.judge = false
     this.ended()
+    this.cutShort('The chat agent stopped.')
     this.closeCards('Closed: the chat agent stopped.')
     const why = e.code === null ? 'it was stopped' : `exit code ${e.code}`
     this.note(`The chat agent stopped (${why}). Send a message to start a new session; the conversation goes along as a short summary.`, true)
@@ -1578,25 +1861,33 @@ export class Conversation implements ConversationApi {
 
   // ---- Sending
 
-  // True once the prompt was handed to the agent (its turn began), whatever happens to the turn after; false when it never went.
-  private async deliver(m: Msg, o: Send): Promise<boolean> {
+  // A message typed or queued is sent as a turn of its own.
+  private async deliver(m: Msg, o: Send): Promise<Delivery> {
     // A chat that is still starting is not a reason to refuse: ensure() waits for it.
     if (this.busy || this.sending) {
       this.say(BUSY_WORDS)
-      return false
+      return { sent: false }
     }
     let handed = false
+    let why: string | undefined
     this.sending = true
     this.lastActivity = Date.now()
+    const draft = this.input.value
+    if (o.composer) this.claim = { draft, images: m.images }
     this.drawBusy()
     let held: string | undefined
     let pushed = false
-    const draft = this.input.value
+    let bubble: HTMLElement | undefined
     // The box without what was sent: what was typed while the chat started stays.
     const unsent = (): string => (this.input.value.startsWith(draft) ? this.input.value.slice(draft.length).trimStart() : this.input.value)
+    // Something is wrong, so what waits behind this message is held too.
+    const refused = (reason: string): Delivery => {
+      this.holdQueue(reason)
+      return { sent: false, why: reason }
+    }
     try {
       const chat = await this.ensure()
-      if (chat === undefined) return false
+      if (chat === undefined) return this.closed ? { sent: false } : refused('The chat did not start.')
       // What the owner chose before (model, effort) is put in place first, so this turn already runs on it; a prompt never waits long.
       await Promise.race([this.applying, new Promise<void>(done => window.setTimeout(done, APPLY_MS))])
       // Starting the session asked once about paying from the API; the host's gate looks at the cap again for every turn. This early
@@ -1605,21 +1896,25 @@ export class Conversation implements ConversationApi {
       if (!api.ok) throw new Error(api.why ?? 'API turns are not allowed right now.')
       if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images. Remove them and send again.`)
       if (this.lean.waits(m.text)) await this.knowCommands()
-      if (this.closed) return false
+      // On disk as on its way before it is handed over, so a reload in between never sends it by itself.
+      if (o.from !== undefined) await this.keepQueue()
+      // A queued message can be removed or edited while the chat gets ready for it.
+      if (this.closed || o.still?.() === false) return { sent: false }
       const part = this.lean.compose(m.text, this.commands, this.agentId === 'claude-code', this.host.workStyle())
       if ('say' in part) {
         // Only for the chat: a level picked by a command is done, so the box is cleared; a refused grill stays in it.
         this.say(part.say)
-        if (part.clear && o.composer) {
+        this.syncSettings()
+        if (!part.clear) return refused(part.say)
+        if (o.composer) {
           this.input.value = unsent()
           this.suggest()
         }
-        this.syncSettings()
-        return false
+        o.handed?.()
+        return { sent: true }
       }
       held = this.handoff
-      // A command of the agent must lead: the summary of the conversation so far goes after it.
-      const prompt = withWords(held === undefined ? part.text : part.command ? `${part.text}\n\n${held}` : `${held}\n\n${part.text}`, part.words)
+      const prompt = this.promptFor(part, held)
       this.handoff = undefined
       this.last = m
       this.answer = ''
@@ -1630,38 +1925,59 @@ export class Conversation implements ConversationApi {
       pushed = true
       if (o.composer) {
         this.input.value = unsent()
+        this.claim = undefined
         this.images = this.images.filter(i => !m.images.includes(i))
         this.drawThumbs()
         this.suggest()
       }
-      if (o.echo) this.userBubble(m, part.lines)
+      // A queued message goes on its own, so it does not scroll the list away from what the owner reads.
+      if (o.echo) bubble = this.userBubble(m, part.lines, o.still === undefined)
       else for (const line of part.lines) this.note(line)
       this.save(chat, m)
-      if (m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
-      this.say('')
+      if (o.still === undefined && m.note !== undefined && this.aim?.path === m.note) this.aim = undefined
+      this.say(o.composer && this.queue.held !== undefined ? STAYS_HELD : '')
       if (o.composer) this.input.focus()
       // The engine says 'busy' at once (synchronously in send) when it takes the prompt; a refusal (the cap, a misuse) says nothing.
       const begun = this.begun
+      this.turnFrom = o.from
+      const taken = (): void => {
+        handed = true
+        part.done()
+        o.handed?.()
+      }
       const sending = chat.send(prompt, m.images.length > 0 ? m.images : undefined)
-      handed = this.begun > begun
-      if (handed) part.done()
+      if (this.begun > begun) taken()
       this.syncSettings()
       await sending
+      if (!handed && this.begun > begun) taken()
     } catch (error) {
-      // The message did not go: what was typed comes back, and so does the hand-off summary.
-      if (held !== undefined && this.handoff === undefined) this.handoff = held
-      if (pushed) this.turns.splice(this.turnStart)
-      if (o.composer && pushed) {
-        this.input.value = this.input.value === '' ? draft : `${draft}\n${this.input.value}`
-        this.images = [...m.images, ...this.images]
-        this.drawThumbs()
+      why = plain(error)
+      this.say(why, true)
+      // The message did not go: what was typed comes back, and so does the hand-off summary. A queued one stays in the queue instead.
+      if (!handed) {
+        if (held !== undefined && this.handoff === undefined) this.handoff = held
+        if (pushed) this.turns.splice(this.turnStart)
+        if (o.composer && pushed) {
+          this.input.value = this.input.value === '' ? draft : `${draft}\n${this.input.value}`
+          this.images = [...m.images, ...this.images]
+          this.drawThumbs()
+        }
+        if (o.still !== undefined && bubble !== undefined) {
+          bubble.remove()
+          if (this.turnEl === bubble) this.turnEl = undefined
+        }
       }
-      this.say(plain(error), true)
     } finally {
+      this.claim = undefined
       this.sending = false
       this.drawBusy()
     }
-    return handed
+    return handed ? { sent: true } : refused(why ?? 'The chat agent did not take the message.')
+  }
+
+  // What the agent gets: a command of the agent must lead, so the summary of the conversation so far goes after it.
+  private promptFor(part: Part, summary: string | undefined): string {
+    return withWords(summary === undefined ? part.text : part.command ? `${part.text}\n\n${summary}` : `${summary}\n\n${part.text}`, part.words)
   }
 
   // A new session is saved with its title at the first message; every turn that ends moves its last activity. A session picked from
@@ -1674,12 +1990,15 @@ export class Conversation implements ConversationApi {
     this.saved = { id: chat.sessionId, agent: this.agentId, title, cwd: this.cwd, created: now, lastActivity: now }
     this.title = title
     this.host.saveSession({ ...this.saved })
+    this.keepWith(chat.sessionId)
     this.report()
   }
 
-  // added: the lines that say what lean-gate sent with the message.
-  private userBubble(m: Msg, added: readonly string[] = []): void {
-    const bubble = this.newTurn().createDiv({ cls: 'lgc-chat-user' })
+  // added: the lines that say what lean-gate sent with the message. follow: scrolled to also when the owner had scrolled up.
+  private userBubble(m: Msg, added: readonly string[] = [], follow = true): HTMLElement {
+    const turn = this.newTurn()
+    const bubble = turn.createDiv({ cls: m.told === true ? 'lgc-chat-user lgc-chat-told' : 'lgc-chat-user' })
+    if (m.told === true) bubble.createDiv({ cls: 'lean-gate-muted', text: 'From lean-gate' })
     bubble.createDiv({ text: m.shown })
     for (const line of added) bubble.createDiv({ cls: 'lean-gate-muted lgc-chat-added', text: line })
     if (m.note !== undefined) bubble.createDiv({ cls: 'lean-gate-muted', text: `About note: ${m.note}` })
@@ -1687,7 +2006,8 @@ export class Conversation implements ConversationApi {
       const row = bubble.createDiv({ cls: 'lgc-chat-thumbs' })
       m.images.forEach((a, i) => row.createEl('img', { cls: 'lgc-chat-thumb', attr: { src: dataUrl(a), alt: `Attached image ${i + 1}` } }))
     }
-    this.pin(true)
+    this.pin(follow)
+    return turn
   }
 
   private agentName(): string {
@@ -1695,43 +2015,55 @@ export class Conversation implements ConversationApi {
   }
 
   private async submit(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     if (this.aim !== undefined) {
       await this.askNote()
       return
     }
-    const typed = this.input.value.trim()
-    if (typed === '' && this.images.length === 0) return
-    const text = typed === '' ? 'See the attached image.' : typed
-    await this.deliver({ text, shown: text, images: this.images.slice() }, { composer: true, echo: true })
+    const { words, images } = this.unsentBox()
+    if (words === '' && images.length === 0) return
+    const text = words === '' ? 'See the attached image.' : words
+    if (this.mustQueue()) {
+      this.enqueueBox({ text, images })
+      return
+    }
+    await this.deliver({ text, shown: text, images }, { composer: true, echo: true })
   }
 
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   private async askNote(): Promise<void> {
-    if (this.busy || this.sending || this.starting) {
-      this.say(this.starting ? STARTING_WORDS : BUSY_WORDS)
-      return
-    }
+    if (this.attaching !== undefined && !(await this.attaching)) return
     const aim = this.aim
     const path = aim?.path ?? this.host.noteOpen()
     if (path === undefined) {
       this.say('Open a note first, then ask about it.')
       return
     }
-    const question = this.input.value.trim()
+    const { words: question, images } = this.unsentBox()
     if (question === '') {
+      // Nothing new in the box while a question is on its way: pressing Enter twice says nothing.
+      if (this.claim !== undefined) return
       this.say('Type your question first, then press Ask about this note.')
       this.input.focus()
       return
     }
     let sel = aim === undefined ? this.selection(path) : aim.selection
+    let cut = ''
     if (sel.length > MAX_SELECTION) {
       sel = sel.slice(0, MAX_SELECTION)
-      this.say(`Only the first ${num(MAX_SELECTION)} characters of the selection are sent.`)
+      cut = `Only the first ${num(MAX_SELECTION)} characters of the selection are sent.`
+      this.say(cut)
     }
     const quoted = sel === '' ? [] : ['Selected text:', ...sel.split('\n').map(l => `> ${l}`)]
     // The agent gets the note's place on disk, which it can open from any folder; the owner sees the path in the vault.
-    const msg: Msg = { text: [`Open note: ${this.absolute(path)}`, ...quoted, '', question].join('\n'), shown: question, images: this.images.slice(), note: path }
+    const context = [`Open note: ${this.absolute(path)}`, ...quoted].join('\n')
+    const msg: Msg = { text: `${context}\n\n${question}`, shown: question, images, note: path }
     this.host.noteAsked(path)
+    // Queued, the note and the selection are as they are now, when it is asked.
+    if (this.mustQueue()) {
+      if (this.enqueueBox({ text: question, context, note: path, images }, cut) && this.aim?.path === path) this.aim = undefined
+      return
+    }
     // An answer is kept for the same question to the same agent about the same note as it is now (its saved time, read here, when it is
     // asked); with a selection the selection is part of the question. Only the first question of a conversation: a follow-up means
     // something only after what was said before it, so it is never kept or answered from the cache.
@@ -1787,7 +2119,7 @@ export class Conversation implements ConversationApi {
       const went = await this.deliver(m, { composer: false, echo: true })
       // The message did not go (no session, the cap said no, the send failed) and the card is still on the page (no new chat since): the
       // pair and its hand-off come back for the next message.
-      if (drop && !went && box.isConnected) {
+      if (drop && !went.sent && box.isConnected) {
         this.turns.push(...pair)
         this.handoff ??= context
       }
@@ -1798,6 +2130,228 @@ export class Conversation implements ConversationApi {
     this.suggest()
     this.input.focus()
     this.report()
+  }
+
+  // ---- The queue: what waits, and when it goes (queue.ts holds it, queue-view.ts draws it)
+
+  // A message typed now waits its turn: the agent works, the chat starts or sends, or queued messages that are not held go first.
+  private mustQueue(): boolean {
+    return this.busy || this.sending || this.starting || (this.queue.items.length > 0 && this.queue.held === undefined)
+  }
+
+  // What is in the box and not on its way: while a message is being sent, the box still holds it until the agent takes it.
+  private unsentBox(): { words: string; images: Attachment[] } {
+    const value = this.input.value
+    const claim = this.claim
+    if (claim === undefined) return { words: value.trim(), images: this.images.slice() }
+    const words = value.startsWith(claim.draft) ? value.slice(claim.draft.length) : value
+    return { words: words.trim(), images: this.images.filter(i => !claim.images.includes(i)) }
+  }
+
+  // Waits its turn; false when the queue does not take it (said on the status line).
+  private enqueue(m: NewQueued): boolean {
+    const why = this.queue.add(m)
+    if (why !== undefined) {
+      this.say(why, true)
+      return false
+    }
+    this.queueChanged()
+    return true
+  }
+
+  // What was typed goes to the queue: the box keeps only what is on its way already.
+  private enqueueBox(m: NewQueued, also = ''): boolean {
+    if (!this.enqueue(m)) return false
+    const claim = this.claim
+    this.input.value = claim !== undefined && this.input.value.startsWith(claim.draft) ? claim.draft : ''
+    this.images = this.images.filter(i => !m.images.includes(i))
+    this.drawThumbs()
+    this.suggest()
+    const waits = this.busy || this.sending || this.starting ? 'Queued: it goes out when the agent is done.' : 'Queued: it goes out after the messages before it.'
+    this.say([also, this.queue.held === undefined ? waits : 'Queued. The queue is held: press Send queue.'].filter(Boolean).join(' '))
+    return true
+  }
+
+  // Written under its session, the message on its way marked.
+  private keepQueue(): Promise<void> {
+    return this.home === '' ? Promise.resolve() : this.host.saveQueue(this.home, toSaved(this.queue.items, this.queue.out?.id))
+  }
+
+  // After every change to the queue: kept with its session, drawn, told, and looked at again.
+  private queueChanged(): void {
+    void this.keepQueue()
+    this.drawQueue()
+    this.report()
+    this.pumpSoon()
+  }
+
+  // The queue is written under a session that can be opened again; when the chat goes on in another, it moves there.
+  private keepWith(sessionId: string): void {
+    const old = this.home
+    this.home = sessionId
+    this.queueChanged()
+    // The new place is written before the old one is dropped: a stop in between leaves both, never neither.
+    if (old !== '' && old !== sessionId) void this.host.saveQueue(old, undefined)
+  }
+
+  private holdQueue(why: string): void {
+    const was = this.queue.held
+    this.queue.hold(why)
+    if (this.queue.items.length === 0 || was !== undefined) return
+    // A status line that says when a queued message goes no longer holds.
+    if (this.noteEl.textContent?.includes('Queued: ') === true) this.say('')
+    this.queueChanged()
+  }
+
+  // A turn that did not end well: nothing more goes by itself, and what was put into it may not have been read.
+  private cutShort(why: string): void {
+    if (this.steered) this.note('What you sent into this turn may not have been read before it ended.')
+    this.steered = false
+    this.holdQueue(why)
+  }
+
+  // The queue, and what Enter does now.
+  private drawQueue(): void {
+    const q = this.queue
+    const waits = this.mustQueue()
+    this.sendBtn.title = waits ? 'Adds the message to the queue.' : ''
+    this.input.setAttribute('placeholder', waits ? QUEUES : PLACEHOLDER)
+    this.queueView.draw({
+      items: q.items,
+      held: q.held,
+      editing: q.editing,
+      out: q.out,
+      sendNow: this.busy ? this.chat?.caps.steering === true : !this.sending && !this.starting,
+      unsaved: this.home === '' && !this.sending && !this.starting,
+    })
+    // The queue takes room from the conversation: its last lines stay in sight.
+    this.pin()
+  }
+
+  // The next queued message is looked for once everything that just happened has been taken in.
+  private pumpSoon(): void {
+    if (this.closed || this.pumpTimer !== undefined) return
+    this.pumpTimer = window.setTimeout(() => {
+      this.pumpTimer = undefined
+      this.pump()
+    }, 0)
+  }
+
+  // Sends the next queued message when nothing else runs, one at a time. A turn that ended any other way than well, or that did not say
+  // how it ended, holds the queue.
+  private pump(): void {
+    if (this.closed || this.busy || this.sending || this.starting) return
+    if (this.judge) {
+      this.judge = false
+      if (this.stopAsked || this.ending !== 'end_turn') this.holdQueue(this.stopAsked ? STOPPED : NOT_WELL)
+    }
+    if (this.queue.items[0]?.unsure === true) this.holdQueue(MAYBE_SENT)
+    const next = this.queue.next()
+    if (next !== undefined) this.run(() => this.sendQueued(next.id))
+  }
+
+  // Sends one queued message the way a typed one goes. It leaves the queue only when the agent took it.
+  private async sendQueued(id: string, echo = true): Promise<void> {
+    const item = this.queue.take(id)
+    if (item === undefined) return
+    const { text } = item
+    this.drawQueue()
+    const went = await this.deliver(msgOf(item), {
+      composer: false,
+      echo,
+      from: item,
+      // Removed, being edited or edited meanwhile: not as it was.
+      still: () => this.queue.out?.id === id && this.queue.editing !== id && item.text === text,
+      handed: () => {
+        this.queue.remove(id)
+        this.queueChanged()
+      },
+    })
+    // A chat that closed meanwhile writes it back too: it was not handed over.
+    if (went.sent || this.queue.get(id) === undefined) return
+    if (went.why === undefined) this.queue.back(id)
+    else this.queue.failed(id, went.why)
+    this.queueChanged()
+  }
+
+  // While a turn runs the message goes into it (when the agent can); when nothing runs it goes out now, also from a held queue.
+  private async sendNow(id: string): Promise<void> {
+    if (this.busy) await this.steer(id)
+    else if (!this.sending && !this.starting) await this.sendQueued(id)
+  }
+
+  // Send now into the running turn. The API cap is looked at first, as for every message paid with the key.
+  private async steer(id: string): Promise<void> {
+    const chat = this.chat
+    if (chat === undefined) return
+    const api = this.pool === 'api' ? this.host.apiAllowed(this.agentId) : { ok: true, why: undefined }
+    if (!api.ok) {
+      const why = api.why ?? 'API turns are not allowed right now.'
+      this.say(why, true)
+      this.holdQueue(why)
+      return
+    }
+    const item = this.queue.take(id, true)
+    if (item === undefined) return
+    this.queueChanged()
+    const m = msgOf(item)
+    const stays = (): void => {
+      this.queue.back(id)
+      this.queueChanged()
+    }
+    try {
+      if (m.images.length > 0 && !chat.caps.images) throw new Error(`${this.agentName()} does not take images.`)
+      if (this.lean.waits(m.text)) await this.knowCommands()
+      const part = this.lean.compose(m.text, this.commands, this.agentId === 'claude-code', this.host.workStyle())
+      if ('say' in part) {
+        this.say(part.say)
+        if (part.clear) this.queue.remove(id)
+        stays()
+        return
+      }
+      const summary = this.handoff
+      // On disk as on its way first, as for a queued message sent on its own.
+      await this.keepQueue()
+      if (this.closed || this.stopAsked || this.chat !== chat || this.queue.get(id) === undefined) {
+        stays()
+        return
+      }
+      const how = await chat.steer(this.promptFor(part, summary), m.images.length > 0 ? m.images : undefined)
+      if (this.closed || this.queue.get(id) === undefined) return
+      if (how === 'injected') {
+        part.done()
+        if (this.handoff === summary) this.handoff = undefined
+        this.queue.remove(id)
+        this.queueChanged()
+        if (this.chat === chat) this.steeredIn(chat, m, part.lines)
+      } else if (how === 'idle') {
+        this.queue.back(id, true)
+        this.queueChanged()
+        this.say(this.queue.held === undefined ? 'The turn had just ended: it goes out next.' : 'The turn had just ended: it stays queued.')
+      } else {
+        item.unsure = true
+        stays()
+        this.holdQueue('It is not known whether the message reached the agent.')
+      }
+    } catch (error) {
+      stays()
+      this.say(`Not sent into the running turn: ${plain(error)} It stays queued.`, true)
+    }
+  }
+
+  // Drawn where it went in. What the agent says next goes in a new block under it, and the answer is no longer one to one question.
+  private steeredIn(chat: Chat, m: Msg, lines: readonly string[]): void {
+    this.complete()
+    this.steered = true
+    this.pending = undefined
+    this.turns.push({ role: 'user', text: m.shown })
+    this.userBubble(m, [...lines, 'Sent into the running turn'], false)
+    this.save(chat, m)
+  }
+
+  // What closing this chat would lose of its queue, one line each.
+  private queueLoss(): string[] {
+    return queueLosses(this.queue.items, this.home !== '')
   }
 
   // ---- The input: text, slash commands, pictures
@@ -1811,7 +2365,7 @@ export class Conversation implements ConversationApi {
     this.input = box.createEl('textarea', {
       cls: 'lgc-chat-input',
       // In attr: createEl's own `placeholder` leaves a textarea's empty.
-      attr: { rows: 3, 'aria-label': 'Message', placeholder: 'Message. Enter sends, Shift+Enter adds a line.' },
+      attr: { rows: 3, 'aria-label': 'Message', placeholder: PLACEHOLDER },
     })
     this.input.addEventListener('keydown', e => this.onKey(e))
     this.input.addEventListener('input', () => this.suggest())
@@ -1881,21 +2435,33 @@ export class Conversation implements ConversationApi {
     }
   }
 
+  // Before the chat has started it is not known whether the agent takes images: the send says so then, and the message stays.
   private async attach(files: File[]): Promise<void> {
-    const chat = await this.ensure()
-    if (chat === undefined) return
-    if (!chat.caps.images) {
+    if (!this.starting && this.chat?.caps.images === false) {
       this.say(`${this.agentName()} does not take images.`)
       return
     }
+    const work = this.addImages(files, this.attaching)
+    const all = work.catch(() => false)
+    this.attaching = all
+    void all.then(() => {
+      if (this.attaching === all) this.attaching = undefined
+    })
+    await work
+  }
+
+  // After the ones before it. False when one of them is not there.
+  private async addImages(files: File[], before: Promise<boolean> | undefined): Promise<boolean> {
+    const had = (await before) !== false
     try {
       for (const f of files) {
         if (this.images.length >= MAX_IMAGES) {
           this.say(`At most ${MAX_IMAGES} images go with one message.`)
-          break
+          return false
         }
         this.images.push(await shrink(f))
       }
+      return had
     } finally {
       this.drawThumbs()
     }
@@ -2005,7 +2571,14 @@ export class Conversation implements ConversationApi {
     this.pinning = win
     win.requestAnimationFrame(() => {
       this.pinning = undefined
-      if (this.stick) this.list.scrollTop = this.list.scrollHeight
+      this.toEnd()
     })
+  }
+
+  private toEnd(): void {
+    if (!this.stick) return
+    const was = this.list.scrollTop
+    this.list.scrollTop = this.list.scrollHeight
+    if (this.list.scrollTop !== was) this.scrolledAt = Date.now()
   }
 }

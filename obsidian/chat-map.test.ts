@@ -28,10 +28,12 @@ import {
   spentSince,
   startConfig,
   startProblem,
+  steeredAs,
   tokensOf,
   turnDone,
   turnFailed,
   turnStart,
+  visible,
   writeBlocked,
   type LaunchHost,
   type MapState,
@@ -62,10 +64,17 @@ const FULL_INIT = {
   },
   _meta: { sessionRead: { supported: true, subagents: {}, filters: { subagents: {} } }, steering: { supported: true } },
 }
-const NOTHING = { images: false, load: false, list: false, subagents: false, quota: false }
+const NOTHING = { images: false, load: false, list: false, subagents: false, quota: false, steering: false }
+
+test('steering: only the two answers the adapter gives are taken at their word', () => {
+  expect(steeredAs({ outcome: 'injected' })).toBe('injected')
+  expect(steeredAs({ outcome: 'promptRequired', reason: 'noRunningTurn' })).toBe('idle')
+  expect(steeredAs({ outcome: 'startedNewTurn' })).toBe('unknown')
+  expect(steeredAs(null)).toBe('unknown')
+})
 
 test('S1: what an agent can do is read from its initialize answer; an agent that offers nothing gets nothing', () => {
-  expect(capsOf(FULL_INIT)).toEqual({ images: true, load: true, list: true, subagents: true, quota: true })
+  expect(capsOf(FULL_INIT)).toEqual({ images: true, load: true, list: true, subagents: true, quota: true, steering: true })
   expect(capsOf({ protocolVersion: 1 })).toEqual(NOTHING)
   expect(capsOf('junk')).toEqual(NOTHING)
   expect(capsOf(null)).toEqual(NOTHING)
@@ -518,10 +527,15 @@ test('S1: a turn gets its price from the running total, and its tokens, in one c
   turnStart(s)
   mapUpdate(s, cost(0.03))
   expect(turnDone(s, { stopReason: 'max_tokens' })).toEqual([{ kind: 'cost', turnUsd: 0.0177, sessionUsd: 0.03 }, { kind: 'done', stop: 'max_tokens' }])
-  // A turn that reports nothing is only done.
+  // A turn that reports nothing is only done, and not taken for one that ended well: the queue is held after it.
   turnStart(s)
-  expect(turnDone(s, {})).toEqual([{ kind: 'done', stop: 'end_turn' }])
+  expect(turnDone(s, {})).toEqual([{ kind: 'done', stop: 'unknown' }])
   expect(turnDone(s, { stopReason: 'cancelled' })).toEqual([{ kind: 'done', stop: 'cancelled' }])
+})
+
+test('G13: characters that are drawn as nothing are written out, and what is only unusual is not', () => {
+  for (const c of [0x34f, 0x17b4, 0x180b, 0x180f, 0x200b, 0x206a, 0xfe00, 0xfff0, 0xe0100]) expect(visible(`a${String.fromCodePoint(c)}b`)).toBe(`a\\u{${c.toString(16)}}b`)
+  for (const s of ['наздраве', 'e\u0301', '\u2764\ufe0f', 'a\u00a0b', '日本']) expect(visible(s)).toBe(s)
 })
 
 test('S1: work the agent does on its own outside a turn is priced when it arrives', () => {

@@ -1,7 +1,7 @@
 /* eslint-disable security/detect-object-injection -- the keys are the made-up paths of the tree below */
 import { expect, test } from 'claude-code/testing'
 
-import { folderNames, forgetLeftOut, hook, readSkip, skipSays, startSkip, syncConnected, unseen, type Insides, type Skip, type Sure } from './skip'
+import { bootSkip, countLeftOut, folderNames, forgetLeftOut, hook, readSkip, skipSays, startSkip, syncConnected, unseen, type Insides, type Skip, type Sure } from './skip'
 
 const TREE: Record<string, 'dir' | 'file'> = {
   'note.md': 'file',
@@ -344,4 +344,29 @@ test('E17: a change inside a named folder does not take the queue; what is known
   boot(synced, ON, async () => true)
   await change(synced, 'Node_Modules/x/y.js')
   expect(looked.length).toBe(3)
+})
+
+test('G1: the first look of a start goes by the good copy when data.json is empty, half written or gone', () => {
+  const on = '{"skipCode":true}'
+  const off = '{"skipCode":false}'
+  const used = (data: string | undefined, copy: string | undefined): boolean => {
+    const files = new Map([['V/p/data.json', data], ['V/p/data.good.json', copy]])
+    const read = (path: string): string => {
+      const text = files.get(path)
+      if (text === undefined) throw Object.assign(new Error('gone'), { code: 'ENOENT' })
+      return text
+    }
+    const skip = bootSkip(insides(Object.assign(new Adapter(), { getBasePath: () => 'V' })), 'p', read, () => undefined, no)
+    skip.stop()
+    return skip.used.skipCode
+  }
+  expect([used(on, undefined), used(on, off), used(off, on)]).toEqual([true, true, false])
+  for (const bad of ['', '{"skipCode":tr', '[]', undefined]) expect([used(bad, on), used(bad, off), used(bad, undefined), used(bad, '')]).toEqual([true, false, false, false])
+})
+
+test('G1: the files "Load notes only" would leave out are counted by name', () => {
+  const paths = ['a.md', 'b/c.PNG', 'x.php', 'LICENSE', 'node_modules/p/readme.md', 'Vendor/x.pdf', 'src/vendor.md']
+  expect(countLeftOut(paths, ['node_modules', 'vendor'])).toBe(4)
+  expect(countLeftOut(paths, [])).toBe(2)
+  expect(countLeftOut([], ['vendor'])).toBe(0)
 })

@@ -1,0 +1,50 @@
+/* ---- A lean-gate request in the dock (G11): a card like the others (dock.css), its body scrolls and its buttons stay at its foot. */
+
+.lgc-request-why,
+.lgc-request-run,
+.lgc-request-out {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-request-why {
+  color: var(--text-muted);
+}
+
+.lgc-request-run,
+.lgc-request-out {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-request-out {
+  max-height: 6em;
+  overflow: auto;
+}
+
+.lgc-request-folder,
+.lgc-request-warn,
+.lgc-request-status > div {
+  overflow-wrap: anywhere;
+}
+
+.lgc-request-warn {
+  color: var(--text-warning);
+}
+
+.lgc-request-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lgc-request-warn:empty,
+.lgc-request-status:empty,
+.lgc-request > .lean-gate-actions:empty {
+  display: none;
+}

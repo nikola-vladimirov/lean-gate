@@ -483,7 +483,7 @@ test('5.0: the Claude Code behind a chat is told once, from the start message th
     await chat.send('hi')
     await chat.send('again')
     const made = asked(dir).find(c => c.m === 'session/new')?.p as { _meta: { claudeCode: { emitRawSDKMessages: unknown } } }
-    assert.deepEqual(made._meta.claudeCode.emitRawSDKMessages, [{ type: 'system', subtype: 'init' }])
+    assert.deepEqual(made._meta.claudeCode.emitRawSDKMessages, ['init', 'task_started', 'task_updated', 'task_notification'].map(subtype => ({ type: 'system', subtype })))
     assert.deepEqual(seen.filter(e => e.kind === 'agent-version'), [{ kind: 'agent-version', claudeCode: '2.1.354' }])
     const options = configs(seen)[0] ?? []
     assert.equal(goneModel(options, { model: 'gone' }), 'gone')

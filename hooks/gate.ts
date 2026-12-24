@@ -472,8 +472,14 @@ const optionValue = (v: string) => {
   if (eq) return eq[1] ?? ''
   return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
 }
+// The value glued after several short flags (`curl -so<file>`, `tar -xC<folder>`): which letter takes it is each program's own,
+// so every tail counts. shortcut: after at most 12 flags; more are not typed.
+const tails = (v: string) => {
+  const run = Math.min(/^-[A-Za-z0-9]+/.exec(v)?.[0].length ?? 0, 13)
+  return Array.from({ length: Math.max(run - 2, 0) }, (_, i) => v.slice(i + 3))
+}
 // A PowerShell list (`a.md,b/x.md`) and a brace list (`{a,b}/x`) name each of their parts.
-const namedOwnerFile = (v: string) => ownerFile(v) ?? ownerFile(optionValue(v)) ?? (/^[^\s,]*,\S*$/.test(v) ? v.split(/[,{}]+/).map(ownerFile).find(x => x !== undefined) : undefined)
+const namedOwnerFile = (v: string) => ownerFile(v) ?? [optionValue(v), ...tails(v)].map(ownerFile).find(x => x !== undefined) ?? (/^[^\s,]*,\S*$/.test(v) ? v.split(/[,{}]+/).map(ownerFile).find(x => x !== undefined) : undefined)
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
   const match = (value: unknown): boolean => {
@@ -506,12 +512,13 @@ const READERS = new Set([
 ])
 const writes = (n: string, v: string[]) =>
   (n === 'find' && v.some(x => /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/.test(x))) ||
-  (n === 'tree' && v.some(x => /^-[a-zA-Z]*o$|^--output/.test(x))) ||
-  (n === 'sort' && v.some(x => /^-[bdfghiMnRrVcCmsuz]*o$|^-o.|^--output/.test(x))) ||
-  (n === 'base64' && v.some(x => /^-o|^--output/.test(x))) ||
+  // The output letter may stand anywhere among the flags, its value glued or next; a long name may be shortened.
+  (n === 'tree' && v.some(x => /^-[a-zA-Z]*o|^--output/.test(x))) ||
+  (n === 'sort' && v.some(x => /^-[bdfghiMnRrVcCmsuz]*o|^--(o|co)/.test(x))) ||
+  (n === 'base64' && v.some(x => /^-[a-zA-Z]*o|^--o/.test(x))) ||
   ((n === 'uniq' || n === 'xxd') && v.filter(x => !x.startsWith('-')).length > 1) ||
-  (n === 'rg' && v.some(x => /^--pre($|=)/.test(x))) ||
-  (n === 'less' && v.some(x => /^-[oO]|^--log-file/i.test(x)))
+  (n === 'rg' && v.some(x => /^--(pre|hostname-bin)($|=)/.test(x))) ||
+  (n === 'less' && v.some(x => /^-[aABcCdeEfFgGiIJKLmMnNqQrRsSuUVwWX~?]*[oO]/.test(x) || /^--lo/i.test(x)))
 // awk writes through a redirect or a pipe in print, system() or a command piped into getline; a script from a file is unknown.
 const AWK = new Set(['awk', 'gawk', 'mawk', 'nawk'])
 const awkWrites = (v: string[]) => v.some(x => /^-[ifElopd]|^--(file|include|exec|load|pretty-print|profile|dump-variables)/.test(x) || /\bprintf?\b[^;{}\n]*[>|]|\bsystem\s*\(|\|\s*getline|\|&|@(load|include)\b/.test(x))
@@ -558,7 +565,133 @@ const gitReads = (a: Tok[]) => {
   return GIT_READERS.has(g.sub) || (g.sub === 'stash' && ['show', 'list'].includes(g.rest[0] ?? ''))
 }
 
-// Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write.
+// The script a sed command is handed, whatever its other options (several -e are lines of one script), and whether it is read
+// from stdin (`-f -`).
+function sedScripts(a: { v: string }[]): { script: string; stdin: boolean } {
+  const scripts: string[] = []
+  const operands: string[] = []
+  let named = false
+  let stdin = false
+  const take = (value: string | undefined, file: boolean) => {
+    named = true
+    if (value === undefined) return
+    if (!file) scripts.push(value)
+    else if (value === '-' || value === '/dev/stdin') stdin = true
+  }
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i]?.v ?? ''
+    // A long name may be shortened: --e for --expression, --f for --file.
+    const [, name = '', value] = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(v) ?? []
+    if (name !== '') {
+      if ('expression'.startsWith(name) || 'file'.startsWith(name)) take(value ?? a[++i]?.v, 'file'.startsWith(name))
+      else if (value === undefined && 'line-length'.startsWith(name)) i++
+    } else if (/^-./.test(v)) {
+      // The first flag that takes a value takes the rest of the word: e and f a script, l a number, i and I a suffix.
+      const [, flag, rest] = /^-[a-zA-Z]*?([efliI])([\s\S]*)$/.exec(v) ?? []
+      if (flag === 'e' || flag === 'f') take(rest || a[++i]?.v, flag === 'f')
+      else if (flag === 'l' && !rest) i++
+    } else operands.push(v)
+  }
+  // Without -e or -f the first operand is the script; after BSD's `-i ''` it is the second.
+  if (!named) scripts.push(...operands.slice(0, operands[0] === '' ? 2 : 1))
+  return { script: scripts.join('\n'), stdin }
+}
+
+// The files a sed script writes (`w`, `W`, the w flag of `s`), and whether it runs a command (`e`, the e flag) or holds what this
+// cannot follow, which counts the same. A file name runs to the end of its line.
+function sedScript(s: string): { writes: string[]; runs: boolean } {
+  const writes: string[] = []
+  let runs = false
+  let i = 0
+  const at = (re: RegExp) => {
+    re.lastIndex = i
+    const m = re.exec(s)
+    if (m !== null) i = re.lastIndex
+    return m?.[0]
+  }
+  // Past the next `mark` no backslash escapes; in a pattern, one inside brackets does not end it.
+  const past = (mark: string, pattern: boolean) => {
+    while (i < s.length) {
+      if (s[i] === mark) {
+        i++
+        return true
+      }
+      if (s[i] === '\\') i += 2
+      else if (!pattern || s[i] !== '[') i++
+      else if (at(/\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^\n\]]{0,40}\.\]|\[=[^\n\]]{0,40}=\]|[^\]\n])*\]/y) === undefined) return false
+    }
+    return false
+  }
+  // A line number, `$`, /pattern/ or \cpatternc; none is fine too.
+  const address = () => {
+    if (at(/\d+(?:~\d+)?|\$|[+~]\d+/y) !== undefined || (s[i] !== '/' && s[i] !== '\\')) return true
+    const mark = s[i] === '/' ? '/' : (s[++i] ?? '')
+    i++
+    if (mark === '' || !past(mark, true)) return false
+    at(/(?:[ \t]*[IM])*/y)
+    return true
+  }
+  for (;;) {
+    at(/[\s;{}]*/y)
+    if (i >= s.length) return { writes, runs }
+    if (s[i] === '#') {
+      at(/[^\n]*/y)
+      continue
+    }
+    if (!address() || (at(/\s*,\s*/y) !== undefined && !address())) break
+    at(/[\s!]*/y)
+    const c = s[i++] ?? '?'
+    if (c === '{' || c === '}') continue
+    if (c === 's' || c === 'y') {
+      const mark = s[i++] ?? '\n'
+      if (mark === '\\' || mark === '\n' || !past(mark, c === 's') || !past(mark, false)) break
+      // GNU sed lets blanks stand among the flags.
+      if (c === 's' && at(/(?:[ \t]*[0-9egpimIM])*[ \t]*/y)?.includes('e') === true) runs = true
+      if (c === 's' && s[i] === 'w') {
+        i++
+        writes.push((at(/[^\n]*/y) ?? '').trim())
+      }
+    } else if (c === 'w' || c === 'W') writes.push((at(/[^\n]*/y) ?? '').trim())
+    else if (c === 'e') {
+      // Its command is the rest of the line; the script goes on after it.
+      runs = true
+      at(/[^\n]*/y)
+    } else if (c === 'r' || c === 'R') at(/[^\n]*/y)
+    else if ('aic'.includes(c)) at(/(?:\\[\s\S]|[^\\\n])*/y)
+    // A label ends at a blank too, and what follows may be a command.
+    else if (':btTv'.includes(c)) {
+      at(/[ \t]*[^;\s]*/y)
+      continue
+    } else if ('qQlL'.includes(c)) at(/[ \t]*\d*/y)
+    else if (!'=dDgGhHnNpPxzF'.includes(c)) break
+    // Only a separator, a closing brace or a comment may follow.
+    if (at(/[ \t]*(?=$|[;\n}#])/y) === undefined) break
+  }
+  return { writes, runs: true }
+}
+// The programs a segment runs: its own and, behind xargs or find -exec, what those start. find's words are cut at each -exec, so
+// a find that a find starts is covered in one pass (recursion would grow without bound on a crafted command).
+function programs(n: string, a: Tok[]): [string, Tok[]][] {
+  const run = (words: Tok[]): [string, Tok[]] => {
+    const t = exe(words)
+    return [progName(t[0]?.v ?? ''), t.slice(1)]
+  }
+  const own: [string, Tok[]][] = n === 'xargs' ? [[n, a], run(xargsProgram(a))] : [[n, a]]
+  const [last, words] = own[own.length - 1] as [string, Tok[]]
+  if (last !== 'find') return own
+  const clauses: Tok[][] = []
+  for (const x of words) {
+    if (/^-(exec|execdir|ok|okdir)$/.test(x.v)) clauses.push([])
+    else clauses[clauses.length - 1]?.push(x)
+  }
+  return [...own, ...clauses.map(run).flatMap(p => (p[0] === 'xargs' ? [p, run(xargsProgram(p[1]))] : [p]))]
+}
+// What a program writes through an argument rather than a redirect: a sed script's `w` files, dd's `of=`. Judged where it lands.
+const writtenBy = (n: string, a: Tok[]): string[] =>
+  programs(n, a).flatMap(([p, words]) => (p === 'dd' ? words.flatMap(x => /^of=([\s\S]*)$/.exec(x.v)?.[1] ?? []) : p === 'sed' ? sedScript(sedScripts(words).script).writes : []))
+
+// Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write. Where
+// its `w` files land is judged by writtenBy.
 const sedFiles = (a: { v: string }[]): string[] | undefined => {
   const scripts: string[] = []
   const files: string[] = []
@@ -606,13 +739,7 @@ const sedFiles = (a: { v: string }[]): string[] | undefined => {
     } else files.push(v)
   }
   const namesOwnerFile = scripts.some(script => Object.keys(OWNER_FILES).some(f => script.toLowerCase().includes(f.toLowerCase())))
-  if (namesOwnerFile) return undefined
-  const runsShellCommand = scripts.some(script => {
-    if (/(^|[;{}\n\d$/!,~])\s*e(\s|;|}|$)/.test(script)) return true
-    if (/[^\w\s\\][a-zA-Z0-9]*e[a-zA-Z0-9]*\s*(;|}|\n|$)/.test(script)) return true
-    return false
-  })
-  return runsShellCommand ? undefined : files
+  return namesOwnerFile || sedScript(scripts.join('\n')).runs ? undefined : files
 }
 
 // The targets of the redirects in a command text, as typed: `> f`, `>> f`, `2> f`, `&> f`, `>& f`, `>| f`. `2>&1` and `>&-` name no file.
@@ -635,9 +762,36 @@ function redirects(seg: Tok[]): string[] {
 const REDIRECT = /[<>]/
 const withoutRedirects = (seg: Tok[]): Tok[] => seg.filter((t, i) => !REDIRECT.test(t.m ?? t.v) && !/[<>][|&]?$/.test(seg[i - 1]?.m ?? seg[i - 1]?.v ?? ''))
 
-// A script run by an interpreter is never read-only, so its code may not even name the settings (`node -e "...'_lean/x'..."`).
+// A script run by an interpreter may not even name the settings (`node -e "...'_lean/x'..."`), unless readFolders proves the whole
+// command only reads.
 const INTERPRETERS_OF_CODE = new Set(['node', 'nodejs', 'deno', 'bun', 'python', 'python3', 'py', 'php', 'ruby', 'perl'])
-const CODE_NAMES = /(^|[^\w-])_lean([/\\'"]|$)|(^|[^.\w-])lean-(good|gate|projects)\.json|[/\\'"]plugins['"]?[/\\,\s]+['"]?lean-gate([/\\'"]|$)/i
+const CODE_NAMES = /(^|[^\w-])_lean([/\\'"]|$)|(^|[^.\w-])(lean-(?:good|gate|projects)\.json)|[/\\'"]plugins['"]?[/\\,\s]+['"]?lean-gate([/\\'"]|$)/i
+// What the code names of the owner's, so the stop says that and not always the _lean folder.
+const codeName = (text: string): string | undefined => {
+  const m = CODE_NAMES.exec(text)
+  if (m === null) return undefined
+  return m[4] !== undefined ? OWNER_FILES[m[4].toLowerCase()] : /_lean/i.test(m[0]) ? LEAN_NAME : PLUGIN_NAME
+}
+// The bodies of a command's heredocs.
+const heredocBodies = (command: string) => [...command.matchAll(/<<-?[ \t]*(['"]?)\\?([\w.-]+)\1[^\n]*\n([\s\S]*?)(?:\n[ \t]*\2(?=\s|$)|$)/g)].map(m => m[3] ?? '').join('\n')
+// The vault documents code names (E6): a quoted string or a `name=value` word that is a path to one of the two, from `dir`.
+// shortcut: a path built from pieces, or longer than 400 characters, is not followed.
+const codeDocs = (text: string, dir: string, home: string) =>
+  [...text.matchAll(/(['"])([^'"\n]{0,400})\1|=([^\s'"=]{1,400})/g)].flatMap(m => {
+    const v = m[2] ?? m[3] ?? ''
+    const d = /\.md/i.test(v) ? vaultDoc(resolveDir(dir, v.replace(/^[\s<>+|]+/, '').replace(/\\+/g, '/'), home)) : undefined
+    return d === undefined ? [] : [d]
+  })
+// True for an interpreter or a sed that takes its script from stdin: no script file and no code among its arguments, or `-`.
+function readsScript(seg: Tok[]): boolean {
+  const [p, ...a] = withoutRedirects(exe(seg))
+  const n = progName(p?.v ?? '')
+  if (n === 'sed') return sedScripts(a).stdin
+  if (!INTERPRETERS_OF_CODE.has(n)) return false
+  // python's -W and -X take the next word.
+  const k = a.findIndex((x, i) => !x.v.startsWith('-') && !/^-[WX]$/.test(a[i - 1]?.v ?? ''))
+  return k < 0 || a.slice(0, k).some(x => x.v === '-')
+}
 // `cp _lean/x ../copy.md` only reads what it copies. Every place the copies may land (the last name, or inside it when it is a folder);
 // undefined for another program, or a copy with options or a target that cannot be read here.
 function copyTargets(n: string, all: Tok[], dir: string, home: string): string[] | undefined {
@@ -679,7 +833,7 @@ const docsIn = (seg: Tok[], dir: string, home: string) => {
   const last = names[names.length - 1]
   const into = resolveDir(dir, last?.v ?? '', home)
   return seg.flatMap(x =>
-    [x.v, optionValue(x.v)].flatMap(v => {
+    [x.v, optionValue(x.v), ...tails(x.v)].flatMap(v => {
       const d = vaultDoc(resolveDir(dir, v, home))
       return d === undefined ? [] : last === undefined || x === last || !names.includes(x) ? [d] : [d, { dir: into, doc: d.doc }]
     })
@@ -687,7 +841,11 @@ const docsIn = (seg: Tok[], dir: string, home: string) => {
 }
 // The folders of every PROJECTS.md or RULES.md a shell command names, so the caller can check which of them are vaults.
 export const docFolders = (command: string, cwd: string, home = ''): string[] => [
-  ...new Set(walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...redirects(s.seg).flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]).map(d => d.dir)),
+  // And of those that code in the command names, from each folder it runs in.
+  ...new Set([
+    ...walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...[...redirects(s.seg), ...writtenBy(s.n, s.a)].flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]),
+    ...[...new Set([cwd, ...walk(command, cwd, home).map(s => s.dir)])].flatMap(d => codeDocs(command, d, home)),
+  ].map(d => d.dir)),
 ]
 
 // Driving Obsidian from outside, to answer or change something there in the owner's place, is the owner's too. A command check
@@ -718,12 +876,298 @@ function drivesForTheOwner(command: string): boolean {
   return drivesObsidian(text) && (OWNERS_ACTION.test(text) || (CONTROL.test(text) && CHANGES.test(text)))
 }
 
+// ---- E5: a Bash command that runs a python script passes when the whole of it is proven to only read (2026-12-24: a python read of
+// two settings files was stopped). The proof lists what may stand in it: the quoting, words and programs of the command, and the
+// names, attributes, modules and open() calls of each script. Anything else leaves the command to the judgement below. node, perl,
+// ruby and php are not proven: in them a value in brackets reaches any method, or the text cannot be read without running it.
+
+type Word = { v: string; quoted: boolean; expands: boolean }
+type Simple = { words: Word[]; body?: string }
+// Blanks, comments, redirects to /dev/null or the other stream, a heredoc with a quoted mark (its body is literal), separators, and
+// words of plain, quoted, variable or glob parts.
+const SHELL = new RegExp(
+  [
+    /(?<blank>[ \t]+)/,
+    /(?<![^ \t\n;&|])(?<drop>(?:[12]?>|&>)[ \t]*\/dev\/null|[12]?>&[12])(?![^ \t\n;&|])/,
+    /(?<![^ \t\n;&|])<<[ \t]*(?:'(?<mark>\w+)'|"(?<quotedMark>\w+)")(?![^ \t\n;&|])/,
+    /(?<![^ \t\n;&|])(?<comment>#[^\n]*)/,
+    /(?<next>\n|;|&&|\|\|?)/,
+    /'(?<single>[^']*)'/,
+    /"(?<double>(?:[^"\\$`]|\\[\s\S]|\$\{[A-Za-z_]\w*\}|\$(?![{([]))*)"/,
+    /(?<variable>\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\}))/,
+    /(?<glob>[*?[\]])/,
+    /(?<bare>[\p{L}\p{M}\p{N}_./:=@%+,~^#-]+)/u,
+  ].map(r => r.source).join('|'),
+  'yu'
+)
+// The simple commands of a Bash command made only of those parts; undefined for anything else (a substitution, a write into a
+// file, a subshell or group, a backslash outside quotes).
+function simpleCommands(command: string): Simple[] | undefined {
+  const re = new RegExp(SHELL)
+  let current: Simple = { words: [] }
+  const out = [current]
+  let word: Word | undefined
+  let heredoc: { mark: string; of: Simple } | undefined
+  const add = (v: string, quoted: boolean, expands: boolean) => {
+    word ??= { v: '', quoted: false, expands: false }
+    word.v += v
+    word.quoted ||= quoted
+    word.expands ||= expands
+  }
+  const end = () => {
+    if (word !== undefined) current.words.push(word)
+    word = undefined
+  }
+  while (re.lastIndex < command.length) {
+    const g = re.exec(command)?.groups
+    if (g === undefined) return undefined
+    if (g.single !== undefined) add(g.single, true, false)
+    // Any `$` left unescaped counts as expanding: zsh has more forms than bash (`$=X`, `$~X`).
+    else if (g.double !== undefined) add(g.double.replace(/\\([$`"\\\n])/g, (_, c: string) => (c === '\n' ? '' : c)), true, g.double.replace(/\\[\s\S]/g, '').includes('$'))
+    else if (g.bare !== undefined) add(g.bare, false, false)
+    else if (g.variable !== undefined || g.glob !== undefined) add(g.variable ?? g.glob ?? '', false, true)
+    else {
+      end()
+      const mark = g.mark ?? g.quotedMark
+      if (mark !== undefined) {
+        if (heredoc !== undefined || current.body !== undefined) return undefined
+        heredoc = { mark, of: current }
+      } else if (g.next !== undefined) {
+        if (g.next === '\n' && heredoc !== undefined) {
+          // The body ends at the line that is the mark and nothing else, as bash ends it.
+          const lines = command.slice(re.lastIndex).split('\n')
+          const k = lines.indexOf(heredoc.mark)
+          if (k < 0) return undefined
+          heredoc.of.body = lines.slice(0, k).join('\n')
+          re.lastIndex += lines.slice(0, k + 1).join('\n').length + 1
+          heredoc = undefined
+        }
+        current = { words: [] }
+        out.push(current)
+      }
+    }
+  }
+  end()
+  return heredoc === undefined ? out : undefined
+}
+
+// The script a python command runs (what follows -c, or its heredoc) and whether -I keeps the folder off its path; undefined for
+// another program, another option, a script file or a script piped in. -u only unbuffers.
+function pythonScript({ words: [p, ...a], body }: Simple): { script: string; isolated: boolean } | undefined {
+  if (p === undefined || p.quoted || p.expands || !/^(python3?|py)$/.test(p.v)) return undefined
+  let i = 0
+  let isolated = false
+  for (; a[i]?.v === '-I' || a[i]?.v === '-u'; i++) isolated ||= a[i]?.v === '-I'
+  if (a[i]?.v === '-c') {
+    const code = a[i + 1]
+    return code === undefined || code.expands ? undefined : { script: code.v, isolated }
+  }
+  return body !== undefined && (a[i] === undefined || a[i]?.v === '-') ? { script: body, isolated } : undefined
+}
+
+// What a proven script may use. open() has its own rule; PY_NEVER is refused even as a name the script makes up: each runs code,
+// reaches past these, or is a keyword the proof does not follow (match and case among them bind names unseen).
+const PY_KEYWORDS = new Set('False None True and as break continue def elif else except finally for if import in is lambda not or pass return try while with'.split(' '))
+const PY_BUILTINS = new Set('abs all any bool bytes chr dict divmod enumerate filter float frozenset hex int isinstance issubclass iter len list map max min next oct ord pow print range repr reversed round set slice sorted str sum tuple zip Exception FileNotFoundError IOError IndexError KeyError OSError PermissionError TypeError UnicodeDecodeError ValueError'.split(' '))
+const PY_NEVER = new Set('assert async await breakpoint case class classmethod compile copyright credits del delattr dir eval exec from getattr global globals hasattr help input license locals match memoryview nonlocal object property raise setattr staticmethod super type vars yield'.split(' '))
+const PY_ATTRS = new Set('JSONDecodeError add append argv capitalize casefold count decode dumps encode endswith exit extend find format get index isdigit items join keys load loads lower lstrip pop read readline readlines reconfigure replace rfind rsplit rstrip setdefault sort split splitlines startswith stderr stdin stdout strip title update upper values'.split(' '))
+const PY_MODULES = new Set(['json', 'sys'])
+const PY_BLOCKS = new Set(['def', 'elif', 'else', 'except', 'finally', 'for', 'if', 'try', 'while', 'with'])
+const PY_BEFORE_PARAM = new Set(['lambda', '(', ',', '*', '**'])
+const PY_ASSIGN = /^(\*\*|\/\/|<<|>>|[-+*/%&|^])?=$/
+const PY_READ_MODE = /^(['"])r[bt]?\1$/
+
+// d: how deep in brackets the token stands.
+type PyTok = { k: 'name' | 'str' | 'num' | 'op' | 'end'; v: string; d: number }
+const PY_TOKEN = new RegExp(
+  [
+    /(?<skip>[ \t]+|\\\r?\n)/,
+    /(?<comment>#[^\r\n]*)/,
+    /(?<end>\r\n?|\n|;)/,
+    /(?<str>(?:[rRuU]|[bB][rR]?|[rR][bB])?(?:'''(?:[^\\']|\\[\s\S]|'(?!''))*'''|"""(?:[^\\"]|\\[\s\S]|"(?!""))*"""|'(?:[^\\'\r\n]|\\[\s\S])*'|"(?:[^\\"\r\n]|\\[\s\S])*"))/,
+    /(?<num>(?:0[xX](?:_?[\da-fA-F])+|0[oO](?:_?[0-7])+|0[bB](?:_?[01])+|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?[jJ]?)(?!\w))/,
+    /(?<name>[A-Za-z_]\w*)/,
+    /(?<op>\*\*=|\/\/=|>>=|<<=|\.\.\.|:=|==|!=|<=|>=|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|\*\*|\/\/|<<|>>|[-+*/%&|^~<>=()[\]{},:.])/,
+  ].map(r => r.source).join('|'),
+  'y'
+)
+// The tokens of the part of Python the proof knows; undefined at anything else: an f-string, a name not in ASCII, a coding line,
+// an unknown sign, a bracket with no pair.
+function pyTokens(src: string): PyTok[] | undefined {
+  const re = new RegExp(PY_TOKEN)
+  const out: PyTok[] = []
+  let depth = 0
+  while (re.lastIndex < src.length) {
+    const g = re.exec(src)?.groups
+    if (g === undefined || (g.comment !== undefined && /coding[:=]/.test(g.comment))) return undefined
+    if (g.end !== undefined && depth === 0) out.push({ k: 'end', v: '', d: 0 })
+    else if (g.str !== undefined) out.push({ k: 'str', v: g.str, d: depth })
+    else if (g.num !== undefined) out.push({ k: 'num', v: g.num, d: depth })
+    else if (g.name !== undefined) {
+      if (/^(f|t|fr|rf|tr|rt)$/i.test(g.name) && /['"]/.test(src.charAt(re.lastIndex))) return undefined
+      out.push({ k: 'name', v: g.name, d: depth })
+    } else if (g.op !== undefined) {
+      if (/^[)\]}]$/.test(g.op) && --depth < 0) return undefined
+      out.push({ k: 'op', v: g.op, d: depth })
+      if (/^[([{]$/.test(g.op)) depth++
+    }
+  }
+  // shortcut: a longer script is not proven, which bounds the forward scans of madeNames; a read is far below it.
+  return depth === 0 && out.length <= 3000 ? out : undefined
+}
+
+// The names a script makes: assigned, looped over, a parameter, after `as`, or imported. undefined when it assigns an attribute
+// (sys.stdout, json.load) or an allowed name, which would then mean something else.
+function madeNames(t: PyTok[]): Set<string> | undefined {
+  const made = new Set<string>()
+  let ok = true
+  const make = (name: string) => {
+    if (PY_KEYWORDS.has(name)) return
+    if (PY_BUILTINS.has(name) || PY_MODULES.has(name) || name === 'open') ok = false
+    made.add(name)
+  }
+  // What stands left of `=` or between `for` and `in`; a subscript there only reads its own words.
+  const assign = (from: number, to: number) => {
+    for (let k = from; k < to; k++) {
+      const x = t[k]
+      if (x?.v === '.') ok = false
+      else if (x?.v === '[' && k > from && (t[k - 1]?.k === 'name' || t[k - 1]?.v === ']')) while (k < to && !(t[k]?.v === ']' && t[k]?.d === x.d)) k++
+      else if (x?.k === 'name') make(x.v)
+    }
+  }
+  const upTo = (k: number, v: string, d: number) => {
+    while (k < t.length && !(t[k]?.v === v && t[k]?.d === d)) k++
+    return k
+  }
+  // The parameters are the names after the opening, a comma or a star; a default or a note after them only reads.
+  const params = (from: number, to: number, d: number) => {
+    for (let k = from; k < to; k++) if (t[k]?.k === 'name' && t[k]?.d === d && PY_BEFORE_PARAM.has(t[k - 1]?.v ?? '')) make(t[k]?.v ?? '')
+  }
+  let start = 0
+  let equals = -1
+  t.forEach((x, i) => {
+    // A `:` ends a statement only after a block's head; elsewhere it is a note on the target (`sys.stdout: x = print`).
+    if (x.k === 'end' || (x.v === ':' && x.d === 0 && PY_BLOCKS.has(t[start]?.v ?? ''))) {
+      if (equals >= 0) assign(start, equals)
+      start = i + 1
+      equals = -1
+    } else if (x.d === 0 && PY_ASSIGN.test(x.v)) equals = i
+    else if (x.v === 'for') assign(i + 1, upTo(i + 1, 'in', x.d))
+    else if (x.v === 'def') {
+      make(t[i + 1]?.v ?? '')
+      const d = t[i + 2]?.d ?? 0
+      params(i + 3, upTo(i + 3, ')', d), d + 1)
+    } else if (x.v === 'lambda') {
+      // Its parameters end at its own `:`, not at one of a lambda in a default.
+      let k = i + 1
+      for (let nested = 0; k < t.length; k++) {
+        if (t[k]?.d !== x.d) continue
+        if (t[k]?.v === 'lambda') nested++
+        else if (t[k]?.v === ':' && nested-- === 0) break
+      }
+      params(i + 1, k, x.d)
+    } else if (x.v === 'as') {
+      make(t[i + 1]?.v ?? '')
+      if (t[i + 1]?.k !== 'name' || !/^([:,)])?$/.test(t[i + 2]?.v ?? '')) ok = false
+    } else if (x.v === 'import') {
+      for (let k = i + 1; PY_MODULES.has(t[k]?.v ?? ''); k += 2) made.add(t[k]?.v ?? '')
+    }
+  })
+  if (equals >= 0) assign(start, equals)
+  return ok ? made : undefined
+}
+
+// `import json, sys` and no other form of it.
+function importsOnly(t: PyTok[], i: number): boolean {
+  for (let k = i + 1; PY_MODULES.has(t[k]?.v ?? ''); k += 2) if (t[k + 1]?.v !== ',') return t[k + 1] === undefined || t[k + 1]?.k === 'end'
+  return false
+}
+
+// open(path), open(path, 'r' | 'rb' | 'rt'), and mode='r', encoding, errors or newline by name: no mode that is not written out,
+// no * or **, no opener.
+const openArg = (a: PyTok[], n: number): boolean => {
+  const [first, second, value] = a
+  if (first === undefined) return true
+  if (second?.v === '=') return first.v === 'mode' ? a.length === 3 && PY_READ_MODE.test(value?.v ?? '') : ['encoding', 'errors', 'newline'].includes(first.v)
+  return first.v !== '*' && first.v !== '**' && (n === 0 || (n === 1 && a.length === 1 && PY_READ_MODE.test(first.v)))
+}
+function opensToRead(t: PyTok[], bracket: number): boolean {
+  const d = t[bracket]?.d ?? 0
+  const args: PyTok[][] = [[]]
+  for (const x of t.slice(bracket + 1)) {
+    if (x.v === ')' && x.d === d) return args.every(openArg)
+    if (x.v === ',' && x.d === d + 1) args.push([])
+    else args[args.length - 1]?.push(x)
+  }
+  return false
+}
+
+// True when nothing in the script can write: each attribute is an allowed one; each other name a keyword, an allowed builtin, or
+// one the script makes (json and sys by import, and no other module); and open() only reads.
+function readsOnlyPy(src: string): boolean {
+  const t = pyTokens(src)
+  const made = t === undefined ? undefined : madeNames(t)
+  if (t === undefined || made === undefined) return false
+  return t.every((x, i) => {
+    if (x.v === ':=') return false
+    if (x.k !== 'name') return true
+    if (x.v.includes('__')) return false
+    if (t[i - 1]?.v === '.') return PY_ATTRS.has(x.v)
+    if (x.v === 'import') return importsOnly(t, i)
+    // The name of a keyword argument refers to nothing: `indent=2`.
+    if (PY_KEYWORDS.has(x.v) || (x.d > 0 && t[i + 1]?.v === '=')) return true
+    if (x.v === 'open') return t[i + 1]?.v === '(' && opensToRead(t, i + 1)
+    return !PY_NEVER.has(x.v) && (PY_BUILTINS.has(x.v) || made.has(x.v))
+  })
+}
+
+// Programs with no option that writes or runs one, so a variable or a glob in their words changes nothing.
+const PLAIN_READERS = new Set(['basename', 'cat', 'cmp', 'cut', 'diff', 'dirname', 'du', 'echo', 'egrep', 'fgrep', 'grep', 'head', 'jq', 'ls', 'nl', 'pwd', 'realpath', 'stat', 'tail', 'tr', 'true', 'wc'])
+// Readers that write or run with an option: their words are literal and hold none of those.
+const CHECKED_READERS = new Set(['find', 'rg', 'sort'])
+
+// The folders a proven command may run a script in without -I, where a module could stand in for an imported one; undefined when
+// the command is not proven to only read. shortcut: a script file is not followed, so neither is what python itself starts with.
+export function readFolders(command: string, cwd: string, home = ''): string[] | undefined {
+  if (command.length > 20_000 || !/\bpy(thon3?)?\b/.test(command)) return undefined
+  const commands = simpleCommands(command)
+  if (commands === undefined) return undefined
+  // A cd that fails leaves the shell where it was, so each folder on the way counts; one that cannot be followed loses them all.
+  let dirs = [norm(cwd)]
+  let lost = false
+  let scripts = 0
+  const out = new Set<string>()
+  for (const c of commands) {
+    const py = pythonScript(c)
+    const [p, ...a] = c.words
+    if (py !== undefined) {
+      if (!readsOnlyPy(py.script) || (lost && !py.isolated)) return undefined
+      if (!py.isolated) for (const d of dirs) out.add(d)
+      scripts++
+    } else if (c.body !== undefined || p?.quoted === true || p?.expands === true) return undefined
+    else if (p?.v === 'cd') {
+      const to = a.length === 1 && a[0]?.expands === false && !a[0].v.startsWith('-') ? a[0].v : undefined
+      // From each of them, as the cd before this one may be the one that failed. Too many to look into count as lost.
+      dirs = [...new Set([...dirs, ...(to === undefined ? [] : dirs.map(d => resolveDir(d, to, home)))])]
+      if (to === undefined || dirs.length > 32) lost = true
+      dirs = dirs.slice(0, 32)
+    } else if (p !== undefined && !PLAIN_READERS.has(p.v) && !(CHECKED_READERS.has(p.v) && !a.some(x => x.expands) && !writes(p.v, a.map(x => x.v)))) return undefined
+  }
+  return scripts === 0 ? undefined : [...out]
+}
+// Beside a script, what an import may run instead of the library's: a module file, or a folder that is a package under the name of a
+// module that json, a traceback or open() imports, in python 3.8 to 3.14 (the private ones start with `_`).
+export const PY_MODULE_FILE = /\.(py|pyw|pyc|pyd|so)$/i
+export const PY_PACKAGE =
+  /^(_\w+|annotationlib|ast|bisect|codecs|codeop|collections|contextlib|copyreg|dis|encodings|enum|functools|heapq|importlib|inspect|io|itertools|json|keyword|linecache|locale|opcode|operator|re|reprlib|signal|sre_\w+|string|struct|textwrap|token|tokenize|traceback|types|typing|unicodedata|warnings|weakref)$/i
+
 // cwd: the folder the session runs in. A relative name points from it, and from the folders a cd in the command then sets, so a write
 // that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. vaults: folders whose PROJECTS.md and RULES.md are the
-// owner's; groups: folders whose RULES.md may lower a rule. shortcut: only the cd's of this command and the folder the engine reports
-// are followed; upgrade if the engine ever lags behind a cd of an earlier call. Names kept in a variable and used in a later call,
-// names with a glob or a backslash in them, script files and text piped into a shell are not followed.
-export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = '', vaults: string[] = [], home = '', groups: string[] = []): string | undefined {
+// owner's; groups: folders whose RULES.md may lower a rule; planted: folders of readFolders that hold such a module. shortcut: only
+// the cd's of this command and the folder the engine reports are followed; upgrade if the engine ever lags behind a cd of an
+// earlier call. Names kept in a variable and used in a later call, names with a glob or a backslash in them, script files and text
+// piped into a shell are not followed.
+export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = '', vaults: string[] = [], home = '', groups: string[] = [], planted: string[] = []): string | undefined {
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(tool)) {
     const f = ownerFile(resolveDir(cwd, String(input.file_path ?? input.notebook_path ?? ''), home))
     return f === undefined ? undefined : `an edit of ${f}`
@@ -732,6 +1176,9 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
   if (cmd === undefined) return undefined
   // With the text of its heredocs: a command may write a script and run it.
   if (drivesForTheOwner(cmd)) return DRIVING
+  // E5: reading passes for a python script too. Only Bash: PowerShell quotes otherwise.
+  const reading = tool === 'Bash' ? readFolders(cmd, cwd, home) : undefined
+  if (reading !== undefined && !reading.some(d => planted.includes(d))) return undefined
   const typed = withoutText(cmd)
   const folders = (list: string[]) => new Set(list.map(v => norm(v).replace(/\/+$/, '').toLowerCase()))
   const owned = folders(vaults)
@@ -739,6 +1186,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
   const vaultOwned = (d: { dir: string; doc: string } | undefined) => d !== undefined && (d.doc === 'RULES.md' ? ruled : owned).has(d.dir.toLowerCase())
   // What a shell writes is not read, so the way out for a plain line is named.
   const shellWrite = (doc: string) => `a change to ${doc} by a shell command (the Edit tool may change its plain text)`
+  const scriptWrite = (doc: string) => `a change to ${doc} by a script (to only read it: cat or the Read tool; the Edit tool may change its plain text)`
   const segs = walk(cmd, cwd, home)
   for (const [i, { dir, seg }] of segs.entries()) {
     const typedWords = assignedCommand(exe(seg))
@@ -755,7 +1203,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
     // (a bare name is inside), anything but a reader is refused (a program with no path argument writes into its own folder), and sed
     // and git's command-running options count as writers: a sed script's `w` and git's --output name a bare file.
     const inside = ownerFolder(dir)
-    const landed = redirects(seg).map(x => resolveDir(dir, x, home))
+    const landed = [...redirects(seg), ...writtenBy(n, a)].map(x => resolveDir(dir, x, home))
     const into = landed.map(x => ownerFile(x)).find(x => x !== undefined)
     if (into !== undefined) return `a change to ${into}`
     const written = landed.map(x => vaultDoc(x)).find(vaultOwned)
@@ -782,7 +1230,10 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
     }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (n === 'sed' || !reads) {
-      if (inside !== undefined) return `a change to ${inside}`
+      const runs = programs(n, a)
+      const interpreted = runs.some(([p]) => INTERPRETERS_OF_CODE.has(p))
+      const how = interpreted ? ' by a script (to only read it: cat, jq or the Read tool)' : ''
+      if (inside !== undefined) return `a change to ${inside}${how}`
       // The command a shell is handed is judged in its own segments.
       const handed = new Set(handedOn(exe(seg)))
       // seg, not a: `env -C <folder> cmd` and `env --chdir=<folder> cmd` keep the folder in what exe() strips.
@@ -790,10 +1241,27 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
       const words = seg.filter(x => !handed.has(x))
       const at = (v: string) => resolveDir(dir, v, home)
       const f = words.map(x => namedOwnerFile(x.v) ?? ownerFolder(at(x.v))).find(x => x !== undefined)
-      if (f !== undefined) return `a change to ${f}`
-      if (words.some(x => plainName(x.v) === 'lean-gate') && words.some(x => PLUGIN_PATH.test(`${at(x.v)}/lean-gate`))) return `a change to ${PLUGIN_NAME}`
-      if (args === undefined && INTERPRETERS_OF_CODE.has(n) && (a.some(x => CODE_NAMES.test(x.v)) || (/<<(?!<)/.test(typed) && CODE_NAMES.test(typed)))) return `a change to ${LEAN_NAME}`
+      if (f !== undefined) return `a change to ${f}${how}`
+      if (words.some(x => plainName(x.v) === 'lean-gate') && words.some(x => PLUGIN_PATH.test(`${at(x.v)}/lean-gate`))) return `a change to ${PLUGIN_NAME}${how}`
+      // Code handed as text names a file inside it: an interpreter's script, a writing awk's program and variables, a sed script
+      // that runs commands.
+      const seds = runs.filter(([p]) => p === 'sed').map(([, w]) => sedScripts(w))
+      const texts = [...runs.filter(([p]) => INTERPRETERS_OF_CODE.has(p) || AWK.has(p)).flatMap(([, w]) => w.map(x => x.v)), ...seds.filter(x => sedScript(x.script).runs).map(x => x.script)]
+      const heredoc = (interpreted || seds.some(x => x.stdin)) && /<<(?!<)/.test(typed)
+      const code = args === undefined ? (texts.map(x => codeName(x)).find(Boolean) ?? (heredoc ? codeName(typed) : undefined)) : undefined
+      if (code !== undefined) return `a change to ${code}${how}`
+      const doc = [...texts, heredoc ? heredocBodies(typed) : ''].flatMap(x => codeDocs(x, dir, home)).find(vaultOwned)
+      if (doc !== undefined) return scriptWrite(doc.doc)
     }
+  }
+  // Code piped into a program that runs what it reads is its script: what the statement names counts as named by it.
+  const dirs = [...new Set([cwd, ...segs.map(s => s.dir)])]
+  for (const part of statements(typed)) {
+    if (!allSegments(part).slice(1).some(readsScript)) continue
+    const code = codeName(part)
+    if (code !== undefined) return `a change to ${code} by a script (to only read it: cat, jq or the Read tool)`
+    const doc = dirs.flatMap(d => codeDocs(part, d, home)).find(vaultOwned)
+    if (doc !== undefined) return scriptWrite(doc.doc)
   }
   // A redirect into one of those files, whatever program writes it. Where a program may run quoted text (xargs sh -c, a heredoc to
   // bash), the statement is read as typed too.

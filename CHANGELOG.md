@@ -1,5 +1,29 @@
 # Changelog
 
+## 5.1.0 (2026-12-24)
+
+The chat in Obsidian no longer makes you wait, and what needs you is where you look.
+
+Added:
+- Queue: write while the agent works. Messages wait above the message box and go out one at a time; edit, remove or "Send now" each. Held after Stop, an error, a limit or a restart, until you press "Send queue". The queue stays with its chat when you switch.
+- What a chat started (background commands, agents, side sessions) shows above its message box and on Home, Work, also after the turn, with Open and Stop.
+- Permission cards, questions and lean-gate requests are pinned above the message box until you answer. A bar says when another chat needs you.
+- lean-gate requests show in the chat that filed them. After your answer the chat gets the result and goes on.
+- Code blocks: a Copy button, and for shell blocks a Play button that runs them in a Terminal tab in the chat's folder.
+- A chat in Obsidian is told where it runs and uses Obsidian's browser by default to look at sites.
+- Home says when the vault loads very many files at every start, and when the Web viewer is off, each with a button.
+
+Changed:
+- Closing a chat now ends the background commands and agents it started, after asking. Before, commands went on unseen. On macOS and Linux a command may still go on.
+- Buttons that approve something take a press only once their card has stood still for a second.
+- `owner-only` no longer stops a python command that can only read, and names what it matched. It now stops writes that got through: `sed` with `w`, `dd of=`, output options glued to other flags, code piped into an interpreter, `xargs` and `find -exec`, and scripts that name the vault's `RULES.md` or `PROJECTS.md`.
+
+Fixed:
+- The plugin's settings could be lost: an emptied `data.json` was read as a first start and written over with the usual settings, which switched "Load notes only" off and made Obsidian slow to start. Saves are safe now, and the last good copy is used.
+- A code block in a nested list, or on its list item's own line, is read as one.
+- A long terminal command from an agent runs also where the Terminal plugin has no Python.
+- A change too big for the comparison shows its size and text on the permission card.
+
 ## 5.0.1 (2026-12-23)
 
 - WordPress standards record set to 2026-12-23 with the tool versions read: WPCS 3.4.1, Plugin Check 2.2.0, phpstan-wordpress 2.0.5. Sources were read again; no rule or check changed, so the update reminder is quiet for 30 days.

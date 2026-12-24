@@ -1,0 +1,24 @@
+/* What the top of Home says is set wrong (G1, G12): one box each. */
+
+.lg-notice {
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-left: 3px solid var(--text-warning);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.lg-notice .lg-muted {
+  margin-top: 4px;
+}
+
+.lg-notice + .lg-notice {
+  margin-top: 8px;
+}
+
+/* With nothing to say the first part is gone, and the one under it starts where the first would. */
+.lg-part.lg-empty:first-child + .lg-part {
+  margin-top: 0;
+}

@@ -785,6 +785,31 @@ test('owner-only review: the gate gives the rule the session folder, so a cd in 
   expect((await $.tool.call(BASH('cp a careful.md'))).deny).toBeUndefined()
 })
 
+test('owner-only 2026-12-24: the hook passes a python read of the settings and stops the write; a module beside the script ends the proof', async ($, on) => {
+  const w = world(on, blockOnly('owner-only'))
+  w.cwd = 'E:/ws/proj'
+  const call = async (command: string) => (await $.tool.call(BASH(command))).deny
+  const read = `cd "/e/ws"; python -c "import json; print(json.load(open('.obsidian/plugins/lean-gate/data.json')))"; ls`
+  expect(await call(read)).toBeUndefined()
+  expect(await call(read.replace("data.json')", "data.json', 'w')"))).toContain('lean-gate plugin in Obsidian')
+  // A package named json in a folder the command may run in would be run at the import; -I keeps the folder off python's path.
+  for (const folder of ['E:/ws/proj', 'E:/ws']) {
+    w.dirs[folder] = ['json']
+    w.dirs[`${folder}/json`] = ['__init__.py']
+    expect(await call(read)).toContain("owner's choice")
+    expect(await call(read.replace('python -c', 'python -I -c'))).toBeUndefined()
+    w.dirs[folder] = []
+  }
+  expect(await call(read)).toBeUndefined()
+  // 5.1 review: json imports enum, and a traceback imports traceback, so a package of that name runs too.
+  for (const name of ['enum', 'traceback']) {
+    w.dirs['E:/ws'] = [name]
+    w.dirs[`E:/ws/${name}`] = ['__init__.py']
+    expect(await call(read)).toContain("owner's choice")
+    w.dirs['E:/ws'] = []
+  }
+})
+
 test('the owner global level beats a group file that raised the rule (D62); /clear forgets the source read (I1, I7)', async ($, on) => {
   const w = world(on, config({ mode: 'block', rules: { 'no-typographic-symbols': 'off', 'copy-needs-source': 'block' } }))
   w.files['C:/RULES.md'] = '- symbols [gate: no-typographic-symbols, block]'
@@ -1503,4 +1528,13 @@ test('B3: a folder mapped to a mode that does not exist is told to Claude with t
   on('prompt.compose', () => ({ sections: [] }))
   const r = await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
   expect(r.sections.map(s => s.text).join('\n')).toContain('How careful problem (tell the person): mode Nope')
+})
+
+test('owner-only 2026-12-24: a script that writes the vault documents is stopped as a shell write is; a proven read passes', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
+  w.dirs['C:/proj/_lean'] = []
+  const call = async (command: string) => (await $.tool.call(BASH(command))).deny
+  expect(await call(`python -c "open('C:/proj/RULES.md', 'a').write('x')"`)).toContain('RULES.md by a script')
+  expect(await call(`node -e "require('fs').writeFileSync('PROJECTS.md', 'x')"`)).toContain('PROJECTS.md by a script')
+  expect(await call(`python -c "print(open('RULES.md').read())"`)).toBeUndefined()
 })

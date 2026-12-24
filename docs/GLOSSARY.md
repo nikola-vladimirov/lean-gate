@@ -83,3 +83,12 @@ _Avoid_: provider (that is a delegation tool), model, backend
 
 **Pool**: what a chat turn is paid from: Account (the chat agent's own plan and its limits) or API (a key, paid per token from credits).
 _Avoid_: billing mode, plan (for the pair)
+
+**Queue**: the messages written in a chat while its agent works; each goes out as its own turn, in order, once the turn before it ends well.
+_Avoid_: backlog, pending messages
+
+**Held**: a queue that waits for the owner to press Send, after Stop, a failure, a usage limit or a reload.
+_Avoid_: paused, blocked
+
+**Running strip**: the line above a chat's input with the background processes, agents and side sessions that chat started.
+_Avoid_: task bar, monitor

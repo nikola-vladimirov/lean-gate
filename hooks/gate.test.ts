@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DRIVING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DRIVING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions, readFolders } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -872,6 +872,7 @@ test('em dashes and secrets are read from every write and outward post; the gate
   const slow = `cat <<'EOF'\n${'git '.repeat(40000)}\nEOF`
   hasEmDash('Bash', { command: slow })
   proseTarget('Bash', { command: slow })
+  ownerOnly('Bash', { command: `sed -n 's/${'[='.repeat(40000)}/x/' a.md` })
   expect(Date.now() - start).toBeLessThan(1500)
 })
 
@@ -1245,4 +1246,274 @@ test('5.0 full review: ordinary commands about the owner\'s commands pass, and a
   for (let k = 0; k < 20_000; k++) deep = { a: deep }
   expect(hasEmDash('mcp__slack__send_message', deep)).toBe(true)
   expect(outwardText('mcp__slack__send_message', { a: ['x', { b: 'y' }], c: 'z' })).toBe('x\ny\nz')
+})
+
+// 2026-12-24: this command only reads and was stopped as a change to the _lean settings folder.
+const READ_SETTINGS = `cd "/e/Claude Sessions"; python -c "
+import json
+d=json.load(open('.obsidian/plugins/omnisearch/data.json',encoding='utf-8'));print({k:d[k] for k in d if not isinstance(d[k],(list,dict))})
+d=json.load(open('.obsidian/plugins/dataview/data.json',encoding='utf-8'));print(d)
+d=json.load(open('.obsidian/plugins/lean-gate/data.json',encoding='utf-8'));print(list(d))
+w=json.load(open('.obsidian/workspace.json',encoding='utf-8'))
+def walk(n):
+  if n.get('type')=='leaf': print(n['state'].get('type'))
+  for c in n.get('children',[]): walk(c)
+for k in('main','left','right'): print(k); walk(w[k])
+"; ls -la "$APPDATA/obsidian" | head -40; tail -c 1500 "$APPDATA/obsidian/obsidian.log" 2>/dev/null`
+
+test('owner-only 2026-12-24: the python read that was stopped passes; writing that file is stopped and named for what it is', () => {
+  const run = (command: string) => ownerOnly('Bash', { command }, 'E:/Claude Sessions/KristianZhelyazkov')
+  expect(run(READ_SETTINGS)).toBeUndefined()
+  const written = run(READ_SETTINGS.replace("data.json',encoding='utf-8'));print(list(d))", "data.json','w'));print(list(d))"))
+  expect(written).toContain('the lean-gate plugin in Obsidian')
+  expect(written).toContain('by a script (to only read it: cat, jq or the Read tool)')
+  expect(written).not.toContain('_lean')
+  expect(run(`python -c "open('C:/u/.claude/lean-gate.json', 'w')"`)).toContain('a change to the global settings')
+})
+
+test('owner-only E5: a python script that can only read passes: open to read, json, print, its own functions and a quoted heredoc', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(stopped([
+    `python -c "print(open('_lean/careful.md').read())"`,
+    `python3 -c "print(open('_lean/careful.md', 'r', encoding='utf-8').read())"`,
+    `py -c 'import json; print(json.load(open(".obsidian/plugins/lean-gate/data.json", "rb")))'`,
+    `python -I -u -c "import json, sys; sys.stdout.reconfigure(encoding='utf-8'); print(json.dumps(json.load(open('_lean/x.json', mode='rt')), indent=2, ensure_ascii=False))"`,
+    `python -c "for line in open('_lean/careful.md', errors='replace'): print(line.rstrip(), end='')"`,
+    `python -c "with open('C:/u/.claude/lean-gate.json') as f: cfg = f.read(); print(len(cfg), sorted(cfg.splitlines(), key=lambda s: len(s))[:3])"`,
+    `python - <<'EOF'\nimport json\n# The settings, in order: it's a read.\nfor k, v in sorted(json.load(open('_lean/x.json')).items()):\n    print(k, v)\nEOF`,
+    `python <<'EOF' | head -5\ntry:\n    print(open('_lean/careful.md').read())\nexcept OSError as e:\n    print(e)\nEOF`,
+    `cd _lean && python -c "print(open('careful.md').read())" 2>/dev/null; ls -la # what is there`,
+    `cat notes.md | python -c "import sys; print(sys.stdin.read().count('_lean/'))" 2>&1 | grep -c .`,
+  ], B)).toEqual([])
+})
+
+test('owner-only E5: after more than one cd every folder the script may run in counts, also when an earlier cd failed', () => {
+  const folders = readFolders('cd gone; cd sub; python -c "import json"', 'E:/ws')
+  expect([...(folders ?? [])].sort()).toEqual(['E:/ws', 'E:/ws/gone', 'E:/ws/gone/sub', 'E:/ws/sub'])
+  // Too many to look into: only a script that keeps the folder off its path is proven.
+  const many = Array.from({ length: 12 }, (_, i) => `cd d${i}`).join('; ')
+  expect(readFolders(`${many}; python -c "import json"`, 'E:/ws')).toBeUndefined()
+  expect(readFolders(`${many}; python -I -c "import json"`, 'E:/ws')).toEqual([])
+})
+
+test('owner-only E5: a python script that writes, or cannot be shown to only read, stays stopped', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(slipped([
+    // Write modes, and a mode that is not a literal reading one.
+    `python -c "open('_lean/careful.md', 'w').write('x')"`,
+    `python -c "open('_lean/careful.md', 'a').write('x')"`,
+    `python -c "open('_lean/careful.md', 'r+').write('x')"`,
+    `python -c "m = 'w'; open('_lean/careful.md', m)"`,
+    `python -c "m = 'w'; open('_lean/careful.md', mode=m)"`,
+    `python -c "open('_lean/careful.md', 'r' if 0 else 'w')"`,
+    `python -c "open('_lean/careful.md', 'r' '+')"`,
+    `python -c "open('_lean/careful.md', '\\x77')"`,
+    `python -c "a = ['_lean/careful.md', 'w']; open(*a)"`,
+    `python -c "open('_lean/careful.md', **{'mode': 'w'})"`,
+    `python -c "open('_lean/careful.md', 'r', -1, 'utf-8')"`,
+    `python -c "open('_lean/careful.md', opener=print)"`,
+    // Other ways to write.
+    `python -c "from pathlib import Path; Path('_lean/careful.md').write_text('x')"`,
+    `python -c "import os; os.replace('a.md', '_lean/careful.md')"`,
+    `python -c "import shutil; shutil.copy('a.md', '_lean/careful.md')"`,
+    `python -c "import subprocess; subprocess.run(['rm', '_lean/careful.md'])"`,
+    // Code from text, and reaching past the allowed names.
+    `python -c "eval(\\"open('_lean/careful.md','w')\\")"`,
+    `python -c "exec('op' + 'en(\\"_lean/careful.md\\", \\"w\\")')"`,
+    `python -c "getattr(__builtins__, 'op' + 'en')('_lean/careful.md', 'w')"`,
+    `python -c "__import__('os').remove('_lean/careful.md')"`,
+    `python -c "exec(__import__('base64').b64decode('eA=='))" _lean/careful.md`,
+    `python - <<'EOF'\n# coding: utf-7\n# +AAo-open('_lean/careful.md', 'w')\nEOF`,
+    `python -c "print(f\\"{open('_lean/careful.md','w')}\\")"`,
+    `python -c "import json; json.codecs.open('_lean/careful.md', 'w')"`,
+    `python -c "import json; print(json.\n codecs.open('_lean/careful.md', 'w'))"`,
+    `python -c "print('_lean/') # x\ropen('_lean/careful.md', 'w')"`,
+    `python -c "\uff4f\uff50\uff45\uff4e('_lean/careful.md', 'w')"`,
+    // open and the other allowed names must still mean what they say.
+    `python -c "o = open; o('_lean/careful.md', 'w')"`,
+    `python -c "[open][0]('_lean/careful.md', 'w')"`,
+    `python -c "list(map(open, ['_lean/careful.md'], ['w']))"`,
+    `python -c "open = print; open('_lean/careful.md')"`,
+    `python -c "def open(p): return p\nprint(open('_lean/careful.md'))"`,
+    `python -c "len = print; len('_lean/')"`,
+    `python -c "for print in [1]: pass\nprint('_lean/')"`,
+    `python -c "def f(str): return str\nprint(f('_lean/'))"`,
+    `python -c "import json as print; print('_lean/')"`,
+    `python -c "import sys; sys.stdout = sys.stdin; print('_lean/')"`,
+    `python -c "import sys; sys.stdout: x = print; print('_lean/')"`,
+    `python -c "import sys; print('_lean/') if 0 else 1; [0 for sys.stdout in [1]]"`,
+    `python -c "import sys; print('_lean/')\nwith open('a') as sys.stdout: pass"`,
+    `python -c "if 1: json = 2\nprint('_lean/')"`,
+    `python -c "eval = 1; print('_lean/')"`,
+    `python -c "print(open('_lean/careful.md', '$=MODE').read())"`,
+    // The command around the script.
+    `python -c "print('_lean/')"; rm _lean/careful.md`,
+    `python -c "print(1)" && echo x > _lean/careful.md`,
+    `python -c "print(open('_lean/careful.md').read())" > _lean/careful.md`,
+    `python -c "print('_lean/careful.md')" > list.txt`,
+    `python -c "print('_lean/careful.md')" | xargs rm`,
+    `python -c "print('_lean/careful.md')" | tee list.txt`,
+    `python -c "print('rm _lean/careful.md')" | bash`,
+    `rm $(python -c "print('_lean/careful.md')")`,
+    `rm \`python -c "print('_lean/careful.md')"\``,
+    `python -c "open('_lean/careful.md', '$MODE')"`,
+    `python - <<EOF\nprint('$(rm -rf _lean)')\nEOF`,
+    `python - <<'EOF'\nEOF=1\nprint('_lean/')\nEOF \nopen('_lean/careful.md', 'w')\nEOF`,
+    `python -c "print(open('_lean/careful.md').read())"; npm test`,
+    `cat() { rm _lean/careful.md; }; python -c "print(1)"; cat x`,
+    // Other ways to start python: each option, variable or script source not understood.
+    `python -B -c "print('_lean/')"`,
+    `python -i -c "print('_lean/')"`,
+    `PYTHONPATH=. python -c "import json; print('_lean/')"`,
+    `PYTHONIOENCODING=utf-8 python -c "print(open('_lean/careful.md').read())"`,
+    `./python -c "print('_lean/')"`,
+    `python x.py _lean/careful.md`,
+    // A keyword the proof does not know, made to look like a name by a lambda's default (found by fuzzing).
+    `python -c "print('_lean/'); raise lambda x=1: x"`,
+    // A match statement binds names in ways the proof does not follow; a lambda's default may hide a later parameter.
+    `python -c "match = 1; case = 1\nmatch print:\n    case json: pass\nprint('_lean/')"`,
+    `python -c "f = lambda a=lambda: 1, open=print: open('_lean/x'); f()"`,
+    // Too long to be worth proving.
+    `python -c "print('_lean/'); ${'print(1); '.repeat(700)}"`,
+  ], B)).toEqual([])
+  // PowerShell quotes otherwise, so nothing there is proven.
+  expect(ownerOnly('PowerShell', { command: `python -c "print(open('_lean/careful.md').read())"` }, 'E:/ws')).toBeDefined()
+})
+
+// Writes by an argument instead of a redirect, and code piped or handed as text (found 2026-12-24: each passed before).
+test('owner-only: a write by a sed script, dd, an output option among the flags or piped code is stopped', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(slipped([
+    // sed: w, W and the w flag of s, after any address, in any -e, and from a script on stdin.
+    "sed -n 'w _lean/careful.md' in.txt",
+    "sed -n '1,3w _lean/careful.md' in.txt",
+    "sed -n '/x/,+2W _lean/careful.md' in.txt",
+    "sed -n -e '$!{p;w _lean/careful.md' -e '}' in.txt",
+    // Several -e are one script: the first line's pattern goes on into the second.
+    "sed -e 's/a\\' -e '/b/w _lean/careful.md' in.txt",
+    "sed -n 's/x/y/w _lean/careful.md' in.txt",
+    "sed -n 's|x|y|gw RULES.md' in.txt",
+    "sed -e p -e 'w _lean/careful.md' in.txt",
+    "sed -ne'w .obsidian/plugins/lean-gate/data.json' in.txt",
+    "sed --expression='w _lean/careful.md' in.txt",
+    "sed -i 'w _lean/careful.md' notes.md",
+    "sed -i '' 'w _lean/careful.md' notes.md",
+    "sed -n ':a w _lean/careful.md' in.txt",
+    // A slash inside brackets does not end the pattern; flags may stand apart; the script goes on after e's line.
+    "sed -n 's/[/]/g;w x/w _lean/careful.md' in.txt",
+    "sed -n 's/a/b/ g w RULES.md' in.txt",
+    "sed -n '/a/ I w RULES.md' in.txt",
+    "sed -n 'e true\nw RULES.md' in.txt",
+    "sed -f - in.txt <<'EOF'\nw _lean/careful.md\nEOF",
+    "echo 'w _lean/careful.md' | sed -f - in.txt",
+    // sed running a command.
+    "sed '1e rm _lean/careful.md' in.txt",
+    "sed -n 'e rm -rf _lean' in.txt",
+    "sed 's|.*|cp a _lean/careful.md|e' in.txt",
+    // dd.
+    'dd if=in.txt of=_lean/careful.md',
+    'dd of=.obsidian/plugins/lean-gate/data.json if=in.txt',
+    'dd if=in.txt of=RULES.md',
+    // An output letter among the flags, its value glued or next, and a shortened long name.
+    'sort -bo_lean/careful.md a',
+    'sort -boRULES.md a',
+    'sort --o=_lean/careful.md a',
+    'tree -oa _lean/list.txt',
+    'base64 -do_lean/x a',
+    'less -Xo_lean/x a',
+    'unzip -od_lean a.zip',
+    'tar -xC_lean -f a.tar',
+    'cp -vt_lean a b',
+    'curl -so_lean/careful.md https://example.org',
+    'curl -sSLo.obsidian/plugins/lean-gate/main.js https://example.org',
+    'curl -sDlean-gate.json https://example.org',
+    'wget -qO_lean/careful.md https://example.org',
+    // awk writing where a variable, system() or a pipe says.
+    "awk -v f=_lean/careful.md 'BEGIN{print 1 > f}'",
+    "awk 'BEGIN{print 1 > f}' f=_lean/careful.md",
+    `awk 'BEGIN{f="_lean/careful.md"; print 1 > f}'`,
+    `awk 'BEGIN{system("rm _lean/careful.md")}'`,
+    `awk 'BEGIN{print "x" | "tee _lean/careful.md"}'`,
+    // Code piped into a program that runs what it reads.
+    `echo "open('_lean/careful.md', 'w')" | python`,
+    `printf "open('_lean/careful.md', 'w')" | python3 -u -`,
+    `echo "require('fs').writeFileSync('_lean/x', '')" | node`,
+    `echo "require('fs').writeFileSync('_lean/x', '')" | node - arg`,
+    `echo 'unlink "_lean/careful.md"' | perl -X utf8`,
+    // The same behind xargs and find -exec.
+    "echo in.txt | xargs sed -n 'w _lean/careful.md'",
+    "find . -name in.txt -exec sed -n 'w _lean/careful.md' {} \\;",
+    'find . -name in.txt -exec dd if={} of=_lean/careful.md \\;',
+    `echo x | xargs python -c "open('_lean/careful.md', 'w')"`,
+    `find . -exec node -e "require('fs').writeFileSync('_lean/x', '')" \\;`,
+    `echo x | xargs python -c "open('RULES.md', 'w')"`,
+    // Near relatives that were stopped already stay stopped.
+    'echo x | tee _lean/careful.md',
+    'sort -o _lean/careful.md a',
+    `awk '{print > "_lean/careful.md"}' a`,
+    'git config -f _lean/careful.md a.b c',
+    'git checkout -- _lean/careful.md',
+    'git restore _lean/careful.md',
+    'tar -xf a.tar -C _lean',
+    'unzip -d _lean a.zip',
+    'curl -o _lean/careful.md https://example.org',
+    'wget -O _lean/careful.md https://example.org',
+  ], B)).toEqual([])
+  // The caller learns the folders these write into, so it can tell a vault from another folder.
+  const folders = docFolders("sed -n 'w RULES.md' x; dd if=a of=../PROJECTS.md", 'E:/ws/sub')
+  for (const d of ['E:/ws/sub', 'E:/ws']) expect(folders).toContain(d)
+})
+
+test('owner-only: reading through sed, dd, awk, download and output options still passes', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(stopped([
+    "sed -n 'w /tmp/copy.md' _lean/careful.md",
+    "sed -n '/w _lean/p' notes.md",
+    "sed 's/w/x/g' _lean/careful.md",
+    "sed -E 's/(a)/\\1e/' _lean/careful.md",
+    "sed 'y/abc[/xyz]/' _lean/careful.md",
+    "sed 's/[/]/x/;/[^]/]/p;s/[[:space:]/]*$//' _lean/careful.md",
+    "sed -n '/^\\[gate:/p;/e/d' RULES.md",
+    "sed 's/[[:space:]]*$//;:a;N;ba' _lean/careful.md",
+    "sed -n '1,3{p};$!N' _lean/careful.md",
+    "sed '1i e rm _lean' notes.md",
+    "sed -f s.sed notes.md",
+    'dd if=_lean/careful.md of=/tmp/copy.md',
+    'sort -bo sorted.txt names.txt',
+    'curl -sSLo /tmp/page.html https://example.org/_page',
+    'wget -qO- https://example.org',
+    "awk '{print $2}' _lean/careful.md",
+    `awk '{print > "out.txt"}' notes.md`,
+    'echo hello | python',
+    'python --version; ls _lean',
+    "ls _lean/careful.md | xargs sed -n 1p",
+    "find . -name '*.md' -exec sed -n 1p {} \\;",
+  ], B)).toEqual([])
+})
+
+// The same write as `> RULES.md`, from inside a script (found 2026-12-24).
+test('owner-only E6: a script that writes the vault\'s PROJECTS.md or RULES.md is stopped; a proven read and other folders pass', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(slipped([
+    `python -c "open('RULES.md', 'w').write('x')"`,
+    `python -c "open('E:/ws/RULES.md', 'a')"`,
+    `python -c "open(r'E:\\ws\\PROJECTS.md', 'w')"`,
+    `cd sub && python -c "open('../RULES.md', 'w')"`,
+    `python - <<'EOF'\nfrom pathlib import Path\nPath('RULES.md').write_text('x')\nEOF`,
+    `node -e "require('fs').writeFileSync('RULES.md', 'x')"`,
+    `perl -e 'open F, ">RULES.md"; print F 1'`,
+    `ruby -e "File.write('PROJECTS.md', 'x')"`,
+    `echo "open('RULES.md', 'w')" | python`,
+    `awk 'BEGIN{print "x" > "RULES.md"}'`,
+    `awk -v f=RULES.md 'BEGIN{print 1 > f}'`,
+  ], B)).toEqual([])
+  expect(stopped([
+    `python -c "print(open('RULES.md').read())"`,
+    `python -c "open('E:/other/RULES.md', 'w')"`,
+    `python -c "open('RULES.mdx', 'w'); open('notes.md', 'w')"`,
+    `grep x "RULES.md"; node -e "console.log(1)"`,
+    `cat RULES.md; python - <<'EOF'\nprint(1)\nEOF`,
+    `awk '{print $1}' "RULES.md"`,
+  ], B)).toEqual([])
+  expect(docFolders(`python -c "open('../RULES.md', 'w')"`, 'E:/ws/sub')).toContain('E:/ws')
 })

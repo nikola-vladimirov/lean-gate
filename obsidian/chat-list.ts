@@ -284,10 +284,17 @@ export class ChatList {
     menu.showAtPosition({ x: at.left, y: at.bottom })
   }
 
-  // False when the owner keeps a chat that is still working.
+  // False when the owner keeps a chat that is still working, or that would lose something: what runs in its background, or queued
+  // messages that cannot be kept.
   private async closeChat(e: ListEntry): Promise<boolean> {
     if (e.key === undefined) return true
-    if ((e.state === 'working' || e.state === 'needs-you') && !(await this.host.confirm({ title: 'End this working chat?', lines: [`"${e.title}" is still working. Closing it stops the agent.`], yes: 'End it' }))) return false
+    const working = e.state === 'working' || e.state === 'needs-you'
+    const lost = this.chats()?.get(e.key)?.closing() ?? []
+    const keep =
+      lost.length > 0
+        ? !(await this.host.confirm({ title: 'Close this chat?', lines: [`Closing "${e.title}" would lose:`, ...lost, ...(working ? ['The agent is also still working.'] : [])], yes: this.host.running.closing(e.key).length > 0 ? 'Stop them and close' : 'Close anyway', no: 'Keep the chat open' }))
+        : working && !(await this.host.confirm({ title: 'End this working chat?', lines: [`"${e.title}" is still working. Closing it stops the agent.`], yes: 'End it' }))
+    if (keep) return false
     this.chats()?.closeChat(e.key)
     // Its saved session takes its place in the list.
     void this.refresh()

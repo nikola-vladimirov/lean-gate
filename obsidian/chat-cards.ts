@@ -1,17 +1,20 @@
 // The cards of a chat: questions, Allow or Deny, the confirm card, the task list and the diff of a changed file. Each is drawn into the
 // element it is given, with elements and text nodes only (what the agent or a tool wrote is never markup). conversation.ts keeps track of
-// the open ones.
+// the open ones and pins them above the input. A card that asks is its title, a body that scrolls when tall, and its buttons under that.
 import { setIcon } from 'obsidian'
 
+import { visible } from './chat-map'
 import type { Answers, ChatEvent, ConfirmSpec, FileChange, PlanEntry, QuestionField } from './chat-types'
-import { lineDiff, type DiffRow } from './diff'
+import { MAX_CHANGE_CHARS, lineDiff, sizeOf, type DiffRow } from './diff'
+import { askedParts, askedWords, sayMore } from './dock'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
 
-// A card that waits for the owner: close() takes its controls away and says what became of it.
+// A card that waits for the owner: close() is for one that was not answered through it (Stop, say). Answered or closed, it leaves.
 export interface Card {
   el: HTMLElement
   close(said: string): void
+  asked?: string // what it asked, in one line: it stays in the conversation once the card is gone
 }
 
 // Opening a changed file: the button's words ('Open file', or what else can be done with it) and the action.
@@ -24,17 +27,16 @@ function card(parent: HTMLElement, cls: string, label: string): HTMLElement {
   return parent.createDiv({ cls: `lgc-card ${cls}`, attr: { role: 'group', 'aria-label': label } })
 }
 
-// What a closed card says, once.
-function closing(el: HTMLElement, controls: HTMLElement): (said: string) => void {
-  let open = true
-  return said => {
-    if (!open) return
-    open = false
-    controls.remove()
-    el.addClass('is-closed')
-    // Answered: its diffs fold away (the tool's own card above still shows the change).
-    for (const d of Array.from(el.querySelectorAll('details'))) d.open = false
-    el.createDiv({ cls: 'lean-gate-muted lgc-card-said', text: said })
+// A long command or diff scrolls in here, so the buttons under it stay in sight; the keyboard scrolls it too.
+function scroller(el: HTMLElement, into: HTMLElement = el): { body: HTMLElement; leave: () => void } {
+  const body = into.createDiv({ cls: 'lgc-card-body', attr: { tabindex: 0, role: 'group', 'aria-label': 'What is asked' } })
+  const end = sayMore(body, into.createDiv({ cls: 'lean-gate-muted lgc-card-more' }))
+  return {
+    body,
+    leave: () => {
+      end()
+      el.remove()
+    },
   }
 }
 
@@ -51,31 +53,35 @@ const HEADINGS: Record<string, string> = {
   switch_mode: 'Go ahead with this plan?',
 }
 
-export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into: HTMLElement, text: string): void; opener: Opener }, choose: (optionId: string | undefined) => void): Card {
+export function askCard(parent: HTMLElement, e: Ev<'ask'>, draw: { markdown(into: HTMLElement, text: string): void; opener: Opener }, choose: (optionId: string | undefined, said: string) => void): Card {
   const el = card(parent, 'lgc-ask', 'The agent asks for permission')
-  el.createDiv({ cls: 'lgc-card-title', text: HEADINGS[e.toolKind ?? ''] ?? 'Allow this?' })
-  el.createDiv({ cls: e.toolKind === 'execute' ? 'lgc-card-what is-command' : 'lgc-card-what', text: e.title })
-  if (e.detail !== undefined && e.detail !== e.title) {
-    if (e.toolKind === 'switch_mode') draw.markdown(el.createDiv({ cls: 'lgc-card-plan markdown-rendered' }), e.detail)
+  const heading = HEADINGS[e.toolKind ?? ''] ?? 'Allow this?'
+  el.createDiv({ cls: 'lgc-card-title', text: heading })
+  const { body, leave } = scroller(el)
+  const { what, more } = askedParts(e.toolKind, e.title, e.detail)
+  body.createDiv({ cls: e.toolKind === 'execute' ? 'lgc-card-what is-command' : 'lgc-card-what', text: visible(what) })
+  if (more !== undefined) {
+    if (e.toolKind === 'switch_mode') draw.markdown(body.createDiv({ cls: 'lgc-card-plan markdown-rendered' }), more)
     // A command's detail is its description, a sentence rather than output.
-    else if (e.toolKind === 'execute') el.createDiv({ cls: 'lean-gate-muted lgc-card-line', text: e.detail })
-    else el.createEl('pre', { cls: 'lgc-chat-detail', text: e.detail })
+    else if (e.toolKind === 'execute') body.createDiv({ cls: 'lean-gate-muted lgc-card-line', text: visible(more) })
+    else body.createEl('pre', { cls: 'lgc-chat-detail', text: visible(more) })
   }
-  for (const change of e.changes ?? []) diffView(el, change, draw.opener)
+  for (const change of e.changes ?? []) diffView(body, change, draw.opener, true)
   const actions = el.createDiv({ cls: 'lean-gate-actions' })
-  const close = closing(el, actions)
-  const button = (label: string, kind: string, optionId: string | undefined): void => {
+  const button = (name: string, kind: string, optionId: string | undefined): void => {
+    // An "always allow" option quotes the command in its name.
+    const label = visible(name)
     const b = actions.createEl('button', { text: label })
     // Only "yes, this once" is the main button: a refusal and an "always" stay plain.
     if (kind === 'allow_once') b.addClass('mod-cta')
     b.addEventListener('click', () => {
-      close(optionId === undefined ? 'Denied.' : `You chose: ${label}`)
-      choose(optionId)
+      leave()
+      choose(optionId, optionId === undefined ? 'Denied.' : `You chose: ${label}`)
     })
   }
   for (const o of e.options) button(o.name, o.kind, o.id)
   if (!e.options.some(o => o.kind.startsWith('reject'))) button('Deny', 'reject_once', undefined)
-  return { el, close }
+  return { el, close: leave, asked: askedWords(heading, visible(e.title)) }
 }
 
 // ---- Questions
@@ -87,8 +93,8 @@ interface Reader {
   first: HTMLElement
 }
 
-function field(form: HTMLFormElement, f: QuestionField, name: string): Reader {
-  const set = form.createEl('fieldset', { cls: 'lgc-q' })
+function field(form: HTMLFormElement, into: HTMLElement, f: QuestionField, name: string): Reader {
+  const set = into.createEl('fieldset', { cls: 'lgc-q' })
   set.createEl('legend', { text: f.title })
   if (f.description !== undefined) set.createDiv({ cls: 'lean-gate-muted', text: f.description })
   const base = { key: f.key, required: f.required }
@@ -150,17 +156,17 @@ function summary(fields: readonly QuestionField[], answers: Answers): string {
 }
 
 // name: a prefix for the radio groups, unique in the window.
-export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: string, answer: (answers: Answers | undefined) => void): Card {
+export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: string, answer: (answers: Answers | undefined, said: string) => void): Card {
   const el = card(parent, 'lgc-question', 'The agent asks a question')
-  el.createDiv({ cls: 'lgc-card-title', text: e.message })
   const form = el.createEl('form', { cls: 'lgc-form' })
-  const readers = e.fields.map((f, i) => field(form, f, `${name}-${i}`))
+  const { body, leave } = scroller(el, form)
+  body.createDiv({ cls: 'lgc-card-title', text: e.message })
+  const readers = e.fields.map((f, i) => field(form, body, f, `${name}-${i}`))
   const note = form.createDiv({ cls: 'lgc-card-note', attr: { role: 'alert' } })
   const actions = form.createDiv({ cls: 'lean-gate-actions' })
   // A form with no field (an MCP server's yes or no) is accepted or skipped.
   actions.createEl('button', { cls: 'mod-cta', text: readers.length === 0 ? 'Accept' : 'Answer', attr: { type: 'submit' } })
   const skip = actions.createEl('button', { text: 'Skip', attr: { type: 'button' } })
-  const close = closing(el, form)
   form.addEventListener('submit', ev => {
     ev.preventDefault()
     const answers: Answers = {}
@@ -176,35 +182,36 @@ export function questionCard(parent: HTMLElement, e: Ev<'question'>, name: strin
       at?.focus()
       return
     }
-    close(readers.length === 0 ? 'Accepted.' : summary(e.fields, answers))
-    answer(answers)
+    leave()
+    answer(answers, readers.length === 0 ? 'Accepted.' : summary(e.fields, answers))
   })
   skip.addEventListener('click', () => {
-    close('Skipped.')
-    answer(undefined)
+    leave()
+    answer(undefined, 'Skipped.')
   })
-  return { el, close }
+  return { el, close: leave, asked: askedWords(visible(e.message)) }
 }
 
 // ---- The confirm card (the plugin's own yes or no: a new site, a side session)
 
-export function confirmCard(parent: HTMLElement, o: ConfirmSpec, answer: (yes: boolean) => void): Card {
+export function confirmCard(parent: HTMLElement, o: ConfirmSpec, answer: (yes: boolean, said: string) => void): Card {
   const el = card(parent, 'lgc-confirm', o.title)
-  el.createDiv({ cls: 'lgc-card-title', text: o.title })
-  for (const line of o.lines) el.createDiv({ cls: 'lgc-card-line', text: line })
+  el.createDiv({ cls: 'lgc-card-title', text: visible(o.title) })
+  const { body, leave } = scroller(el)
+  // The lines can come from an agent (a command, a prompt): what would hide in them or turn them around is spelled out.
+  for (const line of o.lines) body.createDiv({ cls: 'lgc-card-line', text: visible(line) })
   const actions = el.createDiv({ cls: 'lean-gate-actions' })
-  const close = closing(el, actions)
   const button = (label: string, yes: boolean): void => {
     const b = actions.createEl('button', { text: label })
     if (yes) b.addClass('mod-cta')
     b.addEventListener('click', () => {
-      close(`You chose: ${label}`)
-      answer(yes)
+      leave()
+      answer(yes, `You chose: ${label}`)
     })
   }
   button(o.yes, true)
   button(o.no ?? 'Cancel', false)
-  return { el, close }
+  return { el, close: leave, asked: askedWords(...[o.title, ...o.lines].map(visible)) }
 }
 
 // ---- The task list: one card above the conversation, updated in place
@@ -249,11 +256,12 @@ export class TaskList {
 const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 const SIGN = { add: '+', del: '-', ctx: ' ' } as const
 const OPEN_ROWS = 30 // a diff up to this many lines is shown unfolded
+const PREVIEW_CHARS = 5_000 // of a change too big to compare: what is shown before the rest is asked for
 
 function diffRow(body: HTMLElement, t: 'add' | 'del' | 'ctx', s: string, before?: HTMLElement): void {
   const row = createDiv({ cls: `lgc-diff-row is-${t}` })
   row.createSpan({ cls: 'lgc-diff-sign', text: SIGN[t] })
-  row.createSpan({ cls: 'lgc-diff-text', text: s })
+  row.createSpan({ cls: 'lgc-diff-text', text: visible(s) })
   if (before === undefined) body.appendChild(row)
   else body.insertBefore(row, before)
 }
@@ -272,17 +280,33 @@ function diffRows(body: HTMLElement, rows: readonly DiffRow[]): void {
   }
 }
 
-export function diffView(parent: HTMLElement, change: FileChange, opener: Opener): void {
+// What the rows leave out can still be read: the new text as it is, all of it once asked for.
+function wholeText(box: HTMLElement, text: string, shown: number): void {
+  const pre = box.createEl('pre', { cls: 'lgc-diff-whole', text: visible(text.slice(0, shown)), attr: { tabindex: 0, 'aria-label': 'The new text' } })
+  if (shown >= text.length) return
+  const all = box.createEl('button', { cls: 'lgc-diff-fold', text: shown === 0 ? 'Show the whole new text' : 'Show all of the new text', attr: { type: 'button' } })
+  all.addEventListener('click', () => {
+    pre.setText(visible(text))
+    all.remove()
+    if (text.length > MAX_CHANGE_CHARS) box.createDiv({ cls: 'lean-gate-muted', text: 'The rest of it did not reach the chat.' })
+  })
+}
+
+// asked: the owner is asked to allow this change, so one too big to compare is shown unfolded.
+export function diffView(parent: HTMLElement, change: FileChange, opener: Opener, asked = false): void {
   const d = lineDiff(change.before, change.after)
   const wrap = parent.createDiv({ cls: 'lgc-diff' })
   const box = wrap.createEl('details')
-  box.open = !d.tooBig && d.rows.length <= OPEN_ROWS
-  const head = box.createEl('summary', { cls: 'lgc-diff-head', attr: { title: change.path } })
-  head.createSpan({ cls: 'lgc-diff-name', text: baseName(change.path) })
-  head.createSpan({ cls: 'lgc-diff-count', text: d.tooBig ? 'too big to show' : `${change.before === undefined ? 'new file, ' : ''}+${d.added} -${d.removed}` })
+  box.open = d.tooBig ? asked : d.rows.length <= OPEN_ROWS
+  const head = box.createEl('summary', { cls: 'lgc-diff-head', attr: { title: visible(change.path) } })
+  head.createSpan({ cls: 'lgc-diff-name', text: visible(baseName(change.path)) })
+  const fresh = change.before === undefined ? 'new file, ' : ''
+  head.createSpan({ cls: 'lgc-diff-count', text: d.tooBig ? `${fresh}too big to compare: ${sizeOf(change.after)}` : `${fresh}+${d.added} -${d.removed}` })
   const body = box.createDiv({ cls: 'lgc-diff-body' })
   diffRows(body, d.rows)
+  if (d.tooBig && change.before !== undefined) body.createDiv({ cls: 'lean-gate-muted', text: `It replaces ${sizeOf(change.before)}.` })
   if (d.more > 0) body.createDiv({ cls: 'lean-gate-muted', text: `${d.more} more lines not shown.` })
+  if (d.cut) wholeText(box, change.after, d.tooBig ? PREVIEW_CHARS : 0)
   const open = wrap.createEl('button', { cls: 'lgc-diff-open', text: opener.label(change.path), attr: { type: 'button' } })
   open.addEventListener('click', () => opener.open(change.path))
 }

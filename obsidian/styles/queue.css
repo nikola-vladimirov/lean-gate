@@ -1,0 +1,105 @@
+/* ---- The queue above the input (queue-view.ts). Its list scrolls under the head, so the line that says it is held and Send queue stay
+   in sight, and so do the input and the last lines of the chat. ---- */
+
+.lgc-queue {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(30vh, 220px);
+  font-size: var(--font-ui-small);
+}
+
+.lgc-queue > :not(.lgc-queue-list) {
+  flex: none;
+}
+
+.lgc-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.lgc-queue-title {
+  font-weight: var(--font-semibold);
+}
+
+.lgc-queue-why {
+  flex: 1 1 10em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lgc-queue-why:empty,
+.lgc-queue .lean-gate-muted:empty {
+  display: none;
+}
+
+.lgc-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lgc-queue-item {
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary-alt);
+}
+
+/* Three lines until Show all. display stays -webkit-box, so the class that hides the text while it is edited still wins. */
+.lgc-queue-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-queue-item.is-open .lgc-queue-text {
+  -webkit-line-clamp: unset;
+}
+
+.lgc-queue .lean-gate-actions {
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* Send queue has a row of its own for the guard (arm.ts), with no room above it. */
+.lgc-queue .lgc-queue-head > .lean-gate-actions {
+  margin-top: 0;
+}
+
+.lgc-queue button {
+  height: auto;
+  padding: 2px 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-queue .lgc-chat-thumb {
+  max-width: 48px;
+  max-height: 48px;
+}
+
+.lgc-queue-edit {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 3.5em;
+  max-height: 30vh;
+  resize: vertical;
+}
+
+/* lean-gate's own words in the conversation: not the owner's typing. */
+.lgc-chat-user.lgc-chat-told {
+  align-self: flex-start;
+  border-style: dashed;
+}

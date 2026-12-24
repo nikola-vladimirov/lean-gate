@@ -114,9 +114,45 @@ test('pane: a code block is text with its language as a label, whatever the lang
   expect(parseMd('~~~\n<div>\n~~~\n<div>')).toEqual([{ t: 'code', lang: '', s: '<div>' }, { t: 'p', c: [{ t: 'text', s: '<div>' }] }])
   // a fence closes only on the same mark, at least as long; an unclosed fence runs to the end
   expect(parseMd('````\n```\nx\n````')).toEqual([{ t: 'code', lang: '', s: '```\nx' }])
-  expect(parseMd('```\nopen')).toEqual([{ t: 'code', lang: '', s: 'open' }])
+  expect(parseMd('```\nopen')).toEqual([{ t: 'code', lang: '', s: 'open', open: true }])
   expect(parseMd('    indented\n    code\n\nafter')).toEqual([{ t: 'code', lang: '', s: 'indented\ncode' }, { t: 'p', c: [{ t: 'text', s: 'after' }] }])
   expect(parseInline('use `<script>` and ``a ` b``')).toEqual([{ t: 'text', s: 'use ' }, { t: 'code', s: '<script>' }, { t: 'text', s: ' and ' }, { t: 'code', s: 'a ` b' }])
+})
+
+test('pane: a fence in a nested list is a code block, and four spaces outside one still make a plain block', () => {
+  const codes = (md: string) => parseMd(md).flatMap(b => (b.t === 'code' ? [[b.lang, b.s]] : []))
+  // four spaces and more, counted from the list item's text, with and without a blank line before the fence
+  for (const [list, pad] of [['- one\n  - two:', 4], ['- one\n    - two:', 8], ['1. one\n   1. two:', 6], ['- one\n  - two:\n    more', 4]] as const) {
+    const at = ' '.repeat(pad)
+    for (const gap of ['\n', '\n\n']) expect(codes(`${list}${gap}${at}\`\`\`bash\n${at}echo a\n${at}  deeper\n${at}\`\`\`\n- three`)).toEqual([['bash', 'echo a\n  deeper']])
+  }
+  expect(parseMd('- one\n  - two:\n    ```sh\n    ls\n    ```\n- three')).toEqual([
+    { t: 'list', ordered: false, items: [[{ t: 'text', s: 'one' }], [{ t: 'text', s: 'two:' }]] },
+    { t: 'code', lang: 'sh', s: 'ls' },
+    { t: 'list', ordered: false, items: [[{ t: 'text', s: 'three' }]] },
+  ])
+  expect(parseMd('- one:\n    ```bash\n    npm i\n').at(-1)).toEqual({ t: 'code', lang: 'bash', s: 'npm i', open: true })
+  // no list above, a list that has ended, or further in than the item's text allows: the fence lines are the text of a plain block
+  for (const before of ['text\n\n', '- one\n\ntext\n\n', '# head\n']) expect(codes(`${before}    \`\`\`bash\n    ls\n    \`\`\``)).toEqual([['', '```bash\nls\n```']])
+  expect(codes('- one\n\n      ```bash\n      ls\n      ```')).toEqual([['', '  ```bash\n  ls\n  ```']])
+})
+
+test('pane: a fence on the own line of a list item is a code block up to its closing fence, without the indentation of the item', () => {
+  const codes = (md: string) => parseMd(md).filter(b => b.t === 'code')
+  // a bullet, a numbered item and nested ones, the last after a blank line
+  for (const [item, pad] of [['- ', 2], ['1. ', 3], ['- one\n  - ', 4], ['- one\n    - ', 6], ['1. one\n\n    * ', 6]] as const) {
+    const at = ' '.repeat(pad)
+    const whole = parseMd(`${item}\`\`\`sh\n${at}ls\n\n${at}  -a\n${at}\`\`\`\nafter`)
+    // The number of the item is kept, as the block takes its place.
+    const num = item === '1. ' ? { num: '1.' } : {}
+    expect(whole.filter(b => b.t === 'code')).toEqual([{ t: 'code', lang: 'sh', s: 'ls\n\n  -a', ...num }])
+    expect(whole.at(-1)).toEqual({ t: 'p', c: [{ t: 'text', s: 'after' }] })
+    expect(codes(`${item}\`\`\`sh\n${at}ls\n`)).toEqual([{ t: 'code', lang: 'sh', s: 'ls', open: true, ...num }])
+  }
+  expect(parseMd('1. ```sh\n   ls\n   ```\n2. next')).toEqual([{ t: 'code', lang: 'sh', s: 'ls', num: '1.' }, { t: 'list', ordered: true, items: [[{ t: 'text', s: 'next' }]], start: 2 }])
+  // inline code that begins an item stays inline, and such a line in an indented block stays its text
+  expect(parseMd('- ```a``` b')).toEqual([{ t: 'list', ordered: false, items: [[{ t: 'code', s: 'a' }, { t: 'text', s: ' b' }]] }])
+  expect(codes('text\n\n    - ```sh\n    ls')).toEqual([{ t: 'code', lang: '', s: '- ```sh\nls' }])
 })
 
 test('pane: headings, lists, quotes, tables, rules, emphasis and line breaks', () => {
@@ -201,6 +237,8 @@ test('pane: a message drawn piece by piece as it streams gives the same blocks a
     // a lone carriage return is a line end, as parseMd reads it (review 3's case: b and c are in the code block)
     'a\r```\n\nb\n\nc\n',
     'one\r\rtwo\r\r~~~\r\rinside\r~~~\r\rthree\n\nfour',
+    '- one\n  - two:\n\n    ```bash\n    a\n\nb\n    ```\n\nafter\n\n- x\n    y\n    ```\n    z\n    ```\n\n    plain\n\nend',
+    '- ```sh\n  a\n\nb\n  ```\n\nc\n\n1. ```\n   d\n\n   ```\ne',
   ]
   for (const md of docs) {
     for (const step of [1, 3, 17, 1000]) expect(streamed(md, step)).toEqual(parseMd(md))
@@ -210,6 +248,8 @@ test('pane: a message drawn piece by piece as it streams gives the same blocks a
   expect(finishedUpTo('a\n\nb', 0)).toBe(0)
   expect(finishedUpTo('a\n\nb\n', 0)).toBe(3)
   expect(finishedUpTo('a\n\n    code\n', 0)).toBe(0)
+  expect(finishedUpTo('- a\n  - b\n\n    ```\n\nx\n', 0)).toBe(0)
+  expect(finishedUpTo('- ```\n\nx\n', 0)).toBe(0)
   expect(finishedUpTo('a\r\rb\rc', 0)).toBe(3)
   // a \r at the very end may still become \r\n: it is not a line end yet, so the line before it is not judged
   expect(finishedUpTo('a\r\rb\r', 0)).toBe(0)
