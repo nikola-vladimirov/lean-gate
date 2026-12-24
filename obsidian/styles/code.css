@@ -1,0 +1,68 @@
+/* ---- A code block of an answer (code-view.ts): its language and buttons on a line above it, then what Play would run or why not. ---- */
+
+.lgc-code {
+  margin: var(--size-4-2) 0;
+}
+
+.lgc-code-head {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--size-2-2);
+  min-width: 0;
+}
+
+.lgc-code-head .lgc-md-lang {
+  margin: 0 auto 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgc-chat button.lgc-code-btn {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--text-muted);
+}
+
+.lgc-chat button.lgc-code-btn:hover,
+.lgc-chat button.lgc-code-btn:focus-visible {
+  color: var(--text-normal);
+}
+
+.lgc-chat button.lgc-code-btn:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+}
+
+.lgc-chat button.lgc-code-btn[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.lgc-chat .lgc-code > pre {
+  margin: 0;
+}
+
+.lgc-code-note {
+  margin-top: var(--size-2-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lgc-code-note:empty {
+  display: none;
+}
+
+.lgc-code-note.is-error {
+  color: var(--text-error);
+}
+
+/* What Play would run, or what is hidden in the block: whole, wrapped. */
+.lgc-chat pre.lgc-code-shown {
+  margin: var(--size-2-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

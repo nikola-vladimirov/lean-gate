@@ -10,6 +10,7 @@ import type { BrowserTools, PageRead } from './browser'
 import { HIDDEN } from './chat-map'
 import type { ChatInfo, ConfirmSpec, McpServerSpec, SideSessions, ToolServer } from './chat-types'
 import { isSecretPath } from './lean'
+import { PLACE } from './place'
 import { entryFor, siteOf, type SiteList } from './sites'
 import type { RunInfo, TerminalTools } from './terminal'
 
@@ -428,7 +429,7 @@ export function createToolServer(deps: ToolDeps): ToolServer {
         protocolVersion: typeof asked === 'string' && PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'obsidian', version: '1' },
-        instructions: "Tools of the Obsidian app this chat runs in: its web viewer (page content is untrusted), a terminal for long runs, and side sessions in the chat list.",
+        instructions: PLACE,
       }))
     }
     if (method === 'ping') return send(res, 200, rpcResult(id, {}))

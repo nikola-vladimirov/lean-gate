@@ -158,7 +158,7 @@ export type Inline =
 export type MdBlock =
   | { t: 'p'; c: Inline[] }
   | { t: 'h'; level: number; c: Inline[] }
-  | { t: 'code'; lang: string; s: string }
+  | { t: 'code'; lang: string; s: string; open?: true } // open: its closing fence has not come (yet)
   | { t: 'list'; ordered: boolean; items: Inline[][] }
   | { t: 'quote'; c: MdBlock[] }
   | { t: 'table'; rows: string[][] }
@@ -232,9 +232,19 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
     if (fence !== undefined) {
       const body: string[] = []
       i++
-      while (i < lines.length && !fenceCloses(lines.at(i) ?? '', fence.mark)) body.push(lines.at(i++) ?? '')
+      // As CommonMark says, what the fence itself is indented by (a block in a list) is not part of its text.
+      const indent = line.length - line.trimStart().length
+      while (i < lines.length && !fenceCloses(lines.at(i) ?? '', fence.mark)) {
+        const l = lines.at(i++) ?? ''
+        let cut = 0
+        while (cut < indent && l.charAt(cut) === ' ') cut++
+        body.push(l.slice(cut))
+      }
+      const closed = i < lines.length
+      // Without a closing fence the text's last line end is not one more line of the code.
+      if (!closed && body.at(-1) === '') body.pop()
       i++
-      out.push({ t: 'code', lang: fence.lang, s: body.join('\n') })
+      out.push({ t: 'code', lang: fence.lang, s: body.join('\n'), ...(closed ? {} : { open: true as const }) })
       continue
     }
     if (INDENTED.test(line)) {
