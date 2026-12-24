@@ -47,6 +47,13 @@ function quotesClosed(s: string): boolean {
   return quote === ''
 }
 
+// An odd number of backslashes at the end joins the next line. Counted, not matched: a long run of them would stall a pattern.
+function continued(command: string): boolean {
+  let n = 0
+  while (command.charAt(command.length - 1 - n) === '\\') n++
+  return n % 2 === 1
+}
+
 // The commands of a transcript: what follows each `$ `, a command ending in a backslash with its next line. undefined: not certain.
 function promptCommands(lines: string[]): string | undefined {
   const commands: string[] = []
@@ -54,8 +61,7 @@ function promptCommands(lines: string[]): string | undefined {
     const line = lines.at(i) ?? ''
     if (!PROMPT.test(line)) continue
     let command = line.slice(2)
-    // An odd number of backslashes at the end joins the next line.
-    while ((/\\*$/.exec(command)?.[0].length ?? 0) % 2 === 1) {
+    while (continued(command)) {
       const next = lines.at(++i)
       // A line starting with > is a redirect or the shell's own continuation mark: which one is not known.
       if (next === undefined || next.startsWith('>') || PROMPT.test(next)) return undefined

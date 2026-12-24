@@ -14,6 +14,8 @@
 
 .lgc-code-head .lgc-md-lang {
   margin: 0 auto 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -39,7 +41,7 @@
   opacity: 0.5;
 }
 
-.lgc-chat-agent .lgc-code > pre {
+.lgc-chat .lgc-code > pre {
   margin: 0;
 }
 
@@ -59,7 +61,7 @@
 }
 
 /* What Play would run, or what is hidden in the block: whole, wrapped. */
-.lgc-chat-agent pre.lgc-code-shown {
+.lgc-chat pre.lgc-code-shown {
   margin: var(--size-2-2) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
