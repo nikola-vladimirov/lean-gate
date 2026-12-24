@@ -669,13 +669,22 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
   }
   return { writes, runs: true }
 }
-// The programs a segment runs: its own and, behind xargs or find -exec, what those start.
+// The programs a segment runs: its own and, behind xargs or find -exec, what those start. find's words are cut at each -exec, so
+// a find that a find starts is covered in one pass (recursion would grow without bound on a crafted command).
 function programs(n: string, a: Tok[]): [string, Tok[]][] {
-  const started = n === 'xargs' ? [xargsProgram(a)] : n === 'find' ? a.flatMap((x, i) => (/^-(exec|execdir|ok|okdir)$/.test(x.v) ? [a.slice(i + 1)] : [])) : []
-  return [[n, a], ...started.flatMap(words => {
+  const run = (words: Tok[]): [string, Tok[]] => {
     const t = exe(words)
-    return programs(progName(t[0]?.v ?? ''), t.slice(1))
-  })]
+    return [progName(t[0]?.v ?? ''), t.slice(1)]
+  }
+  const own: [string, Tok[]][] = n === 'xargs' ? [[n, a], run(xargsProgram(a))] : [[n, a]]
+  const [last, words] = own[own.length - 1] as [string, Tok[]]
+  if (last !== 'find') return own
+  const clauses: Tok[][] = []
+  for (const x of words) {
+    if (/^-(exec|execdir|ok|okdir)$/.test(x.v)) clauses.push([])
+    else clauses[clauses.length - 1]?.push(x)
+  }
+  return [...own, ...clauses.map(run).flatMap(p => (p[0] === 'xargs' ? [p, run(xargsProgram(p[1]))] : [p]))]
 }
 // What a program writes through an argument rather than a redirect: a sed script's `w` files, dd's `of=`. Judged where it lands.
 const writtenBy = (n: string, a: Tok[]): string[] =>
