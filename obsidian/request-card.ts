@@ -179,6 +179,7 @@ interface Shown {
   looking: number
   going: number
   why: string // typed into the decline box, kept while the card is drawn again
+  cut: () => void // says so while the command does not fit its box
 }
 
 export class RequestCards {
@@ -229,6 +230,7 @@ export class RequestCards {
       looking: 0,
       going: 0,
       why: '',
+      cut: () => undefined,
     }
     this.cards.set(r.id, c)
     this.open(c, '')
@@ -250,8 +252,16 @@ export class RequestCards {
     words.empty()
     words.createDiv({ cls: 'lgc-card-title', text: `Request: ${shownLine(r.title)}` })
     if (r.why !== '') words.createDiv({ cls: 'lgc-request-why', text: shownText(r.why), attr: { tabindex: 0, role: 'group', 'aria-label': 'Why it is asked' } })
-    if (r.run.length > 0) words.createEl('pre', { cls: 'lgc-request-run', text: shownLine(commandLine(r.run)), attr: { tabindex: 0, 'aria-label': 'The command this runs' } })
-    else words.createDiv({ cls: 'lean-gate-muted', text: 'No command: approving only says yes.' })
+    c.cut = () => undefined
+    if (r.run.length > 0) {
+      const run = words.createEl('pre', { cls: 'lgc-request-run', text: shownLine(commandLine(r.run)), attr: { tabindex: 0, 'aria-label': 'The command this runs' } })
+      const more = words.createDiv({ cls: 'lean-gate-muted lgc-request-more' })
+      // The command is never cut in silence: a scroll bar alone is easy to miss.
+      c.cut = () => {
+        const said = run.scrollHeight > run.clientHeight + 1 ? 'Scroll the command to read all of it.' : ''
+        if (more.textContent !== said) more.setText(said)
+      }
+    } else words.createDiv({ cls: 'lean-gate-muted', text: 'No command: approving only says yes.' })
     words.createDiv({ cls: 'lean-gate-muted lgc-request-folder', text: `${r.run.length > 0 ? 'Runs in' : 'Filed from'} ${shownLine(r.from)}` })
     if (otherFolder(r.from, this.hooks.folder())) words.createDiv({ cls: 'lgc-request-warn', text: 'This is not the folder the chat works in.' })
     const problem = runProblem(r.run)
@@ -294,11 +304,13 @@ export class RequestCards {
   }
 
   // The buttons count as standing only where they are the topmost thing: not in a chat behind, under the chat list or a window, or
-  // scrolled out of sight.
+  // scrolled out of sight. Nor in a window that is not in front: the click that brings it forward answers nothing.
   private look(c: Shown): void {
     const now = Date.now()
+    c.cut()
     const box = c.actions.getBoundingClientRect()
-    const hit = c.el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+    const doc = c.el.ownerDocument
+    const hit = doc.hasFocus() ? doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) : null
     c.stand = stand(c.stand, hit !== null && c.actions.contains(hit) ? box : UNSEEN, now)
     const off = String(!settled(c.stand, now))
     for (const b of c.buttons) b.setAttribute('aria-disabled', off)

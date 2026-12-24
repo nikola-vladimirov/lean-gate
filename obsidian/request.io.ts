@@ -22,7 +22,7 @@ import { readChat } from './host-parts'
 import { ARM_MS } from './request-card'
 import { run } from './run'
 
-const screen = { y: 100, covered: false }
+const screen = { y: 100, covered: false, tall: false, focused: true } // tall: a command does not fit its box
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -45,7 +45,7 @@ class El {
     for (const c of (o.cls ?? '').split(' ')) this.classes.add(c)
     for (const [k, v] of Object.entries(o.attr ?? {})) this.setAttribute(k, String(v))
   }
-  get ownerDocument(): { activeElement: null; elementFromPoint(): El | null } { return { activeElement: null, elementFromPoint: () => (screen.covered ? null : this) } }
+  get ownerDocument(): { activeElement: null; hasFocus(): boolean; elementFromPoint(): El | null } { return { activeElement: null, hasFocus: () => screen.focused, elementFromPoint: () => (screen.covered ? null : this) } }
   createEl(tag: string, o?: Opts): El {
     const el = new El(tag, o)
     el.parentElement = this
@@ -54,6 +54,8 @@ class El {
   }
   createDiv = (o?: Opts): El => this.createEl('div', o)
   createSpan = (o?: Opts): El => this.createEl('span', o)
+  get scrollHeight(): number | undefined { return this.tag === 'pre' ? (screen.tall ? 100 : 20) : undefined }
+  get clientHeight(): number | undefined { return this.tag === 'pre' ? 20 : undefined }
   getBoundingClientRect(): { x: number; y: number; width: number; height: number; top: number } { return { x: 0, y: screen.y, width: 200, height: 30, top: screen.y } }
   contains(): boolean { return true }
   get childNodes(): El[] { return this.children }
@@ -178,6 +180,8 @@ async function setup(t: TestContext) {
   t.after(() => {
     screen.y = 100
     screen.covered = false
+    screen.tall = false
+    screen.focused = true
     for (const conv of chats.values()) conv.dispose()
     host.dispose()
     engine.stopAll()
@@ -228,11 +232,20 @@ test('5.1 requests: a yes on the card runs the command once and tells the chat i
   assert.ok(!card.textContent.includes('not the folder'))
   // Too early, then not the owner's, then covered: none of them answers.
   s.click(card, 'Approve')
+  assert.ok(!card.textContent.includes('Scroll the command'))
+  screen.tall = true
   await stoodStill()
+  assert.ok(card.textContent.includes('Scroll the command to read all of it.'), 'a command longer than its box says so')
   s.click(card, 'Approve', false)
   screen.covered = true
   s.click(card, 'Approve')
   screen.covered = false
+  // Nor in a window that is not in front, until that window has been in front for a moment.
+  await stoodStill()
+  screen.focused = false
+  s.click(card, 'Approve')
+  screen.focused = true
+  s.click(card, 'Approve')
   await wait(100)
   assert.equal((await s.read(id)).status, 'waiting')
   assert.deepEqual(s.prompts(), [])
