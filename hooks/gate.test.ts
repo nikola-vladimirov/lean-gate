@@ -1429,6 +1429,13 @@ test('owner-only: a write by a sed script, dd, an output option among the flags 
     `echo "require('fs').writeFileSync('_lean/x', '')" | node`,
     `echo "require('fs').writeFileSync('_lean/x', '')" | node - arg`,
     `echo 'unlink "_lean/careful.md"' | perl -X utf8`,
+    // The same behind xargs and find -exec.
+    "echo in.txt | xargs sed -n 'w _lean/careful.md'",
+    "find . -name in.txt -exec sed -n 'w _lean/careful.md' {} \\;",
+    'find . -name in.txt -exec dd if={} of=_lean/careful.md \\;',
+    `echo x | xargs python -c "open('_lean/careful.md', 'w')"`,
+    `find . -exec node -e "require('fs').writeFileSync('_lean/x', '')" \\;`,
+    `echo x | xargs python -c "open('RULES.md', 'w')"`,
     // Near relatives that were stopped already stay stopped.
     'echo x | tee _lean/careful.md',
     'sort -o _lean/careful.md a',
@@ -1468,6 +1475,8 @@ test('owner-only: reading through sed, dd, awk, download and output options stil
     `awk '{print > "out.txt"}' notes.md`,
     'echo hello | python',
     'python --version; ls _lean',
+    "ls _lean/careful.md | xargs sed -n 1p",
+    "find . -name '*.md' -exec sed -n 1p {} \\;",
   ], B)).toEqual([])
 })
 

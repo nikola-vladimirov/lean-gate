@@ -669,9 +669,17 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
   }
   return { writes, runs: true }
 }
+// The programs a segment runs: its own and, behind xargs or find -exec, what those start.
+function programs(n: string, a: Tok[]): [string, Tok[]][] {
+  const started = n === 'xargs' ? [xargsProgram(a)] : n === 'find' ? a.flatMap((x, i) => (/^-(exec|execdir|ok|okdir)$/.test(x.v) ? [a.slice(i + 1)] : [])) : []
+  return [[n, a], ...started.flatMap(words => {
+    const t = exe(words)
+    return programs(progName(t[0]?.v ?? ''), t.slice(1))
+  })]
+}
 // What a program writes through an argument rather than a redirect: a sed script's `w` files, dd's `of=`. Judged where it lands.
 const writtenBy = (n: string, a: Tok[]): string[] =>
-  n === 'dd' ? a.flatMap(x => /^of=([\s\S]*)$/.exec(x.v)?.[1] ?? []) : n === 'sed' ? sedScript(sedScripts(a).script).writes : []
+  programs(n, a).flatMap(([p, words]) => (p === 'dd' ? words.flatMap(x => /^of=([\s\S]*)$/.exec(x.v)?.[1] ?? []) : p === 'sed' ? sedScript(sedScripts(words).script).writes : []))
 
 // Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write. Where
 // its `w` files land is judged by writtenBy.
@@ -1209,7 +1217,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
     }
     // A node one-liner is never judged read-only: no pattern catches every way a script writes (3.0.2 review).
     if (n === 'sed' || !reads) {
-      const how = INTERPRETERS_OF_CODE.has(n) ? ' by a script (to only read it: cat, jq or the Read tool)' : ''
+      const how = programs(n, a).some(([p]) => INTERPRETERS_OF_CODE.has(p)) ? ' by a script (to only read it: cat, jq or the Read tool)' : ''
       if (inside !== undefined) return `a change to ${inside}${how}`
       // The command a shell is handed is judged in its own segments.
       const handed = new Set(handedOn(exe(seg)))
@@ -1222,9 +1230,10 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
       if (words.some(x => plainName(x.v) === 'lean-gate') && words.some(x => PLUGIN_PATH.test(`${at(x.v)}/lean-gate`))) return `a change to ${PLUGIN_NAME}${how}`
       // Code handed as text names a file inside it: an interpreter's script, a writing awk's program and variables, a sed script
       // that runs commands.
-      const sed = n === 'sed' ? sedScripts(a) : undefined
-      const texts = INTERPRETERS_OF_CODE.has(n) || AWK.has(n) ? a.map(x => x.v) : sed !== undefined && sedScript(sed.script).runs ? [sed.script] : []
-      const heredoc = (INTERPRETERS_OF_CODE.has(n) || sed?.stdin === true) && /<<(?!<)/.test(typed)
+      const runs = programs(n, a)
+      const seds = runs.filter(([p]) => p === 'sed').map(([, w]) => sedScripts(w))
+      const texts = [...runs.filter(([p]) => INTERPRETERS_OF_CODE.has(p) || AWK.has(p)).flatMap(([, w]) => w.map(x => x.v)), ...seds.filter(x => sedScript(x.script).runs).map(x => x.script)]
+      const heredoc = (runs.some(([p]) => INTERPRETERS_OF_CODE.has(p)) || seds.some(x => x.stdin)) && /<<(?!<)/.test(typed)
       const code = args === undefined ? (texts.map(x => codeName(x)).find(Boolean) ?? (heredoc ? codeName(typed) : undefined)) : undefined
       if (code !== undefined) return `a change to ${code}${how}`
       const doc = [...texts, heredoc ? heredocBodies(typed) : ''].flatMap(x => codeDocs(x, dir, home)).find(vaultOwned)
