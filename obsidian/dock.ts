@@ -1,10 +1,22 @@
-// The dock above the input (G9), the parts that need no page. What waits for the owner is pinned there, oldest on top; a line stays in the
-// conversation where each card was asked; the pane names another chat that waits.
+// The dock above the input (G9). What waits for the owner is pinned there, oldest on top; a line stays in the conversation where each card
+// was asked; the pane names another chat that waits. No obsidian here, so `claude plugin test .` runs it.
 import type { ChatInfo } from './chat-types'
 import { clip, oneLine } from './lean'
 
 const ASKED_MAX = 200
 const SAID_MAX = 300
+const FIT_MS = 500
+
+// A card's box that scrolls says so while some of what is in it is out of sight: a scroll bar alone is easy to miss. The line only takes
+// room from the box, so showing it never makes everything fit: it cannot come and go, nor hold the buttons' guard (arm.ts). Returns what
+// ends the looking, for when the card goes.
+export function sayMore(body: HTMLElement, line: HTMLElement): () => void {
+  const timer = window.setInterval(() => {
+    const said = body.scrollHeight > body.clientHeight + 1 ? 'Scroll to read all of it.' : ''
+    if (line.textContent !== said) line.setText(said)
+  }, FIT_MS)
+  return () => window.clearInterval(timer)
+}
 
 const flat = (s: string): string => oneLine(s, Number.MAX_SAFE_INTEGER)
 

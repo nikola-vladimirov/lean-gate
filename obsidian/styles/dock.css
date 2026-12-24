@@ -93,13 +93,12 @@
   background: var(--background-primary);
 }
 
-/* A tall card scrolls in its body (a request in its words); its title and buttons stay where they are. */
+/* A tall card scrolls in its body; its title and buttons stay where they are. */
 .lgc-card > * {
   flex: none;
 }
 
 .lgc-question > .lgc-form,
-.lgc-card > .lgc-request-words,
 .lgc-card-body {
   display: flex;
   flex-direction: column;
@@ -107,23 +106,28 @@
   min-height: 2.6em;
 }
 
-.lgc-card-body,
-.lgc-card > .lgc-request-words {
+.lgc-card-body {
+  gap: 6px;
   overflow: auto;
 }
 
-.lgc-card-body {
-  gap: 6px;
-}
-
-.lgc-card-body > *,
-.lgc-request-words > * {
+.lgc-card-body > * {
   flex: none;
 }
 
 .lgc-form > .lgc-card-note,
+.lgc-form > .lgc-card-more,
 .lgc-form > .lean-gate-actions {
   flex: none;
+}
+
+/* Under a body with something out of sight (dock.ts sayMore). */
+.lgc-card-more {
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-card-more:empty {
+  display: none;
 }
 
 .lgc-card-body:focus-visible {
