@@ -2,7 +2,7 @@
 // its quota and cost reports become bars and prices, how a limit refusal is told from other errors, how a program is started on
 // Windows, and which files an agent may touch. Everything here comes from another program, so each value is narrowed before it is
 // used and a shape that does not fit is skipped, never guessed at. No obsidian and no node imports, so `claude plugin test .` runs it.
-import type { Answers, Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, FileChange, Limit, Limits, McpServerSpec, Option, PlanEntry, QuestionField, SessionRow, Tokens } from './chat-types'
+import type { Answers, Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, FileChange, Limit, Limits, McpServerSpec, Option, PlanEntry, QuestionField, SessionRow, Tokens, WorkFact } from './chat-types'
 import { MAX_CHANGE_CHARS } from './diff'
 
 type Rec = Record<string, unknown>
@@ -69,6 +69,8 @@ export interface MapState {
   openId: string
   tools: Map<string, { title: string; status: string; detail?: string; toolKind?: string; changes?: FileChange[] }>
   kids: Map<string, { name: string; state: string; parentTool?: string }>
+  // The ids of the background commands and agents still running: closing the chat then ends the whole program (chat.ts).
+  working: Set<string>
   modes: string[]
   // The settings the session offers now (model, effort, ...), as the pane was last told.
   config: ConfigOption[]
@@ -91,6 +93,7 @@ export const newState = (): MapState => ({
   openId: '',
   tools: new Map(),
   kids: new Map(),
+  working: new Set(),
   modes: [],
   config: [],
   turn: false,
@@ -206,6 +209,67 @@ function tool(s: MapState, u: Rec, child: string | undefined): ChatEvent[] {
     if (kid !== undefined) events.push(...adopt(s, kid, id))
   }
   return events
+}
+
+// ---- Work that can outlive a turn (running.ts)
+
+const TASK_ID = /^[A-Za-z0-9_-]{1,64}$/
+const TASK_END = new Map<string, WorkFact['state']>([['completed', 'done'], ['failed', 'failed'], ['killed', 'stopped'], ['stopped', 'stopped'], ['cancelled', 'stopped']])
+const taskEnd = (v: unknown): WorkFact['state'] => TASK_END.get(str(v) ?? '')
+
+// One fact as an event. Which work still runs is kept, so closing a chat can end what it started.
+function work(s: MapState, fact: WorkFact): ChatEvent {
+  if (fact.state === 'done' || fact.state === 'failed' || fact.state === 'stopped') s.working.delete(fact.id)
+  else if (fact.what === 'agent' || fact.background === true) s.working.add(fact.id)
+  return { kind: 'work', ...fact }
+}
+
+// Claude Code's task messages (asked for in chat.ts): a background command or an agent started, moved or ended. A saved session's
+// replay sends none, so nothing from history shows as running.
+export function taskOf(s: MapState, params: unknown): ChatEvent[] {
+  const n = rec(params)
+  const m = rec(n.message)
+  const id = str(m.task_id)
+  if (s.replay || m.type !== 'system' || n.sessionId !== s.root || id === undefined || !TASK_ID.test(id)) return []
+  if (m.subtype === 'task_started') {
+    if (m.skip_transcript === true) return [] // the program's own housekeeping
+    const what = str(m.task_type)?.endsWith('agent') === true ? 'agent' : 'process'
+    // A command is named by what runs, as its card shows it (the adapter titles a shell call with the command itself); the model's
+    // description only when the call was not seen.
+    const command = what === 'process' ? s.tools.get(str(m.tool_use_id) ?? '')?.title : undefined
+    const title = clip(plain(visible(command ?? str(m.description) ?? '')), 200)
+    return [work(s, { id, what, ...(title === '' ? {} : { title }), state: 'running', background: m.is_backgrounded === true })]
+  }
+  if (m.subtype === 'task_updated') {
+    const patch = rec(m.patch)
+    const state = taskEnd(patch.status)
+    if (state !== undefined) return [work(s, { id, state })]
+    return patch.is_backgrounded === true ? [work(s, { id, background: true })] : []
+  }
+  if (m.subtype !== 'task_notification') return []
+  const state = taskEnd(m.status)
+  const output = str(m.output_file)
+  return state === undefined ? [] : [work(s, { id, state, ...(output === undefined || output === '' ? {} : { output }) })]
+}
+
+// What a session update says of such work, read after mapUpdate has taken the same update in: a subagent's announcement, and the file
+// a background command's result names for its output. The subagent's session id (a resumed one's ends in `:generation:n`) names its
+// card, and stops it when the agent offers that.
+export function workOf(s: MapState, params: unknown): ChatEvent[] {
+  const u = rec(rec(params).update)
+  if (s.replay) return []
+  if (u.sessionUpdate === 'tool_call_update') {
+    const result = rec(rec(rec(u._meta).claudeCode).toolResponse)
+    const task = str(result.backgroundTaskId)
+    const output = str(result.backgroundOutputPath)
+    return task !== undefined && TASK_ID.test(task) && output !== undefined ? [work(s, { id: task, output })] : []
+  }
+  const card = str(u.sessionId) ?? ''
+  const k = u.sessionUpdate === 'subagent_update' ? s.kids.get(card) : undefined
+  if (k === undefined) return []
+  const state = k.state === 'running' || k.state === 'waiting' || k.state === 'done' || k.state === 'failed' || k.state === 'stopped' ? k.state : undefined
+  const cancel = rec(u.capabilities).cancel === undefined ? {} : { cancel: card }
+  return [work(s, { id: card.replace(/:generation:\d+$/, ''), what: 'agent', title: k.name, ...(state === undefined ? {} : { state }), card, ...cancel })]
 }
 
 // A subagent's state in plain words.

@@ -19,6 +19,12 @@ export interface TerminalTools {
   list(key: string): RunInfo[]
   stopBackground(): number   // the owner's stop, and when the plugin goes: ends every background run; how many it ended
 }
+// What the list of running things needs besides (running.ts).
+export interface RunControls {
+  stop(key: string, id: string): boolean   // the owner's stop of one background run; false when it is not one that runs
+  reveal(key: string, id: string): Promise<void>   // the owner looks at a run's tab
+  onChange(listener: () => void): () => void   // a run started or ended
+}
 
 const VIEW = 'terminal:terminal'
 const START_MS = 20_000
@@ -137,6 +143,7 @@ interface Run {
   output(): string
   leaf?: WorkspaceLeaf
   child?: ChildProcess
+  stopped?: boolean // the owner stopped it, so how it ended is not a failure
 }
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : 'unknown error')
@@ -213,14 +220,23 @@ export async function runBlock(app: App, o: { shell: Shell; program: string; com
   }
 }
 
-export function createTerminalTools(app: App): TerminalTools {
+export function createTerminalTools(app: App): TerminalTools & RunControls {
   const runs = new Map<string, Run>()
   let count = 0
+  const listeners = new Set<() => void>()
+  const changed = (): void => {
+    for (const listener of [...listeners]) listener()
+  }
   // Obsidian quitting does not end a child process by itself on Windows.
   const quit = (): void => void stopBackground()
+  const stopRun = (run: Run): boolean => {
+    if (run.child === undefined || !kill(run.child)) return false
+    run.stopped = true
+    return true
+  }
   const stopBackground = (): number => {
     window.removeEventListener('beforeunload', quit)
-    return [...runs.values()].filter(r => r.child !== undefined && kill(r.child)).length
+    return [...runs.values()].filter(stopRun).length
   }
 
   const state = (run: Run): RunInfo => {
@@ -230,7 +246,8 @@ export function createTerminalTools(app: App): TerminalTools {
 
   const ended = (run: Run, exit: number | string): void => {
     run.info.state = 'done'
-    run.info.exit = exit
+    run.info.exit = run.stopped === true ? 'stopped' : exit
+    changed()
   }
 
   async function inTab(run: Run): Promise<void> {
@@ -321,6 +338,7 @@ export function createTerminalTools(app: App): TerminalTools {
       if (run.info.where === 'tab') await inTab(run)
       else inBackground(run)
       runs.set(id, run)
+      changed()
       return state(run)
     },
 
@@ -333,5 +351,20 @@ export function createTerminalTools(app: App): TerminalTools {
     list: key => [...runs.values()].filter(r => r.key === key).map(state),
 
     stopBackground,
+
+    stop(key, id) {
+      const run = runs.get(id)
+      return run !== undefined && run.key === key && stopRun(run)
+    },
+
+    async reveal(key, id) {
+      const run = runs.get(id)
+      if (run?.key === key && run.leaf !== undefined) await app.workspace.revealLeaf(run.leaf)
+    },
+
+    onChange(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
   }
 }

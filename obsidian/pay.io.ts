@@ -9,6 +9,7 @@ import { Conversation } from './conversation'
 import { Host, type HostBacking } from './host'
 import { readChat } from './host-parts'
 import { addCost } from './ledger'
+import { Running } from './running'
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -125,6 +126,7 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
     saveSession: () => undefined,
     releaseTools: () => undefined,
     handoff: () => 'summary',
+    running: new Running({ chats: () => [], show: () => Promise.resolve() }),
   }
   const root = new El('div')
   const conv = new Conversation({} as App, host as unknown as ChatHost, root as unknown as HTMLElement, 'k')
