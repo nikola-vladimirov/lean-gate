@@ -26,7 +26,7 @@ import { MAX_QUEUE_TEXT, Queue, queueLosses, toSaved, type NewQueued, type Queue
 import { QueueView, type QueueActions } from './queue-view'
 import { showInFolder } from './run'
 import type { RequestItem } from './home-model'
-import { RequestCards, type RequestDesk, type Trouble } from './request-card'
+import { isAnswer, RequestCards, type RequestDesk, type Trouble } from './request-card'
 import { RunningStrip } from './running-view'
 import { folderName, sessionTitle } from './sessions'
 
@@ -1445,6 +1445,10 @@ export class Conversation implements ConversationApi {
     const { own, added } = ownWords(en.raw)
     en.el.setText(own)
     if (added) en.el.createDiv({ cls: 'lean-gate-muted lgc-chat-added', text: "lean-gate's text went with this message" })
+    if (isAnswer(own)) {
+      en.el.addClass('lgc-chat-told')
+      en.el.createDiv({ cls: 'lean-gate-muted', text: 'From lean-gate' })
+    }
     const last = this.turns.at(-1)
     if (last !== undefined) last.text = own
     this.lastId = ''

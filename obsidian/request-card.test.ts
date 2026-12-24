@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { answered, newRequest, type Status } from '../core/request'
 import { requestItems, type RequestItem } from './home-model'
-import { answerMessage, flowLine, notSent, otherFolder, requestDesk, requestsOf, resultWords, shownLine, shownText, tailOf, type RequestPlugin } from './request-card'
+import { answerMessage, flowLine, isAnswer, notSent, otherFolder, requestDesk, requestsOf, resultWords, shownLine, shownText, tailOf, type RequestPlugin } from './request-card'
 
 const HASH = 'a'.repeat(64)
 const ID = '2026-12-24-101500-push'
@@ -56,6 +56,11 @@ test('5.1 requests: an approved command is told with its exit code and output, m
   expect(failed).toContain('fatal: no upstream')
   expect(answerMessage(item({}, ended('failed', 'why\nThe command was cut off: check what it did.')))).toContain('was cut off before it ended')
   expect(answerMessage(item({ run: [] }, ended('approved', '')))).toContain('There was no command to run: it is a yes.')
+})
+
+test('5.1 requests: each answer is known again as words of lean-gate when a session is resumed', () => {
+  for (const r of [item({}, ended('approved', 'ok', 0)), item({}, ended('failed', 'no', 1)), item({ run: [] }, ended('approved', '')), item({}, ended('declined', 'later'))]) expect(isAnswer(answerMessage(r))).toBe(true)
+  expect(isAnswer('Did lean-gate: the owner approved your request?')).toBe(false)
 })
 
 test('5.1 requests: a no is told with the reason when there is one', () => {

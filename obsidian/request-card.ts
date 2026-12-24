@@ -76,6 +76,9 @@ export function answerMessage(r: RequestItem): string {
   return secretKind(message) === undefined ? message : `lean-gate: the owner answered your request ${r.id} (${r.status}). Nothing more is sent: it holds what looks like a secret.`
 }
 
+// Whether a message of a resumed session is one of those: the agent gives it back as the owner's.
+export const isAnswer = (text: string): boolean => /^lean-gate: the owner (?:approved|said no to|answered) your request\b/.test(text)
+
 // How an answered request ended. A file that only says so, with no answer given from this window, is not called a yes of the owner.
 export function resultWords(r: RequestItem, mine: boolean): string {
   if (!mine) return `It is marked ${r.status}, and was not answered from this window.`

@@ -831,6 +831,15 @@ test('a picture pasted before the chat has started goes with the message sent ri
   assert.equal(q.box().value, '')
 })
 
+test('a resumed session draws the answer of a request as words of lean-gate, not of the owner', async t => {
+  const c = setup(t, 'account', true)
+  await c.send('one')
+  c.s.heard?.({ kind: 'text', id: 'u1', role: 'user', text: 'lean-gate: the owner approved your request "Push" (2026-12-24-101500-push). It ran.' })
+  assert.equal(c.count('From lean-gate'), 1)
+  c.s.heard?.({ kind: 'text', id: 'u2', role: 'user', text: 'the owner approved your request' })
+  assert.equal(c.count('From lean-gate'), 1)
+})
+
 test('Play: a click of the pointer on a page that has just scrolled by itself runs nothing, a key and a page that stands still do', async () => {
   let moved = Date.now()
   const app = { get workspace() { throw new Error('no terminal here') } }
