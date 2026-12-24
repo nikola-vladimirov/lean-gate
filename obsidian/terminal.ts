@@ -183,6 +183,15 @@ async function openTab(app: App, o: { executable: string; args: string[]; cwd: s
 const EXT: Record<Shell, string> = { bash: 'sh', zsh: 'sh', powershell: 'ps1', pwsh: 'ps1', cmd: 'cmd', batch: 'cmd' }
 const asFile = (shell: Shell, command: string): string => (shell === 'cmd' || shell === 'batch' ? `${command.replace(/\n/g, '\r\n')}\r\n` : `${command}\n`)
 
+// What an agent's run in a tab starts. Without a working Python the Terminal plugin opens a Windows tab on ConHost, and refuses there
+// a command line over 8,191 characters, its own part included: a longer one reads the command from a file (text), as a block is read.
+const CONHOST_ROOM = 7_000
+export function tabLaunch(platform: string, command: string, o: { ticket: string; file: string }): { executable: string; args: string[]; text?: string } {
+  const direct = shellLaunch(platform, command, { ticket: o.ticket, interactive: true })
+  if (platform !== 'win32' || [direct.executable, ...direct.args].join(' ').length <= CONHOST_ROOM) return direct
+  return { ...blockLaunch(platform, { shell: 'powershell', program: POWERSHELL, command, ...o }), text: asFile('powershell', command) }
+}
+
 // The Play button of a code block (G13): the click was the owner's yes, so there is no card, and it runs only in a tab they see. The run
 // is not one of the chat's: read_terminal never gives its output to the agent.
 export async function runBlock(app: App, o: { shell: Shell; program: string; command: string; cwd: string }): Promise<void> {
@@ -243,12 +252,15 @@ export function createTerminalTools(app: App): TerminalTools & RunControls {
 
   async function inTab(run: Run): Promise<void> {
     const ticket = join(tmpdir(), `lean-gate-run-${randomBytes(12).toString('hex')}`)
+    const file = `${ticket}.ps1`
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: a new random name in the temp folder
     await writeFile(ticket, '', { flag: 'wx' })
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the file made above
-    const drop = (): Promise<void> => unlink(ticket).catch(() => undefined)
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the file made above and the one beside it
+    const drop = async (): Promise<void> => void (await Promise.all([ticket, file].map(f => unlink(f).catch(() => undefined))))
     try {
-      const { executable, args } = shellLaunch(process.platform, run.info.command, { ticket, interactive: true })
+      const { executable, args, text } = tabLaunch(process.platform, run.info.command, { ticket, file })
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: beside the file made above
+      if (text !== undefined) await writeFile(file, text, { flag: 'wx', mode: 0o600 })
       const { leaf, emulator } = await openTab(app, { executable, args, cwd: run.info.cwd, title: run.info.title })
       run.leaf = leaf
       const terminal = emulator.terminal
@@ -267,6 +279,8 @@ export function createTerminalTools(app: App): TerminalTools & RunControls {
           code => {
             run.output()
             ended(run, code)
+            // For a tab closed before its script removed them: a command stays in the temp folder no longer than its run.
+            void drop()
           },
           (error: unknown) => {
             ended(run, `did not start: ${said(error)}`)
