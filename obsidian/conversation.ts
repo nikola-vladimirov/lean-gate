@@ -14,6 +14,7 @@ import ponytailSkill from '../skills/ponytail/SKILL.md'
 
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
+import { CodeBlocks } from './code-view'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
 import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
@@ -263,6 +264,8 @@ export class Conversation implements ConversationApi {
   private readonly entries = new Map<string, Entry>()
   private readonly tools = new Map<string, ToolRow>()
   private readonly cards = new Map<string, AgentCard>()
+  private codes: CodeBlocks | undefined // the buttons of the code blocks, from the first one drawn
+  private readonly drawn = new WeakMap<Node, string>() // the block each node of the agent's text was drawn from
 
   // Opening a changed file from a diff or a permission card.
   private readonly opener: Opener = {
@@ -440,6 +443,7 @@ export class Conversation implements ConversationApi {
     this.off?.()
     this.offLimits()
     this.closeCards('Closed.')
+    this.codes?.dispose()
     this.chat?.close()
     this.chat = undefined
     this.host.releaseTools(this.key)
@@ -1249,19 +1253,35 @@ export class Conversation implements ConversationApi {
   // Blocks that are finished are parsed and drawn once; only the block still growing is parsed and drawn again.
   private paint(en: Entry): void {
     if (this.closed) return
-    for (const n of en.tail) n.remove()
     const cut = finishedUpTo(en.raw, en.upTo)
-    if (cut > en.upTo) {
-      const done = createDiv()
-      this.drawBlocks(done, parseMd(en.raw.slice(en.upTo, cut)))
-      en.el.append(...Array.from(done.childNodes))
-      en.upTo = cut
-    }
-    const tail = createDiv()
-    this.drawBlocks(tail, parseMd(en.raw.slice(en.upTo)))
-    en.tail = Array.from(tail.childNodes)
-    en.el.append(...en.tail)
+    const done = cut > en.upTo ? parseMd(en.raw.slice(en.upTo, cut)) : []
+    const nodes = this.redraw(en.el, en.tail, [...done, ...parseMd(en.raw.slice(cut))])
+    en.upTo = cut
+    en.tail = nodes.slice(done.length)
     this.pin()
+  }
+
+  // The blocks in place of the nodes of the last paint. A node that still says the same stays, so a button in it keeps the focus.
+  private redraw(parent: HTMLElement, old: ChildNode[], blocks: MdBlock[]): ChildNode[] {
+    let kept = 0
+    while (this.keeps(old.at(kept), blocks.at(kept))) kept++
+    for (const n of old.slice(kept)) n.remove()
+    const rest = createDiv()
+    this.drawBlocks(rest, blocks.slice(kept))
+    const added = Array.from(rest.childNodes)
+    parent.append(...added)
+    return [...old.slice(0, kept), ...added]
+  }
+
+  private keeps(node: ChildNode | undefined, b: MdBlock | undefined): boolean {
+    if (node === undefined || b === undefined) return false
+    const was = JSON.stringify(b)
+    if (this.drawn.get(node) === was) return true
+    // A code block or a quote that grew is changed in place.
+    if (b.t === 'quote' && node.nodeName === 'BLOCKQUOTE') this.redraw(node as HTMLElement, Array.from(node.childNodes), b.c)
+    else if (b.t !== 'code' || this.codes?.update(node, b) !== true) return false
+    this.drawn.set(node, was)
+    return true
   }
 
   // The tree of parseMd, drawn with elements and text nodes only.
@@ -1274,12 +1294,10 @@ export class Conversation implements ConversationApi {
         case 'h':
           this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? 'h6'), b.c)
           break
-        case 'code': {
-          const pre = parent.createEl('pre', { cls: 'lgc-md-code' })
-          if (b.lang !== '') pre.createDiv({ cls: 'lgc-md-lang', text: b.lang })
-          pre.createEl('code', { text: b.s })
+        case 'code':
+          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd)
+          this.codes.draw(parent, b)
           break
-        }
         case 'list': {
           const list = parent.createEl(b.ordered ? 'ol' : 'ul')
           for (const item of b.items) this.drawInline(list.createEl('li'), item)
@@ -1297,6 +1315,7 @@ export class Conversation implements ConversationApi {
           parent.createEl('hr')
           break
       }
+      if (parent.lastChild !== null) this.drawn.set(parent.lastChild, JSON.stringify(b))
     }
   }
 

@@ -585,7 +585,7 @@ export function limitsOf(payload: unknown, now: number): Limits {
 export const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u
 // eslint-disable-next-line security/detect-non-literal-regexp -- security-ok: the set above, for every match
 const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu')
-const visible = (s: string): string => s.replace(/\r\n/g, '\n').replace(HIDDEN_ALL, c => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
+export const visible = (s: string): string => s.replace(/\r\n/g, '\n').replace(HIDDEN_ALL, c => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
 
 // What a permission request asks for in full: a command as written (with what it says about itself) when the title does not show all of
 // it, else what the call says (a description, a plan to approve), else the input of a call that shows nothing else.
