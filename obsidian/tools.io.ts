@@ -431,7 +431,7 @@ test('place: the server says it, names only tools it has, and a real agent recei
   const told = (await post('initialize', { protocolVersion: '2025-06-18' })).result?.instructions
   assert.equal(told, PLACE)
   const tools = new Set(((await post('tools/list')).result?.tools as { name: string }[]).map(x => x.name))
-  const named = [...PLACE.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map(m => m[0])
+  const named = [...PLACE.matchAll(/\b[a-z]+_[a-z_]+\b/g)].map(m => m[0])
   assert.ok(named.length > 10)
   assert.deepEqual(named.filter(n => !tools.has(n)), [])
 
