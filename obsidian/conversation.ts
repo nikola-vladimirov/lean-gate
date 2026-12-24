@@ -570,8 +570,9 @@ export class Conversation implements ConversationApi {
     if (focus) this.input.focus()
   }
 
+  // At once: by the next frame the browser has moved the list itself, and that reads as the owner having scrolled up.
   fit(): void {
-    this.pin()
+    this.toEnd()
   }
 
   hide(): void {
@@ -2572,10 +2573,14 @@ export class Conversation implements ConversationApi {
     this.pinning = win
     win.requestAnimationFrame(() => {
       this.pinning = undefined
-      if (!this.stick) return
-      const was = this.list.scrollTop
-      this.list.scrollTop = this.list.scrollHeight
-      if (this.list.scrollTop !== was) this.scrolledAt = Date.now()
+      this.toEnd()
     })
+  }
+
+  private toEnd(): void {
+    if (!this.stick) return
+    const was = this.list.scrollTop
+    this.list.scrollTop = this.list.scrollHeight
+    if (this.list.scrollTop !== was) this.scrolledAt = Date.now()
   }
 }
