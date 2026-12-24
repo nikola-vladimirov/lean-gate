@@ -11,12 +11,13 @@ import type { App } from 'obsidian'
 
 import { envFor } from './agents'
 import { createEngine } from './chat'
-import type { Chat, ChatAgent, ChatEvent, ChatHost, Pool } from './chat-types'
+import type { Chat, ChatAgent, ChatEvent, ChatHost, ConfirmSpec, Pool } from './chat-types'
 import { Conversation } from './conversation'
 import { Host, type HostBacking } from './host'
 import { readChat } from './host-parts'
 import { addCost } from './ledger'
 import { withQueue, type SavedQueue, type SavedQueues } from './queue'
+import { Running } from './running'
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -89,7 +90,7 @@ const agentOf = (id: string, name: string, pools: Pool[]): ChatAgent => ({ id, n
 const kept = (queues: SavedQueues, session: string): SavedQueue | undefined => Object.entries(queues).find(([id]) => id === session)?.[1]
 
 function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean, store: { queues: SavedQueues } = { queues: {} }) {
-  const s = { setting, key, yes: true, agents: [agentOf('claude-code', 'Claude Code', ['account', 'api']), agentOf('opencode', 'OpenCode', ['account'])], went: [] as string[], starts: [] as string[], limit: false, usd: undefined as number | undefined, hold: Promise.resolve(), heard: undefined as ((e: ChatEvent) => void) | undefined, answered: [] as unknown[], folder: 'C:/work', note: undefined as string | undefined, real: undefined as ((o: { pool: Pool; cwd: string; resume?: string }) => Promise<Chat>) | undefined }
+  const s = { setting, key, yes: true, agents: [agentOf('claude-code', 'Claude Code', ['account', 'api']), agentOf('opencode', 'OpenCode', ['account'])], went: [] as string[], starts: [] as string[], limit: false, usd: undefined as number | undefined, hold: Promise.resolve(), heard: undefined as ((e: ChatEvent) => void) | undefined, answered: [] as unknown[], asked: [] as ConfirmSpec[], folder: 'C:/work', note: undefined as string | undefined, real: undefined as ((o: { pool: Pool; cwd: string; resume?: string }) => Promise<Chat>) | undefined }
   const host = {
     agents: () => s.agents,
     defaultAgentId: () => 'claude-code',
@@ -136,7 +137,10 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean, s
     noteOpen: () => s.note,
     noteAsked: () => undefined,
     noteMtime: () => undefined,
-    confirm: () => Promise.resolve(true),
+    confirm: (spec: ConfirmSpec) => {
+      s.asked.push(spec)
+      return Promise.resolve(true)
+    },
     todayUsd: () => 0,
     sessionUsd: () => 0,
     preferredConfig: () => ({}),
@@ -148,6 +152,7 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean, s
       store.queues = withQueue(store.queues, id, queue)
       return Promise.resolve()
     },
+    running: new Running({ chats: () => [], show: () => Promise.resolve() }),
   }
   const root = new El('div')
   const conv = new Conversation({ vault: { adapter: {} } } as unknown as App, host as unknown as ChatHost, root as unknown as HTMLElement, 'k')
@@ -704,6 +709,18 @@ test('queue: Send now puts a message into the running turn, and it stays queued 
   await until('the unknown answer', () => q.held().startsWith('Held.'))
   assert.deepEqual([q.rows(), q.held()], [['later', 'refuse this', 'odd one'], 'Held. It is not known whether the message reached the agent.'])
   assert.equal(q.prompts().length, 1)
+})
+
+test('queue: closing names only what would be lost of a queue, and the question fits it', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('two')
+  assert.deepEqual(q.conv.closing(), [])
+  q.enter(`key AKIA${'Q'.repeat(16)}`)
+  const lost = '1 queued message that looks like it holds a secret would be lost: not saved.'
+  assert.deepEqual(q.conv.closing(), [lost])
+  await q.conv.startWith({})
+  assert.deepEqual([q.s.asked.at(-1)?.yes, q.s.asked.at(-1)?.lines.at(-1)], ['Open anyway', lost])
 })
 
 test('queue: an agent with no steering offers no Send now while a turn runs', async t => {

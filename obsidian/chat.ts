@@ -48,9 +48,11 @@ import {
   startConfig,
   startProblem,
   steeredAs,
+  taskOf,
   turnDone,
   turnFailed,
   turnStart,
+  workOf,
   writeBlocked,
   type Asked,
   type MapState,
@@ -76,12 +78,12 @@ const CLOSE_GRACE_MS = 1500
 // is refused. No `plan`: the whole task list comes as one `plan` update.
 const CLIENT: ClientCapabilities = { fs: { readTextFile: true, writeTextFile: true }, subagents: {}, elicitation: { form: {} } }
 // Claude Code's task tools are off in the adapter's sessions unless these are set (probe/ask.mjs), so no task list would come. Of the
-// raw SDK messages only the one that opens a session is asked for: it names Claude Code's version, the one thing taken from it. An agent
-// that does not know this `_meta` ignores it.
+// raw SDK messages the one that opens a session is asked for (it names Claude Code's version, the one thing taken from it) and the
+// task messages, which tell of background commands and agents (taskOf). An agent that does not know this `_meta` ignores it.
 const SESSION_META = {
   claudeCode: {
     options: { env: { CLAUDE_CODE_ENABLE_TASKS: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } },
-    emitRawSDKMessages: [{ type: 'system', subtype: 'init' }],
+    emitRawSDKMessages: ['init', 'task_started', 'task_updated', 'task_notification'].map(subtype => ({ type: 'system', subtype })),
   },
 }
 const NO_CAPS: Caps = { images: false, load: false, list: false, subagents: false, quota: false, steering: false }
@@ -323,6 +325,7 @@ class AcpChat implements Chat {
       .onNotification(methods.client.session.update, ctx => this.onUpdate(ctx.params))
       .onNotification(methods.client.quota.statusUpdate, ctx => this.emit({ kind: 'limits', limits: limitsOf(ctx.params, Date.now()) }))
       .onNotification('_claude/sdkMessage', (params: unknown) => params, ctx => {
+        for (const e of taskOf(this.map, ctx.params)) this.emit(e)
         // Claude Code says it again at every turn; only a new version is passed on.
         const claudeCode = claudeCodeOf(ctx.params)
         if (claudeCode === undefined || claudeCode === this.claudeCode) return
@@ -339,7 +342,7 @@ class AcpChat implements Chat {
   }
 
   private onUpdate(params: unknown): void {
-    for (const e of mapUpdate(this.map, params)) this.emit(e)
+    for (const e of [...mapUpdate(this.map, params), ...workOf(this.map, params)]) this.emit(e)
   }
 
   private started(): ChatEvent {
@@ -560,15 +563,30 @@ class AcpChat implements Chat {
     await this.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId })
   }
 
-  // Ending the agent's input is how it is told to finish: it then ends what it started. A program that has not ended soon after is killed.
+  // One agent the chat started, by the session id the adapter gave it: the chat's own turn goes on.
+  async stopChild(sessionId: string): Promise<void> {
+    if (this.closed || this.exited) return
+    await this.agent.notify(methods.agent.session.cancel, { sessionId })
+  }
+
+  // Ending the agent's input is how it is told to finish. A program that has not ended soon after is killed.
   close(): void {
     if (this.closed) return
     this.closed = true
     this.withdrawAll()
+    // Only Windows ends the whole tree (killTree): elsewhere what the program started may go on.
+    this.emit({ kind: 'work-end', cut: !WIN })
     const proc = this.proc
     if (proc === undefined || this.exited) return
-    proc.conn.close()
-    proc.child.stdin?.end()
+    // Background work outlives the program, which then has no parent left to find it by: the whole tree is ended while the program
+    // lives. A turn under way is cancelled first and given a moment, so that what it has said is saved.
+    if (this.map.working.size > 0) {
+      if (!this.busy) return killTree(proc.child)
+      void this.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId }).catch(noop)
+    } else {
+      proc.conn.close()
+      proc.child.stdin?.end()
+    }
     this.killTimer = setTimeout(() => killTree(proc.child), CLOSE_GRACE_MS)
   }
 
@@ -591,6 +609,8 @@ class AcpChat implements Chat {
     this.withdrawAll()
     this.proc?.conn.close()
     this.live.delete(this)
+    // It ended by itself (close() has said so already): what it ran may still be running.
+    if (!this.closed) this.emit({ kind: 'work-end', cut: true })
     this.emit({ kind: 'exit', code, stderr: this.masked(this.proc?.stderr() ?? '') })
   }
 }
