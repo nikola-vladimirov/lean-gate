@@ -113,7 +113,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     send({ method: 'session/update', params: { sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } })
     const reply = () => send({ id: msg.id, result: { stopReason: 'end_turn' } })
     // The first message of a chat carries lean-gate's own notes after it.
-    if (text.startsWith('slow')) setTimeout(reply, 4000)
+    if (text.startsWith('slow')) setTimeout(reply, text.startsWith('slower') ? 20_000 : 4000)
     else reply()
   } else if (msg.method === 'session/cancel') return
   else if (msg.id !== undefined) send({ id: msg.id, error: { code: -32601, message: 'no such method' } })
@@ -474,4 +474,23 @@ test('G9: the guard holds the buttons of every card of the dock until they stood
   s.click(card, 'Allow')
   await wait(100)
   assert.equal(said, true)
+})
+
+test('G3: the buttons of a queued message wait like a card\'s: a click meant for what stood there before does nothing', async t => {
+  const s = await setup(t)
+  const conv = await s.open('a')
+  void conv.send('slower')
+  await until('the turn', () => conv.info().state === 'working')
+  await conv.send('two')
+  await conv.send('three')
+  const row = (words: string): El => s.card(words, 'lgc-queue-item')
+  s.click(row('three'), 'Remove')
+  await stoodStill()
+  // The row has moved, as one does when the message above it goes out.
+  screen.y = 160
+  s.click(row('three'), 'Remove')
+  assert.equal(conv.info().queued, 2)
+  await stoodStill()
+  s.click(row('three'), 'Remove')
+  assert.equal(conv.info().queued, 1)
 })

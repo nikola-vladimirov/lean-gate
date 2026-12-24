@@ -47,6 +47,7 @@ import {
   rowsOf,
   startConfig,
   startProblem,
+  steeredAs,
   taskOf,
   turnDone,
   turnFailed,
@@ -56,7 +57,7 @@ import {
   type Asked,
   type MapState,
 } from './chat-map'
-import type { Answers, Attachment, Caps, Chat, ChatAgent, ChatEvent, Engine, SessionRow, StartOptions } from './chat-types'
+import type { Answers, Attachment, Caps, Chat, ChatAgent, ChatEvent, Engine, SessionRow, StartOptions, Steered } from './chat-types'
 import { isSecretPath } from './lean'
 import { isFile, readHead, killTree } from './run'
 
@@ -85,7 +86,8 @@ const SESSION_META = {
     emitRawSDKMessages: ['init', 'task_started', 'task_updated', 'task_notification'].map(subtype => ({ type: 'system', subtype })),
   },
 }
-const NO_CAPS: Caps = { images: false, load: false, list: false, subagents: false, quota: false }
+const NO_CAPS: Caps = { images: false, load: false, list: false, subagents: false, quota: false, steering: false }
+const STEER = '_session/steering'
 const CANCELLED: RequestPermissionResponse = { outcome: { outcome: 'cancelled' } }
 
 const noop = (): void => undefined
@@ -441,6 +443,25 @@ class AcpChat implements Chat {
       this.withdrawAll(true)
       this.busy = false
       this.emit({ kind: 'busy', busy: false })
+    }
+  }
+
+  // Puts a message into the turn that runs. 'idle': no turn runs, so the agent took nothing. 'unknown': no answer, or one that says
+  // something else: it may have reached the agent. Rejects when the agent refused it.
+  async steer(text: string, images: Attachment[] = []): Promise<Steered> {
+    if (this.closed || this.exited) throw new Error('This chat has ended.')
+    if (!this.caps.steering) throw new Error('This chat agent cannot take a message into a running turn.')
+    const built = promptOf(text, images, this.caps.images)
+    if ('problem' in built) throw new Error(built.problem)
+    if (!this.busy) return 'idle'
+    // promptRequired: with the turn over meanwhile, the agent takes nothing instead of starting a turn nobody here would see.
+    const params = { sessionId: this.sessionId, prompt: built.blocks, _meta: { steering: { idleBehavior: 'promptRequired' } } }
+    try {
+      return steeredAs(await this.agent.request<unknown, typeof params>(STEER, params, within(WAIT.config)))
+    } catch (error) {
+      // An error the agent answers with is a refusal. No answer in time, a lost connection or an internal error leave it open.
+      if (error instanceof RequestError && error.code !== -32603 && error.code !== -32800) throw new Error(errorText(error), { cause: error })
+      return 'unknown'
     }
   }
 

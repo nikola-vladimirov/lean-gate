@@ -5,6 +5,7 @@ import { fitCache, type CacheData } from './answer-cache'
 import type { Chat, ChatAgent, ConfigOption, Limit, Limits, Pool } from './chat-types'
 import { oneLine, slash } from './lean'
 import { prune, type LedgerData } from './ledger'
+import { readQueues, type SavedQueues } from './queue'
 import type { OwnSession } from './sessions'
 
 export const LEDGER_DAYS = 60
@@ -77,6 +78,8 @@ export interface ChatData {
   // Sessions this plugin started and never sent a message to (the newest MAX_UNSENT). OpenCode lists such a session in its own list
   // (measured in chat.io.ts), so the Sessions pane leaves them out.
   unsent: string[]
+  // The messages waiting in chats' queues, by the agent's session id (queue.ts). Left out of data.json when there are none.
+  queues?: SavedQueues
 }
 
 export const MAX_UNSENT = 500
@@ -246,6 +249,7 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
   prune(ledger, new Date(), LEDGER_DAYS)
   const delay = num(o.noteDelaySec)
   const limits = readLimits(o.limits, Date.now())
+  const queues = readQueues(o.queues)
   return {
     settings: {
       chatAgents: readAgents(o.chatAgents),
@@ -265,6 +269,7 @@ export function readChat(raw: unknown, appRecordsDefault: string): { settings: C
       ownSessions: readOwn(o.ownSessions),
       ...(limits === undefined ? {} : { limits }),
       unsent: (strings(o.unsent, MAX_UNSENT * 2, 200) ?? []).filter(id => id !== '').slice(-MAX_UNSENT),
+      ...(Object.keys(queues).length === 0 ? {} : { queues }),
     },
   }
 }
@@ -349,7 +354,7 @@ export const keyId = (agentId: string): string =>
     ? `lean-gate-key-${agentId}`
     : `lean-gate-key-x--${Array.from(new TextEncoder().encode(agentId), b => b.toString(16).padStart(2, '0')).join('')}`
 
-const sendingThrough = (chat: Chat, send: Chat['send']): Chat => ({
+const sendingThrough = (chat: Chat, send: Chat['send'], steer: Chat['steer'] = (text, images) => chat.steer(text, images)): Chat => ({
   get sessionId() {
     return chat.sessionId
   },
@@ -357,6 +362,7 @@ const sendingThrough = (chat: Chat, send: Chat['send']): Chat => ({
     return chat.caps
   },
   send,
+  steer,
   answer: (askId, optionId) => chat.answer(askId, optionId),
   answerQuestion: (id, answers) => chat.answerQuestion(id, answers),
   setMode: mode => chat.setMode(mode),
@@ -368,13 +374,20 @@ const sendingThrough = (chat: Chat, send: Chat['send']): Chat => ({
   on: listener => chat.on(listener),
 })
 
-// The chat the host hands out: every turn, whoever sends it (the pane, the note timer, a fallback), passes `check` first, which throws to
-// refuse it (the API pool's daily cap).
+// The chat the host hands out: every turn, whoever sends it (the pane, the note timer, a fallback), and every message put into a running
+// turn passes `check` first, which throws to refuse it (the API pool's daily cap).
 export const gated = (chat: Chat, check: () => void): Chat =>
-  sendingThrough(chat, async (text, images) => {
-    check()
-    await chat.send(text, images)
-  })
+  sendingThrough(
+    chat,
+    async (text, images) => {
+      check()
+      await chat.send(text, images)
+    },
+    async (text, images) => {
+      check()
+      return await chat.steer(text, images)
+    },
+  )
 
 // Lines waiting for a chat (a side session that ended its turn) go in front of its next prompt. A send that is refused puts them back,
 // and so does a turn that fails, which the send itself does not say: the agent may never have read them.

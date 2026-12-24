@@ -323,6 +323,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
       ownSessions: this.chatData.ownSessions,
       limits: this.chatData.limits,
       unsent: this.chatData.unsent,
+      queues: this.chatData.queues,
     }
   }
 

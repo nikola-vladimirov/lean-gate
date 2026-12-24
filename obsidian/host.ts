@@ -19,6 +19,7 @@ import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX
 import { claudeProgram, inFolder, oneLine } from './lean'
 import { addCost, capReached, hasPriced, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
+import { withQueue, type SavedQueue } from './queue'
 import { isFile } from './run'
 import { Running } from './running'
 import { mergeSessions, type AppRecord } from './sessions'
@@ -183,6 +184,7 @@ export class Host implements PaneHost {
   private readonly limitListeners = new Set<(l: Limits) => void>()
   private readonly listed = new Map<string, { at: number; rows: SessionRow[] }>()
   private records: { dir: string; at: number; rows: AppRecord[] } | undefined
+  private queueWritten: Promise<void> = Promise.resolve() // the last write of the saved queues
   private readonly timer: NoteTimer
   private readonly quit: EventRef
   // Approve and decline, one way for Home and for the chats (G11).
@@ -672,6 +674,21 @@ export class Host implements PaneHost {
     this.b.persist()
   }
 
+  savedQueue(sessionId: string): SavedQueue | undefined {
+    return Object.entries(this.d.queues ?? {}).find(([id]) => id === sessionId)?.[1]
+  }
+
+  // At once, not after persist's moment: a reload must not lose a queued message, nor bring back one already handed over.
+  saveQueue(sessionId: string, queue: SavedQueue | undefined): Promise<void> {
+    const all = this.d.queues ?? {}
+    const next = withQueue(all, sessionId, queue)
+    if (next !== all) {
+      this.d.queues = next
+      this.queueWritten = this.b.flush()
+    }
+    return this.queueWritten
+  }
+
   renameSession(id: string, title: string): void {
     const session = this.d.ownSessions.find(s => s.id === id)
     const clean = oneLine(title, TITLE_CHARS)
@@ -822,10 +839,11 @@ export class Host implements PaneHost {
     if (this.ending) throw new Error('lean-gate was switched off, so the chat did not start.')
   }
 
-  // The pane was closed while chats worked or ran something in the background: they go on until the owner says. Anything but a yes
-  // brings the pane back with them.
+  // The pane was closed while chats worked, ran something in the background or had queued messages that cannot be kept: they go on
+  // until the owner says. Anything but a yes brings the pane back with them.
   async keepRunning(held: HeldChats, working: number, lost: string[] = []): Promise<void> {
     this.held.add(held)
+    const runs = held.items.some(i => this.running.closing(i.conv.key).length > 0)
     const end = await this.confirm(
       lost.length === 0
         ? {
@@ -833,7 +851,7 @@ export class Host implements PaneHost {
             lines: ['You closed the chat pane. Cancel opens it again with the chats still running.'],
             yes: working === 1 ? 'End it' : 'End them',
           }
-        : { title: 'Close the chats and stop what runs?', lines: ['You closed the chat pane. Ending its chats would lose:', ...lost], yes: 'Stop them and close', no: 'Keep the chat open' },
+        : { title: runs ? 'Close the chats and stop what runs?' : 'Close the chats?', lines: ['You closed the chat pane. Ending its chats would lose:', ...lost], yes: runs ? 'Stop them and close' : 'Close anyway', no: 'Keep the chat open' },
     )
     if (!this.held.delete(held)) return
     if (end) held.end()

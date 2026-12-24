@@ -28,6 +28,7 @@ import {
   spentSince,
   startConfig,
   startProblem,
+  steeredAs,
   tokensOf,
   turnDone,
   turnFailed,
@@ -62,10 +63,17 @@ const FULL_INIT = {
   },
   _meta: { sessionRead: { supported: true, subagents: {}, filters: { subagents: {} } }, steering: { supported: true } },
 }
-const NOTHING = { images: false, load: false, list: false, subagents: false, quota: false }
+const NOTHING = { images: false, load: false, list: false, subagents: false, quota: false, steering: false }
+
+test('steering: only the two answers the adapter gives are taken at their word', () => {
+  expect(steeredAs({ outcome: 'injected' })).toBe('injected')
+  expect(steeredAs({ outcome: 'promptRequired', reason: 'noRunningTurn' })).toBe('idle')
+  expect(steeredAs({ outcome: 'startedNewTurn' })).toBe('unknown')
+  expect(steeredAs(null)).toBe('unknown')
+})
 
 test('S1: what an agent can do is read from its initialize answer; an agent that offers nothing gets nothing', () => {
-  expect(capsOf(FULL_INIT)).toEqual({ images: true, load: true, list: true, subagents: true, quota: true })
+  expect(capsOf(FULL_INIT)).toEqual({ images: true, load: true, list: true, subagents: true, quota: true, steering: true })
   expect(capsOf({ protocolVersion: 1 })).toEqual(NOTHING)
   expect(capsOf('junk')).toEqual(NOTHING)
   expect(capsOf(null)).toEqual(NOTHING)
