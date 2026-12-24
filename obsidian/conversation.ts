@@ -483,8 +483,10 @@ export class Conversation implements ConversationApi {
 
   // lean-gate's own words (after the owner answered a request): now when the chat is idle, also past a held queue, else as the next turn.
   tell(text: string): Promise<void> {
+    // With no agent to take them they would start a session of their own.
+    if (this.closed || this.stopped) return Promise.reject(new Error('The chat agent had stopped.'))
     const words = text.trim()
-    if (!this.closed && words !== '') {
+    if (words !== '') {
       this.queue.tell(clip(words, MAX_QUEUE_TEXT))
       this.queueChanged()
     }
@@ -1069,7 +1071,10 @@ export class Conversation implements ConversationApi {
 
   private pays(agent: ChatAgent, pool: Pool, want: Pool): void {
     // Nothing that waits is paid with the API key just because the pool changed.
-    if (pool === 'api' && this.pool !== 'api') this.holdQueue('This chat is now paid with the API key.')
+    if (pool === 'api' && this.pool !== 'api') {
+      this.queue.calm()
+      this.holdQueue('This chat is now paid with the API key.')
+    }
     this.agentId = agent.id
     this.pool = pool
     // An agent with one pool leaves nothing to choose, so what was chosen before stays.
@@ -1831,6 +1836,7 @@ export class Conversation implements ConversationApi {
     this.running = false
     this.judge = false
     this.ended()
+    this.queue.calm()
     this.cutShort('The chat agent stopped.')
     this.closeCards('Closed: the chat agent stopped.')
     const why = e.code === null ? 'it was stopped' : `exit code ${e.code}`

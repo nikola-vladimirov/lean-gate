@@ -209,6 +209,16 @@ test('queue: a message on its way is written as such, read back unsure, and neve
   expect(again.next()?.text).toBe('two')
 })
 
+test('queue: after calm the words of lean-gate wait for the owner like the rest', () => {
+  const q = filled('mine')
+  q.tell('told')
+  q.calm()
+  q.hold('The chat agent stopped.')
+  expect(q.next()).toBeUndefined()
+  q.release()
+  expect(q.next()?.text).toBe('told')
+})
+
 test('queue: closing says what would be lost and never the words', () => {
   expect(queueLosses([], false)).toEqual([])
   const q = filled('one', `key ${SECRET}`)

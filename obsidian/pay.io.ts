@@ -441,6 +441,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   let msg
   try { msg = JSON.parse(line) } catch { return }
   const text = (msg.params?.prompt ?? []).filter(b => b.type === 'text').map(b => b.text).join('')
+  if (text.includes('die')) process.exit(3)
   if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} }, promptCapabilities: { image: true } }, authMethods: [], ...(steering ? { _meta: { steering: { supported: true } } } : {}) } })
   else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 'q-' + process.pid } })
   else if (msg.method === 'session/resume') send({ id: msg.id, result: {} })
@@ -764,6 +765,29 @@ test('queue: what lean-gate tells goes ahead of the queue, and also past a held 
   await until('the told message', () => q.prompts().length === 5)
   await pause(200)
   assert.deepEqual([q.prompts()[4], q.rows(), q.held()], ['Told while held.', ['held one'], 'Held. You pressed Stop.'])
+})
+
+test('queue: what lean-gate tells starts no session after the agent stopped, and does not go to the API key by itself', async t => {
+  const q = queueChat(t, { steer: true })
+  await q.running('wait 1')
+  await q.conv.tell('Told before it stopped.')
+  q.enter('die')
+  q.press('Send now', 1)
+  await until('the end of the program', () => q.conv.info().state === 'ended')
+  await assert.rejects(q.conv.tell('Told after it stopped.'))
+  await pause(300)
+  assert.deepEqual([q.s.starts.length, q.prompts()], [1, ['wait 1']])
+  const paid = queueChat(t)
+  await paid.running('wait 1')
+  await paid.conv.tell('Told on the account.')
+  paid.press('Edit')
+  paid.release('1')
+  await until('the turn to end', () => paid.conv.info().state === 'idle')
+  await paid.click('API')
+  await until('the switch', () => paid.conv.info().pool === 'api' && paid.conv.info().state === 'idle')
+  paid.press('Save')
+  await pause(300)
+  assert.deepEqual([paid.prompts(), paid.held()], [['wait 1'], 'Held. This chat is now paid with the API key.'])
 })
 
 test('queue: Ask about this note while busy keeps the note and the selection as they were', async t => {

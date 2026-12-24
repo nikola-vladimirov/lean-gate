@@ -141,6 +141,11 @@ export class Queue {
     if (this.items.length > 0) this.held ??= why
   }
 
+  // lean-gate's words wait like the rest from now on: the agent program ended, or the API key pays for what goes out.
+  calm(): void {
+    for (const i of this.items) if (i.told === true) i.tried = true
+  }
+
   release(): void {
     this.held = undefined
     for (const i of this.items) delete i.tried
