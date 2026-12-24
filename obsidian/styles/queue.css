@@ -74,6 +74,11 @@
   margin-top: 4px;
 }
 
+/* Send queue has a row of its own for the guard (arm.ts), with no room above it. */
+.lgc-queue .lgc-queue-head > .lean-gate-actions {
+  margin-top: 0;
+}
+
 .lgc-queue button {
   height: auto;
   padding: 2px 8px;

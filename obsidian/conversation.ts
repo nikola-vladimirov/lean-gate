@@ -325,7 +325,7 @@ export class Conversation implements ConversationApi {
   private tasks!: TaskList
   private needEl: HTMLElement = createDiv()
   private countEl: HTMLElement = createDiv() // how many cards wait, when more than one does
-  private disarm: () => void = () => undefined // takes off the guard of the cards' buttons (arm.ts)
+  private disarm: () => void = () => undefined // takes off the guard of the cards' and the queue's buttons (arm.ts)
   private newsEl: HTMLElement = createDiv() // read out when a card is asked
   private runEl: HTMLElement = createDiv()
   private strip!: RunningStrip // what this chat started, in runEl (G7)
@@ -675,11 +675,17 @@ export class Conversation implements ConversationApi {
     const dock = root.createDiv({ cls: 'lgc-dock' })
     this.countEl = dock.createDiv({ cls: 'lgc-dock-count' })
     this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
-    this.disarm = armRows(this.needEl, '.lean-gate-actions', '.lgc-card')
+    const cards = armRows(this.needEl, '.lean-gate-actions', '.lgc-card')
     this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
     this.strip = new RunningStrip(this.runEl, this.host.running, this.key)
     this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
     this.queueView = new QueueView(this.queueEl, this.queueActions)
+    // A queued message that goes out can move the rows after it: a click meant for one of them must not press another's Send now.
+    const queued = armRows(this.queueEl, '.lean-gate-actions', '.lgc-queue-item')
+    this.disarm = () => {
+      cards()
+      queued()
+    }
     this.newsEl = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })
     this.buildComposer(root)
     this.wireDrops(root)

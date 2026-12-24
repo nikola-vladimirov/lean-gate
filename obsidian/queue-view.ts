@@ -85,7 +85,8 @@ export class QueueView {
     const head = el.createDiv({ cls: 'lgc-queue-head' })
     const title = head.createSpan({ cls: 'lgc-queue-title' })
     const why = head.createSpan({ cls: 'lgc-queue-why', attr: { role: 'status' } })
-    const release = head.createEl('button', { cls: 'lgc-queue-release', text: 'Send queue', attr: { type: 'button' } })
+    // In a row of buttons of its own, so the guard holds it like the rows' buttons (arm.ts).
+    const release = head.createDiv({ cls: 'lean-gate-actions' }).createEl('button', { cls: 'lgc-queue-release', text: 'Send queue', attr: { type: 'button' } })
     release.addEventListener('click', () => {
       this.on.release()
       this.on.leave()
