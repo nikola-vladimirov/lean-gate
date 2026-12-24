@@ -745,6 +745,16 @@ const codeName = (text: string): string | undefined => {
   if (m === null) return undefined
   return m[4] !== undefined ? OWNER_FILES[m[4].toLowerCase()] : /_lean/i.test(m[0]) ? LEAN_NAME : PLUGIN_NAME
 }
+// The bodies of a command's heredocs.
+const heredocBodies = (command: string) => [...command.matchAll(/<<-?[ \t]*(['"]?)\\?([\w.-]+)\1[^\n]*\n([\s\S]*?)(?:\n[ \t]*\2(?=\s|$)|$)/g)].map(m => m[3] ?? '').join('\n')
+// The vault documents code names (E6): a quoted string or a `name=value` word that is a path to one of the two, from `dir`.
+// shortcut: a path built from pieces, or longer than 400 characters, is not followed.
+const codeDocs = (text: string, dir: string, home: string) =>
+  [...text.matchAll(/(['"])([^'"\n]{0,400})\1|=([^\s'"=]{1,400})/g)].flatMap(m => {
+    const v = m[2] ?? m[3] ?? ''
+    const d = /\.md/i.test(v) ? vaultDoc(resolveDir(dir, v.replace(/^[\s<>+|]+/, '').replace(/\\+/g, '/'), home)) : undefined
+    return d === undefined ? [] : [d]
+  })
 // True for an interpreter or a sed that takes its script from stdin: no script file and no code among its arguments, or `-`.
 function readsScript(seg: Tok[]): boolean {
   const [p, ...a] = withoutRedirects(exe(seg))
@@ -804,7 +814,11 @@ const docsIn = (seg: Tok[], dir: string, home: string) => {
 }
 // The folders of every PROJECTS.md or RULES.md a shell command names, so the caller can check which of them are vaults.
 export const docFolders = (command: string, cwd: string, home = ''): string[] => [
-  ...new Set(walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...[...redirects(s.seg), ...writtenBy(s.n, s.a)].flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]).map(d => d.dir)),
+  // And of those that code in the command names, from each folder it runs in.
+  ...new Set([
+    ...walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...[...redirects(s.seg), ...writtenBy(s.n, s.a)].flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]),
+    ...[...new Set([cwd, ...walk(command, cwd, home).map(s => s.dir)])].flatMap(d => codeDocs(command, d, home)),
+  ].map(d => d.dir)),
 ]
 
 // Driving Obsidian from outside, to answer or change something there in the owner's place, is the owner's too. A command check
@@ -1141,6 +1155,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
   const vaultOwned = (d: { dir: string; doc: string } | undefined) => d !== undefined && (d.doc === 'RULES.md' ? ruled : owned).has(d.dir.toLowerCase())
   // What a shell writes is not read, so the way out for a plain line is named.
   const shellWrite = (doc: string) => `a change to ${doc} by a shell command (the Edit tool may change its plain text)`
+  const scriptWrite = (doc: string) => `a change to ${doc} by a script (to only read it: cat or the Read tool; the Edit tool may change its plain text)`
   const segs = walk(cmd, cwd, home)
   for (const [i, { dir, seg }] of segs.entries()) {
     const typedWords = assignedCommand(exe(seg))
@@ -1202,12 +1217,18 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
       const heredoc = (INTERPRETERS_OF_CODE.has(n) || sed?.stdin === true) && /<<(?!<)/.test(typed)
       const code = args === undefined ? (texts.map(x => codeName(x)).find(Boolean) ?? (heredoc ? codeName(typed) : undefined)) : undefined
       if (code !== undefined) return `a change to ${code}${how}`
+      const doc = [...texts, heredoc ? heredocBodies(typed) : ''].flatMap(x => codeDocs(x, dir, home)).find(vaultOwned)
+      if (doc !== undefined) return scriptWrite(doc.doc)
     }
   }
   // Code piped into a program that runs what it reads is its script: what the statement names counts as named by it.
+  const dirs = [...new Set([cwd, ...segs.map(s => s.dir)])]
   for (const part of statements(typed)) {
-    const code = allSegments(part).slice(1).some(readsScript) ? codeName(part) : undefined
+    if (!allSegments(part).slice(1).some(readsScript)) continue
+    const code = codeName(part)
     if (code !== undefined) return `a change to ${code} by a script (to only read it: cat, jq or the Read tool)`
+    const doc = dirs.flatMap(d => codeDocs(part, d, home)).find(vaultOwned)
+    if (doc !== undefined) return scriptWrite(doc.doc)
   }
   // A redirect into one of those files, whatever program writes it. Where a program may run quoted text (xargs sh -c, a heredoc to
   // bash), the statement is read as typed too.

@@ -1463,3 +1463,30 @@ test('owner-only: reading through sed, dd, awk, download and output options stil
     'python --version; ls _lean',
   ], B)).toEqual([])
 })
+
+// The same write as `> RULES.md`, from inside a script (found 2026-12-24).
+test('owner-only E6: a script that writes the vault\'s PROJECTS.md or RULES.md is stopped; a proven read and other folders pass', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(slipped([
+    `python -c "open('RULES.md', 'w').write('x')"`,
+    `python -c "open('E:/ws/RULES.md', 'a')"`,
+    `python -c "open(r'E:\\ws\\PROJECTS.md', 'w')"`,
+    `cd sub && python -c "open('../RULES.md', 'w')"`,
+    `python - <<'EOF'\nfrom pathlib import Path\nPath('RULES.md').write_text('x')\nEOF`,
+    `node -e "require('fs').writeFileSync('RULES.md', 'x')"`,
+    `perl -e 'open F, ">RULES.md"; print F 1'`,
+    `ruby -e "File.write('PROJECTS.md', 'x')"`,
+    `echo "open('RULES.md', 'w')" | python`,
+    `awk 'BEGIN{print "x" > "RULES.md"}'`,
+    `awk -v f=RULES.md 'BEGIN{print 1 > f}'`,
+  ], B)).toEqual([])
+  expect(stopped([
+    `python -c "print(open('RULES.md').read())"`,
+    `python -c "open('E:/other/RULES.md', 'w')"`,
+    `python -c "open('RULES.mdx', 'w'); open('notes.md', 'w')"`,
+    `grep x "RULES.md"; node -e "console.log(1)"`,
+    `cat RULES.md; python - <<'EOF'\nprint(1)\nEOF`,
+    `awk '{print $1}' "RULES.md"`,
+  ], B)).toEqual([])
+  expect(docFolders(`python -c "open('../RULES.md', 'w')"`, 'E:/ws/sub')).toContain('E:/ws')
+})

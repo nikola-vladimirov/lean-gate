@@ -1522,3 +1522,12 @@ test('B3: a folder mapped to a mode that does not exist is told to Claude with t
   const r = await $.prompt.compose({ model: 'opus', promptModel: 'opus', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
   expect(r.sections.map(s => s.text).join('\n')).toContain('How careful problem (tell the person): mode Nope')
 })
+
+test('owner-only 2026-12-24: a script that writes the vault documents is stopped as a shell write is; a proven read passes', async ($, on) => {
+  const w = world(on, config({ mode: 'block', rules: { 'owner-only': 'block' } }))
+  w.dirs['C:/proj/_lean'] = []
+  const call = async (command: string) => (await $.tool.call(BASH(command))).deny
+  expect(await call(`python -c "open('C:/proj/RULES.md', 'a').write('x')"`)).toContain('RULES.md by a script')
+  expect(await call(`node -e "require('fs').writeFileSync('PROJECTS.md', 'x')"`)).toContain('PROJECTS.md by a script')
+  expect(await call(`python -c "print(open('RULES.md').read())"`)).toBeUndefined()
+})
