@@ -33,12 +33,16 @@ function problemOf(error: { code?: string | number | null; killed?: boolean }, f
 
 // Ends the program and the programs it started. On Windows killing a process leaves its children running, so the system's own
 // taskkill ends the whole tree.
-// shortcut: elsewhere only the program itself is killed, its children end when its input does; use a process group if that is not enough.
+// Elsewhere its process group is ended when it leads one (a chat agent), else only the program itself.
 export function killTree(child: ChildProcess): void {
   const pid = child.pid
   if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return
   if (process.platform !== 'win32') {
-    child.kill('SIGKILL')
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
     return
   }
   // security-ok: the system's own taskkill with an argument array; the process id is a number from our own child

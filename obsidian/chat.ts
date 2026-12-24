@@ -115,8 +115,9 @@ async function checkFolder(cwd: string): Promise<void> {
 }
 
 function startProcess(plan: { file: string; args: string[] }, env: Record<string, string>, cwd: string, app: ClientApp, onEnd: (code: number | null) => void): Proc {
+  // On macOS and Linux it leads a process group of its own, so killTree ends what it started too.
   // security-ok: a program that launchFor found and an argument array, never a shell
-  const child = spawn(plan.file, plan.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true })
+  const child = spawn(plan.file, plan.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true, detached: process.platform !== 'win32' })
   const { stdin, stdout, stderr } = child
   if (!stdin || !stdout || !stderr) {
     child.kill()
