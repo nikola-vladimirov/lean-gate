@@ -34,6 +34,7 @@ export function foundBy(read: () => string): Found {
 export interface Start {
   data?: Record<string, unknown> // none: the usual settings
   from: 'file' | 'copy' | 'none'
+  held?: boolean // nothing is written this run: a file that may hold the settings cannot be opened
 }
 
 // data.json when it is good, else the good copy. A data.json that is gone counts as lost while the copy is there: removing the plugin
@@ -41,17 +42,18 @@ export interface Start {
 export function startFrom(file: Found, copy: Found | undefined): Start {
   if (file.state === 'good') return { data: file.data, from: 'file' }
   if (copy?.state === 'good') return { data: copy.data, from: 'copy' }
-  return { from: 'none' }
+  return file.state === 'unreadable' || copy?.state === 'unreadable' ? { from: 'none', held: true } : { from: 'none' }
 }
 
 // The one notice of a start that did not go by data.json; nothing for a first start. saved: when the copy was written. kept: where the
 // damaged file went.
-export function startSays(file: Found['state'], from: Start['from'], o: { saved?: string | undefined; kept?: string | undefined } = {}): string | undefined {
-  if (file === 'good' || (file === 'missing' && from === 'none')) return undefined
+export function startSays(file: Found['state'], { from, held }: Start, o: { saved?: string | undefined; kept?: string | undefined } = {}): string | undefined {
+  if (file === 'good' || (file === 'missing' && from === 'none' && held !== true)) return undefined
   const what =
     file === 'missing'
       ? "lean-gate's settings file (data.json) is missing."
       : `lean-gate could not read its settings file (data.json): ${file === 'empty' ? 'it is empty' : file === 'broken' ? 'it is damaged' : 'it cannot be opened'}.`
+  if (held === true) return `${what} So it started with the usual settings and saves nothing, so that the file is not replaced by them. Restart Obsidian to try again.`
   const then =
     from === 'copy'
       ? `It started from the last good copy${o.saved === undefined ? '' : `, saved ${o.saved}`}. Anything changed after that, such as what the chats spent today, may be missing.`

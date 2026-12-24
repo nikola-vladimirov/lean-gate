@@ -120,7 +120,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   private listeners = new Set<() => void>()
   private later: number | undefined
   private saving: number | undefined
-  // Set once the saved data is read: before that nothing is saved, or the usual settings would replace what is there.
+  // Set once the saved data is read: without it nothing is saved, or the usual settings would replace what is there.
   private savedRead = false
   // This start did not go by data.json: what it holds is kept aside before a save writes over it.
   private unread = false
@@ -150,7 +150,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     const chat = readChat(saved, APP_RECORDS_DEFAULT)
     this.chatSettings = chat.settings
     this.chatData = chat.data
-    this.savedRead = true
+    this.savedRead = start.held !== true
     // Put right at once, so the next start finds a good data.json.
     if (start.from === 'copy') this.persist()
     this.registerView(HOME_VIEW, leaf => new HomeView(leaf, this))
@@ -289,7 +289,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   flush(): Promise<void> {
     window.clearTimeout(this.saving)
     this.saving = undefined
-    // Nothing read yet (Obsidian quits in the first moment): the usual settings must not replace what is there.
+    // Nothing read (Obsidian quits in the first moment, or a file that cannot be opened): what is there must not be replaced.
     if (!this.savedRead) return Promise.resolve()
     // Not saveData: that one ends well when the write failed.
     return inTurn(async () => {
@@ -345,7 +345,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     // Kept now, so the notice can name it; when that fails, the first save tries again and writes nothing until it works.
     const kept = file.state === 'broken' ? await this.keepUnread().catch(() => undefined) : undefined
     const written = start.from === 'copy' ? await this.app.vault.adapter.stat(this.ownFile(GOOD_NAME)).then(s => s?.mtime, () => undefined) : undefined
-    const says = startSays(file.state, start.from, { saved: written === undefined ? undefined : new Date(written).toLocaleString(), kept })
+    const says = startSays(file.state, start, { saved: written === undefined ? undefined : new Date(written).toLocaleString(), kept })
     if (says !== undefined) new Notice(says, 0)
     return start
   }
