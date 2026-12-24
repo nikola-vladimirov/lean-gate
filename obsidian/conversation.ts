@@ -1217,8 +1217,11 @@ export class Conversation implements ConversationApi {
     en.raw += e.text
     if (en.md) this.schedule(en)
     else en.el.setText(en.raw)
-    if (e.child !== undefined) this.card(e.child).last.setText(clip(oneLine(en.raw.trimEnd().split('\n').at(-1) ?? ''), 100))
-    else if (e.role === 'agent') {
+    if (e.child !== undefined) {
+      // Only the last line is cut out: splitting the whole message on every chunk grows with its length.
+      const sofar = en.raw.trimEnd()
+      this.card(e.child).last.setText(clip(oneLine(sofar.slice(sofar.lastIndexOf('\n') + 1)), 100))
+    } else if (e.role === 'agent') {
       const fresh = e.id !== this.lastId
       this.lastId = e.id
       this.remember(e.text, fresh)
