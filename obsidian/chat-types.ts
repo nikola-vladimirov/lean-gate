@@ -155,6 +155,7 @@ export interface ConversationApi {
   onInfo(listener: (i: ChatInfo) => void): () => void   // state, title or session changed
   startWith(o: OpenOptions): Promise<void>              // o.prompt is sent as the first message
   send(text: string): Promise<void>
+  tell(text: string): Promise<void>                     // from lean-gate, not typed: goes out now when the chat is idle, else as the next turn, ahead of the queue
   askAbout(path: string, selection?: string): Promise<void>
   confirm(o: ConfirmSpec): Promise<boolean | undefined> // a card in the conversation; undefined when it closes without an answer
   lastAnswer(): string                                  // the agent's last whole message, '' when there is none

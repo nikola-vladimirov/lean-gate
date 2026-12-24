@@ -244,6 +244,9 @@ export class Conversation implements ConversationApi {
   private noteEl: HTMLElement = createDiv()
   private retryEl: HTMLElement = createDiv()
   private tasks!: TaskList
+  private needEl: HTMLElement = createDiv()
+  private runEl: HTMLElement = createDiv()
+  private queueEl: HTMLElement = createDiv()
   private list: HTMLElement = createDiv()
   private emptyEl: HTMLElement = createDiv()
   private thumbsEl: HTMLElement = createDiv()
@@ -365,6 +368,10 @@ export class Conversation implements ConversationApi {
     const typed = text.trim()
     if (this.closed || typed === '') return
     await this.deliver({ text: typed, shown: typed, images: [] }, { composer: false, echo: true })
+  }
+
+  tell(text: string): Promise<void> {
+    return this.send(text)
   }
 
   // "Ask about this note" from the plugin's command and menus: the note, and the text selected in it, go with the question typed next.
@@ -513,6 +520,11 @@ export class Conversation implements ConversationApi {
     })
     this.tasks = new TaskList(root)
     this.showEmpty()
+    // Above the input, in this order: what waits for the owner, what runs, what is queued. Each slot is hidden while it is empty.
+    const dock = root.createDiv({ cls: 'lgc-dock' })
+    this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
+    this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
+    this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
     this.buildComposer(root)
     this.wireDrops(root)
   }
