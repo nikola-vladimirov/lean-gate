@@ -1366,3 +1366,100 @@ test('owner-only E5: a python script that writes, or cannot be shown to only rea
   // PowerShell quotes otherwise, so nothing there is proven.
   expect(ownerOnly('PowerShell', { command: `python -c "print(open('_lean/careful.md').read())"` }, 'E:/ws')).toBeDefined()
 })
+
+// Writes by an argument instead of a redirect, and code piped or handed as text (found 2026-12-24: each passed before).
+test('owner-only: a write by a sed script, dd, an output option among the flags or piped code is stopped', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(slipped([
+    // sed: w, W and the w flag of s, after any address, in any -e, and from a script on stdin.
+    "sed -n 'w _lean/careful.md' in.txt",
+    "sed -n '1,3w _lean/careful.md' in.txt",
+    "sed -n '/x/,+2W _lean/careful.md' in.txt",
+    "sed -n -e '$!{p;w _lean/careful.md' -e '}' in.txt",
+    // Several -e are one script: the first line's pattern goes on into the second.
+    "sed -e 's/a\\' -e '/b/w _lean/careful.md' in.txt",
+    "sed -n 's/x/y/w _lean/careful.md' in.txt",
+    "sed -n 's|x|y|gw RULES.md' in.txt",
+    "sed -e p -e 'w _lean/careful.md' in.txt",
+    "sed -ne'w .obsidian/plugins/lean-gate/data.json' in.txt",
+    "sed --expression='w _lean/careful.md' in.txt",
+    "sed -i 'w _lean/careful.md' notes.md",
+    "sed -i '' 'w _lean/careful.md' notes.md",
+    // BSD sed reads the slash inside brackets as part of the pattern, GNU sed does not.
+    "sed -n 's/[/]/g;w x/w _lean/careful.md' in.txt",
+    "sed -f - in.txt <<'EOF'\nw _lean/careful.md\nEOF",
+    "echo 'w _lean/careful.md' | sed -f - in.txt",
+    // sed running a command.
+    "sed '1e rm _lean/careful.md' in.txt",
+    "sed -n 'e rm -rf _lean' in.txt",
+    "sed 's|.*|cp a _lean/careful.md|e' in.txt",
+    // dd.
+    'dd if=in.txt of=_lean/careful.md',
+    'dd of=.obsidian/plugins/lean-gate/data.json if=in.txt',
+    'dd if=in.txt of=RULES.md',
+    // An output letter among the flags, its value glued or next, and a shortened long name.
+    'sort -bo_lean/careful.md a',
+    'sort -boRULES.md a',
+    'sort --o=_lean/careful.md a',
+    'tree -oa _lean/list.txt',
+    'base64 -do_lean/x a',
+    'less -Xo_lean/x a',
+    'unzip -od_lean a.zip',
+    'tar -xC_lean -f a.tar',
+    'cp -vt_lean a b',
+    'curl -so_lean/careful.md https://example.org',
+    'curl -sSLo.obsidian/plugins/lean-gate/main.js https://example.org',
+    'curl -sDlean-gate.json https://example.org',
+    'wget -qO_lean/careful.md https://example.org',
+    // awk writing where a variable, system() or a pipe says.
+    "awk -v f=_lean/careful.md 'BEGIN{print 1 > f}'",
+    "awk 'BEGIN{print 1 > f}' f=_lean/careful.md",
+    `awk 'BEGIN{f="_lean/careful.md"; print 1 > f}'`,
+    `awk 'BEGIN{system("rm _lean/careful.md")}'`,
+    `awk 'BEGIN{print "x" | "tee _lean/careful.md"}'`,
+    // Code piped into a program that runs what it reads.
+    `echo "open('_lean/careful.md', 'w')" | python`,
+    `printf "open('_lean/careful.md', 'w')" | python3 -u -`,
+    `echo "require('fs').writeFileSync('_lean/x', '')" | node`,
+    `echo "require('fs').writeFileSync('_lean/x', '')" | node - arg`,
+    `echo 'unlink "_lean/careful.md"' | perl -X utf8`,
+    // Near relatives that were stopped already stay stopped.
+    'echo x | tee _lean/careful.md',
+    'sort -o _lean/careful.md a',
+    `awk '{print > "_lean/careful.md"}' a`,
+    'git config -f _lean/careful.md a.b c',
+    'git checkout -- _lean/careful.md',
+    'git restore _lean/careful.md',
+    'tar -xf a.tar -C _lean',
+    'unzip -d _lean a.zip',
+    'curl -o _lean/careful.md https://example.org',
+    'wget -O _lean/careful.md https://example.org',
+  ], B)).toEqual([])
+  // The caller learns the folders these write into, so it can tell a vault from another folder.
+  const folders = docFolders("sed -n 'w RULES.md' x; dd if=a of=../PROJECTS.md", 'E:/ws/sub')
+  for (const d of ['E:/ws/sub', 'E:/ws']) expect(folders).toContain(d)
+})
+
+test('owner-only: reading through sed, dd, awk, download and output options still passes', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws', ['E:/ws'])
+  expect(stopped([
+    "sed -n 'w /tmp/copy.md' _lean/careful.md",
+    "sed -n '/w _lean/p' notes.md",
+    "sed 's/w/x/g' _lean/careful.md",
+    "sed -E 's/(a)/\\1e/' _lean/careful.md",
+    "sed 'y/abc[/xyz]/' _lean/careful.md",
+    "sed -n '/^\\[gate:/p;/e/d' RULES.md",
+    "sed 's/[[:space:]]*$//;:a;N;ba' _lean/careful.md",
+    "sed -n '1,3{p};$!N' _lean/careful.md",
+    "sed '1i e rm _lean' notes.md",
+    "sed -f s.sed notes.md",
+    'dd if=_lean/careful.md of=/tmp/copy.md',
+    'sort -bo sorted.txt names.txt',
+    'curl -sSLo /tmp/page.html https://example.org/_page',
+    'wget -qO- https://example.org',
+    "awk '{print $2}' _lean/careful.md",
+    `awk '{print > "out.txt"}' notes.md`,
+    'echo hello | python',
+    'python --version; ls _lean',
+  ], B)).toEqual([])
+})

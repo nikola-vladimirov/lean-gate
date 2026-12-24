@@ -472,8 +472,14 @@ const optionValue = (v: string) => {
   if (eq) return eq[1] ?? ''
   return /^-\w/.test(v) && !v.startsWith('--') ? v.slice(2) : v
 }
+// The value glued after several short flags (`curl -so<file>`, `tar -xC<folder>`): which letter takes it is each program's own,
+// so every tail counts. shortcut: after at most 12 flags; more are not typed.
+const tails = (v: string) => {
+  const run = Math.min(/^-[A-Za-z0-9]+/.exec(v)?.[0].length ?? 0, 13)
+  return Array.from({ length: Math.max(run - 2, 0) }, (_, i) => v.slice(i + 3))
+}
 // A PowerShell list (`a.md,b/x.md`) and a brace list (`{a,b}/x`) name each of their parts.
-const namedOwnerFile = (v: string) => ownerFile(v) ?? ownerFile(optionValue(v)) ?? (/^[^\s,]*,\S*$/.test(v) ? v.split(/[,{}]+/).map(ownerFile).find(x => x !== undefined) : undefined)
+const namedOwnerFile = (v: string) => ownerFile(v) ?? [optionValue(v), ...tails(v)].map(ownerFile).find(x => x !== undefined) ?? (/^[^\s,]*,\S*$/.test(v) ? v.split(/[,{}]+/).map(ownerFile).find(x => x !== undefined) : undefined)
 // Instruction files and memory notes hold hosts, IPs and private rules: reading them stays on this PC, so delegate-more never counts them.
 export function readsPrivateInstructions(tool: string, input: Record<string, unknown>): boolean {
   const match = (value: unknown): boolean => {
@@ -506,12 +512,13 @@ const READERS = new Set([
 ])
 const writes = (n: string, v: string[]) =>
   (n === 'find' && v.some(x => /^-(delete|exec|execdir|ok|okdir|fprint0?|fprintf|fls)$/.test(x))) ||
-  (n === 'tree' && v.some(x => /^-[a-zA-Z]*o$|^--output/.test(x))) ||
-  (n === 'sort' && v.some(x => /^-[bdfghiMnRrVcCmsuz]*o$|^-o.|^--(output|compress-program)/.test(x))) ||
-  (n === 'base64' && v.some(x => /^-o|^--output/.test(x))) ||
+  // The output letter may stand anywhere among the flags, its value glued or next; a long name may be shortened.
+  (n === 'tree' && v.some(x => /^-[a-zA-Z]*o|^--output/.test(x))) ||
+  (n === 'sort' && v.some(x => /^-[bdfghiMnRrVcCmsuz]*o|^--(o|co)/.test(x))) ||
+  (n === 'base64' && v.some(x => /^-[a-zA-Z]*o|^--o/.test(x))) ||
   ((n === 'uniq' || n === 'xxd') && v.filter(x => !x.startsWith('-')).length > 1) ||
   (n === 'rg' && v.some(x => /^--(pre|hostname-bin)($|=)/.test(x))) ||
-  (n === 'less' && v.some(x => /^-[oO]|^--log-file/i.test(x)))
+  (n === 'less' && v.some(x => /^-[aABcCdeEfFgGiIJKLmMnNqQrRsSuUVwWX~?]*[oO]/.test(x) || /^--lo/i.test(x)))
 // awk writes through a redirect or a pipe in print, system() or a command piped into getline; a script from a file is unknown.
 const AWK = new Set(['awk', 'gawk', 'mawk', 'nawk'])
 const awkWrites = (v: string[]) => v.some(x => /^-[ifElopd]|^--(file|include|exec|load|pretty-print|profile|dump-variables)/.test(x) || /\bprintf?\b[^;{}\n]*[>|]|\bsystem\s*\(|\|\s*getline|\|&|@(load|include)\b/.test(x))
@@ -558,7 +565,106 @@ const gitReads = (a: Tok[]) => {
   return GIT_READERS.has(g.sub) || (g.sub === 'stash' && ['show', 'list'].includes(g.rest[0] ?? ''))
 }
 
-// Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write.
+// The script a sed command is handed, whatever its other options (several -e are lines of one script), and whether it is read
+// from stdin (`-f -`).
+function sedScripts(a: { v: string }[]): { script: string; stdin: boolean } {
+  const scripts: string[] = []
+  const operands: string[] = []
+  let named = false
+  let stdin = false
+  const take = (value: string | undefined, file: boolean) => {
+    named = true
+    if (value === undefined) return
+    if (!file) scripts.push(value)
+    else if (value === '-' || value === '/dev/stdin') stdin = true
+  }
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i]?.v ?? ''
+    // A long name may be shortened: --e for --expression, --f for --file.
+    const [, name = '', value] = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(v) ?? []
+    if (name !== '') {
+      if ('expression'.startsWith(name) || 'file'.startsWith(name)) take(value ?? a[++i]?.v, 'file'.startsWith(name))
+      else if (value === undefined && 'line-length'.startsWith(name)) i++
+    } else if (/^-./.test(v)) {
+      // The first flag that takes a value takes the rest of the word: e and f a script, l a number, i and I a suffix.
+      const [, flag, rest] = /^-[a-zA-Z]*?([efliI])([\s\S]*)$/.exec(v) ?? []
+      if (flag === 'e' || flag === 'f') take(rest || a[++i]?.v, flag === 'f')
+      else if (flag === 'l' && !rest) i++
+    } else operands.push(v)
+  }
+  // Without -e or -f the first operand is the script; after BSD's `-i ''` it is the second.
+  if (!named) scripts.push(...operands.slice(0, operands[0] === '' ? 2 : 1))
+  return { script: scripts.join('\n'), stdin }
+}
+
+// The files a sed script writes (`w`, `W`, the w flag of `s`), and whether it runs a command (`e`, the e flag) or holds what this
+// cannot follow, which counts the same. A file name runs to the end of its line.
+function sedScript(s: string): { writes: string[]; runs: boolean } {
+  const writes: string[] = []
+  let i = 0
+  const at = (re: RegExp) => {
+    re.lastIndex = i
+    const m = re.exec(s)
+    if (m !== null) i = re.lastIndex
+    return m?.[0]
+  }
+  // Past the next `mark` no backslash escapes. One inside brackets ends the part for GNU sed and not for BSD sed: not followed.
+  const past = (mark: string, pattern: boolean) => {
+    for (let bracket = false; i < s.length; i++) {
+      if (s[i] === '\\') i++
+      else if (s[i] === mark) {
+        i++
+        return !bracket
+      } else if (pattern && s[i] === '[') bracket = true
+      else if (s[i] === ']') bracket = false
+    }
+    return false
+  }
+  // A line number, `$`, /pattern/ or \cpatternc; none is fine too.
+  const address = () => {
+    if (at(/\d+(?:~\d+)?|\$|[+~]\d+/y) !== undefined || (s[i] !== '/' && s[i] !== '\\')) return true
+    const mark = s[i] === '/' ? '/' : (s[++i] ?? '')
+    i++
+    if (mark === '' || !past(mark, true)) return false
+    at(/[IM]*/y)
+    return true
+  }
+  for (;;) {
+    at(/[\s;{}]*/y)
+    if (i >= s.length) return { writes, runs: false }
+    if (s[i] === '#') {
+      at(/[^\n]*/y)
+      continue
+    }
+    if (!address() || (at(/\s*,\s*/y) !== undefined && !address())) break
+    at(/[\s!]*/y)
+    const c = s[i++] ?? '?'
+    if (c === '{' || c === '}') continue
+    if (c === 's' || c === 'y') {
+      const mark = s[i++] ?? '\n'
+      if (mark === '\\' || mark === '\n' || !past(mark, c === 's') || !past(mark, false)) break
+      if (c === 's') at(/[0-9gpimIM]*/y)
+      if (c === 's' && s[i] === 'w') {
+        i++
+        writes.push((at(/[^\n]*/y) ?? '').trim())
+      }
+    } else if (c === 'w' || c === 'W') writes.push((at(/[^\n]*/y) ?? '').trim())
+    else if (c === 'r' || c === 'R') at(/[^\n]*/y)
+    else if ('aic'.includes(c)) at(/(?:\\[\s\S]|[^\\\n])*/y)
+    else if (':btTv'.includes(c)) at(/[^;\n]*/y)
+    else if ('qQlL'.includes(c)) at(/[ \t]*\d*/y)
+    else if (!'=dDgGhHnNpPxzF'.includes(c)) break
+    // Only a separator, a closing brace or a comment may follow; the e flag and whatever else end here.
+    if (at(/[ \t]*(?=$|[;\n}#])/y) === undefined) break
+  }
+  return { writes, runs: true }
+}
+// What a program writes through an argument rather than a redirect: a sed script's `w` files, dd's `of=`. Judged where it lands.
+const writtenBy = (n: string, a: Tok[]): string[] =>
+  n === 'dd' ? a.flatMap(x => /^of=([\s\S]*)$/.exec(x.v)?.[1] ?? []) : n === 'sed' ? sedScript(sedScripts(a).script).writes : []
+
+// Only known read-only sed options pass; a script that names an owner file or can run a shell command (e) counts as a write. Where
+// its `w` files land is judged by writtenBy.
 const sedFiles = (a: { v: string }[]): string[] | undefined => {
   const scripts: string[] = []
   const files: string[] = []
@@ -606,13 +712,7 @@ const sedFiles = (a: { v: string }[]): string[] | undefined => {
     } else files.push(v)
   }
   const namesOwnerFile = scripts.some(script => Object.keys(OWNER_FILES).some(f => script.toLowerCase().includes(f.toLowerCase())))
-  if (namesOwnerFile) return undefined
-  const runsShellCommand = scripts.some(script => {
-    if (/(^|[;{}\n\d$/!,~])\s*e(\s|;|}|$)/.test(script)) return true
-    if (/[^\w\s\\][a-zA-Z0-9]*e[a-zA-Z0-9]*\s*(;|}|\n|$)/.test(script)) return true
-    return false
-  })
-  return runsShellCommand ? undefined : files
+  return namesOwnerFile || sedScript(scripts.join('\n')).runs ? undefined : files
 }
 
 // The targets of the redirects in a command text, as typed: `> f`, `>> f`, `2> f`, `&> f`, `>& f`, `>| f`. `2>&1` and `>&-` name no file.
@@ -644,6 +744,16 @@ const codeName = (text: string): string | undefined => {
   const m = CODE_NAMES.exec(text)
   if (m === null) return undefined
   return m[4] !== undefined ? OWNER_FILES[m[4].toLowerCase()] : /_lean/i.test(m[0]) ? LEAN_NAME : PLUGIN_NAME
+}
+// True for an interpreter or a sed that takes its script from stdin: no script file and no code among its arguments, or `-`.
+function readsScript(seg: Tok[]): boolean {
+  const [p, ...a] = withoutRedirects(exe(seg))
+  const n = progName(p?.v ?? '')
+  if (n === 'sed') return sedScripts(a).stdin
+  if (!INTERPRETERS_OF_CODE.has(n)) return false
+  // python's -W and -X take the next word.
+  const k = a.findIndex((x, i) => !x.v.startsWith('-') && !/^-[WX]$/.test(a[i - 1]?.v ?? ''))
+  return k < 0 || a.slice(0, k).some(x => x.v === '-')
 }
 // `cp _lean/x ../copy.md` only reads what it copies. Every place the copies may land (the last name, or inside it when it is a folder);
 // undefined for another program, or a copy with options or a target that cannot be read here.
@@ -686,7 +796,7 @@ const docsIn = (seg: Tok[], dir: string, home: string) => {
   const last = names[names.length - 1]
   const into = resolveDir(dir, last?.v ?? '', home)
   return seg.flatMap(x =>
-    [x.v, optionValue(x.v)].flatMap(v => {
+    [x.v, optionValue(x.v), ...tails(x.v)].flatMap(v => {
       const d = vaultDoc(resolveDir(dir, v, home))
       return d === undefined ? [] : last === undefined || x === last || !names.includes(x) ? [d] : [d, { dir: into, doc: d.doc }]
     })
@@ -694,7 +804,7 @@ const docsIn = (seg: Tok[], dir: string, home: string) => {
 }
 // The folders of every PROJECTS.md or RULES.md a shell command names, so the caller can check which of them are vaults.
 export const docFolders = (command: string, cwd: string, home = ''): string[] => [
-  ...new Set(walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...redirects(s.seg).flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]).map(d => d.dir)),
+  ...new Set(walk(command, cwd, home).flatMap(s => [...docsIn(s.seg, s.dir, home), ...[...redirects(s.seg), ...writtenBy(s.n, s.a)].flatMap(t => vaultDoc(resolveDir(s.dir, t, home)) ?? [])]).map(d => d.dir)),
 ]
 
 // Driving Obsidian from outside, to answer or change something there in the owner's place, is the owner's too. A command check
@@ -1047,7 +1157,7 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
     // (a bare name is inside), anything but a reader is refused (a program with no path argument writes into its own folder), and sed
     // and git's command-running options count as writers: a sed script's `w` and git's --output name a bare file.
     const inside = ownerFolder(dir)
-    const landed = redirects(seg).map(x => resolveDir(dir, x, home))
+    const landed = [...redirects(seg), ...writtenBy(n, a)].map(x => resolveDir(dir, x, home))
     const into = landed.map(x => ownerFile(x)).find(x => x !== undefined)
     if (into !== undefined) return `a change to ${into}`
     const written = landed.map(x => vaultDoc(x)).find(vaultOwned)
@@ -1085,9 +1195,19 @@ export function ownerOnly(tool: string, input: Record<string, unknown>, cwd = ''
       const f = words.map(x => namedOwnerFile(x.v) ?? ownerFolder(at(x.v))).find(x => x !== undefined)
       if (f !== undefined) return `a change to ${f}${how}`
       if (words.some(x => plainName(x.v) === 'lean-gate') && words.some(x => PLUGIN_PATH.test(`${at(x.v)}/lean-gate`))) return `a change to ${PLUGIN_NAME}${how}`
-      const code = args === undefined && INTERPRETERS_OF_CODE.has(n) ? (a.map(x => codeName(x.v)).find(Boolean) ?? (/<<(?!<)/.test(typed) ? codeName(typed) : undefined)) : undefined
+      // Code handed as text names a file inside it: an interpreter's script, a writing awk's program and variables, a sed script
+      // that runs commands.
+      const sed = n === 'sed' ? sedScripts(a) : undefined
+      const texts = INTERPRETERS_OF_CODE.has(n) || AWK.has(n) ? a.map(x => x.v) : sed !== undefined && sedScript(sed.script).runs ? [sed.script] : []
+      const heredoc = (INTERPRETERS_OF_CODE.has(n) || sed?.stdin === true) && /<<(?!<)/.test(typed)
+      const code = args === undefined ? (texts.map(x => codeName(x)).find(Boolean) ?? (heredoc ? codeName(typed) : undefined)) : undefined
       if (code !== undefined) return `a change to ${code}${how}`
     }
+  }
+  // Code piped into a program that runs what it reads is its script: what the statement names counts as named by it.
+  for (const part of statements(typed)) {
+    const code = allSegments(part).slice(1).some(readsScript) ? codeName(part) : undefined
+    if (code !== undefined) return `a change to ${code} by a script (to only read it: cat, jq or the Read tool)`
   }
   // A redirect into one of those files, whatever program writes it. Where a program may run quoted text (xargs sh -c, a heredoc to
   // bash), the statement is read as typed too.
