@@ -2,6 +2,7 @@
 // fast. Nothing on disk is touched and agents still see every file. The functions wrapped here are internal to Obsidian: when
 // they are not there, or a step of ours fails, Obsidian does as it always does.
 /* eslint-disable security/detect-object-injection -- security-ok: the keys are the fixed method names wrapped here */
+import { DATA_NAME, GOOD_NAME, foundBy, startFrom, type Found } from './data-file'
 
 export const SKIP_FOLDERS = ['node_modules', 'vendor']
 // What Obsidian shows itself: notes, canvases, bases, pictures, PDF, sound and video. Every other file counts as code.
@@ -124,6 +125,17 @@ function byName(path: string, folders: ReadonlySet<string>): boolean | undefined
   const name = parts.pop() ?? ''
   if (parts.some(p => folders.has(p))) return true
   return KEPT.test(name) ? false : undefined
+}
+
+// From this many files that "Load notes only" would leave out, Home says so: Obsidian lists every one of them at each start.
+export const MANY_FILES = 20_000
+
+// How many of these paths it would leave out. Folders and what Obsidian writes itself do not come into it.
+export function countLeftOut(paths: Iterable<string>, skipFolders: readonly string[]): number {
+  const folders = new Set(skipFolders.map(f => f.toLowerCase()))
+  let n = 0
+  for (const path of paths) if (byName(path, folders) !== false) n++
+  return n
 }
 
 // What Obsidian knows already it goes on following, and what it writes itself (with the folders on the way) it looks for
@@ -328,11 +340,10 @@ export function bootSkip(app: Insides, dir: string | undefined, read: (path: str
   const base = (app.vault.adapter as { getBasePath?(): string }).getBasePath?.()
   let used = readSkip(undefined)
   if (base !== undefined && dir !== undefined) {
-    try {
-      used = readSkip(JSON.parse(read(`${base}/${dir}/data.json`)))
-    } catch {
-      // No data.json yet, or a broken one: off, as at a first start.
-    }
+    // data.json, else its good copy (G1); neither: off, as at a first start.
+    const at = (name: string): Found => foundBy(() => read(`${base}/${dir}/${name}`))
+    const file = at(DATA_NAME)
+    used = readSkip(startFrom(file, file.state === 'good' ? undefined : at(GOOD_NAME)).data)
   }
   const { appId } = app
   const connected = (): Promise<boolean> => (typeof appId === 'string' ? syncConnected(appId, indexedDB) : Promise.reject(new Error('no app id')))

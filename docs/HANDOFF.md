@@ -578,6 +578,11 @@ Phase gates, in order. Commands: `claude plugin test .`, `bash bin/lean-gate sel
 ## Next
 
 - **5.0.1 is released (2026-12-23, tag `v5.0.1`, `main` pushed, GitHub release, installed for the user):** standards record, one self-test line and README notes only, so no full review; the 5.0.0 notes below still hold.
+- **5.1.0 is being built (2026-12-24), on `nick/5.1`** (worktree `E:/Claude Worktrees/lean-project/5.1`). Plan `docs/plans/5.1-obsidian-chat.md`, who owns what `docs/plans/5.1-contract.md`.
+  - **Merged:** A settings, B code blocks and place, C dock, F requests. **Still on their own branches** (`nick/5.1-<letter>-...`, sibling worktrees): D queue, E running strip, G gate, and follow-ups of B, C and F.
+  - **Then:** the full suite, one review of the whole release, MANUAL and CHANGELOG, versions, the built `main.js` and `styles.css`, the owner's yes.
+  - **The owner's yes (2026-12-24):** installing the build in throwaway vaults under `.claude-tmp/` and controlling those test Obsidians by script. The installed gate still refuses some of it; what it refuses stays refused.
+  - **Not proven in a real Obsidian:** a start on an emptied or broken `data.json` (the gate refused emptying it; tests and a stand-in cover it).
 - **Start here: 5.0.0 is released (2026-12-23, tag `v5.0.0` on `f5fb3c1`, `main` pushed, GitHub release, installed for the user).** Plan `docs/plans/5.0-obsidian-home.md` (E1 to E17), contract `docs/plans/5.0-contract.md`, what changed `CHANGELOG.md`, how it works `docs/MANUAL.md`.
   - **State:** all cards (F0 to F7), our own ponytail and grilling (E15) and the live model check (E16) are in. A full review over all code, old and new, before the release; the important findings are fixed.
   - **Installed:** the 5.0 build is in the vault's Obsidian plugin folder; the 4.1.0 files are in `E:/Claude Sessions/backups/obsidian-lean-gate-4.1.0-*`. The Claude side is 5.0.0 for the user; `NashenskiShop` and eight of its worktrees still have a project install of 3.0.2 whose files are gone. The vault has no `_lean/` yet: the owner runs `lean-gate move-to-vault --apply` (or the button in Settings) after installing 5.0 on the Claude side, not before, as 4.1.0 does not know all the new keys.

@@ -5,6 +5,7 @@ import { ChatList } from './chat-list'
 import type { ChatHost, ChatInfo, ConversationApi, Conversations, OpenOptions } from './chat-types'
 import { plain } from './chat-view-parts'
 import { Conversation } from './conversation'
+import { waitBar } from './dock'
 import { chatTitle, needsOwner, shortTitle, type ListEntry } from './sessions'
 
 export const CHAT_VIEW = 'lean-gate-chat'
@@ -180,6 +181,10 @@ export class ChatView extends ItemView {
   private listButton: HTMLButtonElement = createEl('button')
   private badge: HTMLElement = createSpan()
   private chatName: HTMLElement = createDiv()
+  // Another chat waits for the owner (G9): one line above the shown chat's dock, or under the list while it is out.
+  private readonly elsewhere: HTMLButtonElement = createEl('button', { cls: 'lgc-elsewhere', attr: { type: 'button' } })
+  private elsewhereKey: string | undefined
+  private news: HTMLElement = createDiv()
   private listOut = false
   private visible = false
   private warmTimer: number | undefined
@@ -224,6 +229,15 @@ export class ChatView extends ItemView {
     const plus = bar.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'New chat' } })
     setIcon(plus, 'plus')
     plus.addEventListener('click', () => this.tell(this.newChat()))
+    this.news = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })
+    this.elsewhere.empty()
+    this.elsewhere.createSpan({ cls: 'lgc-elsewhere-words' })
+    setIcon(this.elsewhere.createSpan(), 'arrow-right')
+    this.registerDomEvent(this.elsewhere, 'click', () => {
+      if (this.elsewhereKey === undefined) return
+      this.closeList()
+      this.chats.show(this.elsewhereKey)
+    })
     const stage = root.createDiv({ cls: 'lg-chat-stage' })
     this.chats.convs = stage.createDiv()
     this.chatList = new ChatList(
@@ -259,6 +273,8 @@ export class ChatView extends ItemView {
     this.watcher?.disconnect()
     window.clearTimeout(this.warmTimer)
     this.chatList?.dispose()
+    // Before the chats leave the pane: it must not go with them into another one.
+    this.elsewhere.remove()
     this.host.removePane(this)
     const working = this.chats.list().filter(i => i.state === 'working' || i.state === 'needs-you').length
     const lost = this.chats.list().flatMap(i => (this.chats.get(i.key)?.closing() ?? []).map(line => `${i.title}: ${line}`))
@@ -367,6 +383,7 @@ export class ChatView extends ItemView {
     this.listButton.setAttribute('aria-expanded', 'true')
     this.chats.convs.inert = true
     this.chatList?.setOpen(true)
+    this.drawWaiting()
   }
 
   private closeList(): void {
@@ -378,17 +395,47 @@ export class ChatView extends ItemView {
     this.chats.convs.inert = false
     this.chatList?.setOpen(false)
     if (inside) this.listButton.focus()
+    this.drawWaiting()
   }
 
   private drawBar(): void {
     const info = this.chats.currentItem()?.conv.info()
-    const title = info === undefined ? '' : chatTitle(info.sessionId === undefined ? undefined : this.host.savedTitle(info.sessionId), info.title)
+    const title = info === undefined ? '' : this.titleOf(info)
     this.chatName.setText(shortTitle(title))
     this.chatName.setAttribute('title', title)
     const waiting = needsOwner(this.chats.list())
     this.badge.setText(waiting === 0 ? '' : String(waiting))
     this.listButton.setAttribute('aria-label', waiting === 0 ? 'Chats' : `Chats, ${waiting} waiting for you`)
+    this.drawWaiting()
     this.report()
+  }
+
+  private titleOf(info: ChatInfo): string {
+    return chatTitle(info.sessionId === undefined ? undefined : this.host.savedTitle(info.sessionId), info.title)
+  }
+
+  // The chats change often, so the page is touched only when the line or its place does. With the list out no chat is on screen.
+  private drawWaiting(): void {
+    const shown = this.chats.currentItem()?.conv
+    const bar = waitBar(this.chats.list(), this.listOut ? undefined : shown?.key, c => shortTitle(this.titleOf(c)))
+    this.elsewhereKey = bar?.key
+    const words = this.elsewhere.firstElementChild
+    if (bar === undefined) {
+      if (words?.textContent === '') return
+      this.elsewhere.remove()
+      this.news.setText('')
+      words?.setText('')
+      return
+    }
+    const place = this.listOut ? this.chatList?.el : shown?.el
+    if (place === undefined) return
+    const before = this.listOut ? null : place.querySelector(':scope > .lgc-dock')
+    if (this.elsewhere.parentElement !== place || this.elsewhere.nextElementSibling !== before) place.insertBefore(this.elsewhere, before)
+    if (words === null || (words.textContent === bar.words && this.elsewhere.getAttribute('aria-label') === bar.label)) return
+    words.setText(bar.words)
+    this.elsewhere.setAttribute('aria-label', bar.label)
+    this.elsewhere.setAttribute('title', bar.label)
+    this.news.setText(bar.words)
   }
 
   // ---- The window the pane is in

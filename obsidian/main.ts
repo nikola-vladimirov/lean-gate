@@ -3,7 +3,7 @@
 // choices that are the owner's stay buttons the owner presses. Desktop only.
 import { createHash } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
-import { copyFile, readFile, readdir, realpath } from 'fs/promises'
+import { readFile, readdir, realpath } from 'fs/promises'
 import { FileSystemAdapter, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, type App, type TAbstractFile, type WorkspaceLeaf } from 'obsidian'
 import { homedir } from 'os'
 import { keysInEnv } from './agents'
@@ -11,6 +11,8 @@ import { APP_RECORDS_DEFAULT } from './app-records'
 import { createBrowserTools } from './browser'
 import type { Engine } from './chat-types'
 import { CHAT_VIEW, ChatView, SESSIONS_VIEW, SessionsRedirect } from './chat-view'
+import { inTurn, keepAside, replaceFile, settled } from './data-disk'
+import { DATA_NAME, GOOD_NAME, found, notRead, startFrom, startSays, type Found, type Start } from './data-file'
 import { HOME_VIEW, HomeView, registerOldViews, type HomeTab } from './home'
 import { mayBeMarked, requestItems, type RequestItem } from './home-model'
 import { askFix, askWhy } from './home-ui'
@@ -118,7 +120,11 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   private listeners = new Set<() => void>()
   private later: number | undefined
   private saving: number | undefined
-  private writes: Promise<void> = Promise.resolve()
+  // Set once the saved data is read: without it nothing is saved, or the usual settings would replace what is there.
+  private savedRead = false
+  // This start did not go by data.json: what it holds is kept aside before a save writes over it.
+  private unread = false
+  private leaving = false
   // The note the chat's wait was last told about, so a click on a pane that is not a note does not restart it.
   private seen: string | undefined
   // What waits on the owner: unanswered requests and chats that ask. Shown on the ribbon icon and on the Home tab.
@@ -131,12 +137,11 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   override async onload(): Promise<void> {
     // Before anything here waits: Obsidian lists the vault once the plugins have loaded (E17).
     const startSkipping = (read: (path: string) => string): Skip => bootSkip(this.app as unknown as Insides, this.manifest.dir, read, text => void new Notice(text, 15_000), o => this.sureOf(o))
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: this plugin's own data.json
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: this plugin's own data.json and its good copy
     this.skip = startSkipping(path => readFileSync(path, 'utf8'))
     this.register(() => this.stopSkip())
-    const saved: unknown = await this.loadData()
-    // Obsidian answers undefined for a data.json it cannot read (null for none).
-    if (saved === undefined) await this.keepUnread()
+    const start = await this.readSaved()
+    const saved: unknown = start.data
     this.skipSettings = readSkip(saved)
     // An update loads this while the old plugin still writes data.json, so the first look can meet half a file. Without the wrap a
     // folder with left-out files would be deleted unasked.
@@ -146,6 +151,9 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     const chat = readChat(saved, APP_RECORDS_DEFAULT)
     this.chatSettings = chat.settings
     this.chatData = chat.data
+    this.savedRead = start.held !== true
+    // Put right at once, so the next start finds a good data.json.
+    if (start.from === 'copy') this.persist()
     this.registerView(HOME_VIEW, leaf => new HomeView(leaf, this))
     registerOldViews(this)
     const open = (id: string, name: string, tab: HomeTab, scroll = ''): void => {
@@ -275,7 +283,8 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   }
 
   // data.json holds the two paths, the chat's settings and its saved data, side by side. The write comes a moment after the last
-  // change, one at a time, each of what is held when its turn comes; unloading writes at once.
+  // change, one at a time, each of what is held when its turn comes; unloading writes at once. It replaces the file whole (data-disk.ts),
+  // and the good copy follows every save that took (G1).
   persist(): void {
     window.clearTimeout(this.saving)
     this.saving = window.setTimeout(() => void this.flush(), SAVE_MS)
@@ -284,29 +293,73 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   flush(): Promise<void> {
     window.clearTimeout(this.saving)
     this.saving = undefined
-    this.writes = this.writes
-      // Not saveData: that one ends well when the write failed.
-      .then(() => this.app.vault.adapter.write(this.dataFile(), JSON.stringify({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }, null, 2)))
-      .catch(() => {
-        new Notice('lean-gate could not save its settings.')
-      })
-    return this.writes
+    // Nothing read (Obsidian quits in the first moment, or a file that cannot be opened): what is there must not be replaced.
+    if (!this.savedRead) return Promise.resolve()
+    // Not saveData: that one ends well when the write failed.
+    return inTurn(async () => {
+      if (this.unread) await this.keepUnread()
+      const text = JSON.stringify(this.dataNow(), null, 2)
+      await replaceFile(this.abs(this.ownFile(DATA_NAME)), text)
+      await this.keepGood(text)
+    }).catch((error: unknown) => {
+      // An uninstall removes the folder right after the unload: a last save that finds it gone is no fault.
+      if (!this.leaving || (error as { code?: unknown }).code !== 'ENOENT') new Notice('lean-gate could not save its settings. The last saved ones are kept.')
+    })
   }
 
-  private dataFile(): string {
-    return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/data.json`
+  // The last good copy of data.json (G1). One that could not be written loses nothing now, and the next save writes it again.
+  private keepGood(text: string): Promise<void> {
+    return replaceFile(this.abs(this.ownFile(GOOD_NAME)), text, { flush: false }).catch(() => undefined)
   }
 
-  // A data.json that was only half written (a crash): the next save writes over it, so a copy is kept beside it first.
-  private async keepUnread(): Promise<void> {
-    const file = this.dataFile()
-    const kept = file.replace(/json$/, `unread-${Date.now()}.json`)
-    try {
-      await copyFile(this.abs(file), this.abs(kept))
-      new Notice(`lean-gate could not read its saved settings, so it starts with the usual ones. The old file is kept: ${kept}`, 0)
-    } catch (error) {
-      if ((error as { code?: unknown }).code !== 'ENOENT') new Notice(`lean-gate could not read its saved settings (${file}), nor keep a copy of them: ${error instanceof Error ? error.message : 'something went wrong.'}`, 0)
+  // Everything data.json holds.
+  private dataNow(): Record<string, unknown> {
+    return {
+      ...this.options,
+      ...this.skipSettings,
+      ...this.chatSettings,
+      ledger: this.chatData.ledger,
+      answers: this.chatData.answers,
+      ownSessions: this.chatData.ownSessions,
+      limits: this.chatData.limits,
+      unsent: this.chatData.unsent,
     }
+  }
+
+  // A file of this plugin's own folder, as a path in the vault.
+  private ownFile(name: string): string {
+    return `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/${name}`
+  }
+
+  // What the plugin starts from (G1): data.json, else its last good copy, else the usual settings. A start that did not go by
+  // data.json says so once.
+  private async readSaved(): Promise<Start> {
+    // A reload or an update: the old load's last save is let to finish.
+    await settled()
+    // Through the adapter: an older version of the plugin writes through it, and this waits in the same queue.
+    const at = (name: string): Promise<Found> => this.app.vault.adapter.read(this.ownFile(name)).then(found, notRead)
+    const file = await at(DATA_NAME)
+    if (file.state === 'good') {
+      // The copy is brought up to date at a start too, not only by a save.
+      void inTurn(() => this.keepGood(file.text))
+      return startFrom(file, undefined)
+    }
+    this.unread = true
+    const copy = await at(GOOD_NAME)
+    const start = startFrom(file, copy)
+    // Kept now, so the notice can name it; when that fails, the first save tries again and writes nothing until it works.
+    const kept = file.state === 'broken' ? await this.keepUnread().catch(() => undefined) : undefined
+    const written = start.from === 'copy' ? await this.app.vault.adapter.stat(this.ownFile(GOOD_NAME)).then(s => s?.mtime, () => undefined) : undefined
+    const says = startSays(file.state, start, { saved: written === undefined ? undefined : new Date(written).toLocaleString(), kept })
+    if (says !== undefined) new Notice(says, 0)
+    return start
+  }
+
+  // What data.json holds and this start did not read is kept beside it; answers the kept file's path in the vault.
+  private async keepUnread(): Promise<string | undefined> {
+    const kept = await keepAside(this.abs(this.ownFile(DATA_NAME)))
+    this.unread = false
+    return kept === undefined ? undefined : this.ownFile(kept.slice(kept.lastIndexOf('/') + 1))
   }
 
   // Called at every keystroke of a path; the data is written a moment later and the open panes draw again once typing has stopped,
@@ -322,6 +375,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     window.clearTimeout(this.counting)
     this.chatHost.dispose()
     this.chatEngine.stopAll()
+    this.leaving = true
     void this.flush()
   }
 
@@ -680,8 +734,11 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   }
 
   private async count(): Promise<void> {
-    const open = (await this.requests()).filter(r => r.status === 'waiting').length
-    const asking = this.chatPanes().flatMap(p => p.chats.list()).filter(c => c.state === 'needs-you').length
+    const requests = await this.requests()
+    // The chat that filed a request shows it above its input too (G11); a chat that needs you for those only is counted with them.
+    const shownInChats = this.chatHost.showRequests(requests)
+    const open = requests.filter(r => r.status === 'waiting').length
+    const asking = this.chatPanes().flatMap(p => p.chats.list()).filter(c => c.state === 'needs-you' && !shownInChats.has(c.key)).length
     this.waiting = open + asking
     this.ribbon?.querySelector('.lg-ribbon-badge')?.remove()
     if (this.waiting > 0) this.ribbon?.createSpan({ cls: 'lg-ribbon-badge', text: String(this.waiting) })

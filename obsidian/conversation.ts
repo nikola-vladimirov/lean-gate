@@ -14,12 +14,16 @@ import ponytailSkill from '../skills/ponytail/SKILL.md'
 
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
+import { CodeBlocks } from './code-view'
+import { askedWords, countWords, keptLine } from './dock'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
 import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
 import { showInFolder } from './run'
+import type { RequestItem } from './home-model'
+import { RequestCards, type RequestDesk, type Trouble } from './request-card'
 import { RunningStrip } from './running-view'
 import { folderName, sessionTitle } from './sessions'
 
@@ -224,9 +228,11 @@ export class Conversation implements ConversationApi {
   private lastActivity = Date.now()
   private told = ''
   private readonly infoListeners = new Set<(i: ChatInfo) => void>()
-  // The cards waiting for the owner, by id: calling one closes it, saying what became of it.
+  // The cards waiting for the owner, by id: calling one closes it, saying what became of it. askedAt: when each was asked, oldest first.
   private readonly waiting = new Map<string, (said: string) => void>()
+  private readonly askedAt = new Map<string, number>()
   private seq = 0
+  private requestCards: RequestCards | undefined
 
   // What is drawn.
   private agentSel: HTMLSelectElement = createEl('select')
@@ -247,6 +253,8 @@ export class Conversation implements ConversationApi {
   private retryEl: HTMLElement = createDiv()
   private tasks!: TaskList
   private needEl: HTMLElement = createDiv()
+  private countEl: HTMLElement = createDiv() // how many cards wait, when more than one does
+  private newsEl: HTMLElement = createDiv() // read out when a card is asked
   private runEl: HTMLElement = createDiv()
   private strip!: RunningStrip // what this chat started, in runEl (G7)
   private queueEl: HTMLElement = createDiv()
@@ -266,6 +274,8 @@ export class Conversation implements ConversationApi {
   private readonly entries = new Map<string, Entry>()
   private readonly tools = new Map<string, ToolRow>()
   private readonly cards = new Map<string, AgentCard>()
+  private codes: CodeBlocks | undefined // the buttons of the code blocks, from the first one drawn
+  private readonly drawn = new WeakMap<Node, string>() // the block each node of the agent's text was drawn from
 
   // Opening a changed file from a diff or a permission card.
   private readonly opener: Opener = {
@@ -323,6 +333,7 @@ export class Conversation implements ConversationApi {
       lastActivity: this.lastActivity,
       ...(this.parent === undefined ? {} : { parent: this.parent }),
       ...(this.broke ? { failed: true } : {}),
+      ...(this.askedAt.size === 0 ? {} : { waitingSince: this.askedAt.values().next().value }),
     }
   }
 
@@ -400,17 +411,31 @@ export class Conversation implements ConversationApi {
     if (this.closed) return Promise.resolve(undefined)
     const id = `confirm-${++this.seq}`
     return new Promise(resolve => {
+      let done: (said?: string) => void = () => undefined
       let answered = false
-      const answer = (yes: boolean | undefined): void => {
+      const answer = (yes: boolean | undefined, said?: string): void => {
         if (answered) return
         answered = true
-        this.waiting.delete(id)
-        this.report()
+        done(said)
         resolve(yes)
       }
-      const card = confirmCard(this.turnBox(), o, answer)
-      this.wait(id, card, () => answer(undefined))
+      done = this.wait(id, confirmCard(this.needEl, o, answer), () => answer(undefined))
     })
+  }
+
+  // The lean-gate requests this chat's agent filed, on cards above the input until answered (G11). True when the chat now needs you
+  // for nothing but them, so they are not counted twice.
+  showRequests(all: readonly RequestItem[], desk: RequestDesk, trouble?: Trouble): boolean {
+    if (this.closed) return false
+    this.requestCards ??= new RequestCards({
+      slot: this.needEl,
+      session: () => this.sessionId,
+      folder: () => this.cwd,
+      wait: (id, card, cancelled) => this.wait(id, card, cancelled),
+      note: (text, bad) => this.note(text, bad),
+    })
+    this.requestCards.show(all, desk, trouble)
+    return this.waiting.size > 0 && Array.from(this.waiting.keys()).every(id => id.startsWith('request:'))
   }
 
   lastAnswer(): string {
@@ -460,6 +485,8 @@ export class Conversation implements ConversationApi {
     this.off?.()
     this.offLimits()
     this.closeCards('Closed.')
+    this.codes?.dispose()
+    this.requestCards?.dispose()
     this.chat?.close()
     this.chat = undefined
     this.strip.dispose()
@@ -475,8 +502,10 @@ export class Conversation implements ConversationApi {
   // ---- What the pane is told about this chat
 
   private state(): ChatState {
-    if (this.closed || this.stopped) return 'ended'
+    if (this.closed) return 'ended'
+    // A card can wait in a chat whose agent stopped (a request, G11): it still needs the owner.
     if (this.waiting.size > 0) return 'needs-you'
+    if (this.stopped) return 'ended'
     const used = this.turns.length > 0 || this.resumed
     if (this.busy || this.sending || (this.starting && (used || this.resuming))) return 'working'
     return used ? 'idle' : 'new'
@@ -484,7 +513,7 @@ export class Conversation implements ConversationApi {
 
   private report(): void {
     const i = this.info()
-    const now = JSON.stringify([i.state, i.title, i.sessionId, i.agentId, i.pool, i.cwd, i.parent])
+    const now = JSON.stringify([i.state, i.title, i.sessionId, i.agentId, i.pool, i.cwd, i.parent, i.waitingSince])
     if (now === this.told) return
     this.told = now
     for (const listener of [...this.infoListeners]) listener(i)
@@ -492,37 +521,38 @@ export class Conversation implements ConversationApi {
 
   // ---- Cards that wait for the owner
 
-  private wait(id: string, card: Card, cancelled: () => void = () => undefined): () => void {
-    const done = (): void => {
+  // The card is pinned above the input, oldest on top, until it is answered; a line stays in the conversation where it was asked. The
+  // returned function is for an answered card: the card goes, and the line says what became of it. Nothing here takes the focus.
+  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string) => void {
+    if (card.el.parentElement !== this.needEl) this.needEl.appendChild(card.el)
+    const asked = card.asked ?? askedWords(card.el.querySelector('.lgc-card-title')?.textContent ?? card.el.getAttribute('aria-label') ?? 'A request')
+    const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
+    let open = true
+    const done = (said = card.el.querySelector('.lgc-card-said')?.textContent ?? ''): void => {
+      if (!open) return
+      open = false
       this.waiting.delete(id)
+      this.askedAt.delete(id)
+      line.setText(keptLine(asked, said))
+      card.el.remove()
+      this.needEl.scrollTop = 0 // the oldest that is left, from its top
+      this.countEl.setText(countWords(this.waiting.size))
       this.report()
-      // The answered card folds up: the next open one comes into view, else the conversation goes on at its end.
-      const next = this.list.querySelector<HTMLElement>('.lgc-card:not(.is-closed)')
-      if (next === null) this.pin(true)
-      else {
-        this.stick = true
-        this.reveal(next)
-      }
+      this.pin()
     }
     this.waiting.set(id, said => {
       card.close(said)
-      done()
+      done(said)
       cancelled()
     })
+    this.askedAt.set(id, Date.now())
+    this.countEl.setText(countWords(this.waiting.size))
+    this.newsEl.setText(`Waiting for you: ${asked}`)
     this.lastActivity = Date.now()
     this.report()
-    this.reveal(card.el)
+    // The dock takes room from the conversation: its last lines stay in sight.
+    this.pin()
     return done
-  }
-
-  // A card is in view when the owner follows the conversation: shown from its top (the list stops at its end by itself), so the first
-  // question of a tall one is not scrolled past.
-  private reveal(el: HTMLElement): void {
-    this.el.win.requestAnimationFrame(() => {
-      if (!this.stick) return
-      this.list.scrollTop += el.getBoundingClientRect().top - this.list.getBoundingClientRect().top
-      this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48
-    })
   }
 
   private closeCards(said: string): void {
@@ -544,10 +574,12 @@ export class Conversation implements ConversationApi {
     this.showEmpty()
     // Above the input, in this order: what waits for the owner, what runs, what is queued. Each slot is hidden while it is empty.
     const dock = root.createDiv({ cls: 'lgc-dock' })
+    this.countEl = dock.createDiv({ cls: 'lgc-dock-count' })
     this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
     this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
     this.strip = new RunningStrip(this.runEl, this.host.running, this.key)
     this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
+    this.newsEl = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })
     this.buildComposer(root)
     this.wireDrops(root)
   }
@@ -1285,19 +1317,35 @@ export class Conversation implements ConversationApi {
   // Blocks that are finished are parsed and drawn once; only the block still growing is parsed and drawn again.
   private paint(en: Entry): void {
     if (this.closed) return
-    for (const n of en.tail) n.remove()
     const cut = finishedUpTo(en.raw, en.upTo)
-    if (cut > en.upTo) {
-      const done = createDiv()
-      this.drawBlocks(done, parseMd(en.raw.slice(en.upTo, cut)))
-      en.el.append(...Array.from(done.childNodes))
-      en.upTo = cut
-    }
-    const tail = createDiv()
-    this.drawBlocks(tail, parseMd(en.raw.slice(en.upTo)))
-    en.tail = Array.from(tail.childNodes)
-    en.el.append(...en.tail)
+    const done = cut > en.upTo ? parseMd(en.raw.slice(en.upTo, cut)) : []
+    const nodes = this.redraw(en.el, en.tail, [...done, ...parseMd(en.raw.slice(cut))])
+    en.upTo = cut
+    en.tail = nodes.slice(done.length)
     this.pin()
+  }
+
+  // The blocks in place of the nodes of the last paint. A node that still says the same stays, so a button in it keeps the focus.
+  private redraw(parent: HTMLElement, old: ChildNode[], blocks: MdBlock[]): ChildNode[] {
+    let kept = 0
+    while (this.keeps(old.at(kept), blocks.at(kept))) kept++
+    for (const n of old.slice(kept)) n.remove()
+    const rest = createDiv()
+    this.drawBlocks(rest, blocks.slice(kept))
+    const added = Array.from(rest.childNodes)
+    parent.append(...added)
+    return [...old.slice(0, kept), ...added]
+  }
+
+  private keeps(node: ChildNode | undefined, b: MdBlock | undefined): boolean {
+    if (node === undefined || b === undefined) return false
+    const was = JSON.stringify(b)
+    if (this.drawn.get(node) === was) return true
+    // A code block or a quote that grew is changed in place.
+    if (b.t === 'quote' && node.nodeName === 'BLOCKQUOTE') this.redraw(node as HTMLElement, Array.from(node.childNodes), b.c)
+    else if (b.t !== 'code' || this.codes?.update(node, b) !== true) return false
+    this.drawn.set(node, was)
+    return true
   }
 
   // The tree of parseMd, drawn with elements and text nodes only.
@@ -1310,12 +1358,10 @@ export class Conversation implements ConversationApi {
         case 'h':
           this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? 'h6'), b.c)
           break
-        case 'code': {
-          const pre = parent.createEl('pre', { cls: 'lgc-md-code' })
-          if (b.lang !== '') pre.createDiv({ cls: 'lgc-md-lang', text: b.lang })
-          pre.createEl('code', { text: b.s })
+        case 'code':
+          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd)
+          this.codes.draw(parent, b)
           break
-        }
         case 'list': {
           const list = parent.createEl(b.ordered ? 'ol' : 'ul')
           for (const item of b.items) this.drawInline(list.createEl('li'), item)
@@ -1333,6 +1379,7 @@ export class Conversation implements ConversationApi {
           parent.createEl('hr')
           break
       }
+      if (parent.lastChild !== null) this.drawn.set(parent.lastChild, JSON.stringify(b))
     }
   }
 
@@ -1466,10 +1513,10 @@ export class Conversation implements ConversationApi {
   private askPermission(e: Ev<'ask'>): void {
     const chat = this.chat
     if (chat === undefined) return
-    let done = (): void => undefined
+    let done: (said?: string) => void = () => undefined
     const draw = { markdown: (into: HTMLElement, text: string) => this.drawBlocks(into, parseMd(text)), opener: this.opener }
-    const card = askCard(this.turnBox(), e, draw, optionId => {
-      done()
+    const card = askCard(this.needEl, e, draw, (optionId, said) => {
+      done(said)
       chat.answer(e.id, optionId)
       this.input.focus()
     })
@@ -1480,9 +1527,9 @@ export class Conversation implements ConversationApi {
   private askQuestion(e: Ev<'question'>): void {
     const chat = this.chat
     if (chat === undefined) return
-    let done = (): void => undefined
-    const card = questionCard(this.turnBox(), e, `lgc-${this.key}-${e.id}`, answers => {
-      done()
+    let done: (said?: string) => void = () => undefined
+    const card = questionCard(this.needEl, e, `lgc-${this.key}-${e.id}`, (answers, said) => {
+      done(said)
       chat.answerQuestion(e.id, answers)
       this.input.focus()
     })
