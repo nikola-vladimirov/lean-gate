@@ -3,17 +3,24 @@
 // `claude plugin test .` may not, so they run under plain node (`npm test` in obsidian/, through io-check.mjs). Not a *.test.ts.
 /* eslint-disable security/detect-non-literal-fs-filename -- only the scratch folders made here */
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { App } from 'obsidian'
 
 import type { BrowserTools, PageState } from './browser'
-import type { ConfirmSpec, McpServerSpec, SideSessions } from './chat-types'
+import { PRESETS, envFor } from './agents'
+import { createEngine } from './chat'
+import type { ChatEvent, ConfirmSpec, McpServerSpec, SideSessions } from './chat-types'
+import { programOf, type Shell } from './code-block'
+import { onPath } from './lean'
+import { PLACE } from './place'
+import { isFile } from './run'
 import { SiteList } from './sites'
-import { createTerminalTools, lastLines, plain, screenText, shellLaunch, type TerminalTools } from './terminal'
+import { blockLaunch, createTerminalTools, lastLines, plain, screenText, shellLaunch, type TerminalTools } from './terminal'
 import { createToolServer } from './tools-server'
 
 // terminal.ts runs in Obsidian's window; here only its timers and the quit event are needed.
@@ -336,4 +343,116 @@ test('terminal: without the Terminal plugin a run stays in the background, is re
     }
   }
   await until(async () => (await read(long.id)).info.state === 'done' && !alive(child))
+})
+
+// ---- The Play button of a code block (G13): the launch is run for real, as a tab would run it, with a file, a ticket and no key.
+
+const programs = (shell: Shell): string | undefined => programOf(shell, { platform: process.platform, env: process.env, home: homedir(), isFile })
+
+function runAsBlock(shell: Shell, command: string, cwd: string, skip: (why: string) => void) {
+  const program = programs(shell)
+  if (program === undefined) {
+    skip(`${shell} is not on this PC`)
+    return undefined
+  }
+  const ticket = join(cwd, `${shell}-${Math.random().toString(36).slice(2)}.ticket`)
+  const file = `${ticket}.block.${shell === 'cmd' || shell === 'batch' ? 'cmd' : shell === 'powershell' ? 'ps1' : 'sh'}`
+  writeFileSync(ticket, '')
+  writeFileSync(file, shell === 'cmd' || shell === 'batch' ? `${command.replace(/\n/g, '\r\n')}\r\n` : `${command}\n`)
+  const launch = blockLaunch(process.platform, { shell, program, command, file, ticket })
+  const once = (): { status: number | null; out: string } => {
+    const r = spawnSync(launch.executable, launch.args, { cwd, encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: 'marker-not-a-key' } }) // security-ok: a made-up marker
+    return { status: r.status, out: `${r.stdout}${r.stderr}` }
+  }
+  return { launch, file, ticket, once }
+}
+
+test('blocks: each shell gets the block whole, in order, in the folder, with no key variables, once', async t => {
+  if (process.platform !== 'win32') return void t.skip('the other shells are hosted by PowerShell on Windows only')
+  const dir = mkdtempSync(join(tmpdir(), 'lean-gate-block-test-'))
+  const skip = (why: string): void => void t.diagnostic(`SKIP ${why}`)
+
+  const bash = runAsBlock('bash', `echo "a\\b" 'c  d'\nbasename "$PWD"\ncat <<'EOF'\n  $x \`y\` kept\nEOF\necho \u0416\u0435\nfor f in 1 2; do\n  echo "loop $f"\ndone\necho "key=[$ANTHROPIC_API_KEY]"\nexit 5`, dir, skip)
+  if (bash !== undefined) {
+    const r = bash.once()
+    assert.equal(r.status, 5, r.out)
+    for (const part of [/^a\\b c {2}d$/m, /^lean-gate-block-test-/m, /^ {2}\$x `y` kept$/m, /^\u0416\u0435$/m, /^loop 2$/m, /^key=\[\]$/m, /\(bash\)> echo/]) assert.match(r.out.replace(/\r/g, ''), part)
+    assert.equal(existsSync(bash.file), false)
+    assert.equal(existsSync(bash.ticket), false)
+    assert.match(bash.once().out, /not run again/)
+  }
+
+  const ps = runAsBlock('powershell', `Write-Output 'c\\d' "e \u0416"\n$v = @'\n  kept "as is"\n'@\n$v\nWrite-Output "key=[$env:ANTHROPIC_API_KEY]"\ncmd /c exit 3`, dir, skip)
+  if (ps !== undefined) {
+    const r = ps.once()
+    assert.equal(r.status, 3, r.out)
+    for (const part of [/^c\\d$/m, /^e \u0416$/m, /^ {2}kept "as is"$/m, /^key=\[\]$/m]) assert.match(r.out.replace(/\r/g, ''), part)
+    assert.equal(existsSync(ps.file), false)
+  }
+  // bash's && is not PowerShell 5.1's: nothing of the block runs
+  const wrong = runAsBlock('powershell', 'New-Item ran.txt\necho a && echo b', dir, skip)
+  if (wrong !== undefined) {
+    assert.equal(wrong.once().status, 1)
+    assert.equal(existsSync(join(dir, 'ran.txt')), false)
+  }
+
+  // a cmd block is typed lines: a .cmd called in the middle (npm is one) does not end it, and %i and non-ASCII work
+  writeFileSync(join(dir, 'fake.cmd'), '@echo off\r\necho from fake\r\n')
+  const cmd = runAsBlock('cmd', `set N=\u0416\u0435\n.\\fake.cmd\necho after %N% %N:~0,1%\nfor %i in (x y) do @echo loop %i`, dir, skip)
+  if (cmd !== undefined) {
+    const r = cmd.once()
+    assert.equal(r.status, 0, r.out)
+    for (const part of [/^from fake$/m, /^after \u0416\u0435 \u0416$/m, /^loop y$/m]) assert.match(r.out.replace(/\r/g, ''), part)
+    assert.equal(existsSync(cmd.file), false)
+  }
+  const bat = runAsBlock('batch', `@echo off\nfor %%i in (a b) do echo batch %%i\nexit /b 4`, dir, skip)
+  if (bat !== undefined) {
+    const r = bat.once()
+    assert.equal(r.status, 4, r.out)
+    assert.match(r.out.replace(/\r/g, ''), /^batch b$/m)
+  }
+
+  // the Terminal plugin takes a command line of 8,191 characters at most, without a line break, however long the block is
+  const long = runAsBlock('bash', `${'true\n'.repeat(5000)}echo end of ${'x'.repeat(2000)}`, dir, skip)
+  if (long !== undefined) {
+    const line = [long.launch.executable, ...long.launch.args].join(' ')
+    assert.ok(line.length < 8191, `${line.length}`)
+    assert.ok(!/[\r\n]/.test(line))
+    assert.match(long.once().out, /^end of x+/m)
+  }
+})
+
+// ---- What a chat is told about where it runs (G12)
+
+test('place: the server says it, names only tools it has, and a real agent receives it', { timeout: 300_000 }, async t => {
+  const s = setup()
+  const spec = await s.register('a')
+  const post = async (method: string, params?: unknown) => answerOf(await send(spec.url, rpc(method, params), spec.headers))
+  const told = (await post('initialize', { protocolVersion: '2025-06-18' })).result?.instructions
+  assert.equal(told, PLACE)
+  const tools = new Set(((await post('tools/list')).result?.tools as { name: string }[]).map(x => x.name))
+  const named = [...PLACE.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map(m => m[0])
+  assert.ok(named.length > 10)
+  assert.deepEqual(named.filter(n => !tools.has(n)), [])
+
+  const agent = PRESETS.find(a => a.id === 'claude-code')
+  const exe = onPath(process.platform === 'win32' ? 'claude.exe' : 'claude', process.env, process.platform, isFile) ?? [join(homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')].find(isFile)
+  if (agent === undefined || onPath(agent.command, process.env, process.platform, isFile) === undefined || exe === undefined) {
+    await s.server.stop()
+    return void t.skip('claude-code is not installed')
+  }
+  const engine = createEngine()
+  try {
+    const chat = await engine.start({ agent, pool: 'account', env: envFor(process.env, agent, 'account', undefined, exe), cwd: s.chat, mcp: [spec] })
+    const seen: ChatEvent[] = []
+    chat.on(e => seen.push(e))
+    await chat.send('Without calling any tool: quote the first sentence of the instructions you were given for the MCP server named "obsidian", exactly. If you were given none, answer NONE.')
+    if (seen.some(e => e.kind === 'limit-hit')) return void t.skip('the account has no room right now')
+    const said = seen.map(e => (e.kind === 'text' && e.role === 'agent' ? e.text : '')).join('')
+    t.diagnostic(`claude-code says it was told: ${said}`)
+    assert.match(said, /inside the Obsidian app/, said)
+  } finally {
+    engine.stopAll()
+    await s.server.stop()
+  }
 })
