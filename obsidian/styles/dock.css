@@ -25,10 +25,15 @@
   overflow-y: auto;
 }
 
-/* What waits for an answer keeps its room longest: what runs and what is queued give way first. */
+/* What waits for an answer keeps its room longest: what runs and what is queued give way first, all the way to one line. */
 .lgc-dock-need {
   flex: 0 1 auto;
   min-height: 0;
+}
+
+.lgc-dock-run,
+.lgc-dock-queue {
+  flex-shrink: 1000;
 }
 
 .lgc-dock > :empty {
