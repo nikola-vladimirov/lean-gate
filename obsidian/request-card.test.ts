@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { answered, newRequest, type Status } from '../core/request'
 import { requestItems, type RequestItem } from './home-model'
-import { ARM_MS, answerMessage, flowLine, notSent, otherFolder, requestDesk, requestsOf, resultWords, settled, shownLine, shownText, stand, tailOf, type RequestPlugin } from './request-card'
+import { answerMessage, flowLine, notSent, otherFolder, requestDesk, requestsOf, resultWords, shownLine, shownText, tailOf, type RequestPlugin } from './request-card'
 
 const HASH = 'a'.repeat(64)
 const ID = '2026-12-24-101500-push'
@@ -87,17 +87,6 @@ test('5.1 requests: the line kept in the chat says how it ended, and never calls
   expect(resultWords(ok, false)).toBe('It is marked approved, and was not answered from this window.')
   expect(flowLine(item({ title: 't'.repeat(200) }), 'Declined.')).toBe(`Request "${'t'.repeat(77)}...". Declined.`)
   expect(notSent('the API cap is reached.')).toBe('Not sent to this chat: the API cap is reached. lean-gate still takes the answer to the agent.')
-})
-
-test('5.1 requests: a button goes live only once its card has stood still on screen; hidden or moved starts over', () => {
-  const box = { x: 0, y: 300, width: 200, height: 40 }
-  const seen = stand({ at: '', since: 0 }, box, 1000)
-  expect(settled(seen, 1000 + ARM_MS - 1)).toBe(false)
-  expect(settled(stand(seen, box, 1500), 1000 + ARM_MS)).toBe(true)
-  expect(settled(stand(seen, { ...box, y: 260 }, 1900), 1000 + ARM_MS)).toBe(false)
-  const hidden = stand(seen, { x: 0, y: 0, width: 0, height: 0 }, 1500)
-  expect(settled(hidden, 1000 + 10 * ARM_MS)).toBe(false)
-  expect(settled(stand(hidden, box, 3000), 3000 + ARM_MS)).toBe(true)
 })
 
 test('5.1 requests: the card says when the folder is not the chat\'s own', () => {

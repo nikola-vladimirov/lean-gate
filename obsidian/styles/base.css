@@ -27,6 +27,13 @@
   margin-top: 6px;
 }
 
+/* A button that answers waits until its row has stood still (arm.ts). */
+.lean-gate-actions button.lean-gate-arming,
+.lg-actions button.lean-gate-arming {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .lean-gate-why {
   width: 100%;
   margin: 4px 0;

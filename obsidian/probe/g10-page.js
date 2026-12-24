@@ -34,8 +34,8 @@
     return confirmIn.call(this, key, spec)
   }
 
-  // How much of the element the window and its scroll boxes let through (percent), and whether its main button can be hit.
-  // A pinned card ignores the pointer for its first half second (styles/dock.css), so its first frame counts as not hit.
+  // How much of the element the window and its scroll boxes let through (percent), and whether its main button is what is there.
+  // (A card's buttons answer only once they stood still, arm.ts.)
   const seen = el => {
     let { top, bottom } = el.getBoundingClientRect()
     const height = bottom - top
@@ -96,6 +96,8 @@
   g.view = () => app.workspace.getLeavesOfType('lean-gate-chat')[0].view
   g.conv = () => g.view().chats.currentItem().conv
   g.watch = () => {
+    // The cards are answered by the recorder's scripted clicks, which the guard refuses (arm.ts): off for the measure.
+    g.conv().disarm()
     const proto = Object.getPrototypeOf(g.conv())
     const handle = proto.handle
     proto.handle = function (e) {
