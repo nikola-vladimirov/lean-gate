@@ -3,17 +3,16 @@
 import { Notice } from 'obsidian'
 import type { Limit } from './chat-types'
 import { asOf, until } from './chat-view-parts'
-import { ago, approveArgs, commandLine, declineArgs, type RequestItem } from './home-model'
+import { ago, commandLine, type RequestItem } from './home-model'
 import type { HomeView, Part } from './home'
 import { actions, button, chip, item, link, list, muted, section } from './home-ui'
 import { jobRow } from './home-work'
 import type { Project } from '../core/projectsmd'
+import { shownLine, shownText } from './request-card'
 import { shown } from './run'
 import { projectsOf } from './settings-io'
 import { samePath } from './settings-model'
 
-// A command the owner approved may take long (a push, a zip); the command's own limits are inside it.
-const RUN_MS = 30 * 60_000
 // An answered request stays on show this long; older ones are under Answered.
 const FRESH_MS = 60 * 60_000
 const OLDER = 20
@@ -54,34 +53,41 @@ async function requests(into: HTMLElement, view: HomeView): Promise<void> {
 
 function card(li: HTMLElement, r: RequestItem, view: HomeView, project: string, now: number): void {
   const head = li.createDiv({ cls: 'lg-head' })
-  head.createSpan({ cls: 'lg-strong', text: r.title })
+  head.createSpan({ cls: 'lg-strong', text: shownLine(r.title) })
   const [word, kind] = WORDS[r.status]
   if (r.status !== 'waiting') chip(head, word, kind)
-  if (r.why !== '') li.createDiv({ cls: 'lg-why', text: r.why })
-  if (r.run.length > 0) li.createEl('pre', { cls: 'lg-code', text: commandLine(r.run), attr: { tabindex: 0, 'data-key': `cmd:${r.id}`, 'aria-label': 'The command this runs' } })
+  if (r.why !== '') li.createDiv({ cls: 'lg-why', text: shownText(r.why) })
+  if (r.run.length > 0) li.createEl('pre', { cls: 'lg-code', text: shownLine(commandLine(r.run)), attr: { tabindex: 0, 'data-key': `cmd:${r.id}`, 'aria-label': 'The command this runs' } })
   else if (r.status === 'waiting') muted(li, 'No command: approving only says yes.')
-  const meta = muted(li, `${project === '' ? 'the vault' : project}, asked ${ago(r.asked, now)}`)
-  meta.title = r.from
+  const meta = muted(li, `${project === '' ? 'the vault' : shownLine(project)}, asked ${ago(r.asked, now)}`)
+  meta.title = shownLine(r.from)
   if (r.status === 'waiting') decide(li, r, view)
   else if (r.status !== 'running') {
     muted(li, `Answered ${ago(r.answered, now)}${r.exit === undefined || r.exit === 0 ? '' : `, the command ended with exit ${r.exit}`}.`)
-    if (r.answer.trim() !== '') li.createEl('pre', { cls: 'lg-code', text: r.answer.trim(), attr: { tabindex: 0, 'data-key': `answer:${r.id}`, 'aria-label': 'The answer' } })
+    if (r.answer.trim() !== '') li.createEl('pre', { cls: 'lg-code', text: shownText(r.answer.trim()), attr: { tabindex: 0, 'data-key': `answer:${r.id}`, 'aria-label': 'The answer' } })
   }
 }
 
 function decide(li: HTMLElement, r: RequestItem, view: HomeView): void {
   const { plugin, state } = view
+  const about = shownLine(r.title) // also the button's tooltip
+  // Only a real click or key of the owner answers: a click a script makes reaches no button of this request.
+  li.addEventListener(
+    'click',
+    e => {
+      if (!e.isTrusted) e.stopPropagation()
+    },
+    true,
+  )
   const row = actions(li)
   button(
     row,
     'Approve',
     async () => {
-      await plugin.once(`request:${r.id}`, 'This request', async () => {
-        const answer = await plugin.cli(approveArgs(r), '', RUN_MS)
-        new Notice(shown(answer), 12000)
-      })
+      const outcome = await plugin.chatHost.requestDesk.answer(r, { yes: true })
+      if (outcome !== undefined) new Notice(shown(outcome.result), 12000)
     },
-    { key: `approve:${r.id}`, primary: true, about: r.title },
+    { key: `approve:${r.id}`, primary: true, about },
   )
   button(
     row,
@@ -91,7 +97,7 @@ function decide(li: HTMLElement, r: RequestItem, view: HomeView): void {
       state.focus = state.declining === '' ? '' : `why:${r.id}`
       view.refresh('requests', 0)
     },
-    { key: `decline:${r.id}`, about: r.title },
+    { key: `decline:${r.id}`, about },
   )
   if (state.declining !== r.id) return
   const form = li.createDiv({ cls: 'lg-form' })
@@ -104,13 +110,12 @@ function decide(li: HTMLElement, r: RequestItem, view: HomeView): void {
     yes,
     'Decline it',
     async () => {
-      await plugin.once(`request:${r.id}`, 'This request', async () => {
-        const answer = await plugin.cli(declineArgs(r.id, why.value), '')
-        new Notice(answer.ok ? `Declined: ${r.title}` : shown(answer), 8000)
-        if (answer.ok) state.declining = ''
-      })
+      const outcome = await plugin.chatHost.requestDesk.answer(r, { yes: false, why: why.value })
+      if (outcome === undefined) return
+      new Notice(outcome.result.ok ? `Declined: ${shownLine(r.title)}` : shown(outcome.result), 8000)
+      if (outcome.result.ok) state.declining = ''
     },
-    { key: `declined:${r.id}`, primary: true, about: r.title },
+    { key: `declined:${r.id}`, primary: true, about },
   )
   button(
     yes,
@@ -120,7 +125,7 @@ function decide(li: HTMLElement, r: RequestItem, view: HomeView): void {
       state.focus = `decline:${r.id}`
       view.refresh('requests', 0)
     },
-    { key: `cancel:${r.id}`, about: r.title },
+    { key: `cancel:${r.id}`, about },
   )
 }
 
