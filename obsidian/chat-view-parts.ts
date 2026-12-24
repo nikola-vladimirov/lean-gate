@@ -87,6 +87,8 @@ export function stopWords(stop: string): string {
       return 'Stopped: the agent reached its limit of steps for one turn.'
     case 'refusal':
       return 'The agent declined to continue.'
+    case 'unknown':
+      return 'The agent did not say how the turn ended.'
     default:
       return `The turn ended: ${stop}.`
   }

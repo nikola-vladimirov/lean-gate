@@ -526,9 +526,9 @@ test('S1: a turn gets its price from the running total, and its tokens, in one c
   turnStart(s)
   mapUpdate(s, cost(0.03))
   expect(turnDone(s, { stopReason: 'max_tokens' })).toEqual([{ kind: 'cost', turnUsd: 0.0177, sessionUsd: 0.03 }, { kind: 'done', stop: 'max_tokens' }])
-  // A turn that reports nothing is only done.
+  // A turn that reports nothing is only done, and not taken for one that ended well: the queue is held after it.
   turnStart(s)
-  expect(turnDone(s, {})).toEqual([{ kind: 'done', stop: 'end_turn' }])
+  expect(turnDone(s, {})).toEqual([{ kind: 'done', stop: 'unknown' }])
   expect(turnDone(s, { stopReason: 'cancelled' })).toEqual([{ kind: 'done', stop: 'cancelled' }])
 })
 

@@ -452,6 +452,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   } else if (msg.method === 'session/prompt') {
     calls(msg.method, msg.params)
     if (text.includes('boom')) return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (text.includes('no reason')) return send({ id: msg.id, result: {} })
     if (text.includes('limit') && !existsSync('limit-was-hit')) {
       writeFileSync('limit-was-hit', '')
       return send({ id: msg.id, error: { code: -32603, message: 'usage limit reached' } })
@@ -599,6 +600,17 @@ test('queue: after Stop or a failed turn nothing goes until Send queue is presse
   await until('the failure', () => q.held() === 'Held. The turn failed.')
   await pause(200)
   assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'now', 'boom'], ['three']])
+})
+
+test('queue: a turn that ends without saying how holds the queue', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('no reason')
+  q.enter('three')
+  q.release('1')
+  await until('the hold', () => q.held() === 'Held. The agent did not say how the turn ended.')
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'no reason'], ['three']])
 })
 
 test('queue: a message refused for the account limit goes back to the front, and Continue sends it first', async t => {

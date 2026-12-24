@@ -556,7 +556,7 @@ export function turnDone(s: MapState, response: unknown): ChatEvent[] {
   s.turn = false
   s.open = ''
   const r = rec(response)
-  return [...costEvent(s, tokensOf(r.usage)), { kind: 'done', stop: str(r.stopReason) ?? 'end_turn' }]
+  return [...costEvent(s, tokensOf(r.usage)), { kind: 'done', stop: str(r.stopReason) ?? 'unknown' }]
 }
 
 // The turn failed: a stop the owner asked for is a normal end, a refused account is `limit-hit`, anything else is `error`.
