@@ -785,6 +785,24 @@ test('owner-only review: the gate gives the rule the session folder, so a cd in 
   expect((await $.tool.call(BASH('cp a careful.md'))).deny).toBeUndefined()
 })
 
+test('owner-only 2026-12-24: the hook passes a python read of the settings and stops the write; a module beside the script ends the proof', async ($, on) => {
+  const w = world(on, blockOnly('owner-only'))
+  w.cwd = 'E:/ws/proj'
+  const call = async (command: string) => (await $.tool.call(BASH(command))).deny
+  const read = `cd "/e/ws"; python -c "import json; print(json.load(open('.obsidian/plugins/lean-gate/data.json')))"; ls`
+  expect(await call(read)).toBeUndefined()
+  expect(await call(read.replace("data.json')", "data.json', 'w')"))).toContain('lean-gate plugin in Obsidian')
+  // A package named json in a folder the command may run in would be run at the import; -I keeps the folder off python's path.
+  for (const folder of ['E:/ws/proj', 'E:/ws']) {
+    w.dirs[folder] = ['json']
+    w.dirs[`${folder}/json`] = ['__init__.py']
+    expect(await call(read)).toContain("owner's choice")
+    expect(await call(read.replace('python -c', 'python -I -c'))).toBeUndefined()
+    w.dirs[folder] = []
+  }
+  expect(await call(read)).toBeUndefined()
+})
+
 test('the owner global level beats a group file that raised the rule (D62); /clear forgets the source read (I1, I7)', async ($, on) => {
   const w = world(on, config({ mode: 'block', rules: { 'no-typographic-symbols': 'off', 'copy-needs-source': 'block' } }))
   w.files['C:/RULES.md'] = '- symbols [gate: no-typographic-symbols, block]'

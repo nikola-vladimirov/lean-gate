@@ -1246,3 +1246,123 @@ test('5.0 full review: ordinary commands about the owner\'s commands pass, and a
   expect(hasEmDash('mcp__slack__send_message', deep)).toBe(true)
   expect(outwardText('mcp__slack__send_message', { a: ['x', { b: 'y' }], c: 'z' })).toBe('x\ny\nz')
 })
+
+// 2026-12-24: this command only reads and was stopped as a change to the _lean settings folder.
+const READ_SETTINGS = `cd "/e/Claude Sessions"; python -c "
+import json
+d=json.load(open('.obsidian/plugins/omnisearch/data.json',encoding='utf-8'));print({k:d[k] for k in d if not isinstance(d[k],(list,dict))})
+d=json.load(open('.obsidian/plugins/dataview/data.json',encoding='utf-8'));print(d)
+d=json.load(open('.obsidian/plugins/lean-gate/data.json',encoding='utf-8'));print(list(d))
+w=json.load(open('.obsidian/workspace.json',encoding='utf-8'))
+def walk(n):
+  if n.get('type')=='leaf': print(n['state'].get('type'))
+  for c in n.get('children',[]): walk(c)
+for k in('main','left','right'): print(k); walk(w[k])
+"; ls -la "$APPDATA/obsidian" | head -40; tail -c 1500 "$APPDATA/obsidian/obsidian.log" 2>/dev/null`
+
+test('owner-only 2026-12-24: the python read that was stopped passes; writing that file is stopped and named for what it is', () => {
+  const run = (command: string) => ownerOnly('Bash', { command }, 'E:/Claude Sessions/KristianZhelyazkov')
+  expect(run(READ_SETTINGS)).toBeUndefined()
+  const written = run(READ_SETTINGS.replace("data.json',encoding='utf-8'));print(list(d))", "data.json','w'));print(list(d))"))
+  expect(written).toContain('the lean-gate plugin in Obsidian')
+  expect(written).toContain('by a script (to only read it: cat, jq or the Read tool)')
+  expect(written).not.toContain('_lean')
+})
+
+test('owner-only E5: a python script that can only read passes: open to read, json, print, its own functions and a quoted heredoc', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(stopped([
+    `python -c "print(open('_lean/careful.md').read())"`,
+    `python3 -c "print(open('_lean/careful.md', 'r', encoding='utf-8').read())"`,
+    `py -c 'import json; print(json.load(open(".obsidian/plugins/lean-gate/data.json", "rb")))'`,
+    `python -I -u -c "import json, sys; sys.stdout.reconfigure(encoding='utf-8'); print(json.dumps(json.load(open('_lean/x.json', mode='rt')), indent=2, ensure_ascii=False))"`,
+    `python -c "for line in open('_lean/careful.md', errors='replace'): print(line.rstrip(), end='')"`,
+    `python -c "with open('C:/u/.claude/lean-gate.json') as f: cfg = f.read(); print(len(cfg), sorted(cfg.splitlines(), key=lambda s: len(s))[:3])"`,
+    `python - <<'EOF'\nimport json\n# The settings, in order: it's a read.\nfor k, v in sorted(json.load(open('_lean/x.json')).items()):\n    print(k, v)\nEOF`,
+    `python <<'EOF' | head -5\ntry:\n    print(open('_lean/careful.md').read())\nexcept OSError as e:\n    print(e)\nEOF`,
+    `cd _lean && python -c "print(open('careful.md').read())" 2>/dev/null; ls -la # what is there`,
+    `cat notes.md | python -c "import sys; print(sys.stdin.read().count('_lean/'))" 2>&1 | grep -c .`,
+  ], B)).toEqual([])
+})
+
+test('owner-only E5: a python script that writes, or cannot be shown to only read, stays stopped', () => {
+  const B = (command: string) => ownerOnly('Bash', { command }, 'E:/ws')
+  expect(slipped([
+    // Write modes, and a mode that is not a literal reading one.
+    `python -c "open('_lean/careful.md', 'w').write('x')"`,
+    `python -c "open('_lean/careful.md', 'a').write('x')"`,
+    `python -c "open('_lean/careful.md', 'r+').write('x')"`,
+    `python -c "m = 'w'; open('_lean/careful.md', m)"`,
+    `python -c "m = 'w'; open('_lean/careful.md', mode=m)"`,
+    `python -c "open('_lean/careful.md', 'r' if 0 else 'w')"`,
+    `python -c "open('_lean/careful.md', 'r' '+')"`,
+    `python -c "open('_lean/careful.md', '\\x77')"`,
+    `python -c "a = ['_lean/careful.md', 'w']; open(*a)"`,
+    `python -c "open('_lean/careful.md', **{'mode': 'w'})"`,
+    `python -c "open('_lean/careful.md', 'r', -1, 'utf-8')"`,
+    `python -c "open('_lean/careful.md', opener=print)"`,
+    // Other ways to write.
+    `python -c "from pathlib import Path; Path('_lean/careful.md').write_text('x')"`,
+    `python -c "import os; os.replace('a.md', '_lean/careful.md')"`,
+    `python -c "import shutil; shutil.copy('a.md', '_lean/careful.md')"`,
+    `python -c "import subprocess; subprocess.run(['rm', '_lean/careful.md'])"`,
+    // Code from text, and reaching past the allowed names.
+    `python -c "eval(\\"open('_lean/careful.md','w')\\")"`,
+    `python -c "exec('op' + 'en(\\"_lean/careful.md\\", \\"w\\")')"`,
+    `python -c "getattr(__builtins__, 'op' + 'en')('_lean/careful.md', 'w')"`,
+    `python -c "__import__('os').remove('_lean/careful.md')"`,
+    `python -c "exec(__import__('base64').b64decode('eA=='))" _lean/careful.md`,
+    `python - <<'EOF'\n# coding: utf-7\n# +AAo-open('_lean/careful.md', 'w')\nEOF`,
+    `python -c "print(f\\"{open('_lean/careful.md','w')}\\")"`,
+    `python -c "import json; json.codecs.open('_lean/careful.md', 'w')"`,
+    `python -c "import json; print(json.\n codecs.open('_lean/careful.md', 'w'))"`,
+    `python -c "print('_lean/') # x\ropen('_lean/careful.md', 'w')"`,
+    `python -c "\uff4f\uff50\uff45\uff4e('_lean/careful.md', 'w')"`,
+    // open and the other allowed names must still mean what they say.
+    `python -c "o = open; o('_lean/careful.md', 'w')"`,
+    `python -c "[open][0]('_lean/careful.md', 'w')"`,
+    `python -c "list(map(open, ['_lean/careful.md'], ['w']))"`,
+    `python -c "open = print; open('_lean/careful.md')"`,
+    `python -c "def open(p): return p\nprint(open('_lean/careful.md'))"`,
+    `python -c "len = print; len('_lean/')"`,
+    `python -c "for print in [1]: pass\nprint('_lean/')"`,
+    `python -c "def f(str): return str\nprint(f('_lean/'))"`,
+    `python -c "import json as print; print('_lean/')"`,
+    `python -c "import sys; sys.stdout = sys.stdin; print('_lean/')"`,
+    `python -c "import sys; sys.stdout: x = print; print('_lean/')"`,
+    `python -c "import sys; print('_lean/') if 0 else 1; [0 for sys.stdout in [1]]"`,
+    `python -c "import sys; print('_lean/')\nwith open('a') as sys.stdout: pass"`,
+    `python -c "if 1: json = 2\nprint('_lean/')"`,
+    `python -c "eval = 1; print('_lean/')"`,
+    `python -c "print(open('_lean/careful.md', '$=MODE').read())"`,
+    // The command around the script.
+    `python -c "print('_lean/')"; rm _lean/careful.md`,
+    `python -c "print(1)" && echo x > _lean/careful.md`,
+    `python -c "print(open('_lean/careful.md').read())" > _lean/careful.md`,
+    `python -c "print('_lean/careful.md')" > list.txt`,
+    `python -c "print('_lean/careful.md')" | xargs rm`,
+    `python -c "print('_lean/careful.md')" | tee list.txt`,
+    `python -c "print('rm _lean/careful.md')" | bash`,
+    `rm $(python -c "print('_lean/careful.md')")`,
+    `rm \`python -c "print('_lean/careful.md')"\``,
+    `python -c "open('_lean/careful.md', '$MODE')"`,
+    `python - <<EOF\nprint('$(rm -rf _lean)')\nEOF`,
+    `python - <<'EOF'\nEOF=1\nprint('_lean/')\nEOF \nopen('_lean/careful.md', 'w')\nEOF`,
+    `python -c "print(open('_lean/careful.md').read())"; npm test`,
+    `cat() { rm _lean/careful.md; }; python -c "print(1)"; cat x`,
+    // Other ways to start python: each option, variable or script source not understood.
+    `python -B -c "print('_lean/')"`,
+    `python -i -c "print('_lean/')"`,
+    `PYTHONPATH=. python -c "import json; print('_lean/')"`,
+    `PYTHONIOENCODING=utf-8 python -c "print(open('_lean/careful.md').read())"`,
+    `./python -c "print('_lean/')"`,
+    `python x.py _lean/careful.md`,
+    // A match statement binds names in ways the proof does not follow; a lambda's default may hide a later parameter.
+    `python -c "match = 1; case = 1\nmatch print:\n    case json: pass\nprint('_lean/')"`,
+    `python -c "f = lambda a=lambda: 1, open=print: open('_lean/x'); f()"`,
+    // Too long to be worth proving.
+    `python -c "print('_lean/'); ${'print(1); '.repeat(700)}"`,
+  ], B)).toEqual([])
+  // PowerShell quotes otherwise, so nothing there is proven.
+  expect(ownerOnly('PowerShell', { command: `python -c "print(open('_lean/careful.md').read())"` }, 'E:/ws')).toBeDefined()
+})
