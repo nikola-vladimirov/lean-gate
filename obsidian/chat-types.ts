@@ -1,6 +1,8 @@
 // The owner's ponytail and grill settings with the defaults filled in; core holds the one definition.
 import type { WorkStyle } from '../core/leanfile'
 import type { SavedQueue } from './queue'
+import type { RequestItem } from './home-model'
+import type { RequestDesk, Trouble } from './request-card'
 
 export type Pool = 'account' | 'api'
 
@@ -147,6 +149,7 @@ export interface ChatInfo {
   pool: Pool
   cwd: string
   state: ChatState              // needs-you: an allow, question or confirm card is open
+  waitingSince?: number         // ms: when the oldest card still open was asked
   lastActivity: number          // ms
   parent?: string               // key of the conversation that started this one (a side session)
   queued?: number               // messages that wait in its queue; left out when none
@@ -165,6 +168,7 @@ export interface ConversationApi {
   tell(text: string): Promise<void>                     // from lean-gate, not typed: goes out now when the chat is idle, else as the next turn, ahead of the queue
   askAbout(path: string, selection?: string): Promise<void>
   confirm(o: ConfirmSpec): Promise<boolean | undefined> // a card in the conversation; undefined when it closes without an answer
+  showRequests(all: readonly RequestItem[], desk: RequestDesk, trouble?: Trouble): boolean // the cards of this chat's requests (G11); true: it needs you for them only
   lastAnswer(): string                                  // the agent's last whole message, '' when there is none
   warm(): void                                          // starts the engine early, only when nothing would be asked; the pane calls it when really shown
   show(focus?: boolean): void                           // the pane shows it: scroll to the end, focus the composer unless focus is false

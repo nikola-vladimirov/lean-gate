@@ -114,7 +114,7 @@ test('pane: a code block is text with its language as a label, whatever the lang
   expect(parseMd('~~~\n<div>\n~~~\n<div>')).toEqual([{ t: 'code', lang: '', s: '<div>' }, { t: 'p', c: [{ t: 'text', s: '<div>' }] }])
   // a fence closes only on the same mark, at least as long; an unclosed fence runs to the end
   expect(parseMd('````\n```\nx\n````')).toEqual([{ t: 'code', lang: '', s: '```\nx' }])
-  expect(parseMd('```\nopen')).toEqual([{ t: 'code', lang: '', s: 'open' }])
+  expect(parseMd('```\nopen')).toEqual([{ t: 'code', lang: '', s: 'open', open: true }])
   expect(parseMd('    indented\n    code\n\nafter')).toEqual([{ t: 'code', lang: '', s: 'indented\ncode' }, { t: 'p', c: [{ t: 'text', s: 'after' }] }])
   expect(parseInline('use `<script>` and ``a ` b``')).toEqual([{ t: 'text', s: 'use ' }, { t: 'code', s: '<script>' }, { t: 'text', s: ' and ' }, { t: 'code', s: 'a ` b' }])
 })

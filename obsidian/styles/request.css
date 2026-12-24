@@ -1,0 +1,68 @@
+/* ---- A lean-gate request above the input (G11). The why, the command and the output scroll inside the card, so its buttons stay in
+   sight in a narrow or low pane. */
+
+.lgc-request-words {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lgc-request-why,
+.lgc-request-run,
+.lgc-request-out {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-request-why {
+  max-height: 4.5em;
+  color: var(--text-muted);
+}
+
+.lgc-request-run {
+  max-height: 12em;
+}
+
+.lgc-request-out {
+  max-height: 6em;
+}
+
+.lgc-request-run,
+.lgc-request-out {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-request-folder,
+.lgc-request-warn,
+.lgc-request-status > div {
+  overflow-wrap: anywhere;
+}
+
+.lgc-request-warn {
+  color: var(--text-warning);
+}
+
+.lgc-request-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lgc-request-more:empty,
+.lgc-request-status:empty {
+  display: none;
+}
+
+/* The buttons wait a moment on a card that just appeared or moved. */
+.lgc-request button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}

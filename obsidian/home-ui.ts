@@ -60,10 +60,11 @@ export function commandError(parent: HTMLElement, what: string, r: Result, key: 
   if (r.problem === undefined) section(parent, key, 'What it printed', false).createEl('pre', { cls: 'lg-code', text: shown(r), attr: { tabindex: 0 } })
 }
 
-export async function copy(text: string): Promise<void> {
+// copied: says so instead of the notice, which quotes the text (a chat's text never goes into a notice).
+export async function copy(text: string, copied = (): void => void new Notice(`Copied: ${clip(text, 80)}`)): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
-    new Notice(`Copied: ${clip(text, 80)}`)
+    copied()
   } catch {
     new Notice('Could not copy. Select the text and copy it by hand.')
   }

@@ -1,0 +1,209 @@
+/* ---- The dock between the conversation and the composer (G9): what waits for the owner, what runs, what is queued. It gives up room
+   before the input does, and each slot scrolls inside itself. A slot with nothing in it is not there. ---- */
+
+.lgc-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 65%;
+}
+
+.lgc-dock:not(:has(> :not(:empty))) {
+  display: none;
+}
+
+.lgc-dock-need,
+.lgc-dock-run,
+.lgc-dock-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 10 auto;
+  min-height: 1.9em;
+  overflow-y: auto;
+}
+
+/* What waits for an answer keeps its room longest: what runs and what is queued give way first. */
+.lgc-dock-need {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.lgc-dock > :empty {
+  display: none;
+}
+
+.lgc-dock-count {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+
+/* The last lines of the conversation stay in sight over a full dock. */
+.lgc-chat:has(> .lgc-dock > :not(:empty)) > .lgc-chat-list {
+  min-height: 4.5em;
+}
+
+/* Cards: oldest on top. The first is as tall as the room lets it, whatever waits behind it; the others are kept short. */
+.lgc-dock-need > .lgc-card {
+  flex: none;
+  max-height: 16em;
+  overflow: auto;
+  gap: 4px;
+  padding: 6px 8px;
+  border-left-width: 3px;
+  background: var(--background-primary);
+  animation: lgc-arrive 0.2s ease-out;
+}
+
+.lgc-dock-need > .lgc-card:first-child {
+  max-height: 100%;
+}
+
+/* In a pane too small for the whole card, the card scrolls and its buttons stay at its foot. */
+.lgc-dock-need > .lgc-card .lean-gate-actions {
+  position: sticky;
+  bottom: -6px;
+  margin: 0 0 -6px;
+  padding: 2px 0 6px;
+  background: var(--background-primary);
+}
+
+/* A click already on its way must not answer a card that has just appeared under the pointer (a new card's buttons come up where the
+   older one's were) or has just moved up to be first: the buttons wait a moment. The keyboard is not held up. */
+.lgc-dock-need > .lgc-card .lean-gate-actions button {
+  animation: lgc-arm 0.5s;
+}
+
+.lgc-dock-need > .lgc-card:first-child .lean-gate-actions button {
+  animation-name: lgc-arm-first;
+}
+
+@keyframes lgc-arm {
+  from,
+  to {
+    pointer-events: none;
+  }
+}
+
+/* The same frames under a second name: the change of name is what starts it again. */
+@keyframes lgc-arm-first {
+  from,
+  to {
+    pointer-events: none;
+  }
+}
+
+/* A tall card scrolls in its body; its title and buttons stay where they are. */
+.lgc-card > * {
+  flex: none;
+}
+
+.lgc-card > .lgc-form,
+.lgc-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 2.6em;
+}
+
+.lgc-card-body {
+  gap: 6px;
+  overflow: auto;
+}
+
+.lgc-card-body > * {
+  flex: none;
+}
+
+.lgc-form > .lgc-card-note,
+.lgc-form > .lean-gate-actions {
+  flex: none;
+}
+
+.lgc-card-body:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+/* One scroll in a card: what is inside does not scroll on its own. */
+.lgc-card .lgc-card-what,
+.lgc-card .lgc-card-plan,
+.lgc-card .lgc-chat-detail,
+.lgc-card .lgc-diff-body {
+  max-height: none;
+}
+
+.lgc-card-line {
+  min-height: 1.5em;
+}
+
+/* The line that stays where a card was asked. */
+.lgc-chat-asked {
+  padding-left: 8px;
+  border-left: 2px solid var(--background-modifier-border);
+  user-select: text;
+}
+
+.lgc-chat-asked:empty {
+  display: none;
+}
+
+/* The pane's line for another chat that waits (chat-view.ts). */
+.lgc-elsewhere {
+  display: flex;
+  flex: none;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  padding: 4px 8px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+
+.lg-list > .lgc-elsewhere {
+  margin: 0 8px 8px;
+  width: auto;
+}
+
+.lgc-elsewhere-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.lgc-elsewhere svg {
+  flex: none;
+  width: var(--icon-s);
+  height: var(--icon-s);
+}
+
+.lgc-elsewhere:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+@keyframes lgc-arrive {
+  from {
+    opacity: 0.3;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lgc-dock-need > .lgc-card {
+    animation: none;
+  }
+}

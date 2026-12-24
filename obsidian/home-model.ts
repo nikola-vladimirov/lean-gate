@@ -20,7 +20,7 @@ export function requestItems(files: readonly { name: string; text: string; seen:
     .flatMap(({ name, text, seen }) => {
       const r = parseRequest(text)
       if (r === undefined || name !== `${r.id}.md`) return []
-      return [{ ...r, title: clip(r.title, 300) || r.id, why: clip(r.why, 4000), from: clip(r.from, 500), answer: clip(r.answer, 6000), seen }]
+      return [{ ...r, title: clip(r.title, 300) || r.id, why: clip(r.why, 4000), from: clip(r.from, 4096), answer: clip(r.answer, 6000), seen }]
     })
     .sort((a, b) => Number(answered(a)) - Number(answered(b)) || b.asked.localeCompare(a.asked) || b.id.localeCompare(a.id))
     .slice(0, MAX_REQUESTS)

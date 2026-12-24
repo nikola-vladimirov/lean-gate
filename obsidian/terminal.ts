@@ -5,11 +5,12 @@
 import { execFile, spawn, type ChildProcess } from 'child_process'
 import { randomBytes } from 'crypto'
 import { existsSync } from 'fs'
-import { unlink, writeFile } from 'fs/promises'
+import { stat, unlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, normalize } from 'path'
 import type { App, WorkspaceLeaf } from 'obsidian'
 import { ALWAYS_STRIP, PROVIDER_KEYS } from './agents'
+import type { Shell } from './code-block'
 
 export interface RunInfo { id: string; title: string; command: string; cwd: string; where: 'tab' | 'background'; state: 'running' | 'done' | 'closed'; exit?: number | string; pid?: number }
 export interface TerminalTools {
@@ -31,19 +32,24 @@ const SYSTEM32 = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
 const KEYS = [...new Set([...ALWAYS_STRIP, ...PROVIDER_KEYS])]
 const GONE = 'This tab ran its command already. It is not run again.'
 
+const POWERSHELL = `${SYSTEM32}\\WindowsPowerShell\\v1.0\\powershell.exe`
+// PowerShell ends a single-quoted string at any of these quotes; doubled, each stands for itself.
+const psQuote = (s: string): string => `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`
+
 // The shell's program and arguments: PowerShell on Windows, bash elsewhere. ticket: a file the script must find and removes, so the
-// same tab cannot run its command again.
-export function shellLaunch(platform: string, command: string, o: { ticket?: string; interactive?: boolean } = {}): { executable: string; args: string[] } {
+// same tab cannot run its command again. echo and as: what the PowerShell script shows before it runs, and as which shell.
+export function shellLaunch(platform: string, command: string, o: { ticket?: string; interactive?: boolean; echo?: string; as?: string } = {}): { executable: string; args: string[] } {
   if (platform === 'win32') {
-    // PowerShell ends a single-quoted string at any of these quotes; doubled, each stands for itself.
-    const q = (s: string): string => `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`
+    const q = psQuote
+    const echo = o.echo ?? command
+    const prompt = o.as === undefined ? "'PS ' + (Get-Location).Path + '> '" : `(Get-Location).Path + ' (${o.as})> '`
     const script = [
       ...(o.ticket === undefined ? [] : [`if (-not (Test-Path -LiteralPath ${q(o.ticket)})) { Write-Host '${GONE}'; return }`, `Remove-Item -LiteralPath ${q(o.ticket)} -Force`]),
       `foreach ($name in ${KEYS.map(q).join(', ')}) { Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue }`,
       "$ProgressPreference = 'SilentlyContinue'",
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       // Cut, as Windows takes a command line of 32,767 characters at most and the tab's script is encoded.
-      `Write-Host ('PS ' + (Get-Location).Path + '> ' + ${q(command.length > MAX_ECHO ? `${command.slice(0, MAX_ECHO)} ...` : command)})`,
+      `Write-Host (${prompt} + ${q(echo.length > MAX_ECHO ? `${echo.slice(0, MAX_ECHO)} ...` : echo)})`,
       command,
       '',
       '$ok = $?; if (-not $ok) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }',
@@ -51,7 +57,7 @@ export function shellLaunch(platform: string, command: string, o: { ticket?: str
     // A tab gets the script encoded, so no quoting rule on the way can change it. Without a console PowerShell writes an
     // encoded script's warnings and errors as XML, so a background run gets it as text: one argument, quoted by node.
     const body = o.interactive ? ['-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')] : ['-Command', script]
-    return { executable: `${SYSTEM32}\\WindowsPowerShell\\v1.0\\powershell.exe`, args: ['-NoLogo', '-NoProfile', ...(o.interactive ? [] : ['-NonInteractive']), '-OutputFormat', 'Text', ...body] }
+    return { executable: POWERSHELL, args: ['-NoLogo', '-NoProfile', ...(o.interactive ? [] : ['-NonInteractive']), '-OutputFormat', 'Text', ...body] }
   }
   const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
   const script = [
@@ -61,6 +67,36 @@ export function shellLaunch(platform: string, command: string, o: { ticket?: str
     command,
   ].join('\n')
   return { executable: existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh', args: ['-c', script] }
+}
+
+// A code block the owner runs: the same ticket, no API keys and the command shown first, as for an agent's run. The block is a file, never
+// part of a command line: the Terminal plugin refuses line breaks there and, on Windows, lines over 8,191 characters. On Windows
+// PowerShell hosts the other shells. It reads PowerShell's own block as a script block (a .ps1 file would need the execution policy
+// changed). cmd reads a `cmd` block as typed lines: as a batch file, `%i` fails and a line starting another batch file (npm) ends the run.
+export function blockLaunch(platform: string, o: { shell: Shell; program: string; command: string; file: string; ticket: string }): { executable: string; args: string[] } {
+  const powershell = o.shell === 'powershell' || o.shell === 'pwsh'
+  if (platform !== 'win32' && !powershell) return { ...shellLaunch(platform, o.command, { ticket: o.ticket }), executable: o.program }
+  const file = psQuote(o.file)
+  const program = psQuote(o.program)
+  const remove = `Remove-Item -LiteralPath ${file} -Force -ErrorAction SilentlyContinue`
+  // What cmd reads (the file, in UTF-8) is decoded with the console's code page.
+  const utf8 = o.shell === 'cmd' || o.shell === 'batch' ? ['& "$env:SystemRoot\\System32\\chcp.com" 65001 > $null'] : []
+  const start =
+    o.shell === 'cmd'
+      ? `$lgCode = (Start-Process -FilePath ${program} -ArgumentList '/d' -RedirectStandardInput ${file} -NoNewWindow -Wait -PassThru).ExitCode`
+      : `& ${program} ${o.shell === 'batch' ? '/d /c ' : ''}${file}; $lgCode = $LASTEXITCODE`
+  const script = powershell
+    ? [
+        `$lgSource = [IO.File]::ReadAllText(${file}) + "\`n\`n\`$lgOk = \`$?"`,
+        remove,
+        'try { $lgBlock = [ScriptBlock]::Create($lgSource) } catch { Write-Host $_.Exception.InnerException.Message; exit 1 }',
+        '$lgOk = $true',
+        '. $lgBlock',
+        'if (-not $lgOk) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }',
+      ]
+    : [...utf8, '$lgCode = 1', `try { ${start} } finally { ${remove} }`, 'exit $lgCode']
+  const launch = shellLaunch('win32', script.join('\n'), { ticket: o.ticket, interactive: true, echo: o.command, ...(powershell ? {} : { as: o.shell }) })
+  return { executable: powershell ? o.program : launch.executable, args: launch.args }
 }
 
 // Text without colour codes; a line redrawn with carriage returns keeps what it shows last.
@@ -106,6 +142,68 @@ interface Run {
 const said = (error: unknown): string => (error instanceof Error ? error.message : 'unknown error')
 const sleep = (ms: number): Promise<void> => new Promise(done => window.setTimeout(done, ms))
 
+const hasPlugin = (app: App): boolean => {
+  const a = app as unknown as Internal
+  return a.plugins?.plugins?.terminal !== undefined && VIEW in (a.viewRegistry?.viewByType ?? {})
+}
+
+// A new Terminal tab running this program, brought to the front (a tab never shown never starts its program), once it has started.
+async function openTab(app: App, o: { executable: string; args: string[]; cwd: string; title: string }): Promise<{ leaf: WorkspaceLeaf; emulator: Emulator }> {
+  let leaf: WorkspaceLeaf | undefined
+  try {
+    const profile = {
+      type: 'integrated', name: o.title, executable: o.executable, args: o.args, platforms: { [process.platform]: true },
+      pythonExecutable: process.platform === 'win32' ? '' : 'python3', win32Backend: 'conpty', restoreHistory: false,
+      followTheme: true, successExitCodes: ['0'], terminalOptions: { documentOverride: null, scrollback: 10_000 },
+    }
+    leaf = app.workspace.getLeaf('tab')
+    const view = { cwd: o.cwd, focus: false, profile, profileSourceId: null, serial: null, userTitle: o.title }
+    await leaf.setViewState({ type: VIEW, active: false, state: { [VIEW]: view } })
+    await app.workspace.revealLeaf(leaf)
+    const made = leaf.view as unknown as TerminalView
+    if (leaf.view.getViewType() !== VIEW || !('emulator' in made)) throw new Error('the Terminal plugin changed and its tabs cannot be read')
+    const end = Date.now() + START_MS
+    while (!made.emulator && Date.now() < end) await sleep(200)
+    if (!made.emulator) throw new Error('its program did not start in time')
+    return { leaf, emulator: made.emulator }
+  } catch (error) {
+    leaf?.detach()
+    throw new Error(`The Terminal tab did not start: ${said(error)}.`, { cause: error })
+  }
+}
+
+// What a block's file is written as: batch files and cmd's typed lines need Windows line ends.
+const EXT: Record<Shell, string> = { bash: 'sh', zsh: 'sh', powershell: 'ps1', pwsh: 'ps1', cmd: 'cmd', batch: 'cmd' }
+const asFile = (shell: Shell, command: string): string => (shell === 'cmd' || shell === 'batch' ? `${command.replace(/\n/g, '\r\n')}\r\n` : `${command}\n`)
+
+// The Play button of a code block (G13): the click was the owner's yes, so there is no card, and it runs only in a tab they see. The run
+// is not one of the chat's: read_terminal never gives its output to the agent.
+export async function runBlock(app: App, o: { shell: Shell; program: string; command: string; cwd: string }): Promise<void> {
+  if (!hasPlugin(app)) throw new Error('The Terminal plugin is off, so nothing was run. Turn it on in Settings, Community plugins, or copy the block.')
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: only asked whether it is a folder
+  if ((await stat(o.cwd).catch(() => undefined))?.isDirectory() !== true) throw new Error("The chat's folder is not there, so nothing was run.")
+  const stem = join(tmpdir(), `lean-gate-block-${randomBytes(12).toString('hex')}`)
+  const ticket = `${stem}.ticket`
+  const file = `${stem}.${EXT[o.shell]}`
+  /* eslint-disable security/detect-non-literal-fs-filename -- security-ok: new random names in the temp folder */
+  await writeFile(ticket, '', { flag: 'wx' })
+  await writeFile(file, asFile(o.shell, o.command), { flag: 'wx', mode: 0o600 })
+  const drop = async (): Promise<void> => void (await Promise.all([ticket, file].map(f => unlink(f).catch(() => undefined))))
+  /* eslint-enable security/detect-non-literal-fs-filename */
+  try {
+    const { executable, args } = blockLaunch(process.platform, { ...o, file, ticket })
+    const title = o.command.trim().split('\n')[0]?.replace(/\s+/g, ' ').slice(0, 60) || 'code block'
+    const { emulator } = await openTab(app, { executable: normalize(executable), args, cwd: o.cwd, title })
+    // The script removes both itself; this is for a tab closed before it got there.
+    void Promise.resolve(emulator.pseudoterminal)
+      .then(pty => pty.onExit)
+      .then(drop, drop)
+  } catch (error) {
+    await drop()
+    throw error
+  }
+}
+
 export function createTerminalTools(app: App): TerminalTools {
   const runs = new Map<string, Run>()
   let count = 0
@@ -114,11 +212,6 @@ export function createTerminalTools(app: App): TerminalTools {
   const stopBackground = (): number => {
     window.removeEventListener('beforeunload', quit)
     return [...runs.values()].filter(r => r.child !== undefined && kill(r.child)).length
-  }
-
-  const hasPlugin = (): boolean => {
-    const a = app as unknown as Internal
-    return a.plugins?.plugins?.terminal !== undefined && VIEW in (a.viewRegistry?.viewByType ?? {})
   }
 
   const state = (run: Run): RunInfo => {
@@ -137,25 +230,9 @@ export function createTerminalTools(app: App): TerminalTools {
     await writeFile(ticket, '', { flag: 'wx' })
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- security-ok: the file made above
     const drop = (): Promise<void> => unlink(ticket).catch(() => undefined)
-    let leaf: WorkspaceLeaf | undefined
     try {
       const { executable, args } = shellLaunch(process.platform, run.info.command, { ticket, interactive: true })
-      const profile = {
-        type: 'integrated', name: run.info.title, executable, args, platforms: { [process.platform]: true },
-        pythonExecutable: process.platform === 'win32' ? '' : 'python3', win32Backend: 'conpty', restoreHistory: false,
-        followTheme: true, successExitCodes: ['0'], terminalOptions: { documentOverride: null, scrollback: 10_000 },
-      }
-      leaf = app.workspace.getLeaf('tab')
-      const view = { cwd: run.info.cwd, focus: false, profile, profileSourceId: null, serial: null, userTitle: run.info.title }
-      await leaf.setViewState({ type: VIEW, active: false, state: { [VIEW]: view } })
-      // A tab never shown never starts its program.
-      await app.workspace.revealLeaf(leaf)
-      const made = leaf.view as unknown as TerminalView
-      if (leaf.view.getViewType() !== VIEW || !('emulator' in made)) throw new Error('the Terminal plugin changed and its tabs cannot be read')
-      const end = Date.now() + START_MS
-      while (!made.emulator && Date.now() < end) await sleep(200)
-      const emulator = made.emulator
-      if (!emulator) throw new Error('its program did not start in time')
+      const { leaf, emulator } = await openTab(app, { executable, args, cwd: run.info.cwd, title: run.info.title })
       run.leaf = leaf
       const terminal = emulator.terminal
       let last = ''
@@ -180,9 +257,8 @@ export function createTerminalTools(app: App): TerminalTools {
           },
         )
     } catch (error) {
-      leaf?.detach()
       await drop()
-      throw new Error(`The Terminal tab did not start: ${said(error)}.`, { cause: error })
+      throw error
     }
   }
 
@@ -227,7 +303,7 @@ export function createTerminalTools(app: App): TerminalTools {
       const going = [...runs.values()].filter(r => r.key === key && state(r).state === 'running').length
       if (going >= MAX_RUNNING) throw new Error(`This chat already has ${MAX_RUNNING} runs going. Close a tab or wait for one to end.`)
       const id = `run-${++count}`
-      const run: Run = { key, info: { id, title: o.title, command: o.command, cwd: o.cwd, where: hasPlugin() ? 'tab' : 'background', state: 'running' }, output: () => '' }
+      const run: Run = { key, info: { id, title: o.title, command: o.command, cwd: o.cwd, where: hasPlugin(app) ? 'tab' : 'background', state: 'running' }, output: () => '' }
       if (run.info.where === 'tab') await inTab(run)
       else inBackground(run)
       runs.set(id, run)
