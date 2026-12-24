@@ -446,6 +446,7 @@ export class ChatView extends ItemView {
     this.watcher = new (this.contentEl.win as typeof window).ResizeObserver(() => {
       this.keepClear()
       this.lookedAt()
+      this.chats.currentItem()?.conv.fit()
     })
     this.watcher.observe(this.contentEl)
     const bar = this.contentEl.doc.querySelector('.status-bar')

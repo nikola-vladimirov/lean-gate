@@ -191,6 +191,7 @@ export interface ConversationApi {
   closing(): string[]                                   // what closing the chat would end, one line each; empty: it closes unasked
   warm(): void                                          // starts the engine early, only when nothing would be asked; the pane calls it when really shown
   show(focus?: boolean): void                           // the pane shows it: scroll to the end, focus the composer unless focus is false
+  fit(): void                                           // the pane changed its size: the newest lines stay in sight
   hide(): void
   dispose(): void                                       // ends the chat
 }

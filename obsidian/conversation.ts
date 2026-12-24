@@ -570,6 +570,10 @@ export class Conversation implements ConversationApi {
     if (focus) this.input.focus()
   }
 
+  fit(): void {
+    this.pin()
+  }
+
   hide(): void {
     this.el.addClass('lgc-chat-hidden')
     this.strip.hide()
