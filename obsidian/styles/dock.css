@@ -72,7 +72,7 @@
 /* In a pane too small for the whole card, the card scrolls and the buttons at its foot stay in sight. They sit side by side, so they
    leave room for what they answer: a short one keeps its width, a long one wraps (an agent can quote a whole command in one), and a
    longer one still scrolls in their row instead of covering the card. */
-.lgc-dock-need > .lgc-card > .lean-gate-actions:last-child,
+.lgc-dock-need > .lgc-card > .lean-gate-actions:last-child:not(:empty),
 .lgc-dock-need > .lgc-question > .lgc-form > .lean-gate-actions {
   position: sticky;
   bottom: -6px;
@@ -86,31 +86,6 @@
   margin: 0 -3px -6px;
   padding: 3px 3px 6px;
   background: var(--background-primary);
-}
-
-/* A click already on its way must not answer a card that has just appeared under the pointer (a new card's buttons come up where the
-   older one's were) or has just moved up to be first: the buttons wait a moment. The keyboard is not held up. */
-.lgc-dock-need > .lgc-card .lean-gate-actions button {
-  animation: lgc-arm 0.5s;
-}
-
-.lgc-dock-need > .lgc-card:first-child .lean-gate-actions button {
-  animation-name: lgc-arm-first;
-}
-
-@keyframes lgc-arm {
-  from,
-  to {
-    pointer-events: none;
-  }
-}
-
-/* The same frames under a second name: the change of name is what starts it again. */
-@keyframes lgc-arm-first {
-  from,
-  to {
-    pointer-events: none;
-  }
 }
 
 /* A tall card scrolls in its body (a request in its words); its title and buttons stay where they are. */

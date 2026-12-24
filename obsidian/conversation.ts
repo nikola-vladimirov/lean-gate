@@ -12,10 +12,11 @@ import auditSkill from '../skills/ponytail-audit/SKILL.md'
 import reviewSkill from '../skills/ponytail-review/SKILL.md'
 import ponytailSkill from '../skills/ponytail/SKILL.md'
 
+import { armRows } from './arm'
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
 import { CodeBlocks } from './code-view'
-import { countWords, keptLine } from './dock'
+import { askedWords, countWords, keptLine } from './dock'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
 import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
@@ -24,6 +25,7 @@ import { money } from './ledger'
 import { showInFolder } from './run'
 import type { RequestItem } from './home-model'
 import { RequestCards, type RequestDesk, type Trouble } from './request-card'
+import { RunningStrip } from './running-view'
 import { folderName, sessionTitle } from './sessions'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
@@ -223,6 +225,7 @@ export class Conversation implements ConversationApi {
   private givenTitle: string | undefined
   private title = ''
   private parent: string | undefined
+  private broke = false // the last turn ended in an error or at a limit
   private lastActivity = Date.now()
   private told = ''
   private readonly infoListeners = new Set<(i: ChatInfo) => void>()
@@ -252,8 +255,10 @@ export class Conversation implements ConversationApi {
   private tasks!: TaskList
   private needEl: HTMLElement = createDiv()
   private countEl: HTMLElement = createDiv() // how many cards wait, when more than one does
+  private disarm: () => void = () => undefined // takes off the guard of the cards' buttons (arm.ts)
   private newsEl: HTMLElement = createDiv() // read out when a card is asked
   private runEl: HTMLElement = createDiv()
+  private strip!: RunningStrip // what this chat started, in runEl (G7)
   private queueEl: HTMLElement = createDiv()
   private list: HTMLElement = createDiv()
   private emptyEl: HTMLElement = createDiv()
@@ -290,6 +295,11 @@ export class Conversation implements ConversationApi {
     this.el = parent.createDiv({ cls: 'lgc-chat' })
     this.lean = new LeanChat(host.workStyle(), SKILLS)
     this.build()
+    // What the list of running things asks of this chat: an agent's card, and to stop one.
+    host.running.attach(key, {
+      openAgent: card => this.showCard(card),
+      stopAgent: session => this.chat?.stopChild?.(session) ?? Promise.resolve(),
+    })
     this.defaults()
     this.limits = host.limits()
     this.offLimits = host.onLimits(l => {
@@ -324,6 +334,7 @@ export class Conversation implements ConversationApi {
       state: this.state(),
       lastActivity: this.lastActivity,
       ...(this.parent === undefined ? {} : { parent: this.parent }),
+      ...(this.broke ? { failed: true } : {}),
       ...(this.askedAt.size === 0 ? {} : { waitingSince: this.askedAt.values().next().value }),
     }
   }
@@ -339,8 +350,13 @@ export class Conversation implements ConversationApi {
   // told in the chat, not thrown. The chat that was here goes first: when the new one cannot start (no key, the window about paying was
   // cancelled), the next message must not go to the old one, which may be paid from the other pool.
   async startWith(o: OpenOptions): Promise<void> {
-    if (this.busy || this.sending) {
-      const go = await this.host.confirm({ title: 'Stop the running turn?', lines: ['The agent is still working. Opening another chat here ends this turn and clears the conversation.'], yes: 'Stop and open' })
+    const lost = this.closing()
+    if (this.busy || this.sending || lost.length > 0) {
+      const go = await this.host.confirm(
+        lost.length === 0
+          ? { title: 'Stop the running turn?', lines: ['The agent is still working. Opening another chat here ends this turn and clears the conversation.'], yes: 'Stop and open' }
+          : { title: 'Open another chat here?', lines: ['It ends the chat that is here, which would lose:', ...lost], yes: 'Stop them and open', no: 'Keep the chat open' },
+      )
       if (!go) return
     }
     if (o.title !== undefined && o.title !== '') this.givenTitle = o.title
@@ -417,7 +433,7 @@ export class Conversation implements ConversationApi {
       slot: this.needEl,
       session: () => this.sessionId,
       folder: () => this.cwd,
-      wait: (id, card, cancelled) => this.wait(id, card, cancelled),
+      wait: (id, card) => this.wait(id, card),
       note: (text, bad) => this.note(text, bad),
     })
     this.requestCards.show(all, desk, trouble)
@@ -426,6 +442,10 @@ export class Conversation implements ConversationApi {
 
   lastAnswer(): string {
     return this.whole.trim()
+  }
+
+  closing(): string[] {
+    return this.host.running.closing(this.key)
   }
 
   // The session starts early, so the model and effort pickers and the limit bars are there before the first message (starting a session
@@ -451,11 +471,13 @@ export class Conversation implements ConversationApi {
   show(focus = true): void {
     this.el.removeClass('lgc-chat-hidden')
     this.pin(true)
+    this.strip.show()
     if (focus) this.input.focus()
   }
 
   hide(): void {
     this.el.addClass('lgc-chat-hidden')
+    this.strip.hide()
   }
 
   dispose(): void {
@@ -467,8 +489,11 @@ export class Conversation implements ConversationApi {
     this.closeCards('Closed.')
     this.codes?.dispose()
     this.requestCards?.dispose()
+    this.disarm()
     this.chat?.close()
     this.chat = undefined
+    this.strip.dispose()
+    this.host.running.detach(this.key)
     this.host.releaseTools(this.key)
     window.clearInterval(this.ticker)
     for (const en of this.entries.values()) window.clearTimeout(en.timer)
@@ -499,19 +524,24 @@ export class Conversation implements ConversationApi {
 
   // ---- Cards that wait for the owner
 
-  // The card is pinned above the input, oldest on top, until it is answered. The returned function takes it off the count; the card
-  // removes itself once it is done with (a request stays a moment to show how it ended). A card with `asked` leaves a line where it was
-  // asked, saying what became of it; a request writes its own lines (G11). Nothing here takes the focus.
-  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string) => void {
+  // The card is pinned above the input, oldest on top, until it is answered; a line stays in the conversation where it was asked. The
+  // returned function is for an answered card: the card goes, and the line says what became of it. With keep the card stays (a request
+  // that runs, or shows how it ended): it waits no more, and a later call says more. Nothing here takes the focus.
+  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string, keep?: boolean) => void {
     if (card.el.parentElement !== this.needEl) this.needEl.appendChild(card.el)
-    const kept = card.asked === undefined ? undefined : { asked: card.asked, line: this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' }) }
+    const asked = card.asked ?? askedWords(card.el.querySelector('.lgc-card-title')?.textContent ?? card.el.getAttribute('aria-label') ?? 'A request')
+    const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
     let open = true
-    const done = (said = ''): void => {
+    let kept = false
+    const done = (said = '', keep = false): void => {
+      if (!open && !kept) return
+      kept = keep
+      line.setText(keptLine(asked, said))
+      if (!keep) card.el.remove()
       if (!open) return
       open = false
       this.waiting.delete(id)
       this.askedAt.delete(id)
-      kept?.line.setText(keptLine(kept.asked, said))
       this.needEl.scrollTop = 0 // the oldest that is left, from its top
       this.countEl.setText(countWords(this.waiting.size))
       this.report()
@@ -524,7 +554,7 @@ export class Conversation implements ConversationApi {
     })
     this.askedAt.set(id, Date.now())
     this.countEl.setText(countWords(this.waiting.size))
-    this.newsEl.setText(`Waiting for you: ${card.asked ?? card.el.querySelector('.lgc-card-title')?.textContent ?? 'a request'}`)
+    this.newsEl.setText(`Waiting for you: ${asked}`)
     this.lastActivity = Date.now()
     this.report()
     // The dock takes room from the conversation: its last lines stay in sight.
@@ -532,8 +562,9 @@ export class Conversation implements ConversationApi {
     return done
   }
 
+  // A lean-gate request is not the agent's question: a Stop, a failed turn or a new session does not answer it (request-card.ts).
   private closeCards(said: string): void {
-    for (const close of [...this.waiting.values()]) close(said)
+    for (const [id, close] of [...this.waiting]) if (!id.startsWith('request:')) close(said)
   }
 
   // ---- The chat's parts: above the conversation only what needs attention, under it the tasks and the composer with its row of settings
@@ -553,7 +584,9 @@ export class Conversation implements ConversationApi {
     const dock = root.createDiv({ cls: 'lgc-dock' })
     this.countEl = dock.createDiv({ cls: 'lgc-dock-count' })
     this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
+    this.disarm = armRows(this.needEl, '.lean-gate-actions', '.lgc-card')
     this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
+    this.strip = new RunningStrip(this.runEl, this.host.running, this.key)
     this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
     this.newsEl = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })
     this.buildComposer(root)
@@ -891,6 +924,11 @@ export class Conversation implements ConversationApi {
     const agent = this.agentFor(o.agentId)
     const want = o.pool ?? (keep ? this.want : this.host.defaultPool())
     const pool = poolFor(agent, want)
+    // A new session ends the program of the one here, and with it what that runs in the background: the owner says first.
+    const lost = this.chat === undefined ? [] : this.host.running.closing(this.key)
+    if (lost.length > 0 && !(await this.host.confirm({ title: 'Stop what runs and switch?', lines: ['A new session ends what this chat started:', ...lost], yes: 'Stop them and switch', no: 'Keep this session' }))) {
+      throw new Error('This session was kept, so nothing was switched.')
+    }
     const gen = ++this.gen
     this.starting = true
     this.next = { agentId: agent.id, pool }
@@ -1002,6 +1040,8 @@ export class Conversation implements ConversationApi {
     // The new chat has no turn running; the old one's events no longer reach this one.
     this.busy = false
     this.say('')
+    // The running list follows the program itself, so it also hears of the end of what it ran after this chat stops listening.
+    this.host.running.follow(this.key, chat)
     // The chat is set before the listener is added: the events held back during start (the replay of a saved session) are handed over at once.
     this.off = chat.on(e => {
       if (chat === this.chat) this.handle(e)
@@ -1160,9 +1200,11 @@ export class Conversation implements ConversationApi {
         this.finish(e.stop)
         break
       case 'limit-hit':
+        this.broke = true
         this.limitHit(e.message)
         break
       case 'error':
+        this.broke = true
         this.ended()
         this.closeCards('Closed: the turn failed.')
         this.note(e.message, true)
@@ -1181,6 +1223,7 @@ export class Conversation implements ConversationApi {
       this.begun++
       if (!this.sending) this.turnEl = undefined
       this.changed = false
+      this.broke = false
     }
     this.setBusy(busy)
   }
@@ -1215,8 +1258,11 @@ export class Conversation implements ConversationApi {
     en.raw += e.text
     if (en.md) this.schedule(en)
     else en.el.setText(en.raw)
-    if (e.child !== undefined) this.card(e.child).last.setText(clip(oneLine(en.raw.trimEnd().split('\n').at(-1) ?? ''), 100))
-    else if (e.role === 'agent') {
+    if (e.child !== undefined) {
+      // Only the last line is cut out: splitting the whole message on every chunk grows with its length.
+      const sofar = en.raw.trimEnd()
+      this.card(e.child).last.setText(clip(oneLine(sofar.slice(sofar.lastIndexOf('\n') + 1)), 100))
+    } else if (e.role === 'agent') {
       const fresh = e.id !== this.lastId
       this.lastId = e.id
       this.remember(e.text, fresh)
@@ -1439,6 +1485,18 @@ export class Conversation implements ConversationApi {
     const c: AgentCard = { el, name, state, last, count, steps: box.createDiv({ cls: 'lgc-chat-steps' }) }
     this.cards.set(id, c)
     return c
+  }
+
+  // An agent's card, opened and brought into view (the running list's Open).
+  private showCard(id: string): void {
+    const c = this.cards.get(id)
+    if (c === undefined) return
+    const box = c.el.querySelector('details')
+    if (box !== null) box.open = true
+    for (let p = c.el.parentElement; p !== null && p !== this.list; p = p.parentElement) if (p.tagName === 'DETAILS') p.setAttribute('open', '')
+    this.stick = false
+    this.list.scrollTop += c.el.getBoundingClientRect().top - this.list.getBoundingClientRect().top
+    c.count.focus({ preventScroll: true })
   }
 
   private step(c: AgentCard, cls: string): HTMLElement {

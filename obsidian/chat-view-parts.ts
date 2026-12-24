@@ -171,8 +171,10 @@ const MAX_TICKS = 16
 // <https://...> at one place (sticky): the address stops at the next < or space, so the text is read once in all.
 const AUTOLINK = /<(https?:\/\/[^\s<>]{1,2000})>/y
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+const FENCE = /^( *)(`{3,}|~{3,})(.*)$/
 const ITEM = /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]+(.*)$/
+// A list item's line at any depth: what matches is as wide as the item's text is indented.
+const MARKER = /^ *(?:[-*+]|\d{1,9}[.)])[ \t]{1,4}/
 const QUOTE = /^ {0,3}> ?(.*)$/
 const INDENTED = /^(?: {4}|\t)/
 
@@ -189,23 +191,60 @@ const isRule = (line: string): boolean => {
   return /^ {0,3}\S/.test(line) && t.length >= 3 && /^(?:-+|\*+|_+)$/.test(t)
 }
 
-// A fence opens only as CommonMark says: a backtick fence's info string has no backtick.
-function fenceOpen(line: string): { mark: string; lang: string } | undefined {
+// A fence opens only as CommonMark says: indented by at most three spaces more than the text of the list item it is in (base), and a
+// backtick fence's info string has no backtick.
+function fenceOpen(line: string, base = 0): { mark: string; lang: string } | undefined {
   const m = FENCE.exec(line)
-  if (m === null) return undefined
-  const mark = m[1] ?? ''
-  const info = (m[2] ?? '').trim()
+  if (m === null || (m[1] ?? '').length > base + 3) return undefined
+  const mark = m[2] ?? ''
+  const info = (m[3] ?? '').trim()
   if (mark.startsWith('`') && info.includes('`')) return undefined
   return { mark, lang: info.split(/\s+/)[0] ?? '' }
 }
 
-const fenceCloses = (line: string, mark: string): boolean => {
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
-  return m !== null && (m[1] ?? '').charAt(0) === mark.charAt(0) && (m[1] ?? '').length >= mark.length
+const fenceCloses = (line: string, mark: string, base: number): boolean => {
+  const m = /^( *)(`{3,}|~{3,})[ \t]*$/.exec(line)
+  return m !== null && (m[1] ?? '').length <= base + 3 && (m[2] ?? '').charAt(0) === mark.charAt(0) && (m[2] ?? '').length >= mark.length
 }
 
 const startsBlock = (line: string): boolean =>
   fenceOpen(line) !== undefined || headingOf(line) !== undefined || isRule(line) || ITEM.test(line) || QUOTE.test(line)
+
+// Says line by line which lines open, fill and close a fence; parseMd and finishedUpTo both go by it. It keeps where the text of each
+// list item above begins, as a fence in a nested list is indented by more than three spaces. strip: how far the block under an
+// opening line is indented, which is not part of its text.
+function fenceReader(): (line: string) => { lang: string; strip: number } | 'body' | 'close' | undefined {
+  const columns: number[] = [] // deepest last
+  let fence: { mark: string; base: number } | undefined
+  let blank = false
+  return line => {
+    if (fence !== undefined) {
+      if (!fenceCloses(line, fence.mark, fence.base)) return 'body'
+      fence = undefined
+      return 'close'
+    }
+    const after = blank
+    const text = line.trimStart()
+    blank = text === ''
+    if (blank) return undefined
+    const indent = line.length - text.length
+    // The first character is looked at before any pattern: this runs on every line each time more of an answer arrives.
+    const marker = /^[-*+\d]/.test(text) && !isRule(line) ? MARKER.exec(line) : null
+    // A line that starts a block, or comes after a blank one, ends the items it is not indented under; another is their lazy next line.
+    if ((columns.at(-1) ?? 0) > indent && (after || marker !== null || startsBlock(line))) while ((columns.at(-1) ?? 0) > indent) columns.pop()
+    const base = columns.at(-1) ?? 0
+    // Deeper than base + 3 it is no item, but the text of one or an indented block.
+    const column = marker !== null && indent <= base + 3 ? marker[0].length : undefined
+    if (column !== undefined) columns.push(column)
+    // A fence begins its line, or is the first thing of a list item ("- ```sh"): the block under it is then indented as the item is.
+    const rest = column === undefined ? text : line.slice(column)
+    if (!rest.startsWith('`') && !rest.startsWith('~')) return undefined
+    const open = column === undefined ? fenceOpen(line, base) : fenceOpen(rest)
+    if (open === undefined) return undefined
+    fence = { mark: open.mark, base: column ?? base }
+    return { lang: open.lang, strip: column ?? indent }
+  }
+}
 
 const cells = (row: string): string[] =>
   row
@@ -220,6 +259,8 @@ const isTableRule = (line: string): boolean => /^[ \t|:-]+$/.test(line) && line.
 
 export function parseMd(md: string, depth = 0): MdBlock[] {
   const lines = md.replace(/\r\n?/g, '\n').split('\n')
+  const marks = lines.map(fenceReader())
+  const opens = (n: number): boolean => typeof marks.at(n) === 'object'
   const out: MdBlock[] = []
   let i = 0
   while (i < lines.length) {
@@ -228,19 +269,17 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
       i++
       continue
     }
-    const fence = fenceOpen(line)
-    if (fence !== undefined) {
+    const fence = marks.at(i)
+    if (typeof fence === 'object') {
       const body: string[] = []
-      i++
       // As CommonMark says, what the fence itself is indented by (a block in a list) is not part of its text.
-      const indent = line.length - line.trimStart().length
-      while (i < lines.length && !fenceCloses(lines.at(i) ?? '', fence.mark)) {
-        const l = lines.at(i++) ?? ''
+      while (marks.at(++i) === 'body') {
+        const l = lines.at(i) ?? ''
         let cut = 0
-        while (cut < indent && l.charAt(cut) === ' ') cut++
+        while (cut < fence.strip && l.charAt(cut) === ' ') cut++
         body.push(l.slice(cut))
       }
-      const closed = i < lines.length
+      const closed = marks.at(i) === 'close'
       // Without a closing fence the text's last line end is not one more line of the code.
       if (!closed && body.at(-1) === '') body.pop()
       i++
@@ -249,7 +288,7 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
     }
     if (INDENTED.test(line)) {
       const body: string[] = []
-      while (i < lines.length && (INDENTED.test(lines.at(i) ?? '') || (lines.at(i) ?? '').trim() === '')) body.push((lines.at(i++) ?? '').replace(INDENTED, ''))
+      while (i < lines.length && !opens(i) && (INDENTED.test(lines.at(i) ?? '') || (lines.at(i) ?? '').trim() === '')) body.push((lines.at(i++) ?? '').replace(INDENTED, ''))
       while (body.length > 0 && (body.at(-1) ?? '').trim() === '') body.pop()
       out.push({ t: 'code', lang: '', s: body.join('\n') })
       continue
@@ -280,8 +319,9 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
         const m = ITEM.exec(l)
         const last = items.at(-1)
         // A fence line always ends the list, as it ends a paragraph: finishedUpTo relies on every fence line opening a fence.
+        if (opens(i)) break
         if (m !== null && /\d/.test(m[1] ?? '') === ordered) items.push([m[2] ?? ''])
-        else if (m === null && l.trim() !== '' && last !== undefined && fenceOpen(l) === undefined && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim())
+        else if (m === null && l.trim() !== '' && last !== undefined && (/^\s/.test(l) || !startsBlock(l))) last.push(l.trim())
         else break
         i++
       }
@@ -291,13 +331,13 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
     if (line.includes('|') && isTableRule(lines.at(i + 1) ?? '')) {
       const rows: string[][] = [cells(line)]
       i += 2
-      while (i < lines.length && (lines.at(i) ?? '').includes('|') && (lines.at(i) ?? '').trim() !== '' && fenceOpen(lines.at(i) ?? '') === undefined) rows.push(cells(lines.at(i++) ?? ''))
+      while (i < lines.length && (lines.at(i) ?? '').includes('|') && (lines.at(i) ?? '').trim() !== '' && !opens(i)) rows.push(cells(lines.at(i++) ?? ''))
       out.push({ t: 'table', rows })
       continue
     }
     const para: string[] = [line.trim()]
     i++
-    while (i < lines.length && (lines.at(i) ?? '').trim() !== '' && !startsBlock(lines.at(i) ?? '')) para.push((lines.at(i++) ?? '').trim())
+    while (i < lines.length && (lines.at(i) ?? '').trim() !== '' && !opens(i) && !startsBlock(lines.at(i) ?? '')) para.push((lines.at(i++) ?? '').trim())
     out.push({ t: 'p', c: parseInline(para.join('\n'), depth) })
   }
   return out
@@ -307,7 +347,7 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
 // after a blank line, outside a fence), from a cut made before. parseMd of the text before the cut and of the text after it give the
 // blocks of the whole, so the pane parses only the part after the cut again. The last line may still be growing, so it is never judged.
 export function finishedUpTo(md: string, from: number): number {
-  let fence = ''
+  const read = fenceReader()
   let blank = false
   let cut = from
   let at = from
@@ -321,13 +361,9 @@ export function finishedUpTo(md: string, from: number): number {
     const nl = cr >= 0 && (lf < 0 || cr < lf) && cr + 1 < md.length ? cr : lf
     if (nl < 0) break
     const line = md.slice(at, nl)
-    if (fence !== '') {
-      if (fenceCloses(line, fence)) fence = ''
-    } else {
-      if (blank && /^\S/.test(line)) cut = at
-      fence = fenceOpen(line)?.mark ?? ''
-    }
-    blank = fence === '' && line.trim() === ''
+    const mark = read(line)
+    if (mark !== 'body' && mark !== 'close' && blank && /^\S/.test(line)) cut = at
+    blank = mark === undefined && line.trim() === ''
     at = md.charAt(nl) === '\r' && md.charAt(nl + 1) === '\n' ? nl + 2 : nl + 1
   }
   return cut

@@ -1,10 +1,12 @@
-// A lean-gate request in the chat that filed it (G11): the card above the input, what the chat is told once it is answered, and the one
-// way Home and a chat approve or decline. No obsidian and no node here, so `claude plugin test .` runs it. An agent wrote everything a
-// request holds: it is set as text only, with control, invisible and direction-changing characters shown.
+// A lean-gate request in the chat that filed it (G11): its card in the dock above the input, what the chat is told once it is answered,
+// and the one way Home and a chat approve or decline. No obsidian and no node here, so `claude plugin test .` runs it. An agent wrote
+// everything a request holds: it is set as text only, with control, invisible and direction-changing characters shown. The dock's guard
+// (arm.ts) lets only the owner's own click reach a button here.
 import { runProblem } from '../core/request'
 import { secretKind } from '../core/rules'
 import type { Card } from './chat-cards'
 import { HIDDEN } from './chat-map'
+import { askedWords } from './dock'
 import { approveArgs, commandLine, declineArgs, type RequestItem } from './home-model'
 import { clip, oneLine } from './lean'
 import type { Result } from './run'
@@ -12,11 +14,10 @@ import { samePath } from './settings-model'
 
 // A command the owner approved may take long (a push, a zip); the command's own limits are inside it.
 const RUN_MS = 30 * 60_000
-// A button that answers is live once its card has stood still this long.
-export const ARM_MS = 1000
-const LOOK_MS = 200
 // The result stays on its card this long; its line stays in the chat.
 const STAY_MS = 12_000
+// How often a card looks whether all of it is in sight.
+const FIT_MS = 500
 const REASON_CHARS = 500
 const TITLE_CHARS = 80
 
@@ -89,22 +90,6 @@ export function resultWords(r: RequestItem, mine: boolean): string {
 export const flowLine = (r: RequestItem, words: string): string => `Request "${clip(shownLine(oneLine(r.title, 200)), TITLE_CHARS)}". ${words}`
 export const notSent = (why: string): string => `Not sent to this chat: ${why.replace(/\.+$/, '')}. lean-gate still takes the answer to the agent.`
 
-// ---- Standing still
-
-export interface Stand {
-  at: string // where the card stands, '' while it is hidden
-  since: number
-}
-const NOWHERE: Stand = { at: '', since: 0 }
-const UNSEEN = { x: 0, y: 0, width: 0, height: 0 }
-
-// Hidden, moved or grown starts the time again, so a click or Enter meant for what stood there before answers nothing.
-export function stand(was: Stand, box: { x: number; y: number; width: number; height: number }, now: number): Stand {
-  const at = box.width > 0 && box.height > 0 ? [box.x, box.y, box.width, box.height].map(Math.round).join(' ') : ''
-  return at !== '' && at === was.at ? was : { at, since: now }
-}
-export const settled = (s: Stand, now: number): boolean => s.at !== '' && now - s.since >= ARM_MS
-
 // ---- Approve and decline: one way, for Home and for the chat
 
 export type Verdict = { yes: true } | { yes: false; why: string }
@@ -155,43 +140,38 @@ export interface Trouble {
   why: string // why the answer could not go to this chat
 }
 
+// Ends the wait for the owner and writes the line the chat keeps. With keep the card stays (it runs, or shows how it ended) and a later
+// call says more.
+export type Done = (said?: string, keep?: boolean) => void
+
 export interface RequestHooks {
   slot: HTMLElement
   session(): string
   folder(): string
-  // Counts the card as one that needs the owner until the returned function runs; `cancelled` runs when the chat closes it unanswered.
-  wait(id: string, card: Card, cancelled: () => void): () => void
+  wait(id: string, card: Card): Done // the card counts as one that needs the owner
   note(text: string, bad?: boolean): void
-}
-
-// Buttons side by side, and since when they have stood where they are.
-interface Row {
-  el: HTMLElement
-  buttons: HTMLButtonElement[]
-  stand: Stand
 }
 
 interface Shown {
   r: RequestItem
   el: HTMLElement
-  words: HTMLElement
-  actions: HTMLElement
-  form: HTMLElement
+  title: HTMLElement
+  warn: HTMLElement
+  body: HTMLElement
+  more: HTMLElement
+  why: HTMLTextAreaElement // the owner's reason for a no
   status: HTMLElement
-  rows: Row[]
+  actions: HTMLElement
   phase: 'open' | 'running' | 'over'
   pressed: boolean // this card's own answer is on its way
-  done: () => void // the chat no longer needs the owner for it
-  looking: number
+  done: Done
+  fitting: number
   going: number
-  why: string // typed into the decline box, kept while the card is drawn again
-  cut: () => void // says so while the command does not fit its box
 }
 
 export class RequestCards {
   private readonly cards = new Map<string, Shown>()
   private readonly later = new Map<string, string>() // id -> the hash it was put away as: a changed request comes back
-  private all: readonly RequestItem[] = []
   private desk: RequestDesk | undefined
   private gone = false
 
@@ -200,7 +180,6 @@ export class RequestCards {
   // Given every request file read: draws, updates and takes away the cards of this chat's requests.
   show(all: readonly RequestItem[], desk: RequestDesk, trouble?: Trouble): void {
     if (this.gone) return
-    this.all = all
     this.desk = desk
     const mine = requestsOf(all, this.hooks.session())
     for (const r of mine) {
@@ -210,7 +189,6 @@ export class RequestCards {
       else if (why !== undefined) this.hooks.note(flowLine(r, why), true)
       else if (r.status === 'waiting' && this.later.get(r.id) !== r.seen) this.draw(r)
     }
-    // Its file is gone or broken, or the chat moved to another session.
     for (const c of [...this.cards.values()]) if (!mine.some(r => r.id === c.r.id)) this.take(c)
   }
 
@@ -219,141 +197,113 @@ export class RequestCards {
     for (const c of [...this.cards.values()]) this.remove(c)
   }
 
+  // The parts of a card of the dock: what is asked scrolls, the buttons stay at its foot.
   private draw(r: RequestItem): void {
     const el = this.hooks.slot.createDiv({ cls: 'lgc-card lgc-request', attr: { role: 'group', 'aria-label': 'A request that waits for you' } })
     const c: Shown = {
       r,
       el,
-      words: el.createDiv({ cls: 'lgc-request-words' }),
-      actions: el.createDiv({ cls: 'lean-gate-actions' }),
-      form: el.createDiv({ cls: 'lgc-form lgc-chat-off' }),
+      title: el.createDiv({ cls: 'lgc-card-title' }),
+      warn: el.createDiv({ cls: 'lgc-request-warn' }),
+      body: el.createDiv({ cls: 'lgc-card-body', attr: { tabindex: 0, role: 'group', 'aria-label': 'What is asked' } }),
+      more: el.createDiv({ cls: 'lean-gate-muted lgc-request-more' }),
+      why: el.createEl('textarea', { cls: 'lgc-q-text lgc-chat-off', attr: { rows: 2, placeholder: 'Why (optional)', 'aria-label': 'Why you decline (optional)' } }),
       status: el.createDiv({ cls: 'lgc-request-status', attr: { 'aria-live': 'polite' } }),
-      rows: [],
+      actions: el.createDiv({ cls: 'lean-gate-actions' }),
       phase: 'open',
       pressed: false,
       done: () => undefined,
-      looking: 0,
+      fitting: 0,
       going: 0,
-      why: '',
-      cut: () => undefined,
     }
     this.cards.set(r.id, c)
+    c.fitting = window.setInterval(() => this.fit(c), FIT_MS)
     this.open(c, '')
   }
 
-  // The card as one that waits: the chat needs you, and the buttons go live once it stands still.
+  // The card as one that waits: the chat needs you.
   private open(c: Shown, said: string): void {
     c.phase = 'open'
     this.write(c)
-    this.controls(c)
+    this.buttons(c, false)
     c.status.setText(said)
-    c.done = this.hooks.wait(`request:${c.r.id}`, { el: c.el, close: () => this.remove(c) }, () => this.again())
-    window.clearInterval(c.looking)
-    c.looking = window.setInterval(() => this.look(c), LOOK_MS)
+    const asked = askedWords(`Request "${clip(shownLine(c.r.title), TITLE_CHARS)}"`, shownLine(commandLine(c.r.run)))
+    c.done = this.hooks.wait(`request:${c.r.id}`, { el: c.el, close: () => this.remove(c), asked })
   }
 
   private write(c: Shown): void {
-    const { r, words } = c
-    words.empty()
-    words.createDiv({ cls: 'lgc-card-title', text: `Request: ${shownLine(r.title)}` })
-    if (r.why !== '') words.createDiv({ cls: 'lgc-request-why', text: shownText(r.why), attr: { tabindex: 0, role: 'group', 'aria-label': 'Why it is asked' } })
-    c.cut = () => undefined
-    if (r.run.length > 0) {
-      const run = words.createEl('pre', { cls: 'lgc-request-run', text: shownLine(commandLine(r.run)), attr: { tabindex: 0, 'aria-label': 'The command this runs' } })
-      const more = words.createDiv({ cls: 'lean-gate-muted lgc-request-more' })
-      // The command is never cut in silence: a scroll bar alone is easy to miss.
-      c.cut = () => {
-        const said = run.scrollHeight > run.clientHeight + 1 ? 'Scroll the command to read all of it.' : ''
-        if (more.textContent !== said) more.setText(said)
-      }
-    } else words.createDiv({ cls: 'lean-gate-muted', text: 'No command: approving only says yes.' })
-    words.createDiv({ cls: 'lean-gate-muted lgc-request-folder', text: `${r.run.length > 0 ? 'Runs in' : 'Filed from'} ${shownLine(r.from)}` })
-    if (otherFolder(r.from, this.hooks.folder())) words.createDiv({ cls: 'lgc-request-warn', text: 'This is not the folder the chat works in.' })
+    const { r, body } = c
+    c.title.setText(`Request: ${shownLine(r.title)}`)
+    c.warn.empty()
+    if (otherFolder(r.from, this.hooks.folder())) c.warn.createDiv({ text: 'This is not the folder the chat works in.' })
     const problem = runProblem(r.run)
-    if (problem !== undefined) words.createDiv({ cls: 'lgc-request-warn', text: `lean-gate will not run this: ${problem}.` })
+    if (problem !== undefined) c.warn.createDiv({ text: `lean-gate will not run this: ${problem}.` })
+    body.empty()
+    if (r.why !== '') body.createDiv({ cls: 'lgc-request-why', text: shownText(r.why) })
+    if (r.run.length > 0) body.createEl('pre', { cls: 'lgc-request-run', text: shownLine(commandLine(r.run)) })
+    else body.createDiv({ cls: 'lean-gate-muted', text: 'No command: approving only says yes.' })
+    body.createDiv({ cls: 'lean-gate-muted lgc-request-folder', text: `${r.run.length > 0 ? 'Runs in' : 'Filed from'} ${shownLine(r.from)}` })
   }
 
-  private controls(c: Shown): void {
+  private buttons(c: Shown, declining: boolean): void {
     c.actions.empty()
-    c.form.empty()
-    c.form.addClass('lgc-chat-off')
-    const why = c.form.createEl('textarea', { cls: 'lgc-q-text', attr: { rows: 2, placeholder: 'Why (optional)', 'aria-label': 'Why you decline (optional)' } })
-    why.value = c.why
-    why.addEventListener('input', () => {
-      c.why = why.value
-    })
-    const main: Row = { el: c.actions, buttons: [], stand: NOWHERE }
-    const last: Row = { el: c.form.createDiv({ cls: 'lean-gate-actions' }), buttons: [], stand: NOWHERE }
-    c.rows = [main, last]
+    c.why.toggleClass('lgc-chat-off', !declining)
+    if (declining) {
+      this.button(c, 'Decline it', () => void this.press(c, { yes: false, why: c.why.value }))
+      this.button(c, 'Cancel', () => this.buttons(c, false))
+      return
+    }
     // What lean-gate would refuse has no Approve; declining still works.
-    if (runProblem(c.r.run) === undefined) this.button(c, main, 'Approve', () => void this.press(c, { yes: true })).addClass('mod-cta')
-    this.button(c, main, 'Decline', () => {
-      c.form.removeClass('lgc-chat-off')
-      why.focus()
+    if (runProblem(c.r.run) === undefined) this.button(c, 'Approve', () => void this.press(c, { yes: true })).addClass('mod-cta')
+    this.button(c, 'Decline', () => {
+      this.buttons(c, true)
+      c.why.focus()
     })
-    this.button(c, main, 'Later', () => this.putAway(c))
-    this.button(c, last, 'Decline it', () => void this.press(c, { yes: false, why: c.why }))
-    this.button(c, last, 'Cancel', () => c.form.addClass('lgc-chat-off'))
+    this.button(c, 'Later', () => this.putAway(c))
   }
 
-  private button(c: Shown, row: Row, label: string, press: () => void): HTMLButtonElement {
-    const b = row.el.createEl('button', { text: label, attr: { type: 'button', 'aria-disabled': 'true' } })
-    b.addEventListener('click', e => {
-      // Only a real click or key of the owner, on buttons that stood still long enough, does anything.
-      if (!e.isTrusted || c.phase !== 'open') return
-      this.look(c)
-      if (settled(row.stand, Date.now())) press()
+  private button(c: Shown, label: string, press: () => void): HTMLButtonElement {
+    const b = c.actions.createEl('button', { text: label, attr: { type: 'button' } })
+    b.addEventListener('click', () => {
+      if (c.phase === 'open') press()
     })
-    row.buttons.push(b)
     return b
   }
 
-  // The buttons count as standing only where they are the topmost thing: not in a chat behind, under the chat list or a window, or
-  // scrolled out of sight. Nor in a window that is not in front: the click that brings it forward answers nothing.
-  private look(c: Shown): void {
-    const now = Date.now()
-    c.cut()
-    const doc = c.el.ownerDocument
-    for (const row of c.rows) {
-      const box = row.el.getBoundingClientRect()
-      const hit = doc.hasFocus() ? doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) : null
-      row.stand = stand(row.stand, hit !== null && row.el.contains(hit) ? box : UNSEEN, now)
-      const off = String(!settled(row.stand, now))
-      for (const b of row.buttons) b.setAttribute('aria-disabled', off)
-    }
+  // What is asked is never cut in silence: a scroll bar alone is easy to miss.
+  private fit(c: Shown): void {
+    const said = c.body.scrollHeight > c.body.clientHeight + 1 ? 'Scroll to read all of it.' : ''
+    if (c.more.textContent !== said) c.more.setText(said)
   }
 
   private update(c: Shown, r: RequestItem, why: string | undefined): void {
     if (c.phase === 'over') {
       if (why === undefined) return
       c.status.createDiv({ cls: 'lgc-request-warn', text: why })
-      this.hooks.note(flowLine(c.r, why), true)
-      return
-    }
-    if (r.status === 'running') {
+      c.done(`${this.words(c.r)} ${why}`, true)
+    } else if (r.status === 'running') {
       if (c.phase === 'open') this.hold(c, 'Running.')
     } else if (r.status !== 'waiting') this.finish(c, r, why)
-    else if (!c.pressed && c.phase === 'running') {
+    else if (!c.pressed && (c.phase === 'running' || r.seen !== c.r.seen)) {
+      // Asked anew: the old line says so, and the next one names what is asked now.
+      const said = r.seen === c.r.seen ? 'It waits again.' : 'The request changed. Read it again.'
       c.r = r
-      this.open(c, 'It waits again.')
-    } else if (!c.pressed && r.seen !== c.r.seen) {
-      c.r = r
-      this.write(c)
-      this.controls(c)
-      c.status.setText('The request changed. Read it again.')
+      c.done(said, true)
+      this.open(c, said)
     }
   }
 
-  // No buttons and no longer needing the owner: it is being answered, or has been.
+  private words(r: RequestItem): string {
+    return resultWords(r, this.desk?.mine(r.id) === true)
+  }
+
+  // No buttons and no longer needing the owner: it is being answered.
   private hold(c: Shown, words: string): void {
     c.phase = 'running'
-    window.clearInterval(c.looking)
     c.actions.empty()
-    c.form.empty()
-    c.rows = []
+    c.why.addClass('lgc-chat-off')
     c.status.setText(words)
-    c.done()
-    c.done = () => undefined
+    c.done(words, true)
   }
 
   private async press(c: Shown, verdict: Verdict): Promise<void> {
@@ -374,48 +324,44 @@ export class RequestCards {
     // lean-gate did not take it (the request changed, say): say why, and it waits again. With no outcome it is being answered
     // elsewhere, and a notice said so: the file then closes the card.
     if (now !== undefined) c.r = now
+    c.done('Not answered.', true)
     this.open(c, outcome === undefined ? '' : shownText(clip(outcome.result.problem || outcome.result.err.trim() || 'Nothing changed: try again.', 300)))
   }
 
   // Answered: the card says how it ended for a moment, and the chat keeps one line.
   private finish(c: Shown, r: RequestItem, why?: string): void {
-    this.hold(c, '')
     c.r = r
     c.phase = 'over'
+    c.actions.empty()
+    c.why.addClass('lgc-chat-off')
     c.el.addClass('is-closed')
-    const mine = this.desk?.mine(r.id) === true
-    const words = resultWords(r, mine)
+    const words = this.words(r)
+    c.status.setText('')
     c.status.createDiv({ text: words })
-    const tail = mine && r.status !== 'declined' && secretKind(r.answer) === undefined ? tailOf(r.answer, 8, 600) : ''
+    const tail = this.desk?.mine(r.id) === true && r.status !== 'declined' && secretKind(r.answer) === undefined ? tailOf(r.answer, 8, 600) : ''
     if (tail !== '') c.status.createEl('pre', { cls: 'lgc-request-out', text: tail, attr: { tabindex: 0, 'aria-label': 'The end of what the command printed' } })
     if (why !== undefined) c.status.createDiv({ cls: 'lgc-request-warn', text: why })
-    this.hooks.note(flowLine(r, why === undefined ? words : `${words} ${why}`), r.status === 'failed' || why !== undefined)
+    c.done(why === undefined ? words : `${words} ${why}`, true)
     c.going = window.setTimeout(() => this.remove(c), STAY_MS)
   }
 
   // Put away is not a no: it still waits on Home.
   private putAway(c: Shown): void {
     this.later.set(c.r.id, c.r.seen)
-    this.hooks.note(flowLine(c.r, 'Not answered: it still waits on Home.'))
-    this.take(c)
+    c.done('Not answered: it still waits on Home.')
+    this.remove(c)
   }
 
+  // Its file is gone or broken, or the chat moved to another session.
   private take(c: Shown): void {
-    c.done()
+    if (c.phase === 'open') c.done('Not answered here.')
     this.remove(c)
   }
 
   private remove(c: Shown): void {
-    window.clearInterval(c.looking)
+    window.clearInterval(c.fitting)
     window.clearTimeout(c.going)
     c.el.remove()
     if (this.cards.get(c.r.id) === c) this.cards.delete(c.r.id)
-  }
-
-  // Stop, a failed turn or a stopped agent closes every card; a request was not answered by that, so it comes back, read anew.
-  private again(): void {
-    window.setTimeout(() => {
-      if (this.desk !== undefined) this.show(this.all, this.desk)
-    }, 0)
   }
 }

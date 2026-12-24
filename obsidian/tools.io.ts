@@ -4,7 +4,7 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- only the scratch folders made here */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,7 +20,7 @@ import { onPath } from './lean'
 import { PLACE } from './place'
 import { isFile } from './run'
 import { SiteList } from './sites'
-import { blockLaunch, createTerminalTools, lastLines, plain, screenText, shellLaunch, type TerminalTools } from './terminal'
+import { blockLaunch, createTerminalTools, lastLines, plain, screenText, shellLaunch, tabLaunch, type TerminalTools } from './terminal'
 import { createToolServer } from './tools-server'
 
 // terminal.ts runs in Obsidian's window; here only its timers and the quit event are needed.
@@ -420,6 +420,47 @@ test('blocks: each shell gets the block whole, in order, in the folder, with no 
     assert.ok(!/[\r\n]/.test(line))
     assert.match(long.once().out, /^end of x+/m)
   }
+})
+
+test('terminal: a command too long for a ConHost tab is read from a file, whole, with the same echo, once', async t => {
+  const at = { ticket: 'C:\\t\\x', file: 'C:\\t\\x.ps1' }
+  assert.deepEqual(tabLaunch('win32', 'echo a', at), shellLaunch('win32', 'echo a', { ticket: at.ticket, interactive: true }))
+  assert.equal(tabLaunch('linux', 'x'.repeat(8000), at).text, undefined)
+  if (process.platform !== 'win32') return void t.skip('PowerShell runs it on Windows only')
+  const dir = mkdtempSync(join(tmpdir(), 'lean-gate-tab-test-'))
+  const [ticket, file] = [join(dir, 'run.ticket'), join(dir, 'run.ps1')]
+  // about the longest command the tool takes (8,000 characters), with what a shell could get wrong
+  const command = `$v = 'c\\d "e" \u0416'\n$v\n"key=[$env:ANTHROPIC_API_KEY]"\n# ${"'".repeat(7900)}\nWrite-Output end\ncmd /c exit 3`
+  const launch = tabLaunch('win32', command, { ticket, file })
+  const line = [launch.executable, ...launch.args].join(' ')
+  // room is left for what the Terminal plugin adds on ConHost before it counts to 8,191
+  assert.ok(line.length <= 7000 && !/[\r\n]/.test(line), `${line.length}`)
+  assert.equal(launch.text, `${command}\n`)
+  writeFileSync(ticket, '')
+  writeFileSync(file, launch.text ?? '')
+  const once = () => spawnSync(launch.executable, launch.args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: 'marker-not-a-key' } }) // security-ok: a made-up marker
+  const r = once()
+  const out = r.stdout.replace(/\r/g, '')
+  assert.equal(r.status, 3, `${out}${r.stderr}`)
+  for (const part of [/^PS .*lean-gate-tab-test-\w+> \$v = 'c\\d "e" \u0416'$/m, /^c\\d "e" \u0416$/m, /^key=\[\]$/m, /^end$/m]) assert.match(out, part)
+  assert.equal(existsSync(file), false)
+  assert.equal(existsSync(ticket), false)
+  assert.match(once().stdout, /not run again/)
+
+  // an agent's run in a tab, with a stand-in for the Terminal view: the file holds the command while it runs, then it is gone
+  let args: string[] = []
+  let end: (code: number) => void = () => undefined
+  const emulator = { terminal: { buffer: { active: { length: 0 } } }, pseudoterminal: Promise.resolve({ onExit: new Promise<number>(done => (end = done)) }) }
+  const setViewState = async (s: { state: Record<string, { profile: { args: string[] } }> }) => void (args = s.state['terminal:terminal']?.profile.args ?? [])
+  const leaf = { view: { emulator, getViewType: () => 'terminal:terminal' }, setViewState, detach: () => undefined }
+  const workspace = { getLeaf: () => leaf, revealLeaf: async () => undefined, getLeavesOfType: () => [leaf] }
+  const app = { plugins: { plugins: { terminal: {} } }, viewRegistry: { viewByType: { 'terminal:terminal': {} } }, workspace } as unknown as App
+  await createTerminalTools(app).run('a', { cwd: dir, title: 'long', command })
+  const script = Buffer.from(args.at(-1) ?? '', 'base64').toString('utf16le')
+  const written = /ReadAllText\('([^']+)'\)/.exec(script)?.[1] ?? ''
+  assert.equal(readFileSync(written, 'utf8'), `${command}\n`)
+  end(0)
+  await until(() => !existsSync(written))
 })
 
 // ---- What a chat is told about where it runs (G12)

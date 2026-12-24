@@ -6,7 +6,12 @@
   border-left: 3px solid var(--text-warning);
   border-radius: var(--radius-m);
   background: var(--background-secondary);
+  font-size: var(--font-ui-small);
   overflow-wrap: anywhere;
+}
+
+.lg-notice .lg-muted {
+  margin-top: 4px;
 }
 
 .lg-notice + .lg-notice {
