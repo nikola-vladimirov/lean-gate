@@ -191,7 +191,7 @@ test('G7: the closed strip says how many run and the first of them, else what fa
 test('G7: only a task\'s own output file is read', () => {
   expect(isOutputFile('C:\\tmp\\claude\\s\\tasks\\abc.output', 'abc')).toBe(true)
   expect(isOutputFile('/tmp/claude/s/tasks/abc.output', 'abc')).toBe(true)
-  for (const path of ['C:\\tmp\\tasks\\other.output', 'tasks/abc.output', 'C:\\tmp\\tasks\\..\\abc.output', 'C:\\Credentials\\tasks\\abc.output', '\\\\host\\share\\tasks\\abc.outputx']) {
+  for (const path of ['C:\\tmp\\tasks\\other.output', 'tasks/abc.output', 'C:\\tmp\\tasks\\..\\abc.output', 'C:\\Credentials\\tasks\\abc.output', '\\\\host\\share\\tasks\\abc.output', '//host/share/tasks/abc.output']) {
     expect(isOutputFile(path, 'abc')).toBe(false)
   }
 })

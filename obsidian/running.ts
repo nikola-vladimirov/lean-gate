@@ -72,10 +72,11 @@ export function headline(items: readonly WorkItem[], now: number): { count: stri
   return { count: `${lead.length} ${word}: `, title: first.title, time: timeOf(first, now) }
 }
 
-// The output file the adapter named for a background command: only that task's own .output file is ever read.
+// The output file the adapter named for a background command: only that task's own .output file is ever read, and never from another
+// computer (`//host/...`): opening that would sign in there.
 export function isOutputFile(path: string, id: string): boolean {
   const p = path.replace(/\\/g, '/')
-  return /^(?:[A-Za-z]:)?\//.test(p) && !p.split('/').includes('..') && p.endsWith(`/tasks/${id}.output`) && !isSecretPath(path)
+  return /^(?:[A-Za-z]:)?\/(?!\/)/.test(p) && !p.split('/').includes('..') && p.endsWith(`/tasks/${id}.output`) && !isSecretPath(path)
 }
 
 // ---- What one chat started
