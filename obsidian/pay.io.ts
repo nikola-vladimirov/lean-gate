@@ -1,14 +1,22 @@
-// Which pool pays for a chat, and which one its page shows (run by io-check.mjs under plain node, no browser and no agent): a real
-// Conversation on a page that keeps only elements, words and clicks, with a host that notes every start and every message.
+// Which pool pays for a chat, which one its page shows, and what its queue sends (run by io-check.mjs under plain node, no browser): a
+// real Conversation on a page that keeps only elements, words and clicks, with a host that notes every start and every message. The queue
+// is tried with the real engine and a small agent of its own.
+/* eslint-disable security/detect-non-literal-fs-filename -- the tests write and read only inside the scratch folder they make */
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import type { App } from 'obsidian'
 
+import { envFor } from './agents'
+import { createEngine } from './chat'
 import type { Chat, ChatAgent, ChatEvent, ChatHost, Pool } from './chat-types'
 import { Conversation } from './conversation'
 import { Host, type HostBacking } from './host'
 import { readChat } from './host-parts'
 import { addCost } from './ledger'
+import { withQueue, type SavedQueue, type SavedQueues } from './queue'
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -49,6 +57,11 @@ class El {
   empty(): void { this.setText('') }
   replaceChildren(...els: El[]): void { this.empty(); this.children = els }
   remove(): void { if (this.parentElement !== null) this.parentElement.children = this.parentElement.children.filter(c => c !== this) }
+  insertBefore(el: El, before: El | null): void {
+    el.remove()
+    el.parentElement = this
+    this.children.splice(before === null ? this.children.length : this.children.indexOf(before), 0, el)
+  }
   setAttribute(k: string, v: string): void { this.attrs.set(k, v) }
   getAttribute(k: string): string | null { return this.attrs.get(k) ?? null }
   removeAttribute(k: string): void { this.attrs.delete(k) }
@@ -72,19 +85,22 @@ const NO_KEY = 'There is no API key for Claude Code.'
 const agentOf = (id: string, name: string, pools: Pool[]): ChatAgent => ({ id, name, command: 'x', args: [], keyVars: [], enabled: true, pools })
 
 // The chat as an untouched pane shows it, and what the owner can do in it. key: whether there is one; yes: the answer to the window
-// that asks about paying.
-function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
-  const s = { setting, key, yes: true, agents: [agentOf('claude-code', 'Claude Code', ['account', 'api']), agentOf('opencode', 'OpenCode', ['account'])], went: [] as string[], starts: [] as string[], limit: false, usd: undefined as number | undefined, hold: Promise.resolve(), heard: undefined as ((e: ChatEvent) => void) | undefined, answered: [] as unknown[] }
+// that asks about paying. store: the saved queues, shared by two chats to stand for a reload.
+const kept = (queues: SavedQueues, session: string): SavedQueue | undefined => Object.entries(queues).find(([id]) => id === session)?.[1]
+
+function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean, store: { queues: SavedQueues } = { queues: {} }) {
+  const s = { setting, key, yes: true, agents: [agentOf('claude-code', 'Claude Code', ['account', 'api']), agentOf('opencode', 'OpenCode', ['account'])], went: [] as string[], starts: [] as string[], limit: false, usd: undefined as number | undefined, hold: Promise.resolve(), heard: undefined as ((e: ChatEvent) => void) | undefined, answered: [] as unknown[], folder: 'C:/work', note: undefined as string | undefined, real: undefined as ((o: { pool: Pool; cwd: string; resume?: string }) => Promise<Chat>) | undefined }
   const host = {
     agents: () => s.agents,
     defaultAgentId: () => 'claude-code',
     defaultPool: () => s.setting,
     apiAllowed: () => (s.key ? { ok: true } : { ok: false, why: NO_KEY }),
-    async start(o: { agentId: string; pool: Pool; resume?: string }): Promise<Chat> {
+    async start(o: { agentId: string; pool: Pool; cwd: string; resume?: string }): Promise<Chat> {
       await s.hold
       if (o.pool === 'api' && !s.key) throw new Error(NO_KEY)
       if (o.pool === 'api' && !s.yes) throw new Error('Cancelled. The API key was not used.')
       s.starts.push(`${o.agentId} ${o.pool}${o.resume === undefined ? '' : ` ${o.resume}`}`)
+      if (s.real !== undefined) return await s.real(o)
       const told: ((e: ChatEvent) => void)[] = []
       const say = (e: ChatEvent): void => { for (const f of told) f(e) }
       return {
@@ -113,11 +129,13 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
       } as unknown as Chat
     },
     fallbacks: () => [{ agentId: 'claude-code', pool: 'api', label: 'Claude Code (API key)', todayUsd: 0 }],
-    workStyle: () => ({ ponytail: { level: 'off', where: [] }, grill: { when: 'off' } }),
+    workStyle: () => ({ ponytail: 'off', grill: { when: 'off', docs: false } }),
     limits: () => undefined,
     onLimits: () => () => undefined,
-    projectFolder: () => 'C:/work',
-    noteOpen: () => undefined,
+    projectFolder: () => s.folder,
+    noteOpen: () => s.note,
+    noteAsked: () => undefined,
+    noteMtime: () => undefined,
     confirm: () => Promise.resolve(true),
     todayUsd: () => 0,
     sessionUsd: () => 0,
@@ -125,9 +143,11 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
     saveSession: () => undefined,
     releaseTools: () => undefined,
     handoff: () => 'summary',
+    savedQueue: (id: string) => kept(store.queues, id),
+    saveQueue: (id: string, queue: SavedQueue | undefined) => void (store.queues = withQueue(store.queues, id, queue)),
   }
   const root = new El('div')
-  const conv = new Conversation({} as App, host as unknown as ChatHost, root as unknown as HTMLElement, 'k')
+  const conv = new Conversation({ vault: { adapter: {} } } as unknown as App, host as unknown as ChatHost, root as unknown as HTMLElement, 'k')
   t.after(() => conv.dispose())
   const find = (ok: (el: El) => boolean): El | undefined => root.all().find(ok)
   const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20))
@@ -151,6 +171,7 @@ function setup(t: { after(f: () => void): void }, setting: Pool, key: boolean) {
       await settle()
     },
     count: (words: string): number => root.all().filter(el => el.own.includes(words)).length,
+    all: (): El[] => root.all(),
     box(): El {
       const box = find(el => el.attrs.get('aria-label') === 'Message')
       assert.ok(box !== undefined)
@@ -394,4 +415,302 @@ test('pay: a yes in the window about paying starts nothing once the plugin has g
   }
   assert.deepEqual([await pay(false), starts], [['k'], ['api']])
   assert.deepEqual([await pay(true), starts], [[], ['api']])
+})
+
+// ---- The queue (plan G3 to G6), on the real engine
+
+// A turn whose text names 'wait X' stays open until the test writes go-X (or Stop cancels it); 'boom' fails, 'limit' hits the account
+// limit the first time. With 'steer' it offers _session/steering: 'refuse' is refused, 'odd' answered as no adapter would.
+const QUEUE_AGENT = `
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+const steering = process.argv[2] === 'steer'
+const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
+const calls = (m, p) => appendFileSync('calls.log', JSON.stringify({ m, p }) + '\\n')
+let open
+const end = stopReason => { const { id, timer } = open; clearInterval(timer); open = undefined; send({ id, result: { stopReason } }) }
+createInterface({ input: process.stdin }).on('line', line => {
+  let msg
+  try { msg = JSON.parse(line) } catch { return }
+  const text = (msg.params?.prompt ?? []).filter(b => b.type === 'text').map(b => b.text).join('')
+  if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} }, promptCapabilities: { image: true } }, authMethods: [], ...(steering ? { _meta: { steering: { supported: true } } } : {}) } })
+  else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 'q-' + process.pid } })
+  else if (msg.method === 'session/resume') send({ id: msg.id, result: {} })
+  else if (msg.method === 'session/cancel') { if (open) end('cancelled') }
+  else if (msg.method === '_session/steering') {
+    calls(msg.method, msg.params)
+    if (text.includes('refuse')) send({ id: msg.id, error: { code: -32602, message: 'not now' } })
+    else send({ id: msg.id, result: { outcome: !open ? 'promptRequired' : text.includes('odd') ? 'startedNewTurn' : 'injected' } })
+  } else if (msg.method === 'session/prompt') {
+    calls(msg.method, msg.params)
+    if (text.includes('boom')) return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (text.includes('limit') && !existsSync('limit-was-hit')) {
+      writeFileSync('limit-was-hit', '')
+      return send({ id: msg.id, error: { code: -32603, message: 'usage limit reached' } })
+    }
+    const wait = /wait (\\w+)/.exec(text)
+    if (wait === null) return send({ id: msg.id, result: { stopReason: 'end_turn' } })
+    open = { id: msg.id, timer: setInterval(() => { if (existsSync('go-' + wait[1])) end('end_turn') }, 20) }
+  } else if (msg.id !== undefined) send({ id: msg.id, error: { code: -32601, message: 'no such method' } })
+})
+`
+
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+
+async function until(what: string, ok: () => boolean): Promise<void> {
+  const end = Date.now() + 15_000
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`gave up waiting for ${what}`)
+    await pause(20)
+  }
+}
+
+const hidden = (el: El | null): boolean => el !== null && (el.classes.has('lgc-chat-off') || hidden(el.parentElement))
+
+// A folder and an engine for one test. One hook, so that every agent is stopped before its folder goes.
+function queueRoom(t: { after(f: () => void): void }) {
+  const dir = mkdtempSync(join(tmpdir(), 'lean-gate-queue-'))
+  const engine = createEngine()
+  t.after(() => {
+    engine.stopAll()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })
+  })
+  return { dir, engine }
+}
+
+// A chat on the real engine, and what the owner does with its queue.
+function queueChat(t: { after(f: () => void): void }, o: { steer?: boolean; store?: { queues: SavedQueues }; room?: ReturnType<typeof queueRoom> } = {}) {
+  const { dir, engine } = o.room ?? queueRoom(t)
+  const script = join(dir, 'agent.mjs')
+  writeFileSync(script, QUEUE_AGENT)
+  const agent: ChatAgent = { id: 'claude-code', name: 'Claude Code', command: process.execPath, args: o.steer === true ? [script, 'steer'] : [script], keyVars: [], enabled: true, pools: ['account', 'api'] }
+  const c = setup(t, 'account', true, o.store)
+  c.s.agents = [agent]
+  c.s.folder = dir
+  c.s.real = start => engine.start({ agent, pool: start.pool, env: envFor(process.env, agent, 'account', undefined, undefined), cwd: start.cwd, ...(start.resume === undefined ? {} : { resume: start.resume }) })
+  const log = (): { m: string; p: { prompt: { type: string; text?: string }[]; _meta?: unknown } }[] =>
+    existsSync(join(dir, 'calls.log')) ? readFileSync(join(dir, 'calls.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l) as ReturnType<typeof log>[number]) : []
+  const words = (method: string): string[] => log().filter(l => l.m === method).map(l => l.p.prompt.flatMap(b => b.text ?? []).join(''))
+  const rows = (): string[] => c.all().filter(el => el.classes.has('lgc-queue-text')).map(el => el.textContent)
+  const buttons = (label: string): El[] => c.all().filter(el => el.tag === 'button' && el.own === label && !hidden(el) && !el.disabled)
+  const key = (): void => {
+    for (const f of c.box().heard.get('keydown') ?? []) f({ key: 'Enter', shiftKey: false, isComposing: false, preventDefault: () => undefined })
+  }
+  return {
+    ...c,
+    dir,
+    log,
+    rows,
+    buttons,
+    key,
+    enter(text: string): void {
+      c.box().value = text
+      key()
+    },
+    press(label: string, nth = 0): void {
+      const button = buttons(label).at(nth)
+      assert.ok(button !== undefined, `there is a button ${label}`)
+      for (const f of button.heard.get('click') ?? []) f({})
+    },
+    held: (): string => c.all().find(el => el.classes.has('lgc-queue-why'))?.textContent ?? '',
+    prompts: (): string[] => words('session/prompt'),
+    steered: (): string[] => words('_session/steering'),
+    release: (name: string): void => writeFileSync(join(dir, `go-${name}`), ''),
+    // Sends a message whose turn stays open, and waits until the agent has it.
+    async running(text: string): Promise<void> {
+      const before = words('session/prompt').length
+      c.box().value = text
+      key()
+      await until('the turn to begin', () => words('session/prompt').length > before && c.conv.info().state === 'working')
+    },
+  }
+}
+
+test('queue: messages typed while a turn runs go one at a time, in order, and Enter twice adds nothing', async t => {
+  const q = queueChat(t)
+  // Twice on a chat that is idle: the first press sends, the second finds nothing new in the box.
+  q.enter('wait 1')
+  q.key()
+  await until('the turn', () => q.prompts().length === 1)
+  q.enter('two')
+  q.key()
+  q.enter('three')
+  assert.deepEqual(q.rows(), ['two', 'three'])
+  assert.equal(q.box().value, '')
+  assert.equal(q.conv.info().queued, 2)
+  await pause(200)
+  assert.deepEqual(q.prompts(), ['wait 1'])
+  q.release('1')
+  await until('the queue to go', () => q.prompts().length === 3)
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.rows(), q.conv.info().queued], [['wait 1', 'two', 'three'], [], undefined])
+})
+
+test('queue: a queued message edited in place goes with the new words, and waits while it is edited', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('two')
+  q.press('Edit')
+  q.release('1')
+  await until('the turn to end', () => q.conv.info().state === 'idle')
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.held()], [['wait 1'], 'Waiting for your edit.'])
+  const editor = q.all().find(el => el.attrs.get('aria-label') === 'Edit the queued message')
+  assert.ok(editor !== undefined)
+  assert.equal(editor.value, 'two')
+  editor.value = 'two, better'
+  q.press('Save')
+  await until('the edited message', () => q.prompts().length === 2)
+  assert.deepEqual(q.prompts(), ['wait 1', 'two, better'])
+})
+
+test('queue: after Stop or a failed turn nothing goes until Send queue is pressed', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('boom')
+  q.enter('three')
+  q.press('Stop')
+  await until('the stop', () => q.conv.info().state === 'idle')
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.held()], [['wait 1'], 'Held. You pressed Stop.'])
+  // A new message typed while the queue waits goes now, and the queue stays held.
+  q.enter('now')
+  await until('the new message', () => q.prompts().length === 2)
+  await until('its turn to end', () => q.conv.info().state === 'idle')
+  assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'now'], ['boom', 'three']])
+  assert.ok(q.says('The queued messages stay held'))
+  q.press('Send queue')
+  await until('the failure', () => q.held() === 'Held. The turn failed.')
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'now', 'boom'], ['three']])
+})
+
+test('queue: a message refused for the account limit goes back to the front, and Continue sends it first', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('limit me')
+  q.enter('after')
+  q.release('1')
+  await until('the limit', () => q.held() === 'Held. The account limit is reached.')
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'limit me'], ['limit me', 'after']])
+  q.press('Claude Code (API key) (today $0)')
+  await until('the refused message', () => q.prompts().length === 3)
+  await until('its turn to end', () => q.conv.info().state === 'idle')
+  await pause(200)
+  // It goes with the other pool; the one after it waits for Send queue.
+  assert.deepEqual([q.prompts()[2]?.endsWith('limit me'), q.rows(), q.page()], [true, ['after'], 'claude-code api'])
+  assert.ok(q.held().startsWith('Held.'))
+})
+
+test('queue: a switch to the API key holds what waits', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('two')
+  q.press('Edit')
+  q.release('1')
+  await until('the turn to end', () => q.conv.info().state === 'idle')
+  await q.click('API')
+  await until('the switch', () => q.conv.info().pool === 'api' && q.conv.info().state === 'idle')
+  assert.equal(q.page(), 'claude-code api')
+  q.press('Save')
+  await pause(300)
+  assert.deepEqual([q.prompts(), q.held(), q.rows()], [['wait 1'], 'Held. This chat is now paid with the API key.', ['two']])
+  q.press('Send queue')
+  await until('the queued message', () => q.prompts().length === 2)
+  assert.ok(q.prompts()[1]?.endsWith('two'))
+})
+
+test('queue: after a reload the queue comes back with its session, held, without what looks like a secret', async t => {
+  const store = { queues: {} as SavedQueues }
+  const room = queueRoom(t)
+  const q = queueChat(t, { store, room })
+  await q.running('wait 1')
+  // Made at run time, so no key-shaped string stands in the file.
+  const secret = `key AKIA${'Q'.repeat(16)}`
+  q.enter('two')
+  q.enter(secret)
+  assert.ok(q.says('It looks like it holds a secret: not saved'))
+  q.press('Stop')
+  await until('the stop', () => q.conv.info().state === 'idle')
+  const session = q.conv.info().sessionId ?? ''
+  assert.deepEqual(kept(store.queues, session)?.items, [{ text: 'two' }])
+  assert.doesNotMatch(JSON.stringify(store.queues), /AKIA/)
+  q.conv.dispose()
+  const again = queueChat(t, { store, room })
+  await again.open({ resume: session })
+  assert.deepEqual([again.rows(), again.held()], [['two'], 'Held. These waited when the chat was closed.'])
+  await pause(200)
+  assert.equal(again.prompts().length, 1)
+  again.press('Send queue')
+  await until('the saved message', () => again.prompts().length === 2)
+  assert.equal(again.prompts()[1], 'two')
+  await until('the queue to be written out', () => kept(store.queues, session) === undefined)
+})
+
+test('queue: Send now puts a message into the running turn, and it stays queued when the agent does not take it', async t => {
+  const q = queueChat(t, { steer: true })
+  await q.running('wait 1')
+  q.enter('into the turn')
+  q.enter('later')
+  q.press('Send now')
+  await until('the steering', () => q.steered().length === 1 && q.rows().length === 1)
+  assert.deepEqual(q.log().find(l => l.m === '_session/steering')?.p._meta, { steering: { idleBehavior: 'promptRequired' } })
+  assert.deepEqual([q.steered(), q.rows(), q.says('Sent into the running turn')], [['into the turn'], ['later'], true])
+  q.enter('refuse this')
+  q.press('Send now', 1)
+  await until('the refusal', () => q.says('Not sent into the running turn'))
+  assert.deepEqual([q.rows(), q.held()], [['later', 'refuse this'], ''])
+  q.enter('odd one')
+  q.press('Send now', 2)
+  await until('the unknown answer', () => q.held().startsWith('Held.'))
+  assert.deepEqual([q.rows(), q.held()], [['later', 'refuse this', 'odd one'], 'Held. It is not known whether the message reached the agent.'])
+  assert.equal(q.prompts().length, 1)
+})
+
+test('queue: an agent with no steering offers no Send now while a turn runs', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('two')
+  assert.equal(q.buttons('Send now').length, 0)
+  assert.equal(q.buttons('Edit').length, 1)
+  q.release('1')
+  await until('the queued message', () => q.prompts().length === 2)
+})
+
+test('queue: what lean-gate tells goes ahead of the queue, and also past a held one', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('mine')
+  await q.conv.tell('The request was approved and ran.')
+  assert.deepEqual(q.rows(), ['The request was approved and ran.', 'mine'])
+  q.release('1')
+  await until('both', () => q.prompts().length === 3)
+  assert.deepEqual(q.prompts(), ['wait 1', 'The request was approved and ran.', 'mine'])
+  assert.ok(q.says('From lean-gate'))
+  await until('idle', () => q.conv.info().state === 'idle')
+  await q.running('wait 2')
+  q.enter('held one')
+  q.press('Stop')
+  await until('the stop', () => q.conv.info().state === 'idle')
+  await q.conv.tell('Told while held.')
+  await until('the told message', () => q.prompts().length === 5)
+  await pause(200)
+  assert.deepEqual([q.prompts()[4], q.rows(), q.held()], ['Told while held.', ['held one'], 'Held. You pressed Stop.'])
+})
+
+test('queue: Ask about this note while busy keeps the note and the selection as they were', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  await q.conv.askAbout('notes/a.md', 'picked words')
+  q.enter('what is this')
+  assert.deepEqual(q.rows(), ['what is this'])
+  q.release('1')
+  await until('the question', () => q.prompts().length === 2)
+  assert.equal(q.prompts()[1], 'Open note: notes/a.md\nSelected text:\n> picked words\n\nwhat is this')
+  // The next message is an ordinary one: the note went with the queued question.
+  await until('idle', () => q.conv.info().state === 'idle')
+  q.enter('plain')
+  await until('the plain message', () => q.prompts().length === 3)
+  assert.equal(q.prompts()[2], 'plain')
 })

@@ -17,6 +17,7 @@ import { ANSWER_CHARS, capOf, configOf, endedNote, gated, importedAs, keyId, MAX
 import { claudeProgram, inFolder, oneLine } from './lean'
 import { addCost, capReached, hasPriced, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
+import { withQueue, type SavedQueue } from './queue'
 import { isFile } from './run'
 import { mergeSessions, type AppRecord } from './sessions'
 import { workStyleNow } from './settings-io'
@@ -660,6 +661,18 @@ export class Host implements PaneHost {
       own.sort((x, y) => x.lastActivity - y.lastActivity)
       own.splice(0, own.length - MAX_OWN)
     }
+    this.b.persist()
+  }
+
+  savedQueue(sessionId: string): SavedQueue | undefined {
+    return Object.entries(this.d.queues ?? {}).find(([id]) => id === sessionId)?.[1]
+  }
+
+  saveQueue(sessionId: string, queue: SavedQueue | undefined): void {
+    const all = this.d.queues ?? {}
+    const next = withQueue(all, sessionId, queue)
+    if (next === all) return
+    this.d.queues = next
     this.b.persist()
   }
 

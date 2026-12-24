@@ -2,7 +2,7 @@
 // its quota and cost reports become bars and prices, how a limit refusal is told from other errors, how a program is started on
 // Windows, and which files an agent may touch. Everything here comes from another program, so each value is narrowed before it is
 // used and a shape that does not fit is skipped, never guessed at. No obsidian and no node imports, so `claude plugin test .` runs it.
-import type { Answers, Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, FileChange, Limit, Limits, McpServerSpec, Option, PlanEntry, QuestionField, SessionRow, Tokens } from './chat-types'
+import type { Answers, Attachment, Caps, ChatEvent, Command, ConfigOption, ConfigValue, FileChange, Limit, Limits, McpServerSpec, Option, PlanEntry, QuestionField, SessionRow, Steered, Tokens } from './chat-types'
 import { MAX_CHANGE_CHARS } from './diff'
 
 type Rec = Record<string, unknown>
@@ -47,7 +47,17 @@ export function capsOf(init: unknown): Caps {
     // An agent that has subagent sessions says so in its session capabilities, or (claude-agent-acp) in what its session reads offer.
     subagents: isObj(sessions.subagents) || isObj(rec(rec(rec(init)._meta).sessionRead).subagents),
     quota: isObj(a.quota),
+    // claude-agent-acp's `_session/steering`: a message into the running turn.
+    steering: rec(rec(rec(init)._meta).steering).supported === true,
   }
+}
+
+// What `_session/steering` answered: taken into the running turn, or not taken because none runs. Anything else (an agent that started a
+// turn of its own, say) leaves it open.
+export function steeredAs(answer: unknown): Steered {
+  const outcome = rec(answer).outcome
+  if (outcome === 'injected') return 'injected'
+  return outcome === 'promptRequired' ? 'idle' : 'unknown'
 }
 
 // The modes a session offers, from the answer to `session/new`, `session/load` or `session/resume`.

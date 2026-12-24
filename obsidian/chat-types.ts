@@ -1,5 +1,6 @@
 // The owner's ponytail and grill settings with the defaults filled in; core holds the one definition.
 import type { WorkStyle } from '../core/leanfile'
+import type { SavedQueue } from './queue'
 
 export type Pool = 'account' | 'api'
 
@@ -17,7 +18,9 @@ export interface Limit { used: number; resetsAt: number; status: string }   // u
 export interface Limits { fiveHour?: Limit; sevenDay?: Limit; at: number; agent?: string }  // at: ms when read; agent: the chat agent that reported them (the host sets it)
 export interface Option { id: string; name: string; kind: string }
 export interface Command { name: string; description: string; hint?: string }
-export interface Caps { images: boolean; load: boolean; list: boolean; subagents: boolean; quota: boolean }
+export interface Caps { images: boolean; load: boolean; list: boolean; subagents: boolean; quota: boolean; steering: boolean }
+// What became of a message put into a running turn: taken into it, not taken as no turn runs, or not known.
+export type Steered = 'injected' | 'idle' | 'unknown'
 export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
 export interface ConfigValue { id: string; name: string; description?: string }
 // A setting of the session that the agent lets the owner choose (model, effort, speed, mode, ...): current is the id of one of values.
@@ -58,6 +61,7 @@ export interface Chat {
   readonly sessionId: string
   readonly caps: Caps
   send(text: string, images?: Attachment[]): Promise<void>
+  steer(text: string, images?: Attachment[]): Promise<Steered>   // into the running turn (caps.steering); rejects when the agent does not take it
   answer(askId: string, optionId: string | undefined): void   // undefined = cancelled
   answerQuestion(id: string, answers: Answers | undefined): void   // undefined = the owner closed the card
   setMode(mode: string): Promise<void>
@@ -124,6 +128,8 @@ export interface ChatHost {
   toolsFor(key: string, cwd: string): Promise<McpServerSpec | undefined>   // the `obsidian` tools for one conversation
   releaseTools(key: string): void
   noteAsked(path: string): void   // the pane: the owner asked about this note, so the timer does not send its path as well
+  savedQueue(sessionId: string): SavedQueue | undefined   // the messages that waited in this session's queue (queue.ts)
+  saveQueue(sessionId: string, queue: SavedQueue | undefined): void   // undefined: nothing waits
   preferredConfig(agentId: string): Record<string, string>   // category (or option id) -> value id remembered for this agent
   rememberConfig(agentId: string, key: string, value: string): void   // key = category when present, else option id
 }
@@ -143,6 +149,7 @@ export interface ChatInfo {
   state: ChatState              // needs-you: an allow, question or confirm card is open
   lastActivity: number          // ms
   parent?: string               // key of the conversation that started this one (a side session)
+  queued?: number               // messages that wait in its queue; left out when none
 }
 export interface OpenOptions { agentId?: string; pool?: Pool; cwd?: string; resume?: string; title?: string; prompt?: string; parent?: string }
 export interface ConfirmSpec { title: string; lines: string[]; yes: string; no?: string }

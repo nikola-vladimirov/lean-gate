@@ -283,7 +283,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     this.saving = undefined
     this.writes = this.writes
       // Not saveData: that one ends well when the write failed.
-      .then(() => this.app.vault.adapter.write(this.dataFile(), JSON.stringify({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent }, null, 2)))
+      .then(() => this.app.vault.adapter.write(this.dataFile(), JSON.stringify({ ...this.options, ...this.skipSettings, ...this.chatSettings, ledger: this.chatData.ledger, answers: this.chatData.answers, ownSessions: this.chatData.ownSessions, limits: this.chatData.limits, unsent: this.chatData.unsent, queues: this.chatData.queues }, null, 2)))
       .catch(() => {
         new Notice('lean-gate could not save its settings.')
       })
