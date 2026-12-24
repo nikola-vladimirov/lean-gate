@@ -16,6 +16,7 @@ export interface Diff {
   removed: number
   more: number // lines left out after MAX_SHOWN
   tooBig: boolean
+  cut: boolean // the rows do not hold all of the change: too big, more lines than are drawn, or a line shortened
 }
 
 const linesOf = (text: string): string[] => {
@@ -90,7 +91,8 @@ function ops(a: readonly string[], b: readonly string[]): Op[] {
   return [...a.slice(0, head).map(same), ...mid, ...a.slice(a.length - tail).map(same)]
 }
 
-const short = (s: string): string => (s.length > MAX_LINE ? `${s.slice(0, MAX_LINE - 3)}...` : s)
+const long = (s: string): boolean => s.length > MAX_LINE
+const short = (s: string): string => (long(s) ? `${s.slice(0, MAX_LINE - 3)}...` : s)
 
 // Runs of unchanged lines more than CONTEXT away from a change are folded (a run of one is not worth a fold).
 function folded(all: readonly Op[]): DiffRow[] {
@@ -117,7 +119,7 @@ function folded(all: readonly Op[]): DiffRow[] {
 }
 
 export function lineDiff(before: string | undefined, after: string): Diff {
-  const empty = { rows: [], added: 0, removed: 0, more: 0, tooBig: true }
+  const empty = { rows: [], added: 0, removed: 0, more: 0, tooBig: true, cut: true }
   if ((before?.length ?? 0) > MAX_CHANGE_CHARS || after.length > MAX_CHANGE_CHARS) return empty
   const a = linesOf(before ?? '')
   const b = linesOf(after)
@@ -135,5 +137,12 @@ export function lineDiff(before: string | undefined, after: string): Diff {
     shown++
   }
   const more = rows.slice(cut).reduce((n, r) => n + (r.t === 'fold' ? r.rows.length : 1), 0)
-  return { rows: rows.slice(0, cut), added: all.filter(o => o.t === 'add').length, removed: all.filter(o => o.t === 'del').length, more, tooBig: false }
+  return { rows: rows.slice(0, cut), added: all.filter(o => o.t === 'add').length, removed: all.filter(o => o.t === 'del').length, more, tooBig: false, cut: more > 0 || a.some(long) || b.some(long) }
+}
+
+// How big one side of a change is, in words. A side longer than the limit arrives cut just past it, so no more than that is known.
+export function sizeOf(text: string): string {
+  const count = (n: number, what: string): string => `${n.toLocaleString('en-US')} ${what}${n === 1 ? '' : 's'}`
+  if (text.length > MAX_CHANGE_CHARS) return `over ${count(MAX_CHANGE_CHARS, 'character')}`
+  return `${count(linesOf(text).length, 'line')}, ${count(text.length, 'character')}`
 }
