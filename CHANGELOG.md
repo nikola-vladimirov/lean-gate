@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.1.0 (unreleased)
+## 5.1.0 (2026-12-24)
 
 The chat in Obsidian no longer makes you wait, and what needs you is where you look.
 

@@ -29,6 +29,13 @@
   margin-top: 6px;
 }
 
+/* A button that answers waits until its row has stood still (arm.ts). */
+.lean-gate-actions button.lean-gate-arming,
+.lg-actions button.lean-gate-arming {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .lean-gate-why {
   width: 100%;
   margin: 4px 0;
@@ -599,11 +606,6 @@
   display: none;
 }
 
-.lgc-card-said {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .lgc-card .lean-gate-actions {
   flex-wrap: wrap;
 }
@@ -802,6 +804,25 @@
   user-select: text;
 }
 
+.lgc-diff-whole {
+  max-height: 16em;
+  margin: 0;
+  padding: 2px 6px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-diff-whole:empty {
+  display: none;
+}
+
+.lgc-diff-whole:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
 .lgc-diff-row {
   display: flex;
 }
@@ -953,6 +974,292 @@
 .lgc-chat-list:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
+}
+
+/* ---- A code block of an answer (code-view.ts): its language and buttons on a line above it, then what Play would run or why not. ---- */
+
+.lgc-code {
+  margin: var(--size-4-2) 0;
+}
+
+.lgc-code-head {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--size-2-2);
+  min-width: 0;
+}
+
+.lgc-code-head .lgc-md-lang {
+  margin: 0 auto 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgc-chat button.lgc-code-btn {
+  flex: none;
+  min-width: 24px;
+  min-height: 24px;
+  color: var(--text-muted);
+}
+
+.lgc-chat button.lgc-code-btn:hover,
+.lgc-chat button.lgc-code-btn:focus-visible {
+  color: var(--text-normal);
+}
+
+.lgc-chat button.lgc-code-btn:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+}
+
+.lgc-chat button.lgc-code-btn[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.lgc-chat .lgc-code > pre {
+  margin: 0;
+}
+
+.lgc-code-note {
+  margin-top: var(--size-2-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lgc-code-note:empty {
+  display: none;
+}
+
+.lgc-code-note.is-error {
+  color: var(--text-error);
+}
+
+/* What Play would run, or what is hidden in the block: whole, wrapped. */
+.lgc-chat pre.lgc-code-shown {
+  margin: var(--size-2-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The dock between the conversation and the composer (G9): what waits for the owner, what runs, what is queued. It gives up room
+   before the input does, and each slot scrolls inside itself. A slot with nothing in it is not there. ---- */
+
+.lgc-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 65%;
+}
+
+.lgc-dock:not(:has(> :not(:empty))) {
+  display: none;
+}
+
+.lgc-dock-need,
+.lgc-dock-run,
+.lgc-dock-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 10 auto;
+  min-height: 1.9em;
+  overflow-y: auto;
+}
+
+/* What waits for an answer keeps its room longest: what runs and what is queued give way first, all the way to one line. */
+.lgc-dock-need {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.lgc-dock-run,
+.lgc-dock-queue {
+  flex-shrink: 1000;
+}
+
+.lgc-dock > :empty {
+  display: none;
+}
+
+.lgc-dock-count {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+
+/* The last lines of the conversation stay in sight over a full dock; fewer while a card waits, so what it asks can be read. */
+.lgc-chat:has(> .lgc-dock > :not(:empty)) > .lgc-chat-list {
+  min-height: 4.5em;
+}
+
+.lgc-chat:has(> .lgc-dock > .lgc-dock-need > .lgc-card) > .lgc-chat-list {
+  flex-basis: 2.2em;
+  min-height: 2.2em;
+}
+
+/* Cards: oldest on top, each as tall as it needs up to the room there is; more than that scrolls under them. */
+.lgc-dock-need > .lgc-card {
+  flex: none;
+  max-height: 100%;
+  overflow: auto;
+  gap: 4px;
+  padding: 6px 8px;
+  border-left-width: 3px;
+  background: var(--background-primary);
+  animation: lgc-arrive 0.2s ease-out;
+}
+
+/* A card that shows how it ended (a request) goes below the ones that still wait. */
+.lgc-dock-need > .lgc-card.is-closed {
+  order: 1;
+}
+
+/* In a pane too small for the whole card, the card scrolls and the buttons at its foot stay in sight. They sit side by side, so they
+   leave room for what they answer: a short one keeps its width, a long one wraps (an agent can quote a whole command in one), and a
+   longer one still scrolls in their row instead of covering the card. */
+.lgc-dock-need > .lgc-card > .lean-gate-actions:last-child:not(:empty),
+.lgc-dock-need > .lgc-question > .lgc-form > .lean-gate-actions {
+  position: sticky;
+  bottom: -6px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(3.5em, auto);
+  justify-content: start;
+  align-items: start;
+  max-height: 8em;
+  overflow-y: auto;
+  margin: 0 -3px -6px;
+  padding: 3px 3px 6px;
+  background: var(--background-primary);
+}
+
+/* A tall card scrolls in its body; its title and buttons stay where they are. */
+.lgc-card > * {
+  flex: none;
+}
+
+.lgc-question > .lgc-form,
+.lgc-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 2.6em;
+}
+
+.lgc-card-body {
+  gap: 6px;
+  overflow: auto;
+}
+
+.lgc-card-body > * {
+  flex: none;
+}
+
+.lgc-form > .lgc-card-note,
+.lgc-form > .lgc-card-more,
+.lgc-form > .lean-gate-actions {
+  flex: none;
+}
+
+/* Under a body with something out of sight (dock.ts sayMore). */
+.lgc-card-more {
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-card-more:empty {
+  display: none;
+}
+
+.lgc-card-body:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+/* One scroll in a card: what is inside does not scroll on its own. */
+.lgc-card .lgc-card-what,
+.lgc-card .lgc-card-plan,
+.lgc-card .lgc-chat-detail,
+.lgc-card .lgc-diff-body,
+.lgc-card .lgc-diff-whole {
+  max-height: none;
+}
+
+.lgc-card-line {
+  min-height: 1.5em;
+}
+
+/* The line that stays where a card was asked. */
+.lgc-chat-asked {
+  padding-left: 8px;
+  border-left: 2px solid var(--background-modifier-border);
+  user-select: text;
+}
+
+.lgc-chat-asked:empty {
+  display: none;
+}
+
+/* The pane's line for another chat that waits (chat-view.ts). */
+.lgc-elsewhere {
+  display: flex;
+  flex: none;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  padding: 4px 8px;
+  border: 1px solid var(--interactive-accent);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+}
+
+.lg-list > .lgc-elsewhere {
+  margin: 0 8px 8px;
+  width: auto;
+}
+
+.lgc-elsewhere-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.lgc-elsewhere svg {
+  flex: none;
+  width: var(--icon-s);
+  height: var(--icon-s);
+}
+
+.lgc-elsewhere:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+@keyframes lgc-arrive {
+  from {
+    opacity: 0.3;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lgc-dock-need > .lgc-card {
+    animation: none;
+  }
 }
 
 /* The pane with tabs (view type lean-gate-home). Classes start with lg-. Colours are Obsidian's own variables, so light and dark
@@ -1658,4 +1965,291 @@ button[data-key][aria-disabled='true'] {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* What the top of Home says is set wrong (G1, G12): one box each. */
+
+.lg-notice {
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-left: 3px solid var(--text-warning);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.lg-notice .lg-muted {
+  margin-top: 4px;
+}
+
+.lg-notice + .lg-notice {
+  margin-top: 8px;
+}
+
+/* With nothing to say the first part is gone, and the one under it starts where the first would. */
+.lg-part.lg-empty:first-child + .lg-part {
+  margin-top: 0;
+}
+
+/* ---- The queue above the input (queue-view.ts). Its list scrolls under the head, so the line that says it is held and Send queue stay
+   in sight, and so do the input and the last lines of the chat. ---- */
+
+.lgc-queue {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(30vh, 220px);
+  font-size: var(--font-ui-small);
+}
+
+.lgc-queue > :not(.lgc-queue-list) {
+  flex: none;
+}
+
+.lgc-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.lgc-queue-title {
+  font-weight: var(--font-semibold);
+}
+
+.lgc-queue-why {
+  flex: 1 1 10em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.lgc-queue-why:empty,
+.lgc-queue .lean-gate-muted:empty {
+  display: none;
+}
+
+.lgc-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lgc-queue-item {
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary-alt);
+}
+
+/* Three lines until Show all. display stays -webkit-box, so the class that hides the text while it is edited still wins. */
+.lgc-queue-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-queue-item.is-open .lgc-queue-text {
+  -webkit-line-clamp: unset;
+}
+
+.lgc-queue .lean-gate-actions {
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* Send queue has a row of its own for the guard (arm.ts), with no room above it. */
+.lgc-queue .lgc-queue-head > .lean-gate-actions {
+  margin-top: 0;
+}
+
+.lgc-queue button {
+  height: auto;
+  padding: 2px 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-queue .lgc-chat-thumb {
+  max-width: 48px;
+  max-height: 48px;
+}
+
+.lgc-queue-edit {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 3.5em;
+  max-height: 30vh;
+  resize: vertical;
+}
+
+/* lean-gate's own words in the conversation: not the owner's typing. */
+.lgc-chat-user.lgc-chat-told {
+  align-self: flex-start;
+  border-style: dashed;
+}
+
+/* ---- A lean-gate request in the dock (G11): a card like the others (dock.css), its body scrolls and its buttons stay at its foot. */
+
+.lgc-request-why,
+.lgc-request-run,
+.lgc-request-out {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.lgc-request-why {
+  color: var(--text-muted);
+}
+
+.lgc-request-run,
+.lgc-request-out {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-request-out {
+  max-height: 6em;
+  overflow: auto;
+}
+
+.lgc-request-folder,
+.lgc-request-warn,
+.lgc-request-status > div {
+  overflow-wrap: anywhere;
+}
+
+.lgc-request-warn {
+  color: var(--text-warning);
+}
+
+.lgc-request-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lgc-request-warn:empty,
+.lgc-request-status:empty,
+.lgc-request > .lean-gate-actions:empty {
+  display: none;
+}
+
+/* The strip above the input: what this chat started (running-view.ts). Its slot is the dock's (dock.css), kept short here, so a long
+   list scrolls inside itself. */
+.lgc-dock-run {
+  max-height: 11em;
+}
+
+.lgc-run {
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-run > summary {
+  cursor: pointer;
+  /* The marker hangs in the margin, so the words beside it are a line of their own. */
+  list-style-position: outside;
+  margin-left: 1.2em;
+}
+
+/* One line, open or closed: the count and the time are whole, only the first title is cut. */
+.lgc-run-words,
+.lgc-run-line {
+  display: flex;
+  min-width: 0;
+}
+
+.lgc-run-count,
+.lgc-run-age {
+  flex: none;
+  white-space: pre;
+}
+
+.lgc-run-first {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lgc-run summary:focus-visible,
+.lgc-run button:focus-visible,
+.lgc-run-out:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.lgc-run-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lgc-run-row {
+  padding: 4px 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.lgc-run-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.lgc-run-kind {
+  flex: none;
+}
+
+.lgc-run-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgc-run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.lgc-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.lgc-run-actions button {
+  height: auto;
+  padding: 2px 8px;
+  font-size: var(--font-ui-smaller);
+}
+
+.lgc-run-note:empty {
+  display: none;
+}
+
+.lgc-run .lgc-run-out {
+  max-height: 6em;
 }
