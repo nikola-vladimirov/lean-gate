@@ -22,6 +22,8 @@ import { nextPreferred, prefKey } from './host-parts'
 import { clip, oneLine } from './lean'
 import { money } from './ledger'
 import { showInFolder } from './run'
+import type { RequestItem } from './home-model'
+import { RequestCards, type RequestDesk, type Trouble } from './request-card'
 import { folderName, sessionTitle } from './sessions'
 
 type Ev<K extends ChatEvent['kind']> = Extract<ChatEvent, { kind: K }>
@@ -228,6 +230,7 @@ export class Conversation implements ConversationApi {
   private readonly waiting = new Map<string, (said: string) => void>()
   private readonly askedAt = new Map<string, number>()
   private seq = 0
+  private requestCards: RequestCards | undefined
 
   // What is drawn.
   private agentSel: HTMLSelectElement = createEl('select')
@@ -406,6 +409,21 @@ export class Conversation implements ConversationApi {
     })
   }
 
+  // The lean-gate requests this chat's agent filed, on cards above the input until answered (G11). True when the chat now needs you
+  // for nothing but them, so they are not counted twice.
+  showRequests(all: readonly RequestItem[], desk: RequestDesk, trouble?: Trouble): boolean {
+    if (this.closed) return false
+    this.requestCards ??= new RequestCards({
+      slot: this.needEl,
+      session: () => this.sessionId,
+      folder: () => this.cwd,
+      wait: (id, card, cancelled) => this.wait(id, card, cancelled),
+      note: (text, bad) => this.note(text, bad),
+    })
+    this.requestCards.show(all, desk, trouble)
+    return this.waiting.size > 0 && Array.from(this.waiting.keys()).every(id => id.startsWith('request:'))
+  }
+
   lastAnswer(): string {
     return this.whole.trim()
   }
@@ -448,6 +466,7 @@ export class Conversation implements ConversationApi {
     this.offLimits()
     this.closeCards('Closed.')
     this.codes?.dispose()
+    this.requestCards?.dispose()
     this.chat?.close()
     this.chat = undefined
     this.host.releaseTools(this.key)
