@@ -223,7 +223,7 @@ function readPicture(v: unknown): Attachment | undefined {
   if (!isObj(v)) return undefined
   const mediaType = str(v.mediaType, 40)
   const base64 = str(v.base64, MAX_PICTURE_CHARS)
-  return mediaType !== undefined && PICTURE.test(mediaType) && base64 !== undefined && BASE64.test(base64.slice(0, 1024)) ? { mediaType, base64 } : undefined
+  return mediaType !== undefined && PICTURE.test(mediaType) && base64 !== undefined && BASE64.test(base64) ? { mediaType, base64 } : undefined
 }
 
 // A message whose words or note lines do not fit is left out whole: half of it would ask something else.
