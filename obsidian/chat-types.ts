@@ -141,6 +141,7 @@ export interface ChatInfo {
   pool: Pool
   cwd: string
   state: ChatState              // needs-you: an allow, question or confirm card is open
+  waitingSince?: number         // ms: when the oldest card still open was asked
   lastActivity: number          // ms
   parent?: string               // key of the conversation that started this one (a side session)
 }

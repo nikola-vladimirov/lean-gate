@@ -15,6 +15,7 @@ import ponytailSkill from '../skills/ponytail/SKILL.md'
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
 import { CodeBlocks } from './code-view'
+import { askedWords, countWords, keptLine } from './dock'
 import type { Attachment, Chat, ChatAgent, ChatEvent, ChatHost, ChatInfo, ChatState, ConfigOption, ConfirmSpec, ConversationApi, FileChange, Limit, Limits, OpenOptions, Pool, Turn } from './chat-types'
 import { LEVELS, LeanChat, asOf, cacheable, cachedHandoff, costLine, dataUrl, finishedUpTo, fitSize, given, goneModel, isLevel, limitLine, limitWarning, mayChange, num, ownWords, parseMd, plain, poolFor, safeUrl, sentEntry, skillOf, statusOf, stopWords, until, withWords, type Inline, type MdBlock, type Skill, type SkillName } from './chat-view-parts'
 import { nextPreferred, prefKey } from './host-parts'
@@ -223,8 +224,9 @@ export class Conversation implements ConversationApi {
   private lastActivity = Date.now()
   private told = ''
   private readonly infoListeners = new Set<(i: ChatInfo) => void>()
-  // The cards waiting for the owner, by id: calling one closes it, saying what became of it.
+  // The cards waiting for the owner, by id: calling one closes it, saying what became of it. askedAt: when each was asked, oldest first.
   private readonly waiting = new Map<string, (said: string) => void>()
+  private readonly askedAt = new Map<string, number>()
   private seq = 0
 
   // What is drawn.
@@ -246,6 +248,8 @@ export class Conversation implements ConversationApi {
   private retryEl: HTMLElement = createDiv()
   private tasks!: TaskList
   private needEl: HTMLElement = createDiv()
+  private countEl: HTMLElement = createDiv() // how many cards wait, when more than one does
+  private newsEl: HTMLElement = createDiv() // read out when a card is asked
   private runEl: HTMLElement = createDiv()
   private queueEl: HTMLElement = createDiv()
   private list: HTMLElement = createDiv()
@@ -317,6 +321,7 @@ export class Conversation implements ConversationApi {
       state: this.state(),
       lastActivity: this.lastActivity,
       ...(this.parent === undefined ? {} : { parent: this.parent }),
+      ...(this.askedAt.size === 0 ? {} : { waitingSince: this.askedAt.values().next().value }),
     }
   }
 
@@ -389,16 +394,15 @@ export class Conversation implements ConversationApi {
     if (this.closed) return Promise.resolve(undefined)
     const id = `confirm-${++this.seq}`
     return new Promise(resolve => {
+      let done: (said?: string) => void = () => undefined
       let answered = false
-      const answer = (yes: boolean | undefined): void => {
+      const answer = (yes: boolean | undefined, said?: string): void => {
         if (answered) return
         answered = true
-        this.waiting.delete(id)
-        this.report()
+        done(said)
         resolve(yes)
       }
-      const card = confirmCard(this.turnBox(), o, answer)
-      this.wait(id, card, () => answer(undefined))
+      done = this.wait(id, confirmCard(this.needEl, o, answer), () => answer(undefined))
     })
   }
 
@@ -457,8 +461,10 @@ export class Conversation implements ConversationApi {
   // ---- What the pane is told about this chat
 
   private state(): ChatState {
-    if (this.closed || this.stopped) return 'ended'
+    if (this.closed) return 'ended'
+    // A card can wait in a chat whose agent stopped (a request, G11): it still needs the owner.
     if (this.waiting.size > 0) return 'needs-you'
+    if (this.stopped) return 'ended'
     const used = this.turns.length > 0 || this.resumed
     if (this.busy || this.sending || (this.starting && (used || this.resuming))) return 'working'
     return used ? 'idle' : 'new'
@@ -466,7 +472,7 @@ export class Conversation implements ConversationApi {
 
   private report(): void {
     const i = this.info()
-    const now = JSON.stringify([i.state, i.title, i.sessionId, i.agentId, i.pool, i.cwd, i.parent])
+    const now = JSON.stringify([i.state, i.title, i.sessionId, i.agentId, i.pool, i.cwd, i.parent, i.waitingSince])
     if (now === this.told) return
     this.told = now
     for (const listener of [...this.infoListeners]) listener(i)
@@ -474,37 +480,38 @@ export class Conversation implements ConversationApi {
 
   // ---- Cards that wait for the owner
 
-  private wait(id: string, card: Card, cancelled: () => void = () => undefined): () => void {
-    const done = (): void => {
+  // The card is pinned above the input, oldest on top, until it is answered; a line stays in the conversation where it was asked. The
+  // returned function is for an answered card: the card goes, and the line says what became of it. Nothing here takes the focus.
+  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string) => void {
+    if (card.el.parentElement !== this.needEl) this.needEl.appendChild(card.el)
+    const asked = card.asked ?? askedWords(card.el.querySelector('.lgc-card-title')?.textContent ?? card.el.getAttribute('aria-label') ?? 'A request')
+    const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
+    let open = true
+    const done = (said = card.el.querySelector('.lgc-card-said')?.textContent ?? ''): void => {
+      if (!open) return
+      open = false
       this.waiting.delete(id)
+      this.askedAt.delete(id)
+      line.setText(keptLine(asked, said))
+      card.el.remove()
+      this.needEl.scrollTop = 0 // the oldest that is left, from its top
+      this.countEl.setText(countWords(this.waiting.size))
       this.report()
-      // The answered card folds up: the next open one comes into view, else the conversation goes on at its end.
-      const next = this.list.querySelector<HTMLElement>('.lgc-card:not(.is-closed)')
-      if (next === null) this.pin(true)
-      else {
-        this.stick = true
-        this.reveal(next)
-      }
+      this.pin()
     }
     this.waiting.set(id, said => {
       card.close(said)
-      done()
+      done(said)
       cancelled()
     })
+    this.askedAt.set(id, Date.now())
+    this.countEl.setText(countWords(this.waiting.size))
+    this.newsEl.setText(`Waiting for you: ${asked}`)
     this.lastActivity = Date.now()
     this.report()
-    this.reveal(card.el)
+    // The dock takes room from the conversation: its last lines stay in sight.
+    this.pin()
     return done
-  }
-
-  // A card is in view when the owner follows the conversation: shown from its top (the list stops at its end by itself), so the first
-  // question of a tall one is not scrolled past.
-  private reveal(el: HTMLElement): void {
-    this.el.win.requestAnimationFrame(() => {
-      if (!this.stick) return
-      this.list.scrollTop += el.getBoundingClientRect().top - this.list.getBoundingClientRect().top
-      this.stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 48
-    })
   }
 
   private closeCards(said: string): void {
@@ -526,9 +533,11 @@ export class Conversation implements ConversationApi {
     this.showEmpty()
     // Above the input, in this order: what waits for the owner, what runs, what is queued. Each slot is hidden while it is empty.
     const dock = root.createDiv({ cls: 'lgc-dock' })
+    this.countEl = dock.createDiv({ cls: 'lgc-dock-count' })
     this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
     this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
     this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
+    this.newsEl = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })
     this.buildComposer(root)
     this.wireDrops(root)
   }
@@ -1437,10 +1446,10 @@ export class Conversation implements ConversationApi {
   private askPermission(e: Ev<'ask'>): void {
     const chat = this.chat
     if (chat === undefined) return
-    let done = (): void => undefined
+    let done: (said?: string) => void = () => undefined
     const draw = { markdown: (into: HTMLElement, text: string) => this.drawBlocks(into, parseMd(text)), opener: this.opener }
-    const card = askCard(this.turnBox(), e, draw, optionId => {
-      done()
+    const card = askCard(this.needEl, e, draw, (optionId, said) => {
+      done(said)
       chat.answer(e.id, optionId)
       this.input.focus()
     })
@@ -1451,9 +1460,9 @@ export class Conversation implements ConversationApi {
   private askQuestion(e: Ev<'question'>): void {
     const chat = this.chat
     if (chat === undefined) return
-    let done = (): void => undefined
-    const card = questionCard(this.turnBox(), e, `lgc-${this.key}-${e.id}`, answers => {
-      done()
+    let done: (said?: string) => void = () => undefined
+    const card = questionCard(this.needEl, e, `lgc-${this.key}-${e.id}`, (answers, said) => {
+      done(said)
       chat.answerQuestion(e.id, answers)
       this.input.focus()
     })
