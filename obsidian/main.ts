@@ -124,6 +124,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
   private savedRead = false
   // This start did not go by data.json: what it holds is kept aside before a save writes over it.
   private unread = false
+  private leaving = false
   // The note the chat's wait was last told about, so a click on a pane that is not a note does not restart it.
   private seen: string | undefined
   // What waits on the owner: unanswered requests and chats that ask. Shown on the ribbon icon and on the Home tab.
@@ -297,8 +298,9 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
       const text = JSON.stringify(this.dataNow(), null, 2)
       await replaceFile(this.abs(this.ownFile(DATA_NAME)), text)
       await this.keepGood(text)
-    }).catch(() => {
-      new Notice('lean-gate could not save its settings. The last saved ones are kept.')
+    }).catch((error: unknown) => {
+      // An uninstall removes the folder right after the unload: a last save that finds it gone is no fault.
+      if (!this.leaving || (error as { code?: unknown }).code !== 'ENOENT') new Notice('lean-gate could not save its settings. The last saved ones are kept.')
     })
   }
 
@@ -370,6 +372,7 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     window.clearTimeout(this.counting)
     this.chatHost.dispose()
     this.chatEngine.stopAll()
+    this.leaving = true
     void this.flush()
   }
 
