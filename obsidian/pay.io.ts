@@ -18,6 +18,7 @@ import { readChat } from './host-parts'
 import { addCost } from './ledger'
 import { withQueue, type SavedQueue, type SavedQueues } from './queue'
 import { Running } from './running'
+import { CodeBlocks } from './code-view'
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -399,6 +400,15 @@ test('quitting Obsidian stops the chats, then saves, and Obsidian waits for the 
   assert.equal(did.at(-1), 'off quit')
 })
 
+test('a link to a chat of a closed pane says that the question about closing it comes first', async () => {
+  const { settings, data } = readChat({}, '')
+  const host = new Host({ app: { workspace: { on: () => ({}), offref: () => undefined } }, chatSettings: settings, chatData: data } as unknown as HostBacking)
+  const show = (key: string): Promise<void> => (host as unknown as { showChat(key: string): Promise<void> }).showChat(key)
+  void host.keepRunning({ items: [{ conv: { key: 'k' } }] } as unknown as Parameters<Host['keepRunning']>[0], 1)
+  await assert.rejects(show('k'), /question about closing it/)
+  await show('gone')
+})
+
 test('pay: a yes in the window about paying starts nothing once the plugin has gone', async () => {
   const starts: string[] = []
   const { settings, data } = readChat({ defaultPool: 'api' }, '')
@@ -441,6 +451,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   let msg
   try { msg = JSON.parse(line) } catch { return }
   const text = (msg.params?.prompt ?? []).filter(b => b.type === 'text').map(b => b.text).join('')
+  if (text.includes('die')) process.exit(3)
   if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} }, promptCapabilities: { image: true } }, authMethods: [], ...(steering ? { _meta: { steering: { supported: true } } } : {}) } })
   else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 'q-' + process.pid } })
   else if (msg.method === 'session/resume') send({ id: msg.id, result: {} })
@@ -452,6 +463,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   } else if (msg.method === 'session/prompt') {
     calls(msg.method, msg.params)
     if (text.includes('boom')) return send({ id: msg.id, error: { code: -32603, message: 'boom' } })
+    if (text.includes('no reason')) return send({ id: msg.id, result: {} })
     if (text.includes('limit') && !existsSync('limit-was-hit')) {
       writeFileSync('limit-was-hit', '')
       return send({ id: msg.id, error: { code: -32603, message: 'usage limit reached' } })
@@ -601,6 +613,17 @@ test('queue: after Stop or a failed turn nothing goes until Send queue is presse
   assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'now', 'boom'], ['three']])
 })
 
+test('queue: a turn that ends without saying how holds the queue', async t => {
+  const q = queueChat(t)
+  await q.running('wait 1')
+  q.enter('no reason')
+  q.enter('three')
+  q.release('1')
+  await until('the hold', () => q.held() === 'Held. The agent did not say how the turn ended.')
+  await pause(200)
+  assert.deepEqual([q.prompts(), q.rows()], [['wait 1', 'no reason'], ['three']])
+})
+
 test('queue: a message refused for the account limit goes back to the front, and Continue sends it first', async t => {
   const q = queueChat(t)
   await q.running('wait 1')
@@ -677,7 +700,7 @@ test('queue: on disk a message is on its way before it is handed over, and one r
   assert.deepEqual([written.at(-1), kept(store.queues, session)], [[{ text: 'two', going: true }], undefined])
   q.conv.dispose()
   // What a stop between the two writes leaves behind.
-  store.queues = { [session]: { at: 1, items: [{ text: 'two', going: true }, { text: 'three' }] } }
+  store.queues = { [session]: { items: [{ text: 'two', going: true }, { text: 'three' }] } }
   const again = queueChat(t, { store, room })
   await again.open({ resume: session })
   again.press('Send queue')
@@ -709,6 +732,14 @@ test('queue: Send now puts a message into the running turn, and it stays queued 
   await until('the unknown answer', () => q.held().startsWith('Held.'))
   assert.deepEqual([q.rows(), q.held()], [['later', 'refuse this', 'odd one'], 'Held. It is not known whether the message reached the agent.'])
   assert.equal(q.prompts().length, 1)
+  // It may have been read, so Send queue does not send it a second time.
+  q.press('Remove', 0)
+  q.press('Remove', 0)
+  q.press('Send queue')
+  q.release('1')
+  await until('the warning', () => q.held() === 'Held. The first message may have been sent already: use Send now or Remove on it.')
+  await pause(200)
+  assert.deepEqual([q.prompts().length, q.rows()], [1, ['odd one']])
 })
 
 test('queue: closing names only what would be lost of a queue, and the question fits it', async t => {
@@ -733,7 +764,7 @@ test('queue: an agent with no steering offers no Send now while a turn runs', as
   await until('the queued message', () => q.prompts().length === 2)
 })
 
-test('queue: what lean-gate tells goes ahead of the queue, and also past a held one', async t => {
+test('queue: what lean-gate tells goes ahead of the queue; after Stop it is held with it, and only what is told after that goes', async t => {
   const q = queueChat(t)
   await q.running('wait 1')
   q.enter('mine')
@@ -746,12 +777,114 @@ test('queue: what lean-gate tells goes ahead of the queue, and also past a held 
   await until('idle', () => q.conv.info().state === 'idle')
   await q.running('wait 2')
   q.enter('held one')
+  await q.conv.tell('Told before Stop.')
   q.press('Stop')
   await until('the stop', () => q.conv.info().state === 'idle')
+  await pause(200)
+  assert.deepEqual([q.prompts().length, q.rows(), q.held()], [4, ['Told before Stop.', 'held one'], 'Held. You pressed Stop.'])
+  // The owner answers a request now: that press is fresh, so its answer goes and the older one stays.
   await q.conv.tell('Told while held.')
   await until('the told message', () => q.prompts().length === 5)
   await pause(200)
-  assert.deepEqual([q.prompts()[4], q.rows(), q.held()], ['Told while held.', ['held one'], 'Held. You pressed Stop.'])
+  assert.deepEqual([q.prompts()[4], q.rows(), q.held()], ['Told while held.', ['Told before Stop.', 'held one'], 'Held. You pressed Stop.'])
+  // Told in a turn that is stopped while the queue is held already: held too.
+  await q.running('wait 3')
+  await q.conv.tell('Told in the next turn.')
+  q.press('Stop')
+  await until('the second stop', () => q.conv.info().state === 'idle')
+  await pause(200)
+  assert.deepEqual([q.prompts().length, q.rows()], [6, ['Told before Stop.', 'Told in the next turn.', 'held one']])
+  q.press('Send queue')
+  await until('the queue', () => q.prompts().length === 9)
+  assert.deepEqual(q.prompts().slice(6), ['Told before Stop.', 'Told in the next turn.', 'held one'])
+})
+
+test('queue: what lean-gate tells starts no session after the agent stopped, and does not go to the API key by itself', async t => {
+  const q = queueChat(t, { steer: true })
+  await q.running('wait 1')
+  await q.conv.tell('Told before it stopped.')
+  q.enter('die')
+  q.press('Send now', 1)
+  await until('the end of the program', () => q.conv.info().state === 'ended')
+  await assert.rejects(q.conv.tell('Told after it stopped.'))
+  await pause(300)
+  assert.deepEqual([q.s.starts.length, q.prompts(), q.rows()], [1, ['wait 1'], ['Told before it stopped.', 'die']])
+  const paid = queueChat(t)
+  await paid.send('one')
+  await until('the turn to end', () => paid.prompts().length === 1 && paid.conv.info().state === 'idle')
+  let yes = (): void => undefined
+  paid.s.hold = new Promise<void>(resolve => (yes = resolve))
+  await paid.click('API')
+  await paid.conv.tell('Told while the owner is asked about paying.')
+  yes()
+  await until('the switch', () => paid.conv.info().pool === 'api' && paid.conv.info().state === 'idle')
+  await pause(300)
+  assert.deepEqual([paid.prompts(), paid.held()], [['one'], 'Held. This chat is now paid with the API key.'])
+})
+
+test('a picture pasted before the chat has started goes with the message sent right after it, and one that fails keeps the message', async t => {
+  const make = globalThis.createEl
+  const canvas = { getContext: () => ({ fillRect: () => undefined, drawImage: () => undefined }), toDataURL: () => 'data:image/png;base64,QUJD' }
+  Object.assign(globalThis, {
+    createEl: (tag: string, o?: Opts) => (tag === 'canvas' ? canvas : new El(tag, o)),
+    createImageBitmap: async (f: { bad?: boolean }) => {
+      await pause(50)
+      if (f.bad === true) throw new Error('not a picture')
+      return { width: 1, height: 1, close: () => undefined }
+    },
+  })
+  t.after(() => Object.assign(globalThis, { createEl: make }))
+  const q = queueChat(t)
+  const paste = (bad: boolean): void => {
+    for (const f of q.box().heard.get('paste') ?? []) f({ clipboardData: { files: [{ type: 'image/png', size: 10, bad }] }, preventDefault: () => undefined })
+  }
+  paste(true)
+  q.enter('look')
+  await until('the reason', () => q.says('not a picture'))
+  await pause(100)
+  assert.deepEqual([q.prompts(), q.box().value], [[], 'look'])
+  paste(false)
+  paste(false)
+  q.key()
+  q.key()
+  await until('the message', () => q.prompts().length === 1)
+  await until('its turn to end', () => q.conv.info().state === 'idle')
+  await pause(100)
+  assert.deepEqual(q.log().map(l => l.p.prompt.map(b => b.type)), [['image', 'image', 'text']])
+  assert.equal(q.box().value, '')
+})
+
+test('a resumed session draws the answer of a request as words of lean-gate, not of the owner', async t => {
+  const c = setup(t, 'account', true)
+  await c.send('one')
+  c.s.heard?.({ kind: 'text', id: 'u1', role: 'user', text: 'lean-gate: the owner approved your request "Push" (2026-12-24-101500-push). It ran.' })
+  assert.equal(c.count('From lean-gate'), 1)
+  c.s.heard?.({ kind: 'text', id: 'u2', role: 'user', text: 'the owner approved your request' })
+  assert.equal(c.count('From lean-gate'), 1)
+})
+
+test('Play: a click of the pointer on a page that has just scrolled by itself runs nothing, a key and a page that stands still do', async () => {
+  let moved = Date.now()
+  const app = { get workspace() { throw new Error('no terminal here') } }
+  const root = new El('div')
+  const blocks = new CodeBlocks(app as unknown as App, root as unknown as HTMLElement, () => tmpdir(), () => moved)
+  blocks.draw(root as unknown as HTMLElement, { lang: process.platform === 'win32' ? 'cmd' : 'bash', s: 'git status' })
+  const play = root.all().find(el => el.tag === 'button' && el.attrs.get('aria-label')?.startsWith('Run in a') === true)
+  const note = (): string => root.all().find(el => el.tag === 'div' && el.classes.has('lgc-code-note'))?.own ?? ''
+  const click = (e: { isTrusted: boolean; detail: number }): void => {
+    for (const f of play?.heard.get('click') ?? []) f(e)
+  }
+  click({ isTrusted: false, detail: 0 })
+  assert.equal(note(), '')
+  click({ isTrusted: true, detail: 1 })
+  assert.match(note(), /^Nothing was run: /)
+  click({ isTrusted: true, detail: 0 })
+  assert.equal(note(), 'Opening a terminal tab...')
+  await until('the end of the try', () => note() !== 'Opening a terminal tab...')
+  moved = 0
+  click({ isTrusted: true, detail: 1 })
+  assert.equal(note(), 'Opening a terminal tab...')
+  await until('the end of the try', () => note() !== 'Opening a terminal tab...')
 })
 
 test('queue: Ask about this note while busy keeps the note and the selection as they were', async t => {

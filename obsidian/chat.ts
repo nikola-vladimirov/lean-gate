@@ -115,8 +115,9 @@ async function checkFolder(cwd: string): Promise<void> {
 }
 
 function startProcess(plan: { file: string; args: string[] }, env: Record<string, string>, cwd: string, app: ClientApp, onEnd: (code: number | null) => void): Proc {
+  // On macOS and Linux it leads a process group of its own, so killTree ends what it started too.
   // security-ok: a program that launchFor found and an argument array, never a shell
-  const child = spawn(plan.file, plan.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true })
+  const child = spawn(plan.file, plan.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true, detached: process.platform !== 'win32' })
   const { stdin, stdout, stderr } = child
   if (!stdin || !stdout || !stderr) {
     child.kill()
@@ -574,7 +575,7 @@ class AcpChat implements Chat {
     if (this.closed) return
     this.closed = true
     this.withdrawAll()
-    // Only Windows ends the whole tree (killTree): elsewhere what the program started may go on.
+    // Only Windows ends the whole tree (killTree): elsewhere what left the program's process group may go on.
     this.emit({ kind: 'work-end', cut: !WIN })
     const proc = this.proc
     if (proc === undefined || this.exited) return

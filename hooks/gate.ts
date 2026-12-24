@@ -618,7 +618,7 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
       }
       if (s[i] === '\\') i += 2
       else if (!pattern || s[i] !== '[') i++
-      else if (at(/\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^\n\]]*\.\]|\[=[^\n\]]*=\]|[^\]\n])*\]/y) === undefined) return false
+      else if (at(/\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^\n\]]{0,40}\.\]|\[=[^\n\]]{0,40}=\]|[^\]\n])*\]/y) === undefined) return false
     }
     return false
   }
@@ -1133,7 +1133,7 @@ export function readFolders(command: string, cwd: string, home = ''): string[] |
   const commands = simpleCommands(command)
   if (commands === undefined) return undefined
   // A cd that fails leaves the shell where it was, so each folder on the way counts; one that cannot be followed loses them all.
-  const dirs = [norm(cwd)]
+  let dirs = [norm(cwd)]
   let lost = false
   let scripts = 0
   const out = new Set<string>()
@@ -1146,16 +1146,20 @@ export function readFolders(command: string, cwd: string, home = ''): string[] |
       scripts++
     } else if (c.body !== undefined || p?.quoted === true || p?.expands === true) return undefined
     else if (p?.v === 'cd') {
-      if (a.length === 1 && a[0]?.expands === false && !a[0].v.startsWith('-')) dirs.push(resolveDir(dirs[dirs.length - 1] ?? '', a[0].v, home))
-      else lost = true
+      const to = a.length === 1 && a[0]?.expands === false && !a[0].v.startsWith('-') ? a[0].v : undefined
+      // From each of them, as the cd before this one may be the one that failed. Too many to look into count as lost.
+      dirs = [...new Set([...dirs, ...(to === undefined ? [] : dirs.map(d => resolveDir(d, to, home)))])]
+      if (to === undefined || dirs.length > 32) lost = true
+      dirs = dirs.slice(0, 32)
     } else if (p !== undefined && !PLAIN_READERS.has(p.v) && !(CHECKED_READERS.has(p.v) && !a.some(x => x.expands) && !writes(p.v, a.map(x => x.v)))) return undefined
   }
   return scripts === 0 ? undefined : [...out]
 }
-// Beside a script, what an import may run instead of the library's: a module file, or a package among those a read script and its
-// traceback import (the private ones start with `_`).
+// Beside a script, what an import may run instead of the library's: a module file, or a folder that is a package under the name of a
+// module that json, a traceback or open() imports, in python 3.8 to 3.14 (the private ones start with `_`).
 export const PY_MODULE_FILE = /\.(py|pyw|pyc|pyd|so)$/i
-export const PY_PACKAGE = /^(_\w+|collections|encodings|importlib|json|re|string)$/i
+export const PY_PACKAGE =
+  /^(_\w+|annotationlib|ast|bisect|codecs|codeop|collections|contextlib|copyreg|dis|encodings|enum|functools|heapq|importlib|inspect|io|itertools|json|keyword|linecache|locale|opcode|operator|re|reprlib|signal|sre_\w+|string|struct|textwrap|token|tokenize|traceback|types|typing|unicodedata|warnings|weakref)$/i
 
 // cwd: the folder the session runs in. A relative name points from it, and from the folders a cd in the command then sets, so a write
 // that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. vaults: folders whose PROJECTS.md and RULES.md are the

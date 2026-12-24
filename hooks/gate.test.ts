@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DRIVING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions } from './gate'
+import { isPhpcsCommand, isWporgAuditCommand, svnCommit, vagueCommitMessage, loweredRules, callText, hasEmDash, releaseActions, shellCommand, shellCwd, judgedInput, toolMatches, docFolders, vaultDocChange, editedText, ANSWERING, DRIVING, DEFAULTS, parseRegistry, projectAt, agentProblems, effective, isTestCommand, mergeConfig, opencodeProblem, parseJson, parseStrict, regexOk, releaseAction, segments, projectLayer, unknownNames, isLeanSkill, trackerAt, gitCalls, commitArgs, heredocSubject, secretKind, outwardText, briefProblems, newBranch, MATCH_CHARS, needsLimiter, sequenceKey, proseTarget, ownerOnly, isDelegation, isOutwardTool, workflowAt, readsPrivateInstructions, readFolders } from './gate'
 
 test('config: project beats global, rules merge per key, bad JSON falls back to defaults', () => {
   const global = parseJson('{"mode":"block","rules":{"tests-before-done":"block"},"context_limit":200000}')
@@ -872,6 +872,7 @@ test('em dashes and secrets are read from every write and outward post; the gate
   const slow = `cat <<'EOF'\n${'git '.repeat(40000)}\nEOF`
   hasEmDash('Bash', { command: slow })
   proseTarget('Bash', { command: slow })
+  ownerOnly('Bash', { command: `sed -n 's/${'[='.repeat(40000)}/x/' a.md` })
   expect(Date.now() - start).toBeLessThan(1500)
 })
 
@@ -1284,6 +1285,15 @@ test('owner-only E5: a python script that can only read passes: open to read, js
     `cd _lean && python -c "print(open('careful.md').read())" 2>/dev/null; ls -la # what is there`,
     `cat notes.md | python -c "import sys; print(sys.stdin.read().count('_lean/'))" 2>&1 | grep -c .`,
   ], B)).toEqual([])
+})
+
+test('owner-only E5: after more than one cd every folder the script may run in counts, also when an earlier cd failed', () => {
+  const folders = readFolders('cd gone; cd sub; python -c "import json"', 'E:/ws')
+  expect([...(folders ?? [])].sort()).toEqual(['E:/ws', 'E:/ws/gone', 'E:/ws/gone/sub', 'E:/ws/sub'])
+  // Too many to look into: only a script that keeps the folder off its path is proven.
+  const many = Array.from({ length: 12 }, (_, i) => `cd d${i}`).join('; ')
+  expect(readFolders(`${many}; python -c "import json"`, 'E:/ws')).toBeUndefined()
+  expect(readFolders(`${many}; python -I -c "import json"`, 'E:/ws')).toEqual([])
 })
 
 test('owner-only E5: a python script that writes, or cannot be shown to only read, stays stopped', () => {

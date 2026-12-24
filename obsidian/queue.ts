@@ -8,7 +8,6 @@ export const MAX_QUEUED = 20 // of the owner's own messages in one chat
 export const MAX_QUEUE_TEXT = 100_000
 // Pictures of one chat's queue that are written to disk (about 3 MB, data.json is rewritten on every save); past that they are not kept.
 export const SAVED_PICTURE_CHARS = 4_000_000
-export const MAX_SAVED_QUEUES = 10 // the chats whose queue is kept on disk, the newest
 const MAX_PICTURES = 6
 const MAX_PICTURE_CHARS = 5_000_000
 const MAX_NOTE_CHARS = 1000
@@ -24,9 +23,9 @@ export interface Queued {
   note?: string // that note's path in the vault
   images: Attachment[]
   told?: boolean // lean-gate's own words (tell): ahead of the owner's, drawn as such, never saved
-  tried?: boolean // words of lean-gate's that did not go once: they wait like the rest
+  tried?: boolean // words of lean-gate's that already waited when the queue was held: they wait like the rest
   lost?: number // pictures that were not kept over a reload
-  unsure?: boolean // it was on its way when Obsidian stopped, so it may have been sent: only the owner's Send now sends it again
+  unsure?: boolean // it was on its way when Obsidian stopped or the agent did not answer, so it may have been sent: only the owner's Send now sends it again
 }
 export type NewQueued = Pick<Queued, 'text' | 'context' | 'note' | 'images'>
 // The message being sent. steer: it is being put into a running turn, so it cannot be taken back any more.
@@ -34,7 +33,7 @@ export interface Out { id: string; steer: boolean }
 
 // going: written before the message is handed to the agent, so that a saved one read back is not sent by itself a second time.
 export interface SavedItem { text: string; context?: string; note?: string; images?: Attachment[]; lost?: number; going?: boolean }
-export interface SavedQueue { at: number; items: SavedItem[] }
+export interface SavedQueue { items: SavedItem[] }
 export type SavedQueues = Record<string, SavedQueue> // by the agent's session id
 
 export class Queue {
@@ -62,8 +61,8 @@ export class Queue {
     this.items.splice(at < 0 ? this.items.length : at, 0, { id: this.id(), text, images: [], told: true })
   }
 
-  // What may go now: nothing while a message is on its way; lean-gate's words even when the queue is held, once; else the first, unless
-  // the queue is held, that message is being edited, or it may have been sent already.
+  // What may go now: nothing while a message is on its way; lean-gate's words that came after the queue was held, as the owner's press
+  // behind them is fresh; else the first, unless the queue is held, that message is being edited, or it may have been sent already.
   next(): Queued | undefined {
     if (this.out !== undefined) return undefined
     const told = this.items.find(i => i.told === true && i.tried !== true)
@@ -92,7 +91,6 @@ export class Queue {
 
   // The agent refused it after all (an account limit): back to the front, so the ones after it do not overtake it. The caller holds.
   putBack(item: Queued): void {
-    if (item.told === true) item.tried = true
     this.items = [item, ...this.items.filter(i => i.id !== item.id)]
     if (this.out?.id === item.id) this.out = undefined
   }
@@ -100,8 +98,6 @@ export class Queue {
   // It did not go: it stays, and nothing more goes without the owner.
   failed(id: string, why: string): void {
     this.back(id)
-    const item = this.get(id)
-    if (item?.told === true) item.tried = true
     this.hold(why)
   }
 
@@ -136,9 +132,10 @@ export class Queue {
     this.editing = undefined
   }
 
-  // The first reason stays.
+  // Everything that waits now is held, lean-gate's words too. The first reason stays.
   hold(why: string): void {
     if (this.items.length > 0) this.held ??= why
+    for (const i of this.items) if (i.told === true) i.tried = true
   }
 
   release(): void {
@@ -184,7 +181,7 @@ export function keeping(items: readonly Queued[]): Keeping[] {
 }
 
 // out: the message on its way.
-export function toSaved(items: readonly Queued[], at: number, out?: string): SavedQueue | undefined {
+export function toSaved(items: readonly Queued[], out?: string): SavedQueue | undefined {
   const kept = keeping(items).flatMap(({ item, secret, images, dropped }): SavedItem[] => {
     if (secret || item.told === true) return []
     const lost = (item.lost ?? 0) + dropped
@@ -192,7 +189,7 @@ export function toSaved(items: readonly Queued[], at: number, out?: string): Sav
     const going = item.id === out || item.unsure === true
     return [{ text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }), ...(going ? { going } : {}) }]
   })
-  return kept.length === 0 ? undefined : { at, items: kept }
+  return kept.length === 0 ? undefined : { items: kept }
 }
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -242,16 +239,15 @@ function readItem(v: unknown): SavedItem | undefined {
   return { text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }), ...(going ? { going } : {}) }
 }
 
-const newest = (rows: [string, SavedQueue][]): [string, SavedQueue][] => rows.sort((a, b) => b[1].at - a[1].at).slice(0, MAX_SAVED_QUEUES)
-
+// However many there are, all of them are kept: each is a message the owner wrote.
 export function readQueues(v: unknown): SavedQueues {
   const rows: [string, SavedQueue][] = []
   for (const [id, q] of isObj(v) ? Object.entries(v) : []) {
     if (id === '' || id.length > MAX_SESSION_CHARS || !isObj(q) || !Array.isArray(q.items)) continue
-    const items = q.items.slice(0, MAX_QUEUED).flatMap(x => readItem(x) ?? [])
-    if (items.length > 0) rows.push([id, { at: typeof q.at === 'number' && Number.isFinite(q.at) ? q.at : 0, items }])
+    const items = q.items.flatMap(x => readItem(x) ?? [])
+    if (items.length > 0) rows.push([id, { items }])
   }
-  return Object.fromEntries(newest(rows))
+  return Object.fromEntries(rows)
 }
 
 // The saved queues with one chat's changed (none: taken out); the same object when nothing changes, so nothing is written for it.
@@ -259,5 +255,5 @@ export function withQueue(all: SavedQueues, sessionId: string, queue: SavedQueue
   const rows = Object.entries(all)
   const rest = rows.filter(([id]) => id !== sessionId)
   if (queue === undefined) return rest.length === rows.length ? all : Object.fromEntries(rest)
-  return Object.fromEntries(newest([...rest, [sessionId, queue]]))
+  return Object.fromEntries([...rest, [sessionId, queue]])
 }

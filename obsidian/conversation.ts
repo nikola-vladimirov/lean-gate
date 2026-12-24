@@ -26,7 +26,7 @@ import { MAX_QUEUE_TEXT, Queue, queueLosses, toSaved, type NewQueued, type Queue
 import { QueueView, type QueueActions } from './queue-view'
 import { showInFolder } from './run'
 import type { RequestItem } from './home-model'
-import { RequestCards, type RequestDesk, type Trouble } from './request-card'
+import { isAnswer, RequestCards, type RequestDesk, type Trouble } from './request-card'
 import { RunningStrip } from './running-view'
 import { folderName, sessionTitle } from './sessions'
 
@@ -205,6 +205,8 @@ export class Conversation implements ConversationApi {
   // The start in progress, true when it worked (never fails: what went wrong is shown and kept in `again`), so a message typed meanwhile
   // waits for it.
   private starts: Promise<boolean> = Promise.resolve(true)
+  // Pictures being read in: true once each of them is attached. A message sent meanwhile waits, and stays when one is missing.
+  private attaching: Promise<boolean> | undefined
   // What failed to start and with which options, for the Retry button and for the next message, which tries again.
   private again: { o: Start; keep: boolean } | undefined
   private resumed = false
@@ -342,6 +344,7 @@ export class Conversation implements ConversationApi {
   private turnEl: HTMLElement | undefined
   private costRow: HTMLElement | undefined
   private stick = true
+  private scrolledAt = 0 // when the list last followed the newest text
   private pinning: Window | undefined // the window whose next frame scrolls the list
   private readonly entries = new Map<string, Entry>()
   private readonly tools = new Map<string, ToolRow>()
@@ -481,10 +484,13 @@ export class Conversation implements ConversationApi {
     await this.deliver({ text: typed, shown: typed, images: [] }, { composer: false, echo: true })
   }
 
-  // lean-gate's own words (after the owner answered a request): now when the chat is idle, also past a held queue, else as the next turn.
+  // lean-gate's own words (after the owner answered a request): now when the chat is idle, also past a held queue, else as the next turn,
+  // or held with the queue when the turn that runs does not end well.
   tell(text: string): Promise<void> {
+    // With no agent to take them they would start a session of their own.
+    if (this.closed || this.stopped) return Promise.reject(new Error('The chat agent had stopped.'))
     const words = text.trim()
-    if (!this.closed && words !== '') {
+    if (words !== '') {
       this.queue.tell(clip(words, MAX_QUEUE_TEXT))
       this.queueChanged()
     }
@@ -563,6 +569,11 @@ export class Conversation implements ConversationApi {
     this.pin(true)
     this.strip.show()
     if (focus) this.input.focus()
+  }
+
+  // At once: by the next frame the browser has moved the list itself, and that reads as the owner having scrolled up.
+  fit(): void {
+    this.toEnd()
   }
 
   hide(): void {
@@ -932,6 +943,7 @@ export class Conversation implements ConversationApi {
 
   // The Grill entry: /grill with what is typed as its topic.
   private async grill(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     const { words, images } = this.unsentBox()
     const topic = words.replace(/^\/grill\b\s*/, '')
     const text = topic === '' ? '/grill' : `/grill ${topic}`
@@ -1436,6 +1448,10 @@ export class Conversation implements ConversationApi {
     const { own, added } = ownWords(en.raw)
     en.el.setText(own)
     if (added) en.el.createDiv({ cls: 'lean-gate-muted lgc-chat-added', text: "lean-gate's text went with this message" })
+    if (isAnswer(own)) {
+      en.el.addClass('lgc-chat-told')
+      en.el.createDiv({ cls: 'lean-gate-muted', text: 'From lean-gate' })
+    }
     const last = this.turns.at(-1)
     if (last !== undefined) last.text = own
     this.lastId = ''
@@ -1502,11 +1518,11 @@ export class Conversation implements ConversationApi {
           this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? 'h6'), b.c)
           break
         case 'code':
-          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd)
+          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd, () => this.scrolledAt)
           this.codes.draw(parent, b)
           break
         case 'list': {
-          const list = parent.createEl(b.ordered ? 'ol' : 'ul')
+          const list = parent.createEl(b.ordered ? 'ol' : 'ul', b.start === undefined ? undefined : { attr: { start: b.start } })
           for (const item of b.items) this.drawInline(list.createEl('li'), item)
           break
         }
@@ -1999,6 +2015,7 @@ export class Conversation implements ConversationApi {
   }
 
   private async submit(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     if (this.aim !== undefined) {
       await this.askNote()
       return
@@ -2015,6 +2032,7 @@ export class Conversation implements ConversationApi {
 
   // "Ask about this note": the open note's path and the selection, with the question typed. An answer already kept is shown first.
   private async askNote(): Promise<void> {
+    if (this.attaching !== undefined && !(await this.attaching)) return
     const aim = this.aim
     const path = aim?.path ?? this.host.noteOpen()
     if (path === undefined) {
@@ -2156,7 +2174,7 @@ export class Conversation implements ConversationApi {
 
   // Written under its session, the message on its way marked.
   private keepQueue(): Promise<void> {
-    return this.home === '' ? Promise.resolve() : this.host.saveQueue(this.home, toSaved(this.queue.items, Date.now(), this.queue.out?.id))
+    return this.home === '' ? Promise.resolve() : this.host.saveQueue(this.home, toSaved(this.queue.items, this.queue.out?.id))
   }
 
   // After every change to the queue: kept with its session, drawn, told, and looked at again.
@@ -2177,8 +2195,9 @@ export class Conversation implements ConversationApi {
   }
 
   private holdQueue(why: string): void {
-    if (this.queue.items.length === 0 || this.queue.held !== undefined) return
+    const was = this.queue.held
     this.queue.hold(why)
+    if (this.queue.items.length === 0 || was !== undefined) return
     // A status line that says when a queued message goes no longer holds.
     if (this.noteEl.textContent?.includes('Queued: ') === true) this.say('')
     this.queueChanged()
@@ -2310,6 +2329,7 @@ export class Conversation implements ConversationApi {
         this.queueChanged()
         this.say(this.queue.held === undefined ? 'The turn had just ended: it goes out next.' : 'The turn had just ended: it stays queued.')
       } else {
+        item.unsure = true
         stays()
         this.holdQueue('It is not known whether the message reached the agent.')
       }
@@ -2415,21 +2435,33 @@ export class Conversation implements ConversationApi {
     }
   }
 
+  // Before the chat has started it is not known whether the agent takes images: the send says so then, and the message stays.
   private async attach(files: File[]): Promise<void> {
-    const chat = await this.ensure()
-    if (chat === undefined) return
-    if (!chat.caps.images) {
+    if (!this.starting && this.chat?.caps.images === false) {
       this.say(`${this.agentName()} does not take images.`)
       return
     }
+    const work = this.addImages(files, this.attaching)
+    const all = work.catch(() => false)
+    this.attaching = all
+    void all.then(() => {
+      if (this.attaching === all) this.attaching = undefined
+    })
+    await work
+  }
+
+  // After the ones before it. False when one of them is not there.
+  private async addImages(files: File[], before: Promise<boolean> | undefined): Promise<boolean> {
+    const had = (await before) !== false
     try {
       for (const f of files) {
         if (this.images.length >= MAX_IMAGES) {
           this.say(`At most ${MAX_IMAGES} images go with one message.`)
-          break
+          return false
         }
         this.images.push(await shrink(f))
       }
+      return had
     } finally {
       this.drawThumbs()
     }
@@ -2539,7 +2571,14 @@ export class Conversation implements ConversationApi {
     this.pinning = win
     win.requestAnimationFrame(() => {
       this.pinning = undefined
-      if (this.stick) this.list.scrollTop = this.list.scrollHeight
+      this.toEnd()
     })
+  }
+
+  private toEnd(): void {
+    if (!this.stick) return
+    const was = this.list.scrollTop
+    this.list.scrollTop = this.list.scrollHeight
+    if (this.list.scrollTop !== was) this.scrolledAt = Date.now()
   }
 }

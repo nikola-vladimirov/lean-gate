@@ -397,10 +397,10 @@ async function loadRegistry($: EngineInterface) {
 const judged = async ($: EngineInterface, tool: string, e: ToolCallInput) => judgedInput(tool, e as unknown as Record<string, unknown>, (await $.env.get('OS')) === 'Windows_NT')
 
 // E5: a python script is proven to only read while its folder holds no module an import would run; a folder that cannot be
-// listed counts as holding one.
+// listed counts as holding one, unless it is not there: no script runs in it.
 async function holdsModule($: EngineInterface, dir: string): Promise<boolean> {
   const list = await $.fs.list(dir).catch(() => undefined)
-  if (list === undefined) return true
+  if (list === undefined) return await $.fs.exists(dir).catch(() => true)
   for (const f of list) {
     if (PY_MODULE_FILE.test(f.name)) return true
     // Not only `dir`: a link to a folder is a package too.

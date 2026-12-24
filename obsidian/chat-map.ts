@@ -556,7 +556,7 @@ export function turnDone(s: MapState, response: unknown): ChatEvent[] {
   s.turn = false
   s.open = ''
   const r = rec(response)
-  return [...costEvent(s, tokensOf(r.usage)), { kind: 'done', stop: str(r.stopReason) ?? 'end_turn' }]
+  return [...costEvent(s, tokensOf(r.usage)), { kind: 'done', stop: str(r.stopReason) ?? 'unknown' }]
 }
 
 // The turn failed: a stop the owner asked for is a normal end, a refused account is `limit-hit`, anything else is `error`.
@@ -655,8 +655,8 @@ export function limitsOf(payload: unknown, now: number): Limits {
 // ---- Asking and answering
 
 // Control, zero-width, blank-looking and text-direction characters: they could make a command look different on a card from what runs.
-// eslint-disable-next-line no-control-regex, security/detect-unsafe-regex -- the control characters are what is looked for; one set of characters, nothing repeated
-export const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u115f\u1160\u2800\u3164\uffa0\u{e0000}-\u{e007f}]/u
+// eslint-disable-next-line no-control-regex -- the control characters are what is looked for
+export const HIDDEN = /(?!\ufe0f)[\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u2800\ufff9-\ufffb]/u
 // eslint-disable-next-line security/detect-non-literal-regexp -- security-ok: the set above, for every match
 const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu')
 export const visible = (s: string): string => s.replace(/\r\n/g, '\n').replace(HIDDEN_ALL, c => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
