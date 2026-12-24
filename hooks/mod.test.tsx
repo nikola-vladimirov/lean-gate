@@ -801,6 +801,13 @@ test('owner-only 2026-12-24: the hook passes a python read of the settings and s
     w.dirs[folder] = []
   }
   expect(await call(read)).toBeUndefined()
+  // 5.1 review: json imports enum, and a traceback imports traceback, so a package of that name runs too.
+  for (const name of ['enum', 'traceback']) {
+    w.dirs['E:/ws'] = [name]
+    w.dirs[`E:/ws/${name}`] = ['__init__.py']
+    expect(await call(read)).toContain("owner's choice")
+    w.dirs['E:/ws'] = []
+  }
 })
 
 test('the owner global level beats a group file that raised the rule (D62); /clear forgets the source read (I1, I7)', async ($, on) => {
