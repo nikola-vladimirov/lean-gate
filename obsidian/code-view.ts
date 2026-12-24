@@ -3,6 +3,7 @@
 // only the owner's own click or key starts it. conversation.ts draws the blocks; code-block.ts says what Play would run.
 import { setIcon, type App } from 'obsidian'
 
+import { ARM_MS } from './arm'
 import { plain } from './chat-view-parts'
 import { playOf, programOf, shellOf, type Shell } from './code-block'
 import { copy } from './home-ui'
@@ -31,7 +32,8 @@ export class CodeBlocks {
   private timer: number | undefined
   private restore: () => void = () => undefined
 
-  constructor(private readonly app: App, root: HTMLElement, private readonly cwd: () => string) {
+  // moved: when the list last scrolled by itself.
+  constructor(private readonly app: App, root: HTMLElement, private readonly cwd: () => string, private readonly moved: () => number) {
     this.live = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status' } })
   }
 
@@ -68,7 +70,15 @@ export class CodeBlocks {
       head.insertBefore(button, copyButton)
       button.addEventListener('click', e => {
         // Only a click or a key of the owner: a click made by code runs nothing.
-        if (e.isTrusted) void this.start(button, note, shell, run)
+        if (!e.isTrusted) return
+        // A pointer on a page that scrolls while text streams in may meet another block's Play than the one aimed at (a key has detail 0).
+        if (e.detail > 0 && Date.now() - this.moved() < ARM_MS) {
+          const words = 'Nothing was run: the page had just moved. Press Play again when it stands still.'
+          note.setText(words)
+          this.live.setText(words)
+          return
+        }
+        void this.start(button, note, shell, run)
       })
       play = button
     }

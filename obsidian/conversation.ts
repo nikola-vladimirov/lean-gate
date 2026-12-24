@@ -344,6 +344,7 @@ export class Conversation implements ConversationApi {
   private turnEl: HTMLElement | undefined
   private costRow: HTMLElement | undefined
   private stick = true
+  private scrolledAt = 0 // when the list last followed the newest text
   private pinning: Window | undefined // the window whose next frame scrolls the list
   private readonly entries = new Map<string, Entry>()
   private readonly tools = new Map<string, ToolRow>()
@@ -1510,7 +1511,7 @@ export class Conversation implements ConversationApi {
           this.drawInline(parent.createEl(HEADINGS[Math.min(6, Math.max(1, b.level)) - 1] ?? 'h6'), b.c)
           break
         case 'code':
-          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd)
+          this.codes ??= new CodeBlocks(this.app, this.el, () => this.cwd, () => this.scrolledAt)
           this.codes.draw(parent, b)
           break
         case 'list': {
@@ -2563,7 +2564,10 @@ export class Conversation implements ConversationApi {
     this.pinning = win
     win.requestAnimationFrame(() => {
       this.pinning = undefined
-      if (this.stick) this.list.scrollTop = this.list.scrollHeight
+      if (!this.stick) return
+      const was = this.list.scrollTop
+      this.list.scrollTop = this.list.scrollHeight
+      if (this.list.scrollTop !== was) this.scrolledAt = Date.now()
     })
   }
 }

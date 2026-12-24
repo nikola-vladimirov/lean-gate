@@ -18,6 +18,7 @@ import { readChat } from './host-parts'
 import { addCost } from './ledger'
 import { withQueue, type SavedQueue, type SavedQueues } from './queue'
 import { Running } from './running'
+import { CodeBlocks } from './code-view'
 
 type Opts = { text?: string; cls?: string; value?: string; attr?: Record<string, unknown> }
 class El {
@@ -828,6 +829,30 @@ test('a picture pasted before the chat has started goes with the message sent ri
   await pause(100)
   assert.deepEqual(q.log().map(l => l.p.prompt.map(b => b.type)), [['image', 'image', 'text']])
   assert.equal(q.box().value, '')
+})
+
+test('Play: a click of the pointer on a page that has just scrolled by itself runs nothing, a key and a page that stands still do', async () => {
+  let moved = Date.now()
+  const app = { get workspace() { throw new Error('no terminal here') } }
+  const root = new El('div')
+  const blocks = new CodeBlocks(app as unknown as App, root as unknown as HTMLElement, () => tmpdir(), () => moved)
+  blocks.draw(root as unknown as HTMLElement, { lang: process.platform === 'win32' ? 'cmd' : 'bash', s: 'git status' })
+  const play = root.all().find(el => el.tag === 'button' && el.attrs.get('aria-label')?.startsWith('Run in a') === true)
+  const note = (): string => root.all().find(el => el.tag === 'div' && el.classes.has('lgc-code-note'))?.own ?? ''
+  const click = (e: { isTrusted: boolean; detail: number }): void => {
+    for (const f of play?.heard.get('click') ?? []) f(e)
+  }
+  click({ isTrusted: false, detail: 0 })
+  assert.equal(note(), '')
+  click({ isTrusted: true, detail: 1 })
+  assert.match(note(), /^Nothing was run: /)
+  click({ isTrusted: true, detail: 0 })
+  assert.equal(note(), 'Opening a terminal tab...')
+  await until('the end of the try', () => note() !== 'Opening a terminal tab...')
+  moved = 0
+  click({ isTrusted: true, detail: 1 })
+  assert.equal(note(), 'Opening a terminal tab...')
+  await until('the end of the try', () => note() !== 'Opening a terminal tab...')
 })
 
 test('queue: Ask about this note while busy keeps the note and the selection as they were', async t => {
