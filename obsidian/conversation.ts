@@ -12,6 +12,7 @@ import auditSkill from '../skills/ponytail-audit/SKILL.md'
 import reviewSkill from '../skills/ponytail-review/SKILL.md'
 import ponytailSkill from '../skills/ponytail/SKILL.md'
 
+import { armRows } from './arm'
 import { TaskList, askCard, confirmCard, diffView, questionCard, type Card, type Opener } from './chat-cards'
 import { insideRoot, normalize } from './chat-map'
 import { CodeBlocks } from './code-view'
@@ -252,6 +253,7 @@ export class Conversation implements ConversationApi {
   private tasks!: TaskList
   private needEl: HTMLElement = createDiv()
   private countEl: HTMLElement = createDiv() // how many cards wait, when more than one does
+  private disarm: () => void = () => undefined // takes off the guard of the cards' buttons (arm.ts)
   private newsEl: HTMLElement = createDiv() // read out when a card is asked
   private runEl: HTMLElement = createDiv()
   private queueEl: HTMLElement = createDiv()
@@ -417,7 +419,7 @@ export class Conversation implements ConversationApi {
       slot: this.needEl,
       session: () => this.sessionId,
       folder: () => this.cwd,
-      wait: (id, card, cancelled) => this.wait(id, card, cancelled),
+      wait: (id, card) => this.wait(id, card),
       note: (text, bad) => this.note(text, bad),
     })
     this.requestCards.show(all, desk, trouble)
@@ -467,6 +469,7 @@ export class Conversation implements ConversationApi {
     this.closeCards('Closed.')
     this.codes?.dispose()
     this.requestCards?.dispose()
+    this.disarm()
     this.chat?.close()
     this.chat = undefined
     this.host.releaseTools(this.key)
@@ -500,19 +503,23 @@ export class Conversation implements ConversationApi {
   // ---- Cards that wait for the owner
 
   // The card is pinned above the input, oldest on top, until it is answered; a line stays in the conversation where it was asked. The
-  // returned function is for an answered card: the card goes, and the line says what became of it. Nothing here takes the focus.
-  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string) => void {
+  // returned function is for an answered card: the card goes, and the line says what became of it. With keep the card stays (a request
+  // that runs, or shows how it ended): it waits no more, and a later call says more. Nothing here takes the focus.
+  private wait(id: string, card: Card, cancelled: () => void = () => undefined): (said?: string, keep?: boolean) => void {
     if (card.el.parentElement !== this.needEl) this.needEl.appendChild(card.el)
     const asked = card.asked ?? askedWords(card.el.querySelector('.lgc-card-title')?.textContent ?? card.el.getAttribute('aria-label') ?? 'A request')
     const line = this.turnBox().createDiv({ cls: 'lean-gate-muted lgc-chat-asked' })
     let open = true
-    const done = (said = card.el.querySelector('.lgc-card-said')?.textContent ?? ''): void => {
+    let kept = false
+    const done = (said = card.el.querySelector('.lgc-card-said')?.textContent ?? '', keep = false): void => {
+      if (!open && !kept) return
+      kept = keep
+      line.setText(keptLine(asked, said))
+      if (!keep) card.el.remove()
       if (!open) return
       open = false
       this.waiting.delete(id)
       this.askedAt.delete(id)
-      line.setText(keptLine(asked, said))
-      card.el.remove()
       this.needEl.scrollTop = 0 // the oldest that is left, from its top
       this.countEl.setText(countWords(this.waiting.size))
       this.report()
@@ -533,8 +540,9 @@ export class Conversation implements ConversationApi {
     return done
   }
 
+  // A lean-gate request is not the agent's question: a Stop, a failed turn or a new session does not answer it (request-card.ts).
   private closeCards(said: string): void {
-    for (const close of [...this.waiting.values()]) close(said)
+    for (const [id, close] of [...this.waiting]) if (!id.startsWith('request:')) close(said)
   }
 
   // ---- The chat's parts: above the conversation only what needs attention, under it the tasks and the composer with its row of settings
@@ -554,6 +562,7 @@ export class Conversation implements ConversationApi {
     const dock = root.createDiv({ cls: 'lgc-dock' })
     this.countEl = dock.createDiv({ cls: 'lgc-dock-count' })
     this.needEl = dock.createDiv({ cls: 'lgc-dock-need' })
+    this.disarm = armRows(this.needEl, '.lean-gate-actions', '.lgc-card')
     this.runEl = dock.createDiv({ cls: 'lgc-dock-run' })
     this.queueEl = dock.createDiv({ cls: 'lgc-dock-queue' })
     this.newsEl = root.createDiv({ cls: 'lgc-sr', attr: { role: 'status', 'aria-live': 'polite' } })

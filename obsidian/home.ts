@@ -3,6 +3,7 @@
 // being typed (home-ui.ts swap). The old panes' view types stay registered and open this one on their tab.
 /* eslint-disable security/detect-object-injection -- security-ok: keys are role, rule, level and settings names from fixed lists, or array indexes */
 import { ItemView, Notice, TFile, setIcon, type TAbstractFile, type ViewStateResult, type WorkspaceLeaf } from 'obsidian'
+import { armRows } from './arm'
 import { CHAT_VIEW, ChatView, SESSIONS_VIEW } from './chat-view'
 import { tidyPanes, type PaneAt } from './home-model'
 import type { default as LeanGatePlugin } from './main'
@@ -101,6 +102,8 @@ export class HomeView extends ItemView {
     setIcon(again, 'refresh-cw')
     again.addEventListener('click', () => this.redraw())
     this.panel = root.createDiv({ cls: 'lg-panel', attr: { role: 'tabpanel', tabindex: '0' } })
+    // Approve and Decline of a request wait like a card of the chat does (arm.ts).
+    this.stops.push(armRows(root, '.lg-request .lg-actions', '.lg-request'))
 
     this.stops.push(this.plugin.onChange(() => this.redraw()))
     const { vault, workspace } = this.app

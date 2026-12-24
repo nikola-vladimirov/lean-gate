@@ -72,14 +72,8 @@ function card(li: HTMLElement, r: RequestItem, view: HomeView, project: string, 
 function decide(li: HTMLElement, r: RequestItem, view: HomeView): void {
   const { plugin, state } = view
   const about = shownLine(r.title) // also the button's tooltip
-  // Only a real click or key of the owner answers: a click a script makes reaches no button of this request.
-  li.addEventListener(
-    'click',
-    e => {
-      if (!e.isTrusted) e.stopPropagation()
-    },
-    true,
-  )
+  // Its buttons answer only the owner's own click, once they stood still (arm.ts, set up by home.ts).
+  li.addClass('lg-request')
   const row = actions(li)
   button(
     row,
