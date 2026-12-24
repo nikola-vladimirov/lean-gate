@@ -949,10 +949,10 @@ function pythonScript({ words: [p, ...a], body }: Simple): { script: string; iso
 }
 
 // What a proven script may use. open() has its own rule; PY_NEVER is refused even as a name the script makes up: each runs code,
-// reaches past these, or (match, case) binds names the proof does not follow.
+// reaches past these, or is a keyword the proof does not follow (match and case among them bind names unseen).
 const PY_KEYWORDS = new Set('False None True and as break continue def elif else except finally for if import in is lambda not or pass return try while with'.split(' '))
 const PY_BUILTINS = new Set('abs all any bool bytes chr dict divmod enumerate filter float frozenset hex int isinstance issubclass iter len list map max min next oct ord pow print range repr reversed round set slice sorted str sum tuple zip Exception FileNotFoundError IOError IndexError KeyError OSError PermissionError TypeError UnicodeDecodeError ValueError'.split(' '))
-const PY_NEVER = new Set('breakpoint case classmethod compile copyright credits delattr dir eval exec getattr globals hasattr help input license locals match memoryview object property setattr staticmethod super type vars'.split(' '))
+const PY_NEVER = new Set('assert async await breakpoint case class classmethod compile copyright credits del delattr dir eval exec from getattr global globals hasattr help input license locals match memoryview nonlocal object property raise setattr staticmethod super type vars yield'.split(' '))
 const PY_ATTRS = new Set('JSONDecodeError add append argv capitalize casefold count decode dumps encode endswith exit extend find format get index isdigit items join keys load loads lower lstrip pop read readline readlines reconfigure replace rfind rsplit rstrip setdefault sort split splitlines startswith stderr stdin stdout strip title update upper values'.split(' '))
 const PY_MODULES = new Set(['json', 'sys'])
 const PY_BLOCKS = new Set(['def', 'elif', 'else', 'except', 'finally', 'for', 'if', 'try', 'while', 'with'])

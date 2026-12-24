@@ -1357,6 +1357,8 @@ test('owner-only E5: a python script that writes, or cannot be shown to only rea
     `PYTHONIOENCODING=utf-8 python -c "print(open('_lean/careful.md').read())"`,
     `./python -c "print('_lean/')"`,
     `python x.py _lean/careful.md`,
+    // A keyword the proof does not know, made to look like a name by a lambda's default (found by fuzzing).
+    `python -c "print('_lean/'); raise lambda x=1: x"`,
     // A match statement binds names in ways the proof does not follow; a lambda's default may hide a later parameter.
     `python -c "match = 1; case = 1\nmatch print:\n    case json: pass\nprint('_lean/')"`,
     `python -c "f = lambda a=lambda: 1, open=print: open('_lean/x'); f()"`,
