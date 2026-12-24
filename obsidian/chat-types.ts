@@ -1,5 +1,6 @@
 // The owner's ponytail and grill settings with the defaults filled in; core holds the one definition.
 import type { WorkStyle } from '../core/leanfile'
+import type { Running } from './running'
 
 export type Pool = 'account' | 'api'
 
@@ -31,6 +32,18 @@ export interface QuestionField { key: string; title: string; description?: strin
 export type Answers = Record<string, string | string[] | boolean>
 export interface McpServerSpec { name: string; url: string; headers: Record<string, string> }
 
+// One thing a chat started that can outlive a turn, as the engine learns of it (running.ts). Only what a message said is set.
+export interface WorkFact {
+  id: string
+  what?: 'process' | 'agent'
+  title?: string
+  state?: 'running' | 'waiting' | 'done' | 'failed' | 'stopped'
+  background?: boolean   // a command is listed once it runs behind the turn; an agent always
+  card?: string          // an agent's card in the conversation
+  cancel?: string        // the session id that stops this agent alone
+  output?: string        // the file a background command writes its output to
+}
+
 export type ChatEvent =
   | { kind: 'started'; sessionId: string; agent: string; pool: Pool; caps: Caps }
   | { kind: 'text'; id: string; child?: string; role: 'agent' | 'user' | 'thought'; text: string }
@@ -51,6 +64,8 @@ export type ChatEvent =
   | { kind: 'limit-hit'; message: string }      // the turn was refused for an account limit
   | { kind: 'error'; message: string }
   | { kind: 'exit'; code: number | null; stderr: string }
+  | ({ kind: 'work' } & WorkFact)
+  | { kind: 'work-end'; cut: boolean }   // the chat's program ends, and what it ran with it; cut: that may still be running
 
 export interface Attachment { mediaType: string; base64: string }
 
@@ -64,6 +79,7 @@ export interface Chat {
   setConfig(optionId: string, value: string): Promise<void>   // between turns only: a turn running rejects; an unknown option or value rejects
   refreshQuota(): Promise<void>   // asks the agent for its limits now: they come as a 'limits' event. Never rejects; an agent with no limits does nothing
   stop(): Promise<void>
+  stopChild?(sessionId: string): Promise<void>   // ends one agent the chat started, and no other
   close(): void
   on(listener: (e: ChatEvent) => void): () => void
 }
@@ -105,7 +121,8 @@ export interface ChatHost {
   noteMtime(notePath: string): number | undefined   // the note's saved time, read when a question is asked; undefined: not a note of this vault
   cachedAnswer(question: string, notePath: string, mtime: number, agentId: string): string | undefined
   saveAnswer(question: string, notePath: string, mtime: number, agentId: string, answer: string): void
-  confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean>
+  confirm(o: ConfirmSpec): Promise<boolean>
+  readonly running: Running   // what each chat started that still runs, or ran today (G7)
   openLink(url: string): Promise<void>   // only http(s), after the owner confirmed the host
   handoff(turns: Turn[]): string
   projectFolder(notePath: string | undefined): string | undefined
@@ -143,6 +160,7 @@ export interface ChatInfo {
   state: ChatState              // needs-you: an allow, question or confirm card is open
   lastActivity: number          // ms
   parent?: string               // key of the conversation that started this one (a side session)
+  failed?: boolean              // its last turn ended in an error or at a limit
 }
 export interface OpenOptions { agentId?: string; pool?: Pool; cwd?: string; resume?: string; title?: string; prompt?: string; parent?: string }
 export interface ConfirmSpec { title: string; lines: string[]; yes: string; no?: string }
@@ -159,6 +177,7 @@ export interface ConversationApi {
   askAbout(path: string, selection?: string): Promise<void>
   confirm(o: ConfirmSpec): Promise<boolean | undefined> // a card in the conversation; undefined when it closes without an answer
   lastAnswer(): string                                  // the agent's last whole message, '' when there is none
+  closing(): string[]                                   // what closing the chat would end, one line each; empty: it closes unasked
   warm(): void                                          // starts the engine early, only when nothing would be asked; the pane calls it when really shown
   show(focus?: boolean): void                           // the pane shows it: scroll to the end, focus the composer unless focus is false
   hide(): void

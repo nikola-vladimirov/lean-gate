@@ -179,6 +179,9 @@ export default class LeanGatePlugin extends Plugin implements HostBacking {
     this.chatHost.setNoteDelay(this.chatSettings.noteDelaySec)
     // The tools a chat gets inside Obsidian (web viewer, terminal, side sessions). The server listens only once a chat asks for it.
     const terminal = createTerminalTools(this.app)
+    // The list of running things (G7) reads the terminal's runs; Home draws again when it changes.
+    this.chatHost.running.useTerminal(terminal)
+    this.register(this.chatHost.running.onChange(() => this.countSoon()))
     this.addCommand({
       id: 'stop-background-runs',
       name: "Stop the chat's background runs",

@@ -363,6 +363,7 @@ const sendingThrough = (chat: Chat, send: Chat['send']): Chat => ({
   setConfig: (optionId, value) => chat.setConfig(optionId, value),
   refreshQuota: () => chat.refreshQuota(),
   stop: () => chat.stop(),
+  stopChild: sessionId => chat.stopChild?.(sessionId) ?? Promise.resolve(),
   close: () => chat.close(),
   on: listener => chat.on(listener),
 })

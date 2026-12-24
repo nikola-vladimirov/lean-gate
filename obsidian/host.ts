@@ -18,6 +18,7 @@ import { claudeProgram, inFolder, oneLine } from './lean'
 import { addCost, capReached, hasPriced, money, sessionUsd as ledgerSession, todayUsd as ledgerToday } from './ledger'
 import { NoteTimer } from './note-context'
 import { isFile } from './run'
+import { Running } from './running'
 import { mergeSessions, type AppRecord } from './sessions'
 import { workStyleNow } from './settings-io'
 
@@ -63,6 +64,7 @@ export interface Ask {
   lines: string[]
   input?: { label: string; value: string; secret?: boolean }
   yes: string
+  no?: string // the words of the way out, 'Cancel' when not given
   // A sentence when the field's text is not acceptable: the window stays open and shows it.
   check?: (value: string) => string | undefined
 }
@@ -101,7 +103,7 @@ class AskModal extends Modal {
     })
     const actions = contentEl.createDiv({ cls: 'lean-gate-actions' })
     actions.createEl('button', { text: spec.yes, cls: 'mod-cta' }).addEventListener('click', submit)
-    const cancel = actions.createEl('button', { text: 'Cancel' })
+    const cancel = actions.createEl('button', { text: spec.no ?? 'Cancel' })
     cancel.addEventListener('click', () => this.close())
     // A question without a field has its way out focused: a stray Enter never says yes.
     if (field === undefined) cancel.focus()
@@ -172,6 +174,9 @@ export class Host implements PaneHost {
   private readonly sides = new Map<string, Side>() // side sessions by their conversation key
   private readonly notes = new Map<string, string[]>() // lines that wait for a chat's next prompt, by conversation key
   private readonly held = new Set<HeldChats>() // the chats of a closed pane, while the owner decides
+  private readonly watched = new Map<ChatView, () => void>() // how each pane's chats are no longer followed
+  // What each chat started that runs or ran today (G7): the pane's strip and Home, Work read it.
+  readonly running = new Running({ chats: () => this.openChats(), show: key => this.showChat(key) })
   private tools: ToolServer | undefined
   private ending = false
   private readonly limitListeners = new Set<(l: Limits) => void>()
@@ -570,7 +575,7 @@ export class Host implements PaneHost {
     this.b.persist()
   }
 
-  async confirm(o: { title: string; lines: string[]; yes: string }): Promise<boolean> {
+  async confirm(o: ConfirmSpec): Promise<boolean> {
     return (await ask(this.b.app, o)) !== undefined
   }
 
@@ -720,10 +725,13 @@ export class Host implements PaneHost {
 
   addPane(pane: ChatView): void {
     this.panes.push(pane)
+    this.watched.set(pane, pane.chats.onChange(() => this.running.changed()))
     pane.report()
   }
 
   removePane(pane: ChatView): void {
+    this.watched.get(pane)?.()
+    this.watched.delete(pane)
     const at = this.panes.indexOf(pane)
     if (at >= 0) this.panes.splice(at, 1)
     const next = this.newestPane()
@@ -755,6 +763,18 @@ export class Host implements PaneHost {
     return this.panes.find(p => p.chats.get(key) !== undefined)?.chats
   }
 
+  // Every chat that is open: in the panes, and of a closed pane while the owner decides.
+  private openChats(): ChatInfo[] {
+    return [...this.panes.flatMap(p => p.chats.list()), ...[...this.held].flatMap(h => h.items.map(i => i.conv.info()))]
+  }
+
+  private async showChat(key: string): Promise<void> {
+    const pane = this.panes.find(p => p.chats.get(key) !== undefined)
+    if (pane === undefined) return
+    await this.b.app.workspace.revealLeaf(pane.leaf)
+    pane.chats.show(key)
+  }
+
   // Before a chat of `o` starts: a side session takes the asker's chat agent and mode.
   opening(key: string, o: OpenOptions): void {
     if (o.parent === undefined) return
@@ -777,14 +797,19 @@ export class Host implements PaneHost {
     if (this.ending) throw new Error('lean-gate was switched off, so the chat did not start.')
   }
 
-  // The pane was closed while chats worked: they go on until the owner says. Anything but a yes brings the pane back with them.
-  async keepRunning(held: HeldChats, working: number): Promise<void> {
+  // The pane was closed while chats worked or ran something in the background: they go on until the owner says. Anything but a yes
+  // brings the pane back with them.
+  async keepRunning(held: HeldChats, working: number, lost: string[] = []): Promise<void> {
     this.held.add(held)
-    const end = await this.confirm({
-      title: working === 1 ? 'End the chat that is working?' : `End ${working} working chats?`,
-      lines: ['You closed the chat pane. Cancel opens it again with the chats still running.'],
-      yes: working === 1 ? 'End it' : 'End them',
-    })
+    const end = await this.confirm(
+      lost.length === 0
+        ? {
+            title: working === 1 ? 'End the chat that is working?' : `End ${working} working chats?`,
+            lines: ['You closed the chat pane. Cancel opens it again with the chats still running.'],
+            yes: working === 1 ? 'End it' : 'End them',
+          }
+        : { title: 'Close the chats and stop what runs?', lines: ['You closed the chat pane. Ending its chats would lose:', ...lost], yes: 'Stop them and close', no: 'Keep the chat open' },
+    )
     if (!this.held.delete(held)) return
     if (end) held.end()
     else await (await this.pane()).adopt(held)
