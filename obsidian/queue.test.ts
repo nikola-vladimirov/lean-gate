@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { MAX_QUEUED, MAX_QUEUE_TEXT, MAX_SAVED_QUEUES, Queue, SAVED_PICTURE_CHARS, keeping, queueLosses, readQueues, toSaved, withQueue, type NewQueued, type SavedQueues } from './queue'
+import { MAX_QUEUED, MAX_QUEUE_TEXT, Queue, SAVED_PICTURE_CHARS, keeping, queueLosses, readQueues, toSaved, withQueue, type NewQueued, type SavedQueues } from './queue'
 
 const msg = (text: string, extra: Partial<NewQueued> = {}): NewQueued => ({ text, images: [], ...extra })
 const picture = (size = 8) => ({ mediaType: 'image/png', base64: 'A'.repeat(size) })
@@ -144,48 +144,48 @@ test('queue: nothing that looks like a secret or comes from lean-gate is written
   q.add(msg('selected', { context: SECRET }))
   q.add(msg('big', { images: [picture(SAVED_PICTURE_CHARS - 50), picture(10)] }))
   q.tell('from lean-gate')
-  const saved = toSaved(q.items, 7)
-  expect(saved?.at).toBe(7)
+  const saved = toSaved(q.items)
   expect(saved?.items.map(i => i.text)).toEqual(['plain', 'big'])
   expect(saved?.items[0]).toEqual({ text: 'plain', note: 'a.md', context: 'Open note: a.md', images: [picture(100)] })
   expect(saved?.items[1]?.images).toEqual([picture(10)])
   expect(saved?.items[1]?.lost).toBe(1)
   expect(JSON.stringify(saved)).not.toContain(SECRET)
   expect(keeping(q.items).map(k => k.secret)).toEqual([false, false, true, true, false])
-  expect(toSaved([], 1)).toBeUndefined()
+  expect(toSaved([])).toBeUndefined()
 })
 
 test('queue: saved data is read as if anyone had written it', () => {
   const many = Array.from({ length: MAX_QUEUED + 5 }, (_, i) => ({ text: `m${i}` }))
-  const raw = JSON.parse(`{"__proto__": {"at": 1, "items": [{"text": "p"}]}, "s1": {"at": 2, "items": ${JSON.stringify(many)}}}`) as unknown
+  const raw = JSON.parse(`{"__proto__": {"items": [{"text": "p"}]}, "s1": {"items": ${JSON.stringify(many)}}}`) as unknown
   const read = readQueues(raw)
   expect(Object.keys(read).sort()).toEqual(['__proto__', 's1'])
-  expect(read.s1?.items.length).toBe(MAX_QUEUED)
+  // Typed before a session with its own queue was opened, there are more than one may add: none is dropped.
+  expect(read.s1?.items.length).toBe(MAX_QUEUED + 5)
   expect(Object.getPrototypeOf(read)).toBe(Object.prototype)
   const junk = readQueues({
-    '': { at: 1, items: [{ text: 'x' }] },
+    '': { items: [{ text: 'x' }] },
     a: 'x',
-    b: { at: 1, items: [{ text: '' }, { text: 5 }, { text: 'ok', context: 5 }, null] },
-    c: { at: 'soon', items: [{ text: 'kept', note: 7, images: [picture(), { mediaType: 'text/html', base64: 'AAAA' }, { mediaType: 'image/png', base64: '<svg>' }], lost: -3 }] },
+    b: { items: [{ text: '' }, { text: 5 }, { text: 'ok', context: 5 }, null] },
+    c: { items: [{ text: 'kept', note: 7, images: [picture(), { mediaType: 'text/html', base64: 'AAAA' }, { mediaType: 'image/png', base64: '<svg>' }], lost: -3 }] },
   })
-  expect(junk).toEqual({ c: { at: 0, items: [{ text: 'kept', images: [picture()], lost: 2 }] } })
+  expect(junk).toEqual({ c: { items: [{ text: 'kept', images: [picture()], lost: 2 }] } })
   expect(readQueues(null)).toEqual({})
   expect(readQueues([1])).toEqual({})
-  const old: SavedQueues = Object.fromEntries(Array.from({ length: MAX_SAVED_QUEUES + 3 }, (_, i) => [`s${i}`, { at: i, items: [{ text: 't' }] }]))
-  expect(Object.keys(readQueues(old)).length).toBe(MAX_SAVED_QUEUES)
-  expect(readQueues(old).s0).toBeUndefined()
 })
 
-test('queue: the saved queues change only when one does, and the newest are kept', () => {
-  const all: SavedQueues = { s1: { at: 1, items: [{ text: 'a' }] } }
+test('queue: the saved queues change only when one does, and all of them are kept', () => {
+  let chats: SavedQueues = {}
+  for (let i = 0; i < 30; i++) chats = withQueue(chats, `s${i}`, { items: [{ text: 't' }] })
+  expect(Object.keys(readQueues(chats)).length).toBe(30)
+  const all: SavedQueues = { s1: { items: [{ text: 'a' }] } }
   expect(withQueue(all, 'other', undefined)).toBe(all)
   expect(withQueue(all, 's1', undefined)).toEqual({})
-  expect(withQueue(all, 's2', { at: 2, items: [{ text: 'b' }] })).toEqual({ ...all, s2: { at: 2, items: [{ text: 'b' }] } })
+  expect(withQueue(all, 's2', { items: [{ text: 'b' }] })).toEqual({ ...all, s2: { items: [{ text: 'b' }] } })
 })
 
 test('queue: a saved queue comes back held, in front of what was typed meanwhile', () => {
   const q = filled('typed now')
-  q.restore({ at: 1, items: [{ text: 'saved', lost: 1 }] }, 'These waited.')
+  q.restore({ items: [{ text: 'saved', lost: 1 }] }, 'These waited.')
   expect(texts(q)).toEqual(['saved', 'typed now'])
   expect(q.held).toBe('These waited.')
   expect(new Set(q.items.map(i => i.id)).size).toBe(2)
@@ -196,17 +196,17 @@ test('queue: a message on its way is written as such, read back unsure, and neve
   const q = filled('one', 'two')
   const first = q.items[0]?.id ?? ''
   q.take(first)
-  const saved = toSaved(q.items, 1, q.out?.id)
+  const saved = toSaved(q.items, q.out?.id)
   expect(saved?.items).toEqual([{ text: 'one', going: true }, { text: 'two' }])
   // Anything that stands there counts as on its way.
-  expect(readQueues({ s: { at: 1, items: [{ text: 'x', going: 'yes' }, { text: 'y', going: false }] } }).s?.items).toEqual([{ text: 'x', going: true }, { text: 'y' }])
+  expect(readQueues({ s: { items: [{ text: 'x', going: 'yes' }, { text: 'y', going: false }] } }).s?.items).toEqual([{ text: 'x', going: true }, { text: 'y' }])
   const again = new Queue()
-  again.restore(readQueues({ s: saved }).s ?? { at: 0, items: [] }, 'These waited.')
+  again.restore(readQueues({ s: saved }).s ?? { items: [] }, 'These waited.')
   expect(again.items.map(i => i.unsure ?? false)).toEqual([true, false])
   again.release()
   expect(again.next()).toBeUndefined()
   // Written once more it is still marked; Send now may take it, and once it is gone the next one goes.
-  expect(toSaved(again.items, 2)?.items[0]).toEqual({ text: 'one', going: true })
+  expect(toSaved(again.items)?.items[0]).toEqual({ text: 'one', going: true })
   expect(again.take(again.items[0]?.id ?? '')?.text).toBe('one')
   again.remove(again.items[0]?.id ?? '')
   expect(again.next()?.text).toBe('two')

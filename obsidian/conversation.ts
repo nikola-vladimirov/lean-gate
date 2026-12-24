@@ -2174,7 +2174,7 @@ export class Conversation implements ConversationApi {
 
   // Written under its session, the message on its way marked.
   private keepQueue(): Promise<void> {
-    return this.home === '' ? Promise.resolve() : this.host.saveQueue(this.home, toSaved(this.queue.items, Date.now(), this.queue.out?.id))
+    return this.home === '' ? Promise.resolve() : this.host.saveQueue(this.home, toSaved(this.queue.items, this.queue.out?.id))
   }
 
   // After every change to the queue: kept with its session, drawn, told, and looked at again.

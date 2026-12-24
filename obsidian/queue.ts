@@ -8,7 +8,6 @@ export const MAX_QUEUED = 20 // of the owner's own messages in one chat
 export const MAX_QUEUE_TEXT = 100_000
 // Pictures of one chat's queue that are written to disk (about 3 MB, data.json is rewritten on every save); past that they are not kept.
 export const SAVED_PICTURE_CHARS = 4_000_000
-export const MAX_SAVED_QUEUES = 10 // the chats whose queue is kept on disk, the newest
 const MAX_PICTURES = 6
 const MAX_PICTURE_CHARS = 5_000_000
 const MAX_NOTE_CHARS = 1000
@@ -34,7 +33,7 @@ export interface Out { id: string; steer: boolean }
 
 // going: written before the message is handed to the agent, so that a saved one read back is not sent by itself a second time.
 export interface SavedItem { text: string; context?: string; note?: string; images?: Attachment[]; lost?: number; going?: boolean }
-export interface SavedQueue { at: number; items: SavedItem[] }
+export interface SavedQueue { items: SavedItem[] }
 export type SavedQueues = Record<string, SavedQueue> // by the agent's session id
 
 export class Queue {
@@ -182,7 +181,7 @@ export function keeping(items: readonly Queued[]): Keeping[] {
 }
 
 // out: the message on its way.
-export function toSaved(items: readonly Queued[], at: number, out?: string): SavedQueue | undefined {
+export function toSaved(items: readonly Queued[], out?: string): SavedQueue | undefined {
   const kept = keeping(items).flatMap(({ item, secret, images, dropped }): SavedItem[] => {
     if (secret || item.told === true) return []
     const lost = (item.lost ?? 0) + dropped
@@ -190,7 +189,7 @@ export function toSaved(items: readonly Queued[], at: number, out?: string): Sav
     const going = item.id === out || item.unsure === true
     return [{ text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }), ...(going ? { going } : {}) }]
   })
-  return kept.length === 0 ? undefined : { at, items: kept }
+  return kept.length === 0 ? undefined : { items: kept }
 }
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -240,16 +239,15 @@ function readItem(v: unknown): SavedItem | undefined {
   return { text, ...(context === undefined ? {} : { context }), ...(note === undefined ? {} : { note }), ...(images.length === 0 ? {} : { images }), ...(lost === 0 ? {} : { lost }), ...(going ? { going } : {}) }
 }
 
-const newest = (rows: [string, SavedQueue][]): [string, SavedQueue][] => rows.sort((a, b) => b[1].at - a[1].at).slice(0, MAX_SAVED_QUEUES)
-
+// However many there are, all of them are kept: each is a message the owner wrote.
 export function readQueues(v: unknown): SavedQueues {
   const rows: [string, SavedQueue][] = []
   for (const [id, q] of isObj(v) ? Object.entries(v) : []) {
     if (id === '' || id.length > MAX_SESSION_CHARS || !isObj(q) || !Array.isArray(q.items)) continue
-    const items = q.items.slice(0, MAX_QUEUED).flatMap(x => readItem(x) ?? [])
-    if (items.length > 0) rows.push([id, { at: typeof q.at === 'number' && Number.isFinite(q.at) ? q.at : 0, items }])
+    const items = q.items.flatMap(x => readItem(x) ?? [])
+    if (items.length > 0) rows.push([id, { items }])
   }
-  return Object.fromEntries(newest(rows))
+  return Object.fromEntries(rows)
 }
 
 // The saved queues with one chat's changed (none: taken out); the same object when nothing changes, so nothing is written for it.
@@ -257,5 +255,5 @@ export function withQueue(all: SavedQueues, sessionId: string, queue: SavedQueue
   const rows = Object.entries(all)
   const rest = rows.filter(([id]) => id !== sessionId)
   if (queue === undefined) return rest.length === rows.length ? all : Object.fromEntries(rest)
-  return Object.fromEntries(newest([...rest, [sessionId, queue]]))
+  return Object.fromEntries([...rest, [sessionId, queue]])
 }

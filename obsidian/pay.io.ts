@@ -700,7 +700,7 @@ test('queue: on disk a message is on its way before it is handed over, and one r
   assert.deepEqual([written.at(-1), kept(store.queues, session)], [[{ text: 'two', going: true }], undefined])
   q.conv.dispose()
   // What a stop between the two writes leaves behind.
-  store.queues = { [session]: { at: 1, items: [{ text: 'two', going: true }, { text: 'three' }] } }
+  store.queues = { [session]: { items: [{ text: 'two', going: true }, { text: 'three' }] } }
   const again = queueChat(t, { store, room })
   await again.open({ resume: session })
   again.press('Send queue')
