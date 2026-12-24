@@ -601,6 +601,7 @@ function sedScripts(a: { v: string }[]): { script: string; stdin: boolean } {
 // cannot follow, which counts the same. A file name runs to the end of its line.
 function sedScript(s: string): { writes: string[]; runs: boolean } {
   const writes: string[] = []
+  let runs = false
   let i = 0
   const at = (re: RegExp) => {
     re.lastIndex = i
@@ -608,15 +609,16 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
     if (m !== null) i = re.lastIndex
     return m?.[0]
   }
-  // Past the next `mark` no backslash escapes. One inside brackets ends the part for GNU sed and not for BSD sed: not followed.
+  // Past the next `mark` no backslash escapes; in a pattern, one inside brackets does not end it.
   const past = (mark: string, pattern: boolean) => {
-    for (let bracket = false; i < s.length; i++) {
-      if (s[i] === '\\') i++
-      else if (s[i] === mark) {
+    while (i < s.length) {
+      if (s[i] === mark) {
         i++
-        return !bracket
-      } else if (pattern && s[i] === '[') bracket = true
-      else if (s[i] === ']') bracket = false
+        return true
+      }
+      if (s[i] === '\\') i += 2
+      else if (!pattern || s[i] !== '[') i++
+      else if (at(/\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^\n\]]*\.\]|\[=[^\n\]]*=\]|[^\]\n])*\]/y) === undefined) return false
     }
     return false
   }
@@ -626,12 +628,12 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
     const mark = s[i] === '/' ? '/' : (s[++i] ?? '')
     i++
     if (mark === '' || !past(mark, true)) return false
-    at(/[IM]*/y)
+    at(/(?:[ \t]*[IM])*/y)
     return true
   }
   for (;;) {
     at(/[\s;{}]*/y)
-    if (i >= s.length) return { writes, runs: false }
+    if (i >= s.length) return { writes, runs }
     if (s[i] === '#') {
       at(/[^\n]*/y)
       continue
@@ -643,18 +645,26 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
     if (c === 's' || c === 'y') {
       const mark = s[i++] ?? '\n'
       if (mark === '\\' || mark === '\n' || !past(mark, c === 's') || !past(mark, false)) break
-      if (c === 's') at(/[0-9gpimIM]*/y)
+      // GNU sed lets blanks stand among the flags.
+      if (c === 's' && at(/(?:[ \t]*[0-9egpimIM])*[ \t]*/y)?.includes('e') === true) runs = true
       if (c === 's' && s[i] === 'w') {
         i++
         writes.push((at(/[^\n]*/y) ?? '').trim())
       }
     } else if (c === 'w' || c === 'W') writes.push((at(/[^\n]*/y) ?? '').trim())
-    else if (c === 'r' || c === 'R') at(/[^\n]*/y)
+    else if (c === 'e') {
+      // Its command is the rest of the line; the script goes on after it.
+      runs = true
+      at(/[^\n]*/y)
+    } else if (c === 'r' || c === 'R') at(/[^\n]*/y)
     else if ('aic'.includes(c)) at(/(?:\\[\s\S]|[^\\\n])*/y)
-    else if (':btTv'.includes(c)) at(/[^;\n]*/y)
-    else if ('qQlL'.includes(c)) at(/[ \t]*\d*/y)
+    // A label ends at a blank too, and what follows may be a command.
+    else if (':btTv'.includes(c)) {
+      at(/[ \t]*[^;\s]*/y)
+      continue
+    } else if ('qQlL'.includes(c)) at(/[ \t]*\d*/y)
     else if (!'=dDgGhHnNpPxzF'.includes(c)) break
-    // Only a separator, a closing brace or a comment may follow; the e flag and whatever else end here.
+    // Only a separator, a closing brace or a comment may follow.
     if (at(/[ \t]*(?=$|[;\n}#])/y) === undefined) break
   }
   return { writes, runs: true }
@@ -1126,9 +1136,9 @@ export function readFolders(command: string, cwd: string, home = ''): string[] |
   return scripts === 0 ? undefined : [...out]
 }
 // Beside a script, what an import may run instead of the library's: a module file, or a package among those a read script and its
-// traceback import.
+// traceback import (the private ones start with `_`).
 export const PY_MODULE_FILE = /\.(py|pyw|pyc|pyd|so)$/i
-export const PY_PACKAGE = /^(_pyrepl|collections|encodings|importlib|json|re)$/i
+export const PY_PACKAGE = /^(_\w+|collections|encodings|importlib|json|re|string)$/i
 
 // cwd: the folder the session runs in. A relative name points from it, and from the folders a cd in the command then sets, so a write
 // that names no `_lean/` (`cd _lean && cp a careful.md`) is still the owner's. vaults: folders whose PROJECTS.md and RULES.md are the

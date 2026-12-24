@@ -1385,8 +1385,12 @@ test('owner-only: a write by a sed script, dd, an output option among the flags 
     "sed --expression='w _lean/careful.md' in.txt",
     "sed -i 'w _lean/careful.md' notes.md",
     "sed -i '' 'w _lean/careful.md' notes.md",
-    // BSD sed reads the slash inside brackets as part of the pattern, GNU sed does not.
+    "sed -n ':a w _lean/careful.md' in.txt",
+    // A slash inside brackets does not end the pattern; flags may stand apart; the script goes on after e's line.
     "sed -n 's/[/]/g;w x/w _lean/careful.md' in.txt",
+    "sed -n 's/a/b/ g w RULES.md' in.txt",
+    "sed -n '/a/ I w RULES.md' in.txt",
+    "sed -n 'e true\nw RULES.md' in.txt",
     "sed -f - in.txt <<'EOF'\nw _lean/careful.md\nEOF",
     "echo 'w _lean/careful.md' | sed -f - in.txt",
     // sed running a command.
@@ -1448,6 +1452,7 @@ test('owner-only: reading through sed, dd, awk, download and output options stil
     "sed 's/w/x/g' _lean/careful.md",
     "sed -E 's/(a)/\\1e/' _lean/careful.md",
     "sed 'y/abc[/xyz]/' _lean/careful.md",
+    "sed 's/[/]/x/;/[^]/]/p;s/[[:space:]/]*$//' _lean/careful.md",
     "sed -n '/^\\[gate:/p;/e/d' RULES.md",
     "sed 's/[[:space:]]*$//;:a;N;ba' _lean/careful.md",
     "sed -n '1,3{p};$!N' _lean/careful.md",
