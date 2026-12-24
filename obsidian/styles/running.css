@@ -14,7 +14,29 @@
 
 .lgc-run > summary {
   cursor: pointer;
-  overflow-wrap: anywhere;
+  /* The marker hangs in the margin, so the words beside it are a line of their own. */
+  list-style-position: outside;
+  margin-left: 1.2em;
+}
+
+/* One line, open or closed: the count and the time are whole, only the first title is cut. */
+.lgc-run-words,
+.lgc-run-line {
+  display: flex;
+  min-width: 0;
+}
+
+.lgc-run-count,
+.lgc-run-age {
+  flex: none;
+  white-space: pre;
+}
+
+.lgc-run-first {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .lgc-run summary:focus-visible,
