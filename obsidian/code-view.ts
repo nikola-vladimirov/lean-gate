@@ -26,7 +26,7 @@ function iconButton(parent: HTMLElement, icon: string, label: string): HTMLButto
 }
 
 export class CodeBlocks {
-  private readonly live: HTMLElement // says "Copied": outside the blocks, which are drawn again while an answer streams
+  private readonly live: HTMLElement // says "Copied" and how Play went: outside the blocks, which are drawn again while an answer streams
   private readonly updaters = new WeakMap<Node, (b: CodeText) => boolean>()
   private timer: number | undefined
   private restore: () => void = () => undefined
@@ -109,15 +109,19 @@ export class CodeBlocks {
     if (button.ariaDisabled === 'true') return
     button.ariaDisabled = 'true'
     note.removeClass('is-error')
+    const say = (text: string): void => {
+      note.setText(text)
+      this.live.setText(text)
+    }
     try {
       const program = programOf(shell, { platform: process.platform, env: process.env, home: '', isFile })
       if (program === undefined) throw new Error(`${nameOf(shell)} was not found on this PC, so nothing was run. Copy the block instead.`)
-      note.setText('Opening a terminal tab...')
+      say('Opening a terminal tab...')
       await runBlock(this.app, { shell, program, command, cwd: this.cwd() })
-      note.setText(`Runs in a ${nameOf(shell)} terminal tab.`)
+      say(`Runs in a ${nameOf(shell)} terminal tab.`)
     } catch (error) {
       note.addClass('is-error')
-      note.setText(plain(error))
+      say(plain(error))
     } finally {
       button.ariaDisabled = null
     }
