@@ -2164,6 +2164,8 @@ export class Conversation implements ConversationApi {
   private holdQueue(why: string): void {
     if (this.queue.items.length === 0 || this.queue.held !== undefined) return
     this.queue.hold(why)
+    // A status line that says when a queued message goes no longer holds.
+    if (this.noteEl.textContent?.includes('Queued: ') === true) this.say('')
     this.queueChanged()
   }
 
@@ -2188,6 +2190,8 @@ export class Conversation implements ConversationApi {
       sendNow: this.busy ? this.chat?.caps.steering === true : !this.sending && !this.starting,
       unsaved: this.home === '' && !this.sending && !this.starting,
     })
+    // The queue takes room from the conversation: its last lines stay in sight.
+    this.pin()
   }
 
   // The next queued message is looked for once everything that just happened has been taken in.

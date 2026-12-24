@@ -1,9 +1,16 @@
-/* ---- The queue above the input (queue-view.ts). It scrolls inside itself, so the input and the last lines of the chat stay in sight. ---- */
+/* ---- The queue above the input (queue-view.ts). Its list scrolls under the head, so the line that says it is held and Send queue stay
+   in sight, and so do the input and the last lines of the chat. ---- */
 
 .lgc-queue {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   max-height: min(30vh, 220px);
-  overflow-y: auto;
   font-size: var(--font-ui-small);
+}
+
+.lgc-queue > :not(.lgc-queue-list) {
+  flex: none;
 }
 
 .lgc-queue-head {
@@ -33,6 +40,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
   margin: 4px 0 0;
   padding: 0;
   list-style: none;
