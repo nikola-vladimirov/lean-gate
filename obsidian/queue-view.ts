@@ -182,6 +182,7 @@ export class QueueView {
         item.unsure === true && !going ? 'It may have been sent already: check the chat. Send now sends it again, Remove drops it.' : '',
         item.note === undefined ? '' : `About note: ${item.note}.`,
         k.secret && item.told !== true ? 'It looks like it holds a secret: not saved, so a restart would lose it.' : '',
+        item.told === true ? 'Not saved: a restart would lose it.' : '',
         saved && k.dropped > 0 ? `${things(k.dropped, 'picture')} too large to keep over a restart.` : '',
         item.lost === undefined ? '' : `${things(item.lost, 'picture')} not kept over the restart.`,
       ]

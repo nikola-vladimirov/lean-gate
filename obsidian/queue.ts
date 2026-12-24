@@ -24,7 +24,7 @@ export interface Queued {
   note?: string // that note's path in the vault
   images: Attachment[]
   told?: boolean // lean-gate's own words (tell): ahead of the owner's, drawn as such, never saved
-  tried?: boolean // words of lean-gate's that did not go once: they wait like the rest
+  tried?: boolean // words of lean-gate's that already waited when the queue was held: they wait like the rest
   lost?: number // pictures that were not kept over a reload
   unsure?: boolean // it was on its way when Obsidian stopped or the agent did not answer, so it may have been sent: only the owner's Send now sends it again
 }
@@ -62,8 +62,8 @@ export class Queue {
     this.items.splice(at < 0 ? this.items.length : at, 0, { id: this.id(), text, images: [], told: true })
   }
 
-  // What may go now: nothing while a message is on its way; lean-gate's words even when the queue is held, once; else the first, unless
-  // the queue is held, that message is being edited, or it may have been sent already.
+  // What may go now: nothing while a message is on its way; lean-gate's words that came after the queue was held, as the owner's press
+  // behind them is fresh; else the first, unless the queue is held, that message is being edited, or it may have been sent already.
   next(): Queued | undefined {
     if (this.out !== undefined) return undefined
     const told = this.items.find(i => i.told === true && i.tried !== true)
@@ -92,7 +92,6 @@ export class Queue {
 
   // The agent refused it after all (an account limit): back to the front, so the ones after it do not overtake it. The caller holds.
   putBack(item: Queued): void {
-    if (item.told === true) item.tried = true
     this.items = [item, ...this.items.filter(i => i.id !== item.id)]
     if (this.out?.id === item.id) this.out = undefined
   }
@@ -100,8 +99,6 @@ export class Queue {
   // It did not go: it stays, and nothing more goes without the owner.
   failed(id: string, why: string): void {
     this.back(id)
-    const item = this.get(id)
-    if (item?.told === true) item.tried = true
     this.hold(why)
   }
 
@@ -136,13 +133,9 @@ export class Queue {
     this.editing = undefined
   }
 
-  // The first reason stays.
+  // Everything that waits now is held, lean-gate's words too. The first reason stays.
   hold(why: string): void {
     if (this.items.length > 0) this.held ??= why
-  }
-
-  // lean-gate's words wait like the rest from now on: the agent program ended, or the API key pays for what goes out.
-  calm(): void {
     for (const i of this.items) if (i.told === true) i.tried = true
   }
 

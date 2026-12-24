@@ -764,7 +764,7 @@ test('queue: an agent with no steering offers no Send now while a turn runs', as
   await until('the queued message', () => q.prompts().length === 2)
 })
 
-test('queue: what lean-gate tells goes ahead of the queue, and also past a held one', async t => {
+test('queue: what lean-gate tells goes ahead of the queue; after Stop it is held with it, and only what is told after that goes', async t => {
   const q = queueChat(t)
   await q.running('wait 1')
   q.enter('mine')
@@ -777,12 +777,26 @@ test('queue: what lean-gate tells goes ahead of the queue, and also past a held 
   await until('idle', () => q.conv.info().state === 'idle')
   await q.running('wait 2')
   q.enter('held one')
+  await q.conv.tell('Told before Stop.')
   q.press('Stop')
   await until('the stop', () => q.conv.info().state === 'idle')
+  await pause(200)
+  assert.deepEqual([q.prompts().length, q.rows(), q.held()], [4, ['Told before Stop.', 'held one'], 'Held. You pressed Stop.'])
+  // The owner answers a request now: that press is fresh, so its answer goes and the older one stays.
   await q.conv.tell('Told while held.')
   await until('the told message', () => q.prompts().length === 5)
   await pause(200)
-  assert.deepEqual([q.prompts()[4], q.rows(), q.held()], ['Told while held.', ['held one'], 'Held. You pressed Stop.'])
+  assert.deepEqual([q.prompts()[4], q.rows(), q.held()], ['Told while held.', ['Told before Stop.', 'held one'], 'Held. You pressed Stop.'])
+  // Told in a turn that is stopped while the queue is held already: held too.
+  await q.running('wait 3')
+  await q.conv.tell('Told in the next turn.')
+  q.press('Stop')
+  await until('the second stop', () => q.conv.info().state === 'idle')
+  await pause(200)
+  assert.deepEqual([q.prompts().length, q.rows()], [6, ['Told before Stop.', 'Told in the next turn.', 'held one']])
+  q.press('Send queue')
+  await until('the queue', () => q.prompts().length === 9)
+  assert.deepEqual(q.prompts().slice(6), ['Told before Stop.', 'Told in the next turn.', 'held one'])
 })
 
 test('queue: what lean-gate tells starts no session after the agent stopped, and does not go to the API key by itself', async t => {
@@ -794,7 +808,7 @@ test('queue: what lean-gate tells starts no session after the agent stopped, and
   await until('the end of the program', () => q.conv.info().state === 'ended')
   await assert.rejects(q.conv.tell('Told after it stopped.'))
   await pause(300)
-  assert.deepEqual([q.s.starts.length, q.prompts()], [1, ['wait 1']])
+  assert.deepEqual([q.s.starts.length, q.prompts(), q.rows()], [1, ['wait 1'], ['Told before it stopped.', 'die']])
   const paid = queueChat(t)
   await paid.send('one')
   await until('the turn to end', () => paid.prompts().length === 1 && paid.conv.info().state === 'idle')

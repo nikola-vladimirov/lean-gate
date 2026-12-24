@@ -103,7 +103,7 @@ test('queue: what was not sent goes back where it was, or to the front', () => {
   expect([q.out, q.held, q.next()]).toEqual([undefined, 'The cap is reached.', undefined])
 })
 
-test('queue: what lean-gate tells goes ahead of the owner, also past a hold, once', () => {
+test('queue: what lean-gate tells goes ahead of the owner; what waits is held, and only what is told after that goes', () => {
   const q = filled('mine', 'more')
   q.take(q.items[0]?.id ?? '')
   q.tell('first told')
@@ -111,17 +111,20 @@ test('queue: what lean-gate tells goes ahead of the owner, also past a hold, onc
   // Behind the one on its way, ahead of the rest.
   expect(texts(q)).toEqual(['mine', 'first told', 'second told', 'more'])
   q.remove(q.items[0]?.id ?? '')
+  expect(q.next()?.text).toBe('first told')
   q.hold('You pressed Stop.')
-  const told = q.next()
-  expect(told?.text).toBe('first told')
-  q.take(told?.id ?? '')
-  q.failed(told?.id ?? '', 'refused')
-  expect(q.next()?.text).toBe('second told')
-  q.remove(q.next()?.id ?? '')
-  // The one that did not go waits with the rest.
   expect(q.next()).toBeUndefined()
+  // Told while the queue is held: it goes, and the ones held before it stay.
+  q.tell('fresh')
+  expect(q.next()?.text).toBe('fresh')
+  // Held a second time while one waits: that one is held too, and the first reason stays.
+  q.hold('The turn failed.')
+  expect([q.next(), q.held]).toEqual([undefined, 'You pressed Stop.'])
   q.release()
   expect(q.next()?.text).toBe('first told')
+  q.take(q.next()?.id ?? '')
+  q.failed(q.out?.id ?? '', 'refused')
+  expect(q.next()).toBeUndefined()
 })
 
 test('queue: a message refused after all goes back to the front, once', () => {
@@ -207,16 +210,6 @@ test('queue: a message on its way is written as such, read back unsure, and neve
   expect(again.take(again.items[0]?.id ?? '')?.text).toBe('one')
   again.remove(again.items[0]?.id ?? '')
   expect(again.next()?.text).toBe('two')
-})
-
-test('queue: after calm the words of lean-gate wait for the owner like the rest', () => {
-  const q = filled('mine')
-  q.tell('told')
-  q.calm()
-  q.hold('The chat agent stopped.')
-  expect(q.next()).toBeUndefined()
-  q.release()
-  expect(q.next()?.text).toBe('told')
 })
 
 test('queue: closing says what would be lost and never the words', () => {
