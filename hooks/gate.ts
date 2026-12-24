@@ -618,7 +618,7 @@ function sedScript(s: string): { writes: string[]; runs: boolean } {
       }
       if (s[i] === '\\') i += 2
       else if (!pattern || s[i] !== '[') i++
-      else if (at(/\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^\n\]]*\.\]|\[=[^\n\]]*=\]|[^\]\n])*\]/y) === undefined) return false
+      else if (at(/\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^\n\]]{0,40}\.\]|\[=[^\n\]]{0,40}=\]|[^\]\n])*\]/y) === undefined) return false
     }
     return false
   }

@@ -872,6 +872,7 @@ test('em dashes and secrets are read from every write and outward post; the gate
   const slow = `cat <<'EOF'\n${'git '.repeat(40000)}\nEOF`
   hasEmDash('Bash', { command: slow })
   proseTarget('Bash', { command: slow })
+  ownerOnly('Bash', { command: `sed -n 's/${'[='.repeat(40000)}/x/' a.md` })
   expect(Date.now() - start).toBeLessThan(1500)
 })
 
