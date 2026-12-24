@@ -143,11 +143,13 @@ test('pane: a fence on the own line of a list item is a code block up to its clo
   for (const [item, pad] of [['- ', 2], ['1. ', 3], ['- one\n  - ', 4], ['- one\n    - ', 6], ['1. one\n\n    * ', 6]] as const) {
     const at = ' '.repeat(pad)
     const whole = parseMd(`${item}\`\`\`sh\n${at}ls\n\n${at}  -a\n${at}\`\`\`\nafter`)
-    expect(whole.filter(b => b.t === 'code')).toEqual([{ t: 'code', lang: 'sh', s: 'ls\n\n  -a' }])
+    // The number of the item is kept, as the block takes its place.
+    const num = item === '1. ' ? { num: '1.' } : {}
+    expect(whole.filter(b => b.t === 'code')).toEqual([{ t: 'code', lang: 'sh', s: 'ls\n\n  -a', ...num }])
     expect(whole.at(-1)).toEqual({ t: 'p', c: [{ t: 'text', s: 'after' }] })
-    expect(codes(`${item}\`\`\`sh\n${at}ls\n`)).toEqual([{ t: 'code', lang: 'sh', s: 'ls', open: true }])
+    expect(codes(`${item}\`\`\`sh\n${at}ls\n`)).toEqual([{ t: 'code', lang: 'sh', s: 'ls', open: true, ...num }])
   }
-  expect(parseMd('1. ```sh\n   ls\n   ```\n2. next')).toEqual([{ t: 'code', lang: 'sh', s: 'ls' }, { t: 'list', ordered: true, items: [[{ t: 'text', s: 'next' }]] }])
+  expect(parseMd('1. ```sh\n   ls\n   ```\n2. next')).toEqual([{ t: 'code', lang: 'sh', s: 'ls', num: '1.' }, { t: 'list', ordered: true, items: [[{ t: 'text', s: 'next' }]], start: 2 }])
   // inline code that begins an item stays inline, and such a line in an indented block stays its text
   expect(parseMd('- ```a``` b')).toEqual([{ t: 'list', ordered: false, items: [[{ t: 'code', s: 'a' }, { t: 'text', s: ' b' }]] }])
   expect(codes('text\n\n    - ```sh\n    ls')).toEqual([{ t: 'code', lang: '', s: '- ```sh\nls' }])

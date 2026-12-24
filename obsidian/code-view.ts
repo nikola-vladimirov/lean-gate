@@ -9,7 +9,7 @@ import { copy } from './home-ui'
 import { isFile } from './run'
 import { runBlock } from './terminal'
 
-export interface CodeText { lang: string; s: string; open?: boolean }
+export interface CodeText { lang: string; s: string; open?: boolean; num?: string }
 
 const COPIED_MS = 2_000
 const NAMES: Record<Shell, string> = {
@@ -39,7 +39,7 @@ export class CodeBlocks {
     let now = first
     const box = parent.createDiv({ cls: 'lgc-code' })
     const head = box.createDiv({ cls: 'lgc-code-head' })
-    head.createSpan({ cls: 'lgc-md-lang', text: now.lang })
+    head.createSpan({ cls: 'lgc-md-lang', text: now.num === undefined ? now.lang : `${now.num} ${now.lang}` })
     const copyButton = iconButton(head, 'copy', 'Copy code')
     copyButton.addEventListener('click', () => void copy(now.s, () => this.copied(copyButton)))
     const code = box.createEl('pre', { cls: 'lgc-md-code' }).createEl('code', { text: now.s })
@@ -74,7 +74,7 @@ export class CodeBlocks {
     }
     offer()
     this.updaters.set(box, next => {
-      if (next.lang !== now.lang) return false
+      if (next.lang !== now.lang || next.num !== now.num) return false
       now = next
       code.setText(now.s)
       offer()

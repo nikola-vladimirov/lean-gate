@@ -1514,7 +1514,7 @@ export class Conversation implements ConversationApi {
           this.codes.draw(parent, b)
           break
         case 'list': {
-          const list = parent.createEl(b.ordered ? 'ol' : 'ul')
+          const list = parent.createEl(b.ordered ? 'ol' : 'ul', b.start === undefined ? undefined : { attr: { start: b.start } })
           for (const item of b.items) this.drawInline(list.createEl('li'), item)
           break
         }

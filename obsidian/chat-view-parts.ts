@@ -160,8 +160,8 @@ export type Inline =
 export type MdBlock =
   | { t: 'p'; c: Inline[] }
   | { t: 'h'; level: number; c: Inline[] }
-  | { t: 'code'; lang: string; s: string; open?: true } // open: its closing fence has not come (yet)
-  | { t: 'list'; ordered: boolean; items: Inline[][] }
+  | { t: 'code'; lang: string; s: string; open?: true; num?: string } // open: its closing fence has not come (yet); num: "2." of the list item it stands for
+  | { t: 'list'; ordered: boolean; items: Inline[][]; start?: number } // start: the first number of an ordered list, when it is not 1
   | { t: 'quote'; c: MdBlock[] }
   | { t: 'table'; rows: string[][] }
   | { t: 'hr' }
@@ -215,7 +215,7 @@ const startsBlock = (line: string): boolean =>
 // Says line by line which lines open, fill and close a fence; parseMd and finishedUpTo both go by it. It keeps where the text of each
 // list item above begins, as a fence in a nested list is indented by more than three spaces. strip: how far the block under an
 // opening line is indented, which is not part of its text.
-function fenceReader(): (line: string) => { lang: string; strip: number } | 'body' | 'close' | undefined {
+function fenceReader(): (line: string) => { lang: string; strip: number; num?: string } | 'body' | 'close' | undefined {
   const columns: number[] = [] // deepest last
   let fence: { mark: string; base: number } | undefined
   let blank = false
@@ -244,7 +244,8 @@ function fenceReader(): (line: string) => { lang: string; strip: number } | 'bod
     const open = column === undefined ? fenceOpen(line, base) : fenceOpen(rest)
     if (open === undefined) return undefined
     fence = { mark: open.mark, base: column ?? base }
-    return { lang: open.lang, strip: column ?? indent }
+    const num = column === undefined ? '' : line.slice(0, column).trim()
+    return { lang: open.lang, strip: column ?? indent, ...(/^\d/.test(num) ? { num } : {}) }
   }
 }
 
@@ -285,7 +286,7 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
       // Without a closing fence the text's last line end is not one more line of the code.
       if (!closed && body.at(-1) === '') body.pop()
       i++
-      out.push({ t: 'code', lang: fence.lang, s: body.join('\n'), ...(closed ? {} : { open: true as const }) })
+      out.push({ t: 'code', lang: fence.lang, s: body.join('\n'), ...(closed ? {} : { open: true as const }), ...(fence.num === undefined ? {} : { num: fence.num }) })
       continue
     }
     if (INDENTED.test(line)) {
@@ -327,7 +328,9 @@ export function parseMd(md: string, depth = 0): MdBlock[] {
         else break
         i++
       }
-      out.push({ t: 'list', ordered, items: items.map(parts => parseInline(parts.join('\n'), depth)) })
+      // Steps with a block between them are lists of their own: each goes on from the number the agent wrote.
+      const start = ordered ? parseInt(item[1] ?? '', 10) : 1
+      out.push({ t: 'list', ordered, items: items.map(parts => parseInline(parts.join('\n'), depth)), ...(start === 1 ? {} : { start }) })
       continue
     }
     if (line.includes('|') && isTableRule(lines.at(i + 1) ?? '')) {
