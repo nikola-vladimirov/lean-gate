@@ -164,6 +164,13 @@ export interface RequestHooks {
   note(text: string, bad?: boolean): void
 }
 
+// Buttons side by side, and since when they have stood where they are.
+interface Row {
+  el: HTMLElement
+  buttons: HTMLButtonElement[]
+  stand: Stand
+}
+
 interface Shown {
   r: RequestItem
   el: HTMLElement
@@ -171,11 +178,10 @@ interface Shown {
   actions: HTMLElement
   form: HTMLElement
   status: HTMLElement
-  buttons: HTMLButtonElement[]
+  rows: Row[]
   phase: 'open' | 'running' | 'over'
   pressed: boolean // this card's own answer is on its way
   done: () => void // the chat no longer needs the owner for it
-  stand: Stand
   looking: number
   going: number
   why: string // typed into the decline box, kept while the card is drawn again
@@ -222,11 +228,10 @@ export class RequestCards {
       actions: el.createDiv({ cls: 'lean-gate-actions' }),
       form: el.createDiv({ cls: 'lgc-form lgc-chat-off' }),
       status: el.createDiv({ cls: 'lgc-request-status', attr: { 'aria-live': 'polite' } }),
-      buttons: [],
+      rows: [],
       phase: 'open',
       pressed: false,
       done: () => undefined,
-      stand: NOWHERE,
       looking: 0,
       going: 0,
       why: '',
@@ -272,34 +277,34 @@ export class RequestCards {
     c.actions.empty()
     c.form.empty()
     c.form.addClass('lgc-chat-off')
-    c.buttons = []
-    c.stand = NOWHERE
     const why = c.form.createEl('textarea', { cls: 'lgc-q-text', attr: { rows: 2, placeholder: 'Why (optional)', 'aria-label': 'Why you decline (optional)' } })
     why.value = c.why
     why.addEventListener('input', () => {
       c.why = why.value
     })
+    const main: Row = { el: c.actions, buttons: [], stand: NOWHERE }
+    const last: Row = { el: c.form.createDiv({ cls: 'lean-gate-actions' }), buttons: [], stand: NOWHERE }
+    c.rows = [main, last]
     // What lean-gate would refuse has no Approve; declining still works.
-    if (runProblem(c.r.run) === undefined) this.button(c, c.actions, 'Approve', () => void this.press(c, { yes: true })).addClass('mod-cta')
-    this.button(c, c.actions, 'Decline', () => {
+    if (runProblem(c.r.run) === undefined) this.button(c, main, 'Approve', () => void this.press(c, { yes: true })).addClass('mod-cta')
+    this.button(c, main, 'Decline', () => {
       c.form.removeClass('lgc-chat-off')
       why.focus()
     })
-    this.button(c, c.actions, 'Later', () => this.putAway(c))
-    const row = c.form.createDiv({ cls: 'lean-gate-actions' })
-    this.button(c, row, 'Decline it', () => void this.press(c, { yes: false, why: c.why }))
-    this.button(c, row, 'Cancel', () => c.form.addClass('lgc-chat-off'))
+    this.button(c, main, 'Later', () => this.putAway(c))
+    this.button(c, last, 'Decline it', () => void this.press(c, { yes: false, why: c.why }))
+    this.button(c, last, 'Cancel', () => c.form.addClass('lgc-chat-off'))
   }
 
-  private button(c: Shown, parent: HTMLElement, label: string, press: () => void): HTMLButtonElement {
-    const b = parent.createEl('button', { text: label, attr: { type: 'button', 'aria-disabled': 'true' } })
+  private button(c: Shown, row: Row, label: string, press: () => void): HTMLButtonElement {
+    const b = row.el.createEl('button', { text: label, attr: { type: 'button', 'aria-disabled': 'true' } })
     b.addEventListener('click', e => {
-      // Only a real click or key of the owner, on a card that stood still long enough, does anything.
+      // Only a real click or key of the owner, on buttons that stood still long enough, does anything.
       if (!e.isTrusted || c.phase !== 'open') return
       this.look(c)
-      if (settled(c.stand, Date.now())) press()
+      if (settled(row.stand, Date.now())) press()
     })
-    c.buttons.push(b)
+    row.buttons.push(b)
     return b
   }
 
@@ -308,12 +313,14 @@ export class RequestCards {
   private look(c: Shown): void {
     const now = Date.now()
     c.cut()
-    const box = c.actions.getBoundingClientRect()
     const doc = c.el.ownerDocument
-    const hit = doc.hasFocus() ? doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) : null
-    c.stand = stand(c.stand, hit !== null && c.actions.contains(hit) ? box : UNSEEN, now)
-    const off = String(!settled(c.stand, now))
-    for (const b of c.buttons) b.setAttribute('aria-disabled', off)
+    for (const row of c.rows) {
+      const box = row.el.getBoundingClientRect()
+      const hit = doc.hasFocus() ? doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) : null
+      row.stand = stand(row.stand, hit !== null && row.el.contains(hit) ? box : UNSEEN, now)
+      const off = String(!settled(row.stand, now))
+      for (const b of row.buttons) b.setAttribute('aria-disabled', off)
+    }
   }
 
   private update(c: Shown, r: RequestItem, why: string | undefined): void {
@@ -343,7 +350,7 @@ export class RequestCards {
     window.clearInterval(c.looking)
     c.actions.empty()
     c.form.empty()
-    c.buttons = []
+    c.rows = []
     c.status.setText(words)
     c.done()
     c.done = () => undefined
