@@ -778,16 +778,16 @@ test('queue: what lean-gate tells starts no session after the agent stopped, and
   await pause(300)
   assert.deepEqual([q.s.starts.length, q.prompts()], [1, ['wait 1']])
   const paid = queueChat(t)
-  await paid.running('wait 1')
-  await paid.conv.tell('Told on the account.')
-  paid.press('Edit')
-  paid.release('1')
-  await until('the turn to end', () => paid.conv.info().state === 'idle')
+  await paid.send('one')
+  await until('the turn to end', () => paid.prompts().length === 1 && paid.conv.info().state === 'idle')
+  let yes = (): void => undefined
+  paid.s.hold = new Promise<void>(resolve => (yes = resolve))
   await paid.click('API')
+  await paid.conv.tell('Told while the owner is asked about paying.')
+  yes()
   await until('the switch', () => paid.conv.info().pool === 'api' && paid.conv.info().state === 'idle')
-  paid.press('Save')
   await pause(300)
-  assert.deepEqual([paid.prompts(), paid.held()], [['wait 1'], 'Held. This chat is now paid with the API key.'])
+  assert.deepEqual([paid.prompts(), paid.held()], [['one'], 'Held. This chat is now paid with the API key.'])
 })
 
 test('queue: Ask about this note while busy keeps the note and the selection as they were', async t => {
